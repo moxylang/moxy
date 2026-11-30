@@ -130,6 +130,9 @@ CExpr gen_enum_ctor(Node *n, Ctx *c);
 char *closure_invoke(const char *f, Type *ft, char **args, int nargs, Loc loc, Ctx *c);
 void fmt_into(Ctx *c, const char *buf, Node *arg, int nested);
 
+/* assert.mxy */
+CExpr gen_assert(Node *n, Ctx *c);
+
 /* call.mxy */
 CExpr gen_call(Node *n, Ctx *c);
 CExpr gen_member(Node *n, Ctx *c);
@@ -185,6 +188,7 @@ void gen_main_wrapper(void);
 char *capture_ref(Sym *s);
 
 #include "arith.mxy"
+#include "assert.mxy"
 #include "call.mxy"
 #include "codegen.mxy"
 #include "expr.mxy"

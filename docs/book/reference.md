@@ -466,7 +466,15 @@ int v = r.unwrap();                 // panics with the error message on Err
 
 `Ok(...)` and `Err(...)` need a known `Result` type from their context: a return, an assignment, an argument, or a typed declaration.
 
-A **panic** stops the program with a message and exit code 101. It happens on `panic("message")`, an out-of-range index, a missing map key, `unwrap()` of an `Err`, calling a null closure, reading through a `weak` field whose object is gone, or (in debug builds) reading an `unowned` field whose object is gone. A failed **assert** exits with code 1.
+A **panic** stops the program with a message and exit code 101. It happens on `panic("message")`, an out-of-range index, a missing map key, `unwrap()` of an `Err`, calling a null closure, reading through a `weak` field whose object is gone, or (in debug builds) reading an `unowned` field whose object is gone. A failed **assert** exits with code 1. It prints the condition as written and, when the condition is a comparison (`==`, `!=`, `<`, `>`, `<=`, `>=`), the value of each side formatted as `print` would:
+
+```
+assertion failed: x + 1 == 4 (left: 3, right: 4)
+  message: x should be 3
+  at main.mxy:7:5
+```
+
+Each side of the comparison is evaluated once, and the message (`assert(cond, "message")`, shown on the `message:` line) is evaluated only when the assertion fails. Other conditions, such as `ready && n > 2`, print without values.
 
 A null or invalid memory access (a null `ref struct`, a bad C pointer) and a stack overflow are reported the same way, with exit code 101:
 
@@ -484,7 +492,7 @@ The `at` line names the statement that was running. Debug builds record it as ea
 | Built-in | Meaning |
 |---|---|
 | `print(a, b, ...)` | prints the values separated by spaces, then a newline |
-| `assert(cond)` / `assert(cond, "message")` | stops with the source location if `cond` is false |
+| `assert(cond)` / `assert(cond, "message")` | if `cond` is false, prints it (with both sides of a comparison) and the message, then exits with code 1 |
 | `panic("message")` | stops with the message |
 | `string(value)` | formats any value as a string; copies a C `char *` |
 

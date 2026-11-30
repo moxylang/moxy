@@ -1,0 +1,6 @@
+void main() {
+    string name = "ada";
+    assert(name.len() >
+        10, // a long condition
+        "name too short");
+}

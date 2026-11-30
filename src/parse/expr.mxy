@@ -461,7 +461,10 @@ static Node *parse_postfix(void) {
                     ta->tref = parse_type_name();
                     vec_push(call->list, ta);
                 } else {
+                    int first = P.pos;
                     vec_push(call->list, at(P_LBRACE) ? parse_initializer() : parse_assign());
+                    if (call->list.len == 1 && e->kind == N_IDENT && strcmp(e->name, "assert") == 0)
+                        call->text = token_source(first, P.pos - 1);
                 }
                 if (!accept(P_COMMA)) break;
             }

@@ -134,7 +134,7 @@ typedef enum {
     N_ASSIGN,      /* op, a target, b value */
     N_TERNARY,     /* a, b, c */
     N_COMMA,       /* a, b */
-    N_CALL,        /* a callee, list args */
+    N_CALL,        /* a callee, list args, text = assert condition source */
     N_INDEX,       /* a, b */
     N_MEMBER,      /* a, name, op = P_DOT | P_ARROW */
     N_CAST,        /* tref, a */

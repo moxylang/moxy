@@ -45,6 +45,7 @@ The parser is a recursive-descent parser for C11 declarations and statements plu
 | `stmt.mxy` | statements, `for`-in, `match` arms and patterns, `defer`, labels |
 | `top.mxy` | declarations, namespaces, `using`, and conditional directives |
 | `alias.mxy` | the contextual integer names (`i8` ... `u64`, `isize`, `usize`, `f32`, `f64`): a prescan drops a name the program declares as a value; elsewhere it is a type where a type can follow |
+| `span.mxy` | the source text between two tokens; an `assert` call keeps its condition's text for the failure message |
 | `generic.mxy` | a prescan for generic names (`struct Name<`, `name<T>(`), type-parameter and type-argument lists, and the rule that `<` after any other name is less-than |
 
 Each top-level declaration records the preprocessor condition it sits under, for example `defined(DEBUG) && !(X)`, so code generation can reproduce `#if` blocks around everything it emits, even after reordering.
@@ -86,7 +87,7 @@ program: functions with #line directives
 
 Functions are generated first and type definitions last, so every type a function needs (such as `Result<Point>`) is known when the types section is written.
 
-**Expressions** (`expr.mxy`, `call.mxy`, `lvalue.mxy`) return the C text plus whether the value is *owned* (+1) or *borrowed* (+0). Each statement has a context holding a prelude (statements that must run first) and temporaries to release afterwards. `&&`, `||` and `?:` with preludes on one side are lowered to `if` statements to keep short-circuit evaluation.
+**Expressions** (`expr.mxy`, `call.mxy`, `lvalue.mxy`) return the C text plus whether the value is *owned* (+1) or *borrowed* (+0). Each statement has a context holding a prelude (statements that must run first) and temporaries to release afterwards. `&&`, `||` and `?:` with preludes on one side are lowered to `if` statements to keep short-circuit evaluation. `assert` (`assert.mxy`) stores both sides of a comparison in temporaries, tests them, and formats them and the message only inside the failure branch.
 
 **Statements** (`stmt.mxy`, `loop.mxy`, `match.mxy`) keep a stack of cleanup scopes (managed locals and `defer` statements):
 
@@ -135,7 +136,7 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 | `doc/` | `moxy doc`: `docs.mxy` finds `///` and `/** */` blocks in the source text (the lexer drops comments), `collect.mxy` walks the parsed top-level declarations and attaches the block that ends on the line above each one, `spell.mxy` prints type syntax, `md.mxy` and `html.mxy` render |
 | `cache/` | incremental builds: `hash.mxy` (FNV-1a), `manifest.mxy` (key plus per-file hashes, one text file per step), `deps.mxy` (parses `cc -MMD` rules), `step.mxy` (`cc_cached`); `project.mxy` and `test.mxy` consult them |
 | `compile.mxy` (also) | `source_files` lists the `.mxy` files of the last compile for the cache; `source_dirs` lists the directory of every loaded `.mxy` file; builds pass them as `-I` so C headers next to sources resolve |
-| `test.mxy` | finds tests, compiles each in-process, runs it, and compares against `.out`, `.code`, `.err` or `.warn` files; a program that reports leaked objects fails |
+| `test.mxy` | finds tests, compiles each in-process, runs it, and compares against `.out`, `.code`, `.stderr`, `.err` or `.warn` files; a program that reports leaked objects fails |
 | `compile.mxy` | the pipeline in one call; errors jump back with `longjmp` instead of exiting, so one bad file doesn't stop a test run |
 
 ## Formatter and linter

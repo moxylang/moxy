@@ -51,6 +51,7 @@ Tests live in `tests/`, one directory per area. A test is a `.mxy` file with a `
 | `name.code` | expected exit code (for example `101` for a panic) |
 | `name.err` | compilation must fail with each listed message |
 | `name.warn` | compilation must succeed with each listed warning; an empty file means no warnings at all |
+| `name.stderr` | standard error must contain each listed line (with `name.code`, checks a failed `assert` or a panic) |
 
 A test also fails if its program prints the debug leak report (ref objects still alive when `main` returns).
 

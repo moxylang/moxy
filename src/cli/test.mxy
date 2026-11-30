@@ -55,6 +55,7 @@ static void walk(const char *dir, int in_tests, StrList *out) {
     }
 }
 
+/* runs the test binary with stdout and stderr captured */
 static int run_capture(const char *bin, const char *out_path, const char *err_path, int sanitize) {
     fflush(stdout);
     pid_t pid = fork();
@@ -154,16 +155,11 @@ static int expect_failure(const char *path, const char *errfile, const char *log
         *why = xstrdup("compiled, but errors were expected");
         return 0;
     }
-    char *line = want;
-    while (line && *line) {
-        char *nl = strchr(line, '\n');
-        if (nl) *nl = '\0';
-        if (*line && (!got || !strstr(got, line))) {
-            *why = xfmt("missing diagnostic: %s", line);
-            if (got) fputs(got, stderr);
-            return 0;
-        }
-        line = nl ? nl + 1 : NULL;
+    char *line = missing_line(want, got);
+    if (line) {
+        *why = xfmt("missing diagnostic: %s", line);
+        if (got) fputs(got, stderr);
+        return 0;
     }
     return 1;
 }
@@ -277,13 +273,16 @@ static Outcome run_one(const char *path, int sanitize, int release, char **why) 
             *why = xstrdup("C compile error");
             result = T_FAIL;
         } else {
+            size_t pn = strlen(path);
+            /* with a .stderr file the program's stderr is the expectation, so it is shown only on failure */
+            char *stderr_path = xfmt("%.*s.stderr", (int)(pn - 4), path);
+            int check_stderr = file_exists(stderr_path);
             char *err = xfmt("%s/stderr", tmp);
             int rc = run_capture(bin, out, err, sanitize);
             char *errs = file_read(err);
-            if (errs && *errs) fputs(errs, stderr);
+            if (!check_stderr && errs && *errs) fputs(errs, stderr);
             char *exp_path = expected_path(path);
             char *got = file_read(out);
-            size_t pn = strlen(path);
             char *code_path = xfmt("%.*s.code", (int)(pn - 4), path);
             int want_rc = 0;
             if (file_exists(code_path)) {
@@ -304,6 +303,14 @@ static Outcome run_one(const char *path, int sanitize, int release, char **why) 
                     fprintf(stderr, "--- expected\n%s--- got\n%s", want, got ? got : "");
                 }
             }
+            if (result == T_PASS && check_stderr) {
+                char *line = missing_line(file_read(stderr_path), errs);
+                if (line) {
+                    *why = xfmt("missing on stderr: %s", line);
+                    result = T_FAIL;
+                }
+            }
+            if (result == T_FAIL && check_stderr && errs && *errs) fputs(errs, stderr);
             if (result == T_FAIL && got && *got && !file_exists(exp_path)) fputs(got, stderr);
         }
     }

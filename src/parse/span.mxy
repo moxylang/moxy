@@ -1,0 +1,52 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+static const char *line_begin(const char *text, int line) {
+    const char *p = text;
+    for (int at = 1; at < line; p++) {
+        if (!*p) return NULL;
+        if (*p == '\n') at++;
+    }
+    return p;
+}
+
+/* the source text from token `first` through token `last`, whitespace outside
+   literals folded to one space; NULL when the tokens do not come from one file in order */
+char *token_source(int first, int last) {
+    if (first < 0 || last < first || last >= P.len) return NULL;
+    Loc a = P.toks[first].loc, b = P.toks[last].loc;
+    if (a.file != b.file || b.line < a.line || (b.line == a.line && b.col < a.col)) return NULL;
+    const SrcFile *f = diag_file(a.file);
+    if (!f || !f->text) return NULL;
+    const char *la = line_begin(f->text, a.line), *lb = line_begin(f->text, b.line);
+    if (!la || !lb) return NULL;
+    size_t len = strlen(f->text);
+    const char *s = la + a.col - 1, *e = lb + b.col - 1 + b.span;
+    if (e > f->text + len || s >= e) return NULL;
+    Buf out = {0};
+    char quote = 0;
+    for (const char *q = s; q < e; q++) {
+        if (quote) {
+            buf_putc(&out, *q);
+            if (*q == '\\' && q + 1 < e) buf_putc(&out, *++q);
+            else if (*q == quote) quote = 0;
+            continue;
+        }
+        if (*q == '/' && q + 1 < e && (q[1] == '/' || q[1] == '*')) {
+            const char *end = q[1] == '/' ? strchr(q, '\n') : strstr(q + 2, "*/");
+            q = end && end < e ? end + (q[1] == '*') : e;
+            if (out.len && out.data[out.len - 1] != ' ') buf_putc(&out, ' ');
+            continue;
+        }
+        if (*q == '"' || *q == '\'') quote = *q;
+        if (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r') {
+            if (out.len && out.data[out.len - 1] != ' ') buf_putc(&out, ' ');
+            continue;
+        }
+        buf_putc(&out, *q);
+    }
+    while (out.len && out.data[out.len - 1] == ' ') out.data[--out.len] = '\0';
+    return buf_take(&out);
+}

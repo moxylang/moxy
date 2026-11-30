@@ -56,24 +56,6 @@ CExpr gen_closure_call(const char *fexpr, Type *ft, NodeList *args, int first, C
     return (CExpr){call, managed(u->base)};
 }
 
-static char *source_line(Loc loc) {
-    const SrcFile *f = diag_file(loc.file);
-    if (!f || !f->text) return xstrdup("assert");
-    const char *p = f->text;
-    for (int line = 1; *p && line < loc.line; p++)
-        if (*p == '\n') line++;
-    while (*p == ' ' || *p == '\t') p++;
-    const char *e = p;
-    while (*e && *e != '\n') e++;
-    while (e > p && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == ';' || e[-1] == '\r')) e--;
-    Buf b = {0};
-    for (const char *q = p; q < e; q++) {
-        if (*q == '"' || *q == '\\') buf_putc(&b, '\\');
-        buf_putc(&b, *q);
-    }
-    return buf_take(&b);
-}
-
 static CExpr gen_print(Node *n, Ctx *c) {
     char *b = fresh("p");
     raw_line(&c->pre, c->indent, "mxy_buf %s = {0};", b);
@@ -84,14 +66,6 @@ static CExpr gen_print(Node *n, Ctx *c) {
     }
     raw_line(&c->pre, c->indent, "mxy_buf_putc(%s, '\\n');", bp);
     raw_line(&c->pre, c->indent, "mxy_buf_flush(%s, stdout);", bp);
-    return bor(xstrdup("((void)0)"));
-}
-
-static CExpr gen_assert(Node *n, Ctx *c) {
-    char *cond = gen_value(n->list.items[0], c);
-    char *msg = n->list.len > 1 ? gen_borrow(n->list.items[1], c) : xstrdup("NULL");
-    raw_line(&c->pre, c->indent, "if (!(%s)) mxy_assert_fail(%s, \"%s\", %s);", cond, loc_lit(n->loc),
-             source_line(n->loc), msg);
     return bor(xstrdup("((void)0)"));
 }
 

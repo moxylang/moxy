@@ -288,6 +288,7 @@ A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). Libr
 | `name.out` | standard output must match exactly |
 | `name.code` | expected exit code (for example `101` for a panic) |
 | `name.err` | compilation must fail with each listed message |
+| `name.stderr` | standard error must contain each listed line (with `name.code`, checks a failed `assert` or a panic) |
 
 `moxy test --sanitize` runs the tests under AddressSanitizer and UndefinedBehaviorSanitizer. On Linux it also runs LeakSanitizer.
 

@@ -1,0 +1,4 @@
+void main() {
+    string s = "a b";
+    assert(s + "!" == "a  b!");
+}

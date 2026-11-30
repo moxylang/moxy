@@ -1,0 +1,2 @@
+assertion failed: name.len() > 10 (left: 3, right: 10)
+  message: name too short

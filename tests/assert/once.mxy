@@ -1,0 +1,12 @@
+int calls = 0;
+
+int bump() {
+    calls++;
+    return calls;
+}
+
+void main() {
+    assert(bump() == 1);
+    assert(calls == 1);
+    assert(bump() >= 5, "bumped \(calls) times");
+}

@@ -1,0 +1,109 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* the whole source line of an assert, for conditions without recorded text */
+static char *assert_line(Loc loc) {
+    const SrcFile *f = diag_file(loc.file);
+    if (!f || !f->text) return xstrdup("assert");
+    const char *p = f->text;
+    for (int line = 1; *p && line < loc.line; p++)
+        if (*p == '\n') line++;
+    while (*p == ' ' || *p == '\t') p++;
+    const char *e = p;
+    while (*e && *e != '\n') e++;
+    while (e > p && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == ';' || e[-1] == '\r')) e--;
+    return xstrndup(p, (size_t)(e - p));
+}
+
+static char *c_quote(const char *s) {
+    Buf b = {0};
+    buf_putc(&b, '"');
+    for (const char *q = s; *q; q++) {
+        if (*q == '"' || *q == '\\') buf_putc(&b, '\\');
+        if (*q == '?') buf_put(&b, "\\");
+        buf_putc(&b, *q);
+    }
+    buf_putc(&b, '"');
+    return buf_take(&b);
+}
+
+static int is_comparison(Node *n) {
+    if (n->kind != N_BINARY) return 0;
+    switch (n->op) {
+    case P_EQ: case P_NE: case P_LT: case P_GT: case P_LE: case P_GE: return 1;
+    default: return 0;
+    }
+}
+
+/* an operand whose value can be held in a temporary and printed */
+static int capturable(Node *n) {
+    Type *u = type_unqual(n->type);
+    if (!u) return 0;
+    return u->kind != TY_VOID && u->kind != TY_ARRAY && u->kind != TY_FUNC;
+}
+
+/* evaluate an operand once into a temporary; `out` becomes a name standing for it */
+static void capture(Node *n, Node *out, Ctx *c) {
+    if (type_unqual(n->type)->kind == TY_NULL) {
+        *out = *n;
+        return;
+    }
+    char *v = gen_borrow(n, c);
+    Type *u = type_unqual(n->type);
+    char *name;
+    if (type_is_unknownish(u)) {
+        name = fresh("t");
+        raw_line(&c->pre, c->indent, "__auto_type %s = %s;", name, v);
+    } else {
+        name = hoist(c, v, n->type, 0);
+    }
+    *out = *n;
+    out->kind = N_IDENT;
+    out->name = name;
+    out->sym = NULL;
+    out->builtin = 0;
+    out->a = out->b = out->c = out->d = NULL;
+}
+
+/* assert(cond) / assert(cond, msg): the message and operand values are only
+   formatted once the condition has failed */
+CExpr gen_assert(Node *n, Ctx *c) {
+    Node *cond = n->list.items[0];
+    char *expr = c_quote(n->text ? n->text : assert_line(n->loc));
+    int values = is_comparison(cond) && capturable(cond->a) && capturable(cond->b);
+    Node left, right, cmp;
+    char *test;
+    if (values) {
+        capture(cond->a, &left, c);
+        capture(cond->b, &right, c);
+        cmp = *cond;
+        cmp.a = &left;
+        cmp.b = &right;
+        test = gen_value(&cmp, c);
+    } else {
+        test = gen_value(cond, c);
+    }
+    raw_line(&c->pre, c->indent, "if (!(%s)) {", test);
+    Ctx sub;
+    ctx_init(&sub, c->indent + 1);
+    char *detail = xstrdup("NULL");
+    if (values) {
+        char *b = fresh("p");
+        raw_line(&sub.pre, sub.indent, "mxy_buf %s = {0};", b);
+        char *bp = xfmt("&%s", b);
+        raw_line(&sub.pre, sub.indent, "mxy_buf_puts(%s, \"(left: \");", bp);
+        fmt_into(&sub, bp, &left, 0);
+        raw_line(&sub.pre, sub.indent, "mxy_buf_puts(%s, \", right: \");", bp);
+        fmt_into(&sub, bp, &right, 0);
+        raw_line(&sub.pre, sub.indent, "mxy_buf_putc(%s, ')');", bp);
+        detail = bp;
+    }
+    char *msg = n->list.len > 1 ? gen_borrow(n->list.items[1], &sub) : xstrdup("NULL");
+    ctx_flush_pre(&sub, &c->pre);
+    raw_line(&c->pre, sub.indent, "mxy_assert_fail(%s, %s, %s, %s);", loc_lit(n->loc), expr, detail, msg);
+    raw_line(&c->pre, c->indent, "}");
+    ctx_free(&sub);
+    return bor(xstrdup("((void)0)"));
+}

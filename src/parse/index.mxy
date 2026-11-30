@@ -81,6 +81,9 @@ Node *parse_local_decls(void);
 /* top.mxy */
 Node *parse_decl_group(int top);
 
+/* span.mxy */
+char *token_source(int first, int last);
+
 /* generic.mxy */
 int is_generic_type(const char *name);
 int is_generic_fn(const char *name);
@@ -100,6 +103,7 @@ void generics_prescan(void);
 #include "alias.mxy"
 #include "expr.mxy"
 #include "generic.mxy"
+#include "span.mxy"
 #include "state.mxy"
 #include "stmt.mxy"
 #include "top.mxy"
