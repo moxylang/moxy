@@ -217,7 +217,10 @@ static void parse_top_one(NodeList *out, const char *ns) {
     }
     int scope = is_ref ? -1 : generic_fn_begin();
     Node *group = parse_decl_group(1);
-    if (scope >= 0) tparams_pop(scope);
+    if (scope >= 0) {
+        tparams_pop(scope);
+        generic_fn_take();
+    }
     for (int i = 0; i < group->list.len; i++) {
         Node *d = group->list.items[i];
         if (is_ref && d->kind == N_STRUCT) d->flags |= F_REF;

@@ -33,6 +33,7 @@ static GenericList generics;
 static InstanceList instances;
 static int inst_depth;    /* instantiation depth of the instance being checked */
 static int nesting;       /* struct instances completing inside each other */
+static int resolving_targs;
 enum { MAX_DEPTH = 48 };
 
 void generics_reset(void) {
@@ -40,6 +41,7 @@ void generics_reset(void) {
     instances.len = 0;
     inst_depth = 0;
     nesting = 0;
+    resolving_targs = 0;
 }
 
 /* single capital letters and the like: names that are type parameters, not C typedefs */
@@ -348,8 +350,6 @@ static int targs_arity(Generic *g, TypeRef *tr) {
     diag_note(g->decl->loc, "%s %s is declared here", kind_word(g->decl), g->decl->name);
     return 0;
 }
-
-static int resolving_targs;
 
 /* resolve the written type arguments into binds; 0 after reporting an error */
 int explicit_targs(Generic *g, TypeRef *tr, Type **binds) {

@@ -226,6 +226,7 @@ void generics_prescan(void) {
     strmap_free(&generic_names);
     tparam_names.len = 0;
     pending_lt = -1;
+    pending_tparams = (TypeParamList){0};
     int depth = 0;
     NameStack braces = {0}; /* per open brace: NULL for a namespace, which stays top level */
     for (int i = 0; i + 1 < P.len; i++) {
