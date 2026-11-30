@@ -137,3 +137,6 @@ $RECYCLE.BIN/
 *.lnk
 
 bench/results.json
+# site
+site/dist
+site/node_modules

@@ -1,0 +1,11 @@
+{
+  "name": "moxysite",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun run build.ts"
+  },
+  "dependencies": {
+    "marked": "15.0.12"
+  }
+}

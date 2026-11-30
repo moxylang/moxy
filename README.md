@@ -328,6 +328,7 @@ Other editors can use any C syntax mode for `.mxy` files and connect to `moxylsp
 | | |
 |---|---|
 | [Tutorial](docs/tutorial/start.md) | learn Moxy step by step |
+| [Adopting Moxy in a C project](docs/guide/adoption.md) | add Moxy to a Make or CMake build, one file at a time |
 | [Language reference](docs/book/reference.md) | every feature in detail |
 | [Memory management](docs/book/memory.md) | the ownership model, and how it compares to Swift, Rust, Go and others |
 | [Architecture](docs/book/architecture.md) | how the compiler works |
@@ -335,6 +336,8 @@ Other editors can use any C syntax mode for `.mxy` files and connect to `moxylsp
 | [Grammar](docs/grammar.ebnf) | formal syntax |
 | [Compiler internals](docs/api/index.md) | source layout for contributors |
 | [Changes](docs/changes.md) | what changed between releases |
+| [Stability and 1.0](docs/stability.md) | what the compatibility promise will cover |
+| [Contributing](CONTRIBUTING.md) | build, test, and send a change; [starter tasks](docs/starter.md) |
 
 ## License
 

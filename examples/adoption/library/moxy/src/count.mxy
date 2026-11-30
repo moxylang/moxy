@@ -1,0 +1,9 @@
+// Moxy sees `s` as a C string here, so copy it into a managed string first.
+int count_words(const char *s) {
+    string text = s;
+    int n = 0;
+    for w in text.split(" ") {
+        if (w.len > 0) { n++; }
+    }
+    return n;
+}
