@@ -1,0 +1,10 @@
+/* fixed-width integer names: i8..u64, isize, usize, f32, f64 */
+
+/* the C spelling of a fixed-width alias ("i32" -> "int32_t"), or NULL */
+const char *int_alias(const char *name);
+
+/* C typedef names from <stdint.h> and <stddef.h> that are integers:
+   1 signed, 0 unsigned, -1 not one of them */
+int int_named_sign(const char *cname);
+
+#include "alias.mxy"

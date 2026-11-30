@@ -1,0 +1,7 @@
+// a C codebase's own typedef wins over the alias
+typedef unsigned short u8;
+
+void main() {
+    u8 x = 1000;
+    print(x, sizeof(u8));
+}

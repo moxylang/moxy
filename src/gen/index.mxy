@@ -136,6 +136,14 @@ CExpr gen_member(Node *n, Ctx *c);
 char *gen_deref_base(Node *a, Ctx *c);
 CExpr gen_closure_call(const char *fexpr, Type *ft, NodeList *args, int first, Ctx *c, Loc loc);
 
+/* arith.mxy: checked integer arithmetic (runtime/arith.h) */
+extern int unchecked_depth;
+char *arith_binary(Node *n, const char *a, const char *b);
+char *arith_assign(Node *n, const char *lv, const char *v);
+char *arith_step(Node *n, const char *lv);
+CExpr gen_int_method(Node *n, Ctx *c);
+int loop_step_bounded(Node *loop);
+
 /* lvalue.mxy */
 char *gen_lvalue(Node *n, Ctx *c);
 CExpr gen_assign(Node *n, Ctx *c);
@@ -176,6 +184,7 @@ void gen_globals(void);
 void gen_main_wrapper(void);
 char *capture_ref(Sym *s);
 
+#include "arith.mxy"
 #include "call.mxy"
 #include "codegen.mxy"
 #include "expr.mxy"

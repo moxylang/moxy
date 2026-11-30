@@ -1,0 +1,23 @@
+#include <limits.h>
+
+// wrapping_ and saturating_ methods compute in the receiver's type
+void main() {
+    i8 a = 127;
+    print(a.wrapping_add(1), a.saturating_add(1), a.wrapping_mul(2), a.saturating_mul(-2));
+    i8 low = -128;
+    print(low.wrapping_sub(1), low.saturating_sub(1), low.saturating_mul(-1));
+    u8 b = 250;
+    print(b.wrapping_add(10), b.saturating_add(10), b.wrapping_sub(251), b.saturating_sub(251));
+    int m = INT_MAX;
+    print(m.wrapping_add(1) == INT_MIN, m.saturating_add(5) == INT_MAX, m.saturating_mul(m) == INT_MAX);
+    i64 big = 9223372036854775807;
+    print(big.wrapping_add(1), big.saturating_add(1), big.saturating_sub(-1));
+    u64 top = 18446744073709551615u;
+    print(top.wrapping_add(2), top.saturating_add(2), top.saturating_mul(3), top.saturating_sub(top).saturating_sub(1));
+    unsigned int u = 0;
+    print(u.wrapping_sub(1), u.saturating_sub(1));
+    i32 x = 1000;
+    print(x.wrapping_mul(x), x.saturating_mul(x).saturating_mul(x).saturating_mul(x), x.wrapping_mul(x).wrapping_mul(x).wrapping_mul(x));
+    i16 s = 300;
+    print(s.wrapping_mul(300), s.saturating_mul(-300));
+}

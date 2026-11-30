@@ -180,7 +180,11 @@ type_path  = IDENT { "::" IDENT } [ type_args ] ;   (* type_args: generic types 
                 anywhere in the program, an @type name, or a common C
                 typedef (size_t, int64_t, FILE, pthread_t, ...). An unknown
                 IDENT followed by IDENT, or by "*" IDENT, is also read as
-                a C typedef name. *)
+                a C typedef name.
+                i8 i16 i32 i64 u8 u16 u32 u64 isize usize f32 f64 are type
+                names when followed by IDENT, "*", ")", ",", ">", ">>", "[",
+                "]" or a qualifier, unless the program declares that name
+                as a variable, field or function. *)
 
 moxy_type  = "map" "[" type_name "," type_name "]"
            | "Result" "<" type_name ">"

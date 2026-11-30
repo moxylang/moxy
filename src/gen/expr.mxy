@@ -189,7 +189,9 @@ static void array_items(Buf *b, Node *list, Type *t, Ctx *c) {
         Node *item = list->list.items[i];
         if (i) buf_put(b, ", ");
         if (item->kind == N_DESIG && item->a) {
+            unchecked_depth++;
             char *idx = gen_value(item->a, c);
+            unchecked_depth--;
             char *v = consume(c, gen_init(item->b, elem, c), elem);
             buf_fmt(b, "[%s] = %s", idx, v);
             continue;
@@ -378,6 +380,8 @@ static CExpr gen_binary(Node *n, Ctx *c) {
     if (n->op == P_ANDAND || n->op == P_OROR) return gen_logical(n, c);
     char *a = gen_value(n->a, c);
     char *b = gen_value(n->b, c);
+    char *checked = arith_binary(n, a, b);
+    if (checked) return bor(checked);
     return bor(xfmt("(%s %s %s)", a, tok_spell((TokKind)n->op), b));
 }
 
@@ -473,12 +477,19 @@ CExpr gen_expr(Node *n, Ctx *c) {
         return bor(xstrdup(n->name));
     case N_UNARY: {
         if (n->op == P_AMP) return bor(xfmt("(&%s)", gen_lvalue(n->a, c)));
-        if (n->op == P_INC || n->op == P_DEC) return bor(xfmt("(%s%s)", tok_spell((TokKind)n->op), gen_lvalue(n->a, c)));
+        if (n->op == P_INC || n->op == P_DEC) {
+            char *lv = gen_lvalue(n->a, c);
+            char *checked = arith_step(n, lv);
+            return bor(checked ? checked : xfmt("(%s%s)", tok_spell((TokKind)n->op), lv));
+        }
         char *a = gen_value(n->a, c);
         return bor(xfmt("(%s%s)", tok_spell((TokKind)n->op), a));
     }
-    case N_POSTFIX:
-        return bor(xfmt("(%s%s)", gen_lvalue(n->a, c), tok_spell((TokKind)n->op)));
+    case N_POSTFIX: {
+        char *lv = gen_lvalue(n->a, c);
+        char *checked = arith_step(n, lv);
+        return bor(checked ? checked : xfmt("(%s%s)", lv, tok_spell((TokKind)n->op)));
+    }
     case N_BINARY:
         return gen_binary(n, c);
     case N_ASSIGN:
@@ -511,7 +522,9 @@ CExpr gen_expr(Node *n, Ctx *c) {
         if (n->tref) return bor(xfmt("sizeof(%s)", ctype(n->tref->resolved)));
         Ctx throwaway;
         ctx_init(&throwaway, 0);
+        unchecked_depth++;
         char *a = gen_value(n->a, &throwaway);
+        unchecked_depth--;
         ctx_free(&throwaway);
         return bor(xfmt("sizeof(%s)", a));
     }

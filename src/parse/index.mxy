@@ -1,6 +1,7 @@
 #include "ast/index.mxy"
 #include "lex/index.mxy"
 #include "diag/index.mxy"
+#include "ints/index.mxy"
 
 /* parse a spliced token stream into an N_BLOCK of top-level declarations */
 Node *parse_program(TokenVec toks);
@@ -43,6 +44,10 @@ int is_type_name(Token *t);
 int is_type_start_at(int ahead);
 int ref_qualifier(Token *t);
 int is_decl_start(void);
+
+/* alias.mxy: i8..u64, isize, usize, f32, f64 as contextual type names */
+void aliases_prescan(void);
+int alias_type_at(Token *t);
 
 /* types.mxy */
 typedef struct {
@@ -92,6 +97,7 @@ void generic_fn_tparams(void);
 TypeParamList generic_fn_take(void);
 void generics_prescan(void);
 
+#include "alias.mxy"
 #include "expr.mxy"
 #include "generic.mxy"
 #include "state.mxy"

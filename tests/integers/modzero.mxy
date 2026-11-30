@@ -1,0 +1,5 @@
+void main() {
+    u32 a = 10, b = 0;
+    print(a % 3);
+    print(a % b);
+}

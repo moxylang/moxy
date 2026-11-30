@@ -44,6 +44,7 @@ The parser is a recursive-descent parser for C11 declarations and statements plu
 | `expr.mxy` | precedence climbing, casts and compound literals, lambdas, interpolation (sub-lexed), pipes desugared to calls |
 | `stmt.mxy` | statements, `for`-in, `match` arms and patterns, `defer`, labels |
 | `top.mxy` | declarations, namespaces, `using`, and conditional directives |
+| `alias.mxy` | the contextual integer names (`i8` ... `u64`, `isize`, `usize`, `f32`, `f64`): a prescan drops a name the program declares as a value; elsewhere it is a type where a type can follow |
 | `generic.mxy` | a prescan for generic names (`struct Name<`, `name<T>(`), type-parameter and type-argument lists, and the rule that `<` after any other name is less-than |
 
 Each top-level declaration records the preprocessor condition it sits under, for example `defined(DEBUG) && !(X)`, so code generation can reproduce `#if` blocks around everything it emits, even after reordering.
@@ -60,6 +61,7 @@ Sema resolves every name and computes a type for every expression.
 | `expr.mxy`, `init.mxy`, `call.mxy`, `method.mxy` | expressions, initializer lists, calls and enum constructors, builtin methods on `string`, lists, maps and `Result` |
 | `conv.mxy` | assignability; inserts `N_CONV` nodes for implicit conversions (C string to `string`, function to closure, capture-free lambda to C function pointer) |
 | `stmt.mxy`, `match.mxy`, `lambda.mxy` | statements, exhaustiveness checking, lambda return inference, lint checks |
+| `ints.mxy` | `wrapping_` and `saturating_` methods on integers |
 | `generic.mxy`, `infer.mxy` | generics: declarations, the instance cache, type-argument inference (see below) |
 | `cycle.mxy` | the strong reference cycle warning: a graph of `ref struct` types and their strong fields, split into strongly connected components (see [memory.md](memory.md#cycles)) |
 
@@ -92,6 +94,8 @@ Functions are generated first and type definitions last, so every type a functio
 - `return` releases all scopes, moving out a returned local;
 - `break` and `continue` release only the scopes they leave.
 
+**Integer arithmetic** (`arith.mxy`): signed `+ - *`, all integer `/ %`, compound assignments and `++`/`--` become `MXY_ADD(a, b, loc)`-style macros from `runtime/arith.h`, which check in unoptimized builds and are the plain operators otherwise. Constant expressions (static initializers, `case`, `sizeof`, `_Static_assert`) and bounded `for` steps stay plain.
+
 **Types and helpers** (`types.mxy`, `helpers.mxy`): user structs, tagged enums and `Result<T>` structs are emitted in dependency order. Every type that is stored in a collection or printed gets a *value witness*, a table of copy, drop, equality, hash, compare and format functions. That lets one runtime implementation of lists and maps serve every element type.
 
 **Functions** (`func.mxy`):
@@ -109,6 +113,7 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 | File | Contents |
 |---|---|
 | `core.h` | atomic reference counts, panics, the release worklist (`mxy_drop_deep`), `MXY_DEBUG` and the current statement for fault reports (`MXY_HERE`), `mxy_buf`, value witnesses |
+| `arith.h` | checked integer arithmetic (`MXY_ADD`, `MXY_SET`, ...), plain operators when optimized; `wrapping_` and `saturating_` methods |
 | `str.h` | strings: header `{rc, len}` before the bytes; literals have rc −1 (immortal) |
 | `fmt.h` | printing and value witnesses for builtin types; `MXY_FMT_ANY` uses `_Generic` for C values of unknown type |
 | `list.h` | copy-on-write lists, bounds checks, sort, slices |

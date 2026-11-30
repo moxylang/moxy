@@ -1,0 +1,4 @@
+void main() {
+    i32 x = 1;
+    print(x.checked_add(2));
+}

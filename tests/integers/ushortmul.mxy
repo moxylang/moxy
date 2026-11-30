@@ -1,0 +1,8 @@
+// unsigned short operands are promoted to int, so this product overflows int
+void main() {
+    unsigned short a = 65535;
+    unsigned short b = 65535;
+    print("start");
+    int p = a * b;
+    print(p);
+}

@@ -172,6 +172,7 @@ void mark_mutated(Node *target) {
         return;
     }
     s->mutated = 1;
+    s->writes++;
 }
 
 /* conditions accept numbers, pointers and strings (null checks) */

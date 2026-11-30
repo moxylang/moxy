@@ -1,0 +1,10 @@
+// += past INT_MAX panics in debug builds
+void main() {
+    volatile int total = 2147483620;
+    total += 10;
+    print(total);
+    total += 10;
+    print(total);
+    total += 10;
+    print(total);
+}

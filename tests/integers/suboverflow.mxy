@@ -1,0 +1,7 @@
+// i64 is int64_t: - past its minimum panics
+void main() {
+    i64 low = -9223372036854775807 - 1;
+    print(low);
+    i64 r = low - 1;
+    print(r);
+}

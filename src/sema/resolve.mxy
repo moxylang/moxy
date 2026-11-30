@@ -33,12 +33,20 @@ static Type *typedef_type(Sym *s) {
     return t;
 }
 
+/* i32 is int32_t, f64 is double */
+static Type *alias_type(const char *cname) {
+    if (strcmp(cname, "float") == 0) return ty_float;
+    if (strcmp(cname, "double") == 0) return ty_double;
+    return type_named(cname);
+}
+
 static Type *resolve_name(TypeRef *tr) {
     for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++)
         if (strcmp(builtins[i].name, tr->name) == 0) return *builtins[i].type;
     if (strcmp(tr->name, "auto") == 0) return ty_unknown;
     if (tr->targs.len) return resolve_generic_ref(tr);
     Sym *s = lookup_quiet(tr->name);
+    if (!s && int_alias(tr->name)) return alias_type(int_alias(tr->name));
     if (s && s->kind == S_TYPE && s->generic) {
         Generic *g = s->generic;
         Buf b = {0};

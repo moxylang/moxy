@@ -288,7 +288,9 @@ void gen_globals(void) {
         } else if (const_init(v->a)) {
             Ctx c;
             ctx_init(&c, 0);
+            unchecked_depth++;
             CExpr e = gen_init(v->a, t, &c);
+            unchecked_depth--;
             char *val = e.s;
             Type *u = type_unqual(t);
             if (val[0] == '{' && u->kind != TY_ARRAY && u->kind != TY_STRUCT && !type_is_unknownish(u))

@@ -1,0 +1,9 @@
+#include <limits.h>
+
+// signed + past INT_MAX panics in debug builds
+void main() {
+    int x = INT_MAX;
+    print("before");
+    int y = x + 1;
+    print("after", y);
+}

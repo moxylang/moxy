@@ -1,0 +1,11 @@
+#include <limits.h>
+
+// ++ past LONG_MAX panics in debug builds. No loop: under --release the
+// overflow is undefined, and a loop over it could run forever
+void main() {
+    long n = LONG_MAX - 1;
+    n++;
+    print(n);
+    n++;
+    print(n);
+}

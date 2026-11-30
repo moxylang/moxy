@@ -1,0 +1,10 @@
+#include "cnames.h"
+
+// names from a C header: u8 is a value where a type cannot follow it
+int twice(int x) { return x * 2; }
+
+void main() {
+    print(twice(u8 + 1), i32(u8 - 1));
+    int sum = u8 + i32(1);
+    print(sum);
+}
