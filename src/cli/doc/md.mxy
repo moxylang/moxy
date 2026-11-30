@@ -1,0 +1,52 @@
+#include "index.mxy"
+
+#include <string.h>
+
+static const char *dc_qualified(const DocItem *it, Buf *tmp) {
+    tmp->len = 0;
+    if (*it->ns) buf_fmt(tmp, "%s::", it->ns);
+    buf_put(tmp, it->name);
+    return buf_str(tmp);
+}
+
+static void dc_md_members(Buf *out, const DocItem *it) {
+    if (it->members.len) {
+        DocKind mk = it->members.items[0]->kind;
+        buf_fmt(out, "**%ss**\n\n", doc_kind_word(mk));
+    }
+    for (int i = 0; i < it->members.len; i++) {
+        const DocItem *m = it->members.items[i];
+        char *sum = doc_summary(m->doc);
+        buf_fmt(out, "- `%s`%s%s\n", m->sig, *sum ? " - " : "", sum);
+        free(sum);
+    }
+    if (it->members.len) buf_putc(out, '\n');
+}
+
+char *doc_render_md(const DocItemList *items) {
+    Buf out = {0}, tmp = {0};
+    buf_put(&out, "# API reference\n\n");
+    const char *file = NULL;
+    const char *ns = "";
+    for (int i = 0; i < items->len; i++) {
+        const DocItem *it = items->items[i];
+        if (!file || strcmp(file, it->file) != 0) {
+            buf_fmt(&out, "## %s\n\n", it->file);
+            file = it->file;
+            ns = "";
+        }
+        if (strcmp(ns, it->ns) != 0) {
+            ns = it->ns;
+            if (*ns) {
+                buf_fmt(&out, "### namespace `%s`\n\n", ns);
+                const char *nd = doc_ns_doc(ns);
+                if (nd) buf_fmt(&out, "%s\n", nd);
+            }
+        }
+        buf_fmt(&out, "### %s `%s`\n\n```moxy\n%s\n```\n\n", doc_kind_word(it->kind), dc_qualified(it, &tmp), it->sig);
+        if (it->doc) buf_fmt(&out, "%s\n", it->doc);
+        dc_md_members(&out, it);
+    }
+    buf_free(&tmp);
+    return buf_take(&out);
+}

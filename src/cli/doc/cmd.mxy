@@ -1,0 +1,106 @@
+#include "index.mxy"
+
+#include <setjmp.h>
+#include <stdio.h>
+#include <string.h>
+
+static int dc_has(const StrList *l, const char *s) {
+    for (int i = 0; i < l->len; i++)
+        if (strcmp(l->items[i], s) == 0) return 1;
+    return 0;
+}
+
+static void doc_program(const char *path, DocItemList *items, StrList *seen) {
+    int first = diag_file_count();
+    diag_reset();
+    load_reset();
+    TokenVec toks = load_program(path);
+    diag_check();
+    Node *root = parse_program(toks);
+    diag_check();
+    DocBlockList blocks = {0};
+    for (int i = first; i < diag_file_count(); i++) doc_scan(diag_file(i)->text, i, &blocks);
+    doc_collect(root, toks, &blocks, items, seen);
+    for (int i = first; i < diag_file_count(); i++) {
+        const SrcFile *f = diag_file(i);
+        if (file_exists(f->path) && !dc_has(seen, f->path)) vec_push(*seen, xstrdup(f->path));
+    }
+}
+
+/* errors in dc_one file are reported and skipped */
+static int doc_file(const char *path, DocItemList *items, StrList *seen) {
+    jmp_buf jb;
+    if (setjmp(jb)) return 1;
+    diag_set_recover(&jb);
+    load_add_include_dir(path_dir(path));
+    doc_program(path, items, seen);
+    diag_set_recover(NULL);
+    return 0;
+}
+
+/* a file's items can straddle an #include; gather each file's items together, in first-seen order */
+static DocItemList dc_by_file(const DocItemList *in) {
+    DocItemList out = {0};
+    StrList order = {0};
+    for (int i = 0; i < in->len; i++)
+        if (!dc_has(&order, in->items[i]->file)) vec_push(order, in->items[i]->file);
+    for (int f = 0; f < order.len; f++)
+        for (int i = 0; i < in->len; i++)
+            if (strcmp(in->items[i]->file, order.items[f]) == 0) vec_push(out, in->items[i]);
+    return out;
+}
+
+int cmd_doc(int argc, char **argv) {
+    const char *out = NULL;
+    int md = 0;
+    StrList paths = {0};
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out = argv[++i];
+        else if (strcmp(argv[i], "--format") == 0 && i + 1 < argc) {
+            const char *f = argv[++i];
+            if (strcmp(f, "md") == 0) md = 1;
+            else if (strcmp(f, "html") != 0) {
+                fprintf(stderr, "moxy doc: unknown format '%s' (html or md)\n", f);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--private") == 0) doc_private = 1;
+        else if (argv[i][0] == '-') {
+            fprintf(stderr, "usage: moxy doc [paths] [-o dir] [--format html|md] [--private]\n");
+            return 1;
+        } else {
+            if (dir_exists(argv[i])) load_add_include_dir(argv[i]);
+            collect_mxy(argv[i], &paths);
+        }
+    }
+    if (!paths.len) {
+        const char *root = dir_exists("src") ? "src" : ".";
+        load_add_include_dir(root);
+        collect_mxy(root, &paths);
+    }
+    DocItemList all = {0};
+    StrList seen = {0};
+    int failed = 0;
+    for (int i = 0; i < paths.len; i++)
+        if (!dc_has(&seen, path_real(paths.items[i]))) failed += doc_file(paths.items[i], &all, &seen);
+    if (failed) fprintf(stderr, "%d file%s skipped because of errors\n", failed, failed == 1 ? "" : "s");
+    DocItemList items = dc_by_file(&all);
+    if (md) {
+        char *text = doc_render_md(&items);
+        if (!out) {
+            fputs(text, stdout);
+            return failed ? 1 : 0;
+        }
+        if (dir_make(out) != 0) {
+            fprintf(stderr, "moxy: cannot create %s\n", out);
+            return 1;
+        }
+        char *file = path_join(out, "index.md");
+        int rc = file_write(file, text);
+        if (rc == 0) printf("  wrote %s (%d items)\n", file, items.len);
+        return rc || failed ? 1 : 0;
+    }
+    if (!out) out = "build/doc";
+    int rc = doc_render_html(&items, out);
+    if (rc == 0) printf("  wrote %s/index.html (%d items)\n", out, items.len);
+    return rc || failed ? 1 : 0;
+}

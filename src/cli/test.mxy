@@ -85,6 +85,11 @@ static int run_capture(const char *bin, const char *out_path, const char *err_pa
     return 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
 }
 
+/* project tests keep their emitted C and binaries here between runs; NULL turns that off */
+static const char *test_cache;
+
+void tests_cache_dir(const char *dir) { test_cache = dir; }
+
 static char *expected_path(const char *test) {
     size_t n = strlen(test);
     return xfmt("%.*s.out", (int)(n - 4), test);
@@ -186,39 +191,79 @@ static Outcome run_one(const char *path, int sanitize, int release, char **why) 
         remove_tree(tmp);
         return r;
     }
-    CompileOpts co = {1, 0, cpath};
     int threads = 0, has_main = 0;
+    char *cflags = NULL, *ldflags = NULL;
+    CcOpts cc = {0};
+    project_flags_for(dir, &cflags, &ldflags, &cc.includes, &cc.sources);
+    StrList sources = cc.sources; /* the project's extra C sources, before the program's own */
+    char *emit_manifest = NULL, *key = NULL;
+    int fresh = 0;
+    StrList inputs = {0};
     char *warnfile = warnings_path(path);
-    char *c;
+    int want_warn = file_exists(warnfile);
     char *missing = NULL;
-    if (file_exists(warnfile)) {
-        /* a test with a .warn file must compile with each listed warning */
-        char *log = xfmt("%s/warnings", tmp);
-        c = compile_captured(path, &co, &threads, &has_main, log);
-        char *got = file_read(log);
-        char *want = file_read(warnfile);
-        /* an empty .warn file means no warnings at all */
-        if (want && !*want && got && strstr(got, "warning:")) missing = xstrdup("");
-        else missing = missing_line(want, got);
-        if (missing && got) fputs(got, stderr);
-    } else {
-        c = compile_to_c(path, &co, &threads, &has_main);
+    if (test_cache && !want_warn) {
+        char *tag = cache_hash_text(path);
+        cpath = xfmt("%s/%s.c", test_cache, tag);
+        bin = xfmt("%s/%s", test_cache, tag);
+        emit_manifest = xfmt("%s/%s.emit", test_cache, tag);
+        dir_make(test_cache);
+        Buf extra = {0};
+        for (int i = 0; i < cc.includes.len; i++) buf_fmt(&extra, "%s\n", cc.includes.items[i]);
+        for (int i = 0; i < sources.len; i++) buf_fmt(&extra, "%s\n", sources.items[i]);
+        char *parts[] = {MOXY_VERSION_STR, cache_exe_stamp(), release ? "release" : "debug", sanitize ? "asan" : "", (char *)path,
+                         cflags, ldflags, buf_take(&extra)};
+        key = cache_key(parts, 8);
+        Manifest m;
+        if (manifest_read(emit_manifest, &m) && manifest_fresh(&m, key) &&
+            sscanf(m.meta ? m.meta : "", "threads=%d main=%d", &threads, &has_main) == 2 && (!has_main || file_exists(cpath))) {
+            fresh = 1;
+            inputs = m.files;
+        }
     }
     Outcome result = T_PASS;
-    if (!c) {
-        *why = xstrdup("compile error");
-        result = T_FAIL;
-    } else if (missing) {
-        *why = *missing ? xfmt("missing warning: %s", missing) : xstrdup("compiled with warnings, none expected");
-        result = T_FAIL;
+    char *c = NULL;
+    if (!fresh) {
+        CompileOpts co = {1, 0, cpath};
+        if (want_warn) {
+            /* a test with a .warn file must compile with each listed warning */
+            char *log = xfmt("%s/warnings", tmp);
+            c = compile_captured(path, &co, &threads, &has_main, log);
+            char *got = file_read(log);
+            char *want = file_read(warnfile);
+            /* an empty .warn file means no warnings at all */
+            if (want && !*want && got && strstr(got, "warning:")) missing = xstrdup("");
+            else missing = missing_line(want, got);
+            if (missing && got) fputs(got, stderr);
+        } else {
+            c = compile_to_c(path, &co, &threads, &has_main);
+        }
+        if (!c) {
+            *why = xstrdup("compile error");
+            result = T_FAIL;
+        } else if (missing) {
+            *why = *missing ? xfmt("missing warning: %s", missing) : xstrdup("compiled with warnings, none expected");
+            result = T_FAIL;
+        } else if (emit_manifest) {
+            if (has_main) {
+                char *old = file_read(cpath);
+                if (!old || strcmp(old, c) != 0) file_write(cpath, c);
+                free(old);
+            }
+            source_files(&inputs);
+            char *meta = xfmt("threads=%d main=%d", threads, has_main);
+            manifest_write(emit_manifest, key, meta, &inputs);
+        } else if (has_main) {
+            file_write(cpath, c);
+        }
+    }
+    if (result == T_FAIL) {
+        /* reported above */
     } else if (!has_main) {
         result = T_SKIP;
     } else {
-        file_write(cpath, c);
-        CcOpts cc = {0};
-        char *cflags = NULL, *ldflags = NULL;
-        project_flags_for(dir, &cflags, &ldflags, &cc.includes, &cc.sources);
-        source_dirs(&cc.includes);
+        if (emit_manifest) cache_dirs(&inputs, &cc.includes);
+        else source_dirs(&cc.includes);
         cc.cflags = cflags;
         cc.ldflags = ldflags;
         cc.output = bin;
@@ -226,7 +271,9 @@ static Outcome run_one(const char *path, int sanitize, int release, char **why) 
         cc.sanitize = sanitize;
         cc.release = release;
         vec_push(cc.sources, cpath);
-        if (cc_run(&cc) != 0) {
+        int ran = 0;
+        int built = test_cache ? cc_cached(&cc, xfmt("%s.cc", emit_manifest), &ran) : cc_run(&cc);
+        if (built != 0) {
             *why = xstrdup("C compile error");
             result = T_FAIL;
         } else {

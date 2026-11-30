@@ -1,0 +1,112 @@
+#include "index.mxy"
+
+#include <string.h>
+
+/* type syntax spelled the way Moxy source writes it */
+
+static char *dc_join_targs(const TypeRef *t, char *base) {
+    if (!t->targs.len) return base;
+    Buf b = {0};
+    buf_fmt(&b, "%s<", base);
+    for (int i = 0; i < t->targs.len; i++) {
+        char *a = doc_tref(t->targs.items[i]);
+        buf_fmt(&b, "%s%s", i ? ", " : "", a);
+        free(a);
+    }
+    buf_putc(&b, '>');
+    return buf_take(&b);
+}
+
+static char *dc_wrap(const char *fmt, const TypeRef *inner) {
+    char *a = doc_tref(inner);
+    char *r = xfmt(fmt, a);
+    free(a);
+    return r;
+}
+
+static char *dc_spell_params(const TypeRefList *ps) {
+    Buf b = {0};
+    for (int i = 0; i < ps->len; i++) {
+        char *a = doc_tref(ps->items[i]);
+        buf_fmt(&b, "%s%s", i ? ", " : "", a);
+        free(a);
+    }
+    return buf_take(&b);
+}
+
+static char *dc_spell_inner(const TypeRef *t) {
+    char *a, *b, *r;
+    switch (t->kind) {
+    case TR_NAME: return dc_join_targs(t, xstrdup(t->name));
+    case TR_PTR: return dc_wrap("%s*", t->inner);
+    case TR_LIST: return dc_wrap("%s[]", t->inner);
+    case TR_RESULT: return dc_wrap("Result<%s>", t->inner);
+    case TR_FUTURE: return dc_wrap("Future<%s>", t->inner);
+    case TR_ARRAY:
+        a = doc_tref(t->inner);
+        r = t->size && t->size->text ? xfmt("%s[%s]", a, t->size->text) : xfmt("%s[]", a);
+        free(a);
+        return r;
+    case TR_MAP:
+        a = doc_tref(t->key);
+        b = doc_tref(t->inner);
+        r = xfmt("map[%s, %s]", a, b);
+        free(a);
+        free(b);
+        return r;
+    case TR_CLOSURE:
+    case TR_FUNC:
+        a = dc_spell_params(&t->params);
+        b = doc_tref(t->inner);
+        r = xfmt("%s(%s%s) -> %s", t->kind == TR_CLOSURE ? "fn" : "function", a, t->variadic ? ", ..." : "", b);
+        free(a);
+        free(b);
+        return r;
+    case TR_TAG: {
+        const char *kw = t->tag == K_ENUM ? "enum" : t->tag == K_UNION ? "union" : "struct";
+        return xfmt("%s %s", kw, t->name ? t->name : "");
+    }
+    }
+    return xstrdup("?");
+}
+
+char *doc_tref(const TypeRef *t) {
+    if (!t) return xstrdup("void");
+    char *s = dc_spell_inner(t);
+    if (!(t->quals & Q_CONST) || t->kind == TR_PTR) return s;
+    char *r = xfmt("const %s", s);
+    free(s);
+    return r;
+}
+
+char *doc_tparams(const TypeParamList *tp) {
+    if (!tp->len) return xstrdup("");
+    Buf b = {0};
+    buf_putc(&b, '<');
+    for (int i = 0; i < tp->len; i++) {
+        buf_fmt(&b, "%s%s", i ? ", " : "", tp->items[i].name);
+        for (int j = 0; j < tp->items[i].bounds.len; j++) {
+            char *a = doc_tref(tp->items[i].bounds.items[j]);
+            buf_fmt(&b, "%s%s", j ? " + " : ": ", a);
+            free(a);
+        }
+    }
+    buf_putc(&b, '>');
+    return buf_take(&b);
+}
+
+/* "(int a, string b)" */
+char *doc_params(const ParamList *ps, int variadic) {
+    Buf b = {0};
+    buf_putc(&b, '(');
+    for (int i = 0; i < ps->len; i++) {
+        char *t = doc_tref(ps->items[i].type);
+        const char *n = ps->items[i].name;
+        buf_fmt(&b, "%s%s", i ? ", " : "", t);
+        if (n && *n) buf_fmt(&b, " %s", n);
+        free(t);
+    }
+    if (variadic) buf_put(&b, ps->len ? ", ..." : "...");
+    buf_putc(&b, ')');
+    return buf_take(&b);
+}

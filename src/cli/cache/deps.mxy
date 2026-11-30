@@ -1,0 +1,46 @@
+#include "index.mxy"
+
+#include <string.h>
+
+/* the prerequisites of a make rule: "out.o: a.c b.h \<newline> c.h" */
+void cache_deps(const char *dfile, StrList *out) {
+    char *text = file_read(dfile);
+    if (!text) return;
+    char *p = strstr(text, ": ");
+    if (!p) {
+        p = strchr(text, ':');
+        if (!p) return;
+    }
+    p++;
+    Buf tok = {0};
+    for (; *p; p++) {
+        if (*p == '\\' && (p[1] == '\n' || p[1] == '\r')) {
+            p += p[1] == '\r' && p[2] == '\n' ? 2 : 1;
+            continue;
+        }
+        if (*p == '\\' && p[1] == ' ') {
+            buf_putc(&tok, ' ');
+            p++;
+            continue;
+        }
+        if (*p == ' ' || *p == '\n' || *p == '\t' || *p == '\r') {
+            if (tok.len) vec_push(*out, buf_take(&tok));
+            continue;
+        }
+        buf_putc(&tok, *p);
+    }
+    if (tok.len) vec_push(*out, buf_take(&tok));
+    free(text);
+}
+
+/* the directories of existing files, without repeats */
+void cache_dirs(const StrList *files, StrList *out) {
+    for (int i = 0; i < files->len; i++) {
+        char *dir = path_dir(files->items[i]);
+        int dup = !dir_exists(dir);
+        for (int j = 0; j < out->len && !dup; j++)
+            if (strcmp(out->items[j], dir) == 0) dup = 1;
+        if (dup) free(dir);
+        else vec_push(*out, dir);
+    }
+}

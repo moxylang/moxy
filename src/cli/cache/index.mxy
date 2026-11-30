@@ -1,0 +1,37 @@
+#include "cli/index.mxy"
+
+/* Incremental builds. A build step is skipped when a manifest written by the last run of
+   that step still describes the world: same key (compiler, flags, configuration) and every
+   input file with the same content hash. The hash is FNV-1a over the bytes: it detects
+   edits, it is not a security boundary. */
+
+typedef struct {
+    int ok;
+    char *key;
+    char *meta;
+    StrList files;
+    StrList hashes;
+} Manifest;
+
+/* hash.mxy */
+char *cache_hash_text(const char *s);
+char *cache_hash_file(const char *path); /* NULL when the file cannot be read */
+char *cache_key(char **parts, int n);
+char *cache_exe_stamp(void); /* identifies the running compiler binary */
+
+/* manifest.mxy */
+int manifest_read(const char *path, Manifest *m);
+int manifest_fresh(const Manifest *m, const char *key);
+int manifest_write(const char *path, const char *key, const char *meta, const StrList *files);
+
+/* deps.mxy: files named by a `cc -MMD -MF` rule */
+void cache_deps(const char *dfile, StrList *out);
+void cache_dirs(const StrList *files, StrList *out);
+
+/* step.mxy */
+int cc_cached(const CcOpts *base, const char *manifest, int *ran);
+
+#include "hash.mxy"
+#include "manifest.mxy"
+#include "deps.mxy"
+#include "step.mxy"

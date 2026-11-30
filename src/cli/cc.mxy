@@ -28,6 +28,7 @@ int cc_run(const CcOpts *o) {
     if (env && *env) buf_fmt(&cmd, " %s", env);
     if (o->cflags && *o->cflags) buf_fmt(&cmd, " %s", o->cflags);
     for (int i = 0; i < o->includes.len; i++) buf_fmt(&cmd, " -I%s", shell_quote(o->includes.items[i]));
+    if (o->depfile) buf_fmt(&cmd, " -MMD -MF %s", shell_quote(o->depfile));
     if (o->object_only) buf_put(&cmd, " -c");
     buf_fmt(&cmd, " -o %s", shell_quote(o->output));
     for (int i = 0; i < o->sources.len; i++) buf_fmt(&cmd, " %s", shell_quote(o->sources.items[i]));

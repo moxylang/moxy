@@ -1,0 +1,38 @@
+#include "index.mxy"
+
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+/* everything but file contents that changes what cc does */
+static char *cc_key(const CcOpts *o) {
+    Buf inc = {0};
+    for (int i = 0; i < o->includes.len; i++) buf_fmt(&inc, "%s\n", o->includes.items[i]);
+    char flags[8];
+    snprintf(flags, sizeof(flags), "%d%d%d%d", o->release, o->threads, o->object_only, o->sanitize);
+    char *parts[] = {(char *)o->cc, (char *)o->cflags, (char *)o->ldflags, buf_take(&inc), flags,
+                     getenv("CC"), getenv("CFLAGS"), getenv("LDFLAGS")};
+    return cache_key(parts, 8);
+}
+
+/* cc_run unless the last run of this step saw exactly these inputs and flags and left
+   `base->output` in place. `manifest` is where the step's record lives; `*ran` is set when
+   cc executed. */
+int cc_cached(const CcOpts *base, const char *manifest, int *ran) {
+    Manifest m;
+    char *key = cc_key(base);
+    if (file_exists(base->output) && manifest_read(manifest, &m) && manifest_fresh(&m, key)) return 0;
+    *ran = 1;
+    char *depfile = xfmt("%s.d", manifest);
+    unlink(depfile);
+    unlink(manifest);
+    CcOpts o = *base;
+    o.depfile = depfile;
+    int rc = cc_run(&o);
+    if (rc != 0) return rc;
+    StrList deps = {0};
+    cache_deps(depfile, &deps);
+    for (int i = 0; i < base->sources.len; i++) vec_push(deps, base->sources.items[i]);
+    manifest_write(manifest, key, "", &deps);
+    return 0;
+}
