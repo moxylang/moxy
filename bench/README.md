@@ -1,0 +1,46 @@
+# Benchmarks
+
+Each program exists twice, with the same algorithm and sizes: `bench/<name>/main.mxy` in Moxy and `bench/<name>/main.c` in C. The runner builds both, checks that they print the same thing, and compares their time and peak memory.
+
+| name | what it measures |
+|---|---|
+| `binarytrees` | allocating and walking many short-lived `ref struct` trees (depth 16) |
+| `nbody` | float arithmetic and list indexing, 5,000,000 steps. Bodies live in a global list because a list passed to a function is copied on write |
+| `wordcount` | `string[]`, `join`, `split` and `map[string, int]` over 500,000 words |
+| `jsonroundtrip` | a hand-written JSON writer and parser (no whitespace, no escapes, integer numbers), 40 round trips of a 2,000 record document |
+| `listchurn` | build, reverse, sum and drop a 10,000 node `ref struct` list, 400 times |
+| `selfcompile` | `./build/moxy emit src/main.mxy`. There is no C compiler to compare against, so the C side is a lexer-only pass over `src/` (eight times over, so start-up doesn't dominate). The ratio follows the compiler, not the machine; it is not a claim about how fast a C compiler would be |
+
+## Running
+
+```sh
+make                          # builds ./build/moxy
+make bench                    # same as: bun bench/run.ts
+bun bench/run.ts --runs 21    # more runs, steadier medians
+bun bench/run.ts --only nbody,wordcount
+bun bench/run.ts --check      # fail on a regression (what CI runs)
+bun bench/run.ts --update     # rewrite bench/baseline.json from this run
+```
+
+Needs Bun, `cc`, and `/usr/bin/time` (`time -l` on macOS, `time -v` on Linux; Debian and Ubuntu: `apt install time`). Build outputs go to `build/bench/`. The Moxy side is built with `moxy build --release`, the C side with `cc -O2`.
+
+## Reading the table
+
+```
+| name | moxy ms | c ms | ratio | moxy RSS | c RSS |
+```
+
+- Times are wall-clock milliseconds, the median of `--runs` runs (default 9) after one warm-up run. They include process start-up.
+- `ratio` is `moxy ms / c ms`. 1.00x means equal; 2.00x means Moxy takes twice as long.
+- RSS is peak resident memory, the median over the same runs.
+- The same table lands in `bench/results.json` (ignored by git).
+
+Loss numbers are published as they are. `nbody` and `listchurn` are the slowest because list indexing is bounds-checked and copy-on-write, and every `ref struct` node pays for a 40 byte header and a retain/release. Those are what Phase 2 of the roadmap goes after.
+
+## The regression check
+
+`bench/baseline.json` holds one ratio to C per benchmark. `--check` fails (exit 1) when a measured ratio is more than 5% above its baseline. It compares ratios, not milliseconds, so a slower or faster machine doesn't matter, only Moxy getting slower relative to C on that machine.
+
+A benchmark that fails is measured again with three times the runs before it counts. Shared CI machines are still noisy, and the ratio of two noisy numbers is noisier: if the check is flaky on a benchmark, raise `--runs` before touching the threshold.
+
+Update the baseline, with `--update` and a high `--runs`, only when a change makes Moxy faster, or when a slowdown is accepted on purpose. Commit the new `baseline.json` in the same change and say why.

@@ -1,0 +1,11 @@
+{
+  "threshold": 0.05,
+  "ratios": {
+    "binarytrees": 1.312,
+    "nbody": 3.919,
+    "wordcount": 2.965,
+    "jsonroundtrip": 1.907,
+    "listchurn": 4.12,
+    "selfcompile": 2.22
+  }
+}

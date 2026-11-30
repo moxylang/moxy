@@ -41,7 +41,7 @@ GOOSE_OBJS  = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/obj/goose/%.o) $(YAML_SRC:$(GOOS
 HGOOSE_LIB  = $(BUILD)/host/libgoose.a
 HGOOSE_OBJS = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o) $(YAML_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o)
 
-.PHONY: all clean install uninstall test check-goose sanitize verify seed
+.PHONY: all clean install uninstall test check-goose sanitize verify seed bench
 
 all: check-goose $(BIN)
 
@@ -111,6 +111,12 @@ test: all
 	  grep -qE "(void|int) main" $$f || continue; \
 	  ./$(BIN) run $$f > /dev/null || exit 1; \
 	done; echo "  examples ok"
+
+# benchmarks against C: `make bench`, or `make bench BENCHFLAGS=--check` to fail on a regression
+BENCHFLAGS ?=
+
+bench: all
+	bun bench/run.ts $(BENCHFLAGS)
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin
