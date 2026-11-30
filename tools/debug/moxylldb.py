@@ -262,9 +262,9 @@ def ref_info(valobj):
     obj = valobj.Dereference()
     hdr = child(obj, L.OBJ_HEADER_FIELD) if obj and obj.IsValid() else None
     if hdr is not None:
-        strong, weak = child(hdr, "strong"), child(hdr, "weak")
-        if strong is not None and weak is not None:
-            return strong.GetValueAsSigned(0), weak.GetValueAsSigned(0)
+        count = child(hdr, "count")
+        if count is not None:
+            return L.split_count(count.GetValueAsUnsigned(0))
     info = L.obj_header(mem_of(valobj), valobj.GetValueAsUnsigned(0))
     return info.strong, info.weak
 

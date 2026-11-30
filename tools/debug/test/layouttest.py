@@ -92,16 +92,12 @@ check(L.prim_text("float", struct.pack("<f", 0.5)), "0.5", "float")
 check(L.prim_text("long", struct.pack("<q", -5)), "-5", "long")
 check(L.prim_text("string", b"\0" * 8), None, "strings are not primitives")
 
-# ref object header, current layout
-hdr = struct.pack("<qqQQQ", 2, 3, 0, 0, h.cstr("Node"))
-obj = h.alloc(hdr + b"\0" * 8)
+# ref object header, current layout: count word, then the type descriptor
+tdesc = h.alloc(struct.pack("<QQQQ", 0, 0, h.cstr("Node"), 32))
+obj = h.alloc(struct.pack("<QQ", 2 | (3 << 32), tdesc) + b"\0" * 16)
 oi = L.obj_header(h, obj)
 check((oi.strong, oi.weak, oi.name), (2, 3, "Node"), "object header")
-# a different layout is one dict away
-other = {"size": 16, "strong": 0, "weak": 4, "name": 8, "count_size": 4}
-small = h.alloc(struct.pack("<iiQ", 5, 6, h.cstr("Leaf")))
-oi = L.obj_header(h, small, other)
-check((oi.strong, oi.weak, oi.name), (5, 6, "Leaf"), "object header with an alternative layout")
+check(L.split_count((1 << 63) | (1 << 31) | 7 | (9 << 32)), (7, 9), "flag bits are masked off")
 
 # enums
 check(L.variant_name("Shape", "Shape_Rect"), "Rect", "variant name")

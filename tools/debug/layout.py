@@ -45,16 +45,18 @@ ENTRY_LIVE = 8            # int64 live flag inside each entry; the key and value
 # ---- ref objects: runtime/obj.h ---------------------------------------------
 #
 # The object header is the part of the runtime that changes most often.  Everything
-# that depends on it is in `obj_header` below.  The debugger front ends first try the
-# DWARF members of `__hdr` (strong, weak, name) and only fall back to these offsets.
+# that depends on it is in `obj_header` below.
+#
+# Header (16 bytes): a uint64 count word, then a pointer to the type's static descriptor.
+#   count bits 0-30 strong, bit 31 shared, bits 32-62 weak, bit 63 immortal
+#   mxy_type: drop, fmt, name (const char *), size
 
 OBJ_HEADER_FIELD = "__hdr"
 OBJ_LAYOUT = {
-    "size": 40,
-    "strong": 0,          # strong references
-    "weak": 8,            # weak references (plus one held by all strong ones)
-    "name": 32,           # const char *: the type's name, for printing
-    "count_size": 8,      # width of strong and weak, in bytes (4 or 8)
+    "size": 16,
+    "count": 0,
+    "type": 8,
+    "type_name": 16,      # offset of `name` inside mxy_type
 }
 
 
@@ -68,15 +70,22 @@ class ObjHeader:
         return "ObjHeader(strong=%r, weak=%r, name=%r)" % (self.strong, self.weak, self.name)
 
 
+def split_count(count):
+    """(strong, weak) from a packed count word."""
+    return count & 0x7FFFFFFF, (count >> 32) & 0x7FFFFFFF
+
+
 def obj_header(mem, addr, layout=None):
     """Reference counts and type name of the ref object at addr, from the raw header."""
     lay = layout or OBJ_LAYOUT
     raw = mem.read(addr, lay["size"])
-    cf = "<i" if lay.get("count_size", 8) == 4 else "<q"
-    strong = struct.unpack_from(cf, raw, lay["strong"])[0]
-    weak = struct.unpack_from(cf, raw, lay["weak"])[0]
-    name_ptr = struct.unpack_from("<Q", raw, lay["name"])[0]
-    return ObjHeader(strong, weak, read_cstr(mem, name_ptr) if name_ptr else None)
+    strong, weak = split_count(struct.unpack_from("<Q", raw, lay["count"])[0])
+    tptr = struct.unpack_from("<Q", raw, lay["type"])[0]
+    name = None
+    if tptr:
+        name_ptr = struct.unpack_from("<Q", mem.read(tptr + lay["type_name"], 8))[0]
+        name = read_cstr(mem, name_ptr) if name_ptr else None
+    return ObjHeader(strong, weak, name)
 
 
 # ---- readers ----------------------------------------------------------------

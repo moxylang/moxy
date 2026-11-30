@@ -207,7 +207,7 @@ class RefPrinter:
         name = tname(self.val.type.strip_typedefs().target())
         try:
             hdr = obj[L.OBJ_HEADER_FIELD]
-            strong, weak = int(hdr["strong"]), int(hdr["weak"])
+            strong, weak = L.split_count(int(hdr["count"]))
         except gdb.error:
             info = L.obj_header(MEM, addr)
             strong, weak = info.strong, info.weak
