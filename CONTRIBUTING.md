@@ -50,6 +50,7 @@ Tests live in `tests/`, one directory per area. A test is a `.mxy` file with a `
 | `name.out` | standard output must match exactly |
 | `name.code` | expected exit code (for example `101` for a panic) |
 | `name.err` | compilation must fail with each listed message |
+| `name.stderr` | standard error must contain each listed line (with `name.code`, checks a failed `assert` or a panic) |
 
 A new diagnostic needs a failure test: `tests/fail/<name>.mxy` with the expected message in `<name>.err`. Run one test with `./build/moxy test tests/strings/split.mxy`.
 

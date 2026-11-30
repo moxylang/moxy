@@ -55,7 +55,8 @@ static void walk(const char *dir, int in_tests, StrList *out) {
     }
 }
 
-static int run_capture(const char *bin, const char *out_path, int sanitize) {
+/* runs the test binary with stdout (and stderr when err_path is set) captured */
+static int run_capture(const char *bin, const char *out_path, const char *err_path, int sanitize) {
     fflush(stdout);
     pid_t pid = fork();
     if (pid == 0) {
@@ -69,6 +70,11 @@ static int run_capture(const char *bin, const char *out_path, int sanitize) {
         if (fd >= 0) {
             dup2(fd, 1);
             close(fd);
+        }
+        int efd = err_path ? open(err_path, O_WRONLY | O_CREAT | O_TRUNC, 0644) : -1;
+        if (efd >= 0) {
+            dup2(efd, 2);
+            close(efd);
         }
         execl(bin, bin, (char *)NULL);
         _exit(127);
@@ -106,6 +112,18 @@ static char *compile_captured(const char *path, CompileOpts *co, int *threads, i
     return c;
 }
 
+/* the first non-empty line of `want` that `got` does not contain, or NULL */
+static char *missing_line(char *want, const char *got) {
+    char *line = want;
+    while (line && *line) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = '\0';
+        if (*line && (!got || !strstr(got, line))) return line;
+        line = nl ? nl + 1 : NULL;
+    }
+    return NULL;
+}
+
 /* a test with a .err file must fail to compile with each listed message */
 static int expect_failure(const char *path, const char *errfile, const char *log, char **why) {
     CompileOpts co = {0, 0, "x.c"};
@@ -116,16 +134,11 @@ static int expect_failure(const char *path, const char *errfile, const char *log
         *why = xstrdup("compiled, but errors were expected");
         return 0;
     }
-    char *line = want;
-    while (line && *line) {
-        char *nl = strchr(line, '\n');
-        if (nl) *nl = '\0';
-        if (*line && (!got || !strstr(got, line))) {
-            *why = xfmt("missing diagnostic: %s", line);
-            if (got) fputs(got, stderr);
-            return 0;
-        }
-        line = nl ? nl + 1 : NULL;
+    char *line = missing_line(want, got);
+    if (line) {
+        *why = xfmt("missing diagnostic: %s", line);
+        if (got) fputs(got, stderr);
+        return 0;
     }
     return 1;
 }
@@ -179,10 +192,12 @@ static Outcome run_one(const char *path, int sanitize, int release, char **why) 
             *why = xstrdup("C compile error");
             result = T_FAIL;
         } else {
-            int rc = run_capture(bin, out, sanitize);
+            size_t pn = strlen(path);
+            char *stderr_path = xfmt("%.*s.stderr", (int)(pn - 4), path);
+            char *errlog = file_exists(stderr_path) ? xfmt("%s/stderr", tmp) : NULL;
+            int rc = run_capture(bin, out, errlog, sanitize);
             char *exp_path = expected_path(path);
             char *got = file_read(out);
-            size_t pn = strlen(path);
             char *code_path = xfmt("%.*s.code", (int)(pn - 4), path);
             int want_rc = 0;
             if (file_exists(code_path)) {
@@ -198,6 +213,15 @@ static Outcome run_one(const char *path, int sanitize, int release, char **why) 
                     *why = xfmt("output differs from %s", exp_path);
                     result = T_FAIL;
                     fprintf(stderr, "--- expected\n%s--- got\n%s", want, got ? got : "");
+                }
+            }
+            if (result == T_PASS && errlog) {
+                char *errs = file_read(errlog);
+                char *line = missing_line(file_read(stderr_path), errs);
+                if (line) {
+                    *why = xfmt("missing on stderr: %s", line);
+                    result = T_FAIL;
+                    if (errs) fputs(errs, stderr);
                 }
             }
             if (result == T_FAIL && got && *got && !file_exists(exp_path)) fputs(got, stderr);

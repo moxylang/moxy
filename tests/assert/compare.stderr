@@ -1,0 +1,3 @@
+assertion failed: x + 1 == 4 (left: 3, right: 4)
+  at 
+compare.mxy:3:5

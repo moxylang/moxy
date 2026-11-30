@@ -1,0 +1,6 @@
+enum Shape { Circle(double r), Dot }
+
+void main() {
+    Shape s = Shape::Circle(2.0);
+    assert(s == Shape::Dot);
+}

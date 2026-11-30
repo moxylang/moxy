@@ -1,0 +1,14 @@
+int calls = 0;
+
+string note() {
+    calls++;
+    return "unused";
+}
+
+void main() {
+    int *p = NULL;
+    assert(p == NULL);
+    assert(1 + 1 == 2, note());
+    assert(calls == 0);
+    print("ok");
+}

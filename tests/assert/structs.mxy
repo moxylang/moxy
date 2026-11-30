@@ -1,0 +1,10 @@
+ref struct Point {
+    int x;
+    int y;
+}
+
+void main() {
+    Point a = Point{ 1, 2 };
+    Point b = Point{ 1, 2 };
+    assert(a == b);
+}

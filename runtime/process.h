@@ -11,10 +11,15 @@ MXY_FN mxy_list *mxy_args(void) {
     return l;
 }
 
-MXY_FN MXY_NORETURN void mxy_assert_fail(const char *loc, const char *expr, mxy_str msg) {
+/* values: "(left: .., right: ..)" for a failed comparison, or NULL */
+MXY_FN MXY_NORETURN void mxy_assert_fail(const char *loc, const char *expr, mxy_buf *values, mxy_str msg) {
     fflush(stdout);
-    if (msg) fprintf(stderr, "assertion failed: %s\n  at %s\n", msg, loc);
-    else fprintf(stderr, "assertion failed: %s\n  at %s\n", expr, loc);
+    fprintf(stderr, "assertion failed: %s", expr);
+    if (values && values->data) fprintf(stderr, " %.*s", (int)values->len, values->data);
+    fputc('\n', stderr);
+    if (msg) fprintf(stderr, "  message: %s\n", msg);
+    fprintf(stderr, "  at %s\n", loc);
+    if (values) free(values->data);
     exit(1);
 }
 

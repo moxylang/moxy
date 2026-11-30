@@ -1,0 +1,5 @@
+void main() {
+    map[string, int] a = { "k": 1 };
+    map[string, int] b = { "k": 2 };
+    assert(a == b);
+}

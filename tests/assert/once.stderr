@@ -1,0 +1,2 @@
+assertion failed: bump() >= 5 (left: 2, right: 5)
+  message: bumped 2 times
