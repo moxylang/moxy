@@ -1,0 +1,134 @@
+# Roadmap
+
+Moxy's position: **TypeScript for C.** A superset you can adopt one file at a time inside an existing C codebase, that compiles to C you can read, and that removes the busywork of strings, collections, tagged unions, errors and memory. Rust owns "safe", Zig owns "explicit control". Moxy wins on adoption cost, and every item below is judged against that.
+
+Rules for the whole roadmap:
+
+- Never promise safety Moxy doesn't deliver. Every claim in the docs has a test behind it.
+- Every phase ends with the benchmark suite run and published, including the numbers Moxy loses.
+- The compiler stays fast: compiling the compiler to C stays under 100 ms (57 ms at 0.3.1).
+- Generated C stays readable. A feature that needs unreadable output needs a reason.
+
+Status: `[ ]` not started, `[~]` in progress, `[x]` done.
+
+## Phase 0: stability
+
+Bugs that make a first impression worse than any missing feature. All of these were reproduced against 0.3.1.
+
+- [ ] Release long `ref struct` chains without recursion. Dropping a 1,000,000-node linked list overflows the stack (exit 139); 100,000 nodes is fine. Use a worklist in `mxy_obj_release`.
+- [ ] Report null dereferences with a location instead of `terminated by signal 11`. Install SIGSEGV/SIGBUS handlers that print the faulting `.mxy` line when available, and exit 101 like a panic.
+- [ ] Make reading through a dead `weak` field a panic with a location, not a segfault. (Phase 1's optionals replace this with a compile-time check.)
+- [ ] Append in place when a string is uniquely owned. `s = s + "x"` in a loop is quadratic: 100,000 appends take 175 ms.
+- [ ] Document that `git submodule update --init libs/goose` is required before `make`, or fail with that command in the message (it already does; mention it in the README build steps).
+
+## Phase 1: a language people can build libraries in
+
+Generics and methods come first because the standard library, the memory work and the package ecosystem are all rewritten without them.
+
+### Generics
+
+- [ ] Generic structs and enums: `struct Pair<A, B>`, `enum Option<T>`.
+- [ ] Generic functions with inference at the call site: `T first<T>(T[] xs)`.
+- [ ] Monomorphize: one C function or struct per instantiation, with readable mangled names (`Pair__int__string`).
+- [ ] Deduplicate instantiations across files so compile time and binary size stay flat.
+- [ ] Rebuild `T[]`, `map[K, V]`, `Result` and `Future` on generics. Built-ins and user types follow the same rules, and element copy/drop/eq/hash become direct calls instead of witness-table indirection.
+
+### Methods and interfaces
+
+- [ ] Methods on structs, enums and `ref struct`s, compiled to plain C functions (`Point_len(Point *self)`).
+- [ ] Interfaces resolved at compile time (`interface Hash { uint64_t hash(); }`), used as generic bounds.
+- [ ] Optional dynamic dispatch (`dyn Hash`) as an explicit vtable, only when asked for.
+
+### Null and errors
+
+- [ ] Optionals: `T?` for `ref struct`, `weak` reads and pointers returned from C. The compiler requires a check (`if let`, `match`, `??`) before use.
+- [ ] Non-optional `ref struct` references by default once optionals land, with a migration warning period.
+- [ ] `Result<T, E>` with typed errors; `Result<T>` stays as `Result<T, string>`.
+- [ ] `?` to return an `Err` early, converting error types through an interface.
+
+### Data
+
+- [ ] Slices: `a[1..3]` gives a view that doesn't own or copy. Works on lists, strings and C arrays.
+- [ ] Fixed-width integer names (`i8`…`i64`, `u8`…`u64`, `usize`) as aliases for `<stdint.h>` types.
+- [ ] Checked integer overflow in debug builds, wrapping in release, with explicit `wrapping_add` etc.
+
+## Phase 2: memory model
+
+Full design, measurements and rationale: [docs/design/memory.md](docs/design/memory.md). Short version: keep automatic reference counting as the default, make most of it disappear at compile time, and add compiler-checked regions for the code where allocation speed matters.
+
+### M1: cheaper objects (no language change)
+
+- [ ] Shrink the `ref struct` header from 40 to 16 bytes: one word for strong and weak counts, one pointer to a static type descriptor holding `drop`, `fmt` and the name. Binary-trees peak memory is 35 MB in Moxy vs 18.6 MB in C today.
+- [ ] Iterative release (Phase 0) for objects, lists and maps.
+- [ ] Bench suite in `bench/`: binary-trees, n-body, word count, JSON round trip, a linked-list churn, and the compiler compiling itself. Each with a C baseline. Run in CI and fail on a regression above 5%.
+
+### M2: count less, count cheaper
+
+- [ ] Non-atomic reference counts by default. An atomic increment/decrement pair costs 13.3 ns on arm64 against 2.5 ns for a plain pair. A value becomes thread-shared, and switches to atomic counting, only when it crosses a thread boundary (`Future` arguments, results, captures, and anything reachable from them). The compiler knows every crossing point.
+- [ ] Ownership inference (Perceus-style): the last use of a variable moves instead of retaining, and dead retain/release pairs are removed. Target: 90% of retain/release calls removed from the compiler's own generated C.
+- [ ] Reuse in place: when a uniquely owned value is released and a same-sized one is allocated in the same function, reuse the memory.
+- [ ] Borrow parameters across calls, extending the existing "callee retains only if it modifies" rule.
+
+### M3: regions
+
+- [ ] `region { ... }` blocks: every managed allocation inside comes from a bump arena, reference counting is switched off for those objects, and the whole arena is freed in one step at the closing brace. C's version of binary-trees runs in 34 ms with an arena against 171 ms with malloc.
+- [ ] Escape checking: a value leaving the region (returned, stored outside, captured by a future) is copied out automatically into the normal heap, or rejected at compile time when copying isn't possible (`ref struct` identity). The compiler states which one it did.
+- [ ] Region parameters for functions that allocate into the caller's region (`string[] tokens(string src) in region`).
+- [ ] Explicit arenas as values for C-style code that wants to hold one across calls.
+
+### M4: cycles and diagnostics
+
+- [ ] Static cycle check: warn when a `ref struct` type can reach itself through strong fields only, with a fix-it suggesting `weak`. One million two-node cycles leak 130 MB silently today.
+- [ ] Debug-build leak report at exit: every live `ref struct` with its allocation site.
+- [ ] `unowned` references for back-pointers that are known to outlive their holder.
+- [ ] Optional cycle collector (`--cycles`, trial deletion on `ref struct` only) if real programs still need it after the static check. Not before.
+
+### Gate
+
+After M2, publish the bench suite. If allocation-heavy benchmarks are still more than 1.5x their C malloc baseline, revisit the design before starting M3.
+
+## Phase 3: prove the pitch
+
+- [ ] Port a well-known C program (or a module of one) to Moxy. Publish line counts, removed cleanup code, and speed before and after.
+- [ ] Benchmarks page: the same programs in C, Moxy, Rust and Zig, with sources and the machine they ran on.
+- [ ] `moxy build --target <triple>` using `zig cc` as the C compiler when installed, for cross-compilation without a toolchain per target.
+- [ ] Windows: MinGW and `zig cc` first, MSVC after. Add a Windows CI job.
+- [ ] Incremental adoption guide: adding Moxy to an existing Make, CMake or Meson project, file by file.
+
+## Phase 4: standard library
+
+Built on generics, interfaces and slices. Each module has tests and runs under the sanitizers.
+
+- [ ] `std/fs`: directories, paths, metadata, walking.
+- [ ] `std/process`: spawn, pipes, exit codes, environment.
+- [ ] `std/net`: TCP, UDP, DNS.
+- [ ] `std/http`: a minimal client and server (grow from `examples/webserver`).
+- [ ] `std/json`: parse and emit, with derive-style struct mapping.
+- [ ] `std/hash`, `std/rand`, `std/time` (dates, durations, monotonic clocks), `std/fmt`.
+- [ ] `std/sync`: mutex, atomics, channels.
+- [ ] Collections beyond list and map: set, deque, heap, ordered map.
+
+## Phase 5: concurrency
+
+- [ ] A work-stealing thread pool behind `Future`, replacing one OS thread per call.
+- [ ] Channels and `select`.
+- [ ] Structured cancellation: dropping a future cancels its work at the next await or check point.
+- [ ] Non-blocking I/O integrated with the pool (kqueue, epoll, IOCP).
+- [ ] A data-race rule: only values the compiler has marked thread-shared (M2) cross threads; `ref struct` needs an explicit `shared` or a lock.
+
+## Phase 6: tooling
+
+- [ ] Language server: go-to-definition, references, rename, formatting, inlay types, code actions for the compiler's fix-its.
+- [ ] Extensions for VS Code and Neovim, alongside Zed.
+- [ ] Debugger pretty-printers for strings, lists, maps and enums (lldb and gdb), on top of the existing `#line` mapping.
+- [ ] `moxy doc`: generated API docs from comments.
+- [ ] Incremental builds: cache generated C per file and rebuild only what changed.
+
+## Phase 7: ecosystem and project
+
+- [ ] A browser playground: the compiler built to WebAssembly, the generated C shown beside the output.
+- [ ] A docs site with the tutorial, reference and memory chapter.
+- [ ] A package index on top of the existing git dependencies, with `moxy search` and `moxy publish`.
+- [ ] Move the repository to an organization, add a contribution guide, and label starter issues.
+- [ ] A language change process: short written proposals for anything that changes syntax or semantics.
+- [ ] 1.0 criteria written down: a compatibility promise for syntax, the C output ABI and `moxy.yaml`.
