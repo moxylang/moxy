@@ -62,12 +62,14 @@ int str_starts(const char *s, const char *prefix);
 int str_eq(const char *a, const char *b);
 int str_distance(const char *a, const char *b);
 
-/* open-addressing string -> pointer map */
+/* open-addressing string -> pointer map; `gen` changes on every put and is never
+   reused within a process, so a result computed from the map can be cached against it */
 typedef struct {
     char **keys;
     void **vals;
     int cap;
     int len;
+    unsigned long gen;
 } StrMap;
 
 void *strmap_get(const StrMap *m, const char *key);

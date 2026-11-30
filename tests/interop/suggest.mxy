@@ -1,0 +1,24 @@
+// a name Moxy can't see is left to C; one close to a Moxy name gets a "did you mean"
+// warning, with the nearest scope's names checked first
+
+#include <stdio.h>
+
+#define lenght 6
+#define widht 4
+
+int length = 1;
+int width = 2;
+
+// 'widht' is two edits from the global 'width', too far for a five-letter name, but
+// one edit from this local
+int area(void) {
+    int widhts = 1;
+    return widht * widhts;
+}
+
+// 'lenght' is two edits from the global 'length', close enough for a six-letter name
+int span(void) { return lenght; }
+
+void main() {
+    printf("%d %d %d %d\n", area(), span(), length, width);
+}
