@@ -1,8 +1,8 @@
 #include <string.h>
 
 /* Find the '<' ... '>' pairs that are type arguments or parameters, so they stay tight:
-   Pair<int, string>, first<T>(xs). A '<' counts after Result, Future, a name declared
-   generic in this file (struct Name<, enum Name<, name<T>(), or a name written right
+   Pair<int, string>, first<T>(xs). A '<' counts after Result, Future, a name this file
+   declares generic (struct Name<, enum Name<, name<T>(...)) or a name written right
    against it, as long as what follows closes like a type list on the same line. */
 
 static int angle_token(const FTok *t) {
