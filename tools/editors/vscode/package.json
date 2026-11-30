@@ -1,0 +1,78 @@
+{
+  "name": "moxy",
+  "displayName": "Moxy",
+  "description": "Moxy language support: syntax highlighting and the moxylsp language server",
+  "version": "0.1.0",
+  "publisher": "moxylang",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/wess/moxy" },
+  "engines": { "vscode": "^1.82.0" },
+  "categories": ["Programming Languages"],
+  "keywords": ["moxy", "mxy"],
+  "main": "./out/extension.js",
+  "activationEvents": ["onLanguage:moxy"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "moxy",
+        "aliases": ["Moxy", "moxy"],
+        "extensions": [".mxy"],
+        "configuration": "./config/language.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "moxy",
+        "scopeName": "source.moxy",
+        "path": "./syntaxes/moxy.json",
+        "embeddedLanguages": { "meta.interpolation.moxy": "moxy" }
+      }
+    ],
+    "configuration": {
+      "title": "Moxy",
+      "properties": {
+        "moxy.server.path": {
+          "type": "string",
+          "default": "moxylsp",
+          "description": "The language server executable. Looked up on PATH unless it is an absolute path."
+        },
+        "moxy.compiler.path": {
+          "type": "string",
+          "default": "moxy",
+          "description": "The moxy compiler the server shells out to (diagnostics, formatting, inlay hints). Passed to the server as MOXY_PATH."
+        },
+        "moxy.inlayHints.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inferred types after `auto` declarations."
+        },
+        "moxy.trace.server": {
+          "type": "string",
+          "enum": ["off", "messages", "verbose"],
+          "default": "off",
+          "description": "Trace the JSON-RPC traffic between VS Code and moxylsp."
+        }
+      }
+    },
+    "commands": [
+      { "command": "moxy.restartServer", "title": "Moxy: Restart Language Server" }
+    ]
+  },
+  "scripts": {
+    "build": "bun build src/extension.ts --outfile out/extension.js --target node --format cjs --external vscode",
+    "check": "tsc --noEmit",
+    "test": "bun test/grammar.test.ts",
+    "package": "bun run build && vsce package --no-dependencies"
+  },
+  "dependencies": {
+    "vscode-languageclient": "9.0.1"
+  },
+  "devDependencies": {
+    "@types/vscode": "1.82.0",
+    "@types/bun": "latest",
+    "@vscode/vsce": "3.2.1",
+    "typescript": "5.6.3",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.1.0"
+  }
+}

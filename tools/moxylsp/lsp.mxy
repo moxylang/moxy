@@ -34,6 +34,22 @@ JsonNode *make_response(JsonNode *id, JsonNode *result) {
     return resp;
 }
 
+// build a JSON-RPC error response
+JsonNode *make_error(JsonNode *id, int code, string message) {
+    JsonNode *resp = json_object();
+    json_object_set(resp, "jsonrpc", json_string("2.0"));
+    if (id != NULL) {
+        string id_str = json_string_val(id);
+        if (id_str != NULL) json_object_set(resp, "id", json_string(id_str));
+        else json_object_set(resp, "id", json_int(json_int_val(id)));
+    }
+    JsonNode *err = json_object();
+    json_object_set(err, "code", json_int(code));
+    json_object_set(err, "message", json_string(message));
+    json_object_set(resp, "error", err);
+    return resp;
+}
+
 // send a JSON-RPC notification (no id)
 void lsp_notify(string method, JsonNode *params) {
     JsonNode *msg = json_object();
@@ -46,7 +62,7 @@ void lsp_notify(string method, JsonNode *params) {
 
 // publish diagnostics for a document
 void publish_diags(string uri, string content) {
-    JsonNode *diags = run_diagnostics(content, moxy_bin);
+    JsonNode *diags = run_diagnostics(uri, content, moxy_bin);
     JsonNode *params = json_object();
     json_object_set(params, "uri", json_string(uri));
     json_object_set(params, "diagnostics", diags);
@@ -73,6 +89,9 @@ void add_item_doc(JsonNode *items, string label, int kind, string doc) {
     json_array_push(items, item);
 }
 
+#include "nav.mxy"
+#include "edit.mxy"
+
 // handle initialize
 JsonNode *handle_init(JsonNode *id) {
     JsonNode *caps = json_object();
@@ -92,12 +111,26 @@ JsonNode *handle_init(JsonNode *id) {
     json_object_set(caps, "hoverProvider", json_bool(1));
     json_object_set(caps, "documentSymbolProvider", json_bool(1));
 
+    // navigation, editing
+    json_object_set(caps, "definitionProvider", json_bool(1));
+    json_object_set(caps, "referencesProvider", json_bool(1));
+    JsonNode *rename = json_object();
+    json_object_set(rename, "prepareProvider", json_bool(1));
+    json_object_set(caps, "renameProvider", rename);
+    json_object_set(caps, "documentFormattingProvider", json_bool(1));
+    json_object_set(caps, "inlayHintProvider", json_bool(1));
+    JsonNode *actions = json_object();
+    JsonNode *kinds = json_array();
+    json_array_push(kinds, json_string("quickfix"));
+    json_object_set(actions, "codeActionKinds", kinds);
+    json_object_set(caps, "codeActionProvider", actions);
+
     JsonNode *result = json_object();
     json_object_set(result, "capabilities", caps);
 
     JsonNode *info = json_object();
     json_object_set(info, "name", json_string("moxylsp"));
-    json_object_set(info, "version", json_string("0.1.0"));
+    json_object_set(info, "version", json_string("0.2.0"));
     json_object_set(result, "serverInfo", info);
 
     return make_response(id, result);
@@ -216,6 +249,7 @@ JsonNode *handle_hover(JsonNode *id, JsonNode *params) {
     word_at_pos(content, line, col, word, 128);
 
     string doc = hover_doc(word);
+    if (doc == NULL) doc = nav_hover(uri, line, col);
     if (doc == NULL) return make_response(id, json_null());
 
     JsonNode *contents = json_object();
@@ -360,6 +394,27 @@ JsonNode *lsp_handle(JsonNode *msg) {
 
     if (strcmp(method, "textDocument/documentSymbol") == 0)
     return handle_symbols(id, params);
+
+    if (strcmp(method, "textDocument/definition") == 0)
+    return handle_definition(id, params);
+
+    if (strcmp(method, "textDocument/references") == 0)
+    return handle_references(id, params);
+
+    if (strcmp(method, "textDocument/prepareRename") == 0)
+    return handle_prepare_rename(id, params);
+
+    if (strcmp(method, "textDocument/rename") == 0)
+    return handle_rename(id, params);
+
+    if (strcmp(method, "textDocument/formatting") == 0)
+    return handle_formatting(id, params);
+
+    if (strcmp(method, "textDocument/inlayHint") == 0)
+    return handle_inlay(id, params);
+
+    if (strcmp(method, "textDocument/codeAction") == 0)
+    return handle_code_action(id, params);
 
     // unknown method with id => method not found
     if (id != NULL) {

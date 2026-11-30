@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 
 #include "diag/index.mxy"
@@ -37,6 +38,16 @@ static void warn_shadow(const char *name, Loc loc) {
     }
 }
 
+/* `moxy check --types`: one line per inferred (auto) local, for editors' inlay hints */
+static void report_inferred(Node *n, Type *t) {
+    if (!(lint_mode & LINT_TYPES) || type_is_unknownish(t)) return;
+    const SrcFile *f = diag_file(n->loc.file);
+    if (!f) return;
+    char *s = type_str(t);
+    printf("type %s:%d:%d %s %s\n", f->display, n->loc.line, n->loc.col, n->name, s);
+    free(s);
+}
+
 static void local_var(Node *n) {
     Type *t;
     if (n->op == 1) {
@@ -51,6 +62,7 @@ static void local_var(Node *n) {
             t = type_ptr(u);
         }
         n->type = t;
+        report_inferred(n, t);
     } else {
         t = resolve_type(n->tref);
         if (n->a) {

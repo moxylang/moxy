@@ -45,14 +45,17 @@ int json_array_len(JsonNode *arr);
 JsonNode *json_parse(const char *src);
 char *json_serialize(JsonNode *n);
 void json_free(JsonNode *n);
+JsonNode *json_clone(const JsonNode *n);
 
 /* document store */
 void doc_open(const char *uri, const char *content, int version);
 void doc_close(const char *uri);
 const char *doc_content(const char *uri);
+int doc_count(void);
+const char *doc_uri_at(int i);
 
 /* utilities */
-JsonNode *run_diagnostics(const char *content, const char *moxy_path);
+
 JsonNode *scan_symbols(const char *content);
 void word_at_pos(const char *content, int line, int col, char *buf, int bufsz);
 

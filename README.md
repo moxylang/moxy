@@ -292,7 +292,7 @@ A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). Libr
 |---|---|
 | `moxy fmt [paths] [--check]` | format source (configure with `moxyfmt.yaml`) |
 | `moxy lint [paths]` | unused variables, shadowing, empty blocks |
-| `moxy check [paths]` | type-check only |
+| `moxy check [--types] [paths]` | type-check only; `--types` also prints the inferred type of each `auto` local, for editors |
 | `moxy emit file.mxy [-o out.c]` | the generated C |
 
 Errors look like this, and C compiler errors in generated code point back to your `.mxy` lines:
@@ -308,12 +308,26 @@ error: match is not exhaustive; missing Color::Blue
 
 ### Editor support
 
-**Language server.** `tools/moxylsp` provides diagnostics, hover, completion and document symbols. Build it with the `moxy` you're using and put it on your `PATH`:
+**Language server.** `tools/moxylsp` speaks LSP over stdio and uses the compiler for everything that needs types. It provides:
+
+- diagnostics (errors, warnings, notes as related information, and the compiler's `help:` line)
+- hover, completion and document symbols
+- go to definition, find references and rename (scope-aware for locals, parameters and match bindings; across `#include`d `.mxy` files and open documents)
+- format document, using `moxy fmt`
+- inlay type hints for `auto` declarations (from `moxy check --types`)
+- quick fixes for the mechanical `help:` suggestions: add a missing `;`, close an unclosed `(`/`[`/`{`, fix a misspelled name, wrap a value in `string(...)`
+
+Build it with the `moxy` you're using and put it on your `PATH`; `MOXY_PATH` tells it which compiler to run:
 
 ```sh
 make -C tools/moxylsp MOXY=moxy        # or MOXY=../../build/moxy from a source checkout
 cp tools/moxylsp/moxylsp ~/.local/bin/
+make -C tools/moxylsp test             # drives the server over stdio with JSON-RPC (needs bun)
 ```
+
+**VS Code.** `tools/editors/vscode` is an extension with a TextMate grammar (C plus Moxy keywords and `\(...)` interpolation), language configuration and a client for `moxylsp`. Package it with `bun install && bun run package` and install the `.vsix`; see [its README](tools/editors/vscode/README.md).
+
+**Neovim.** `tools/editors/nvim` is a plugin with filetype detection, a Vim syntax file (no Tree-sitter needed) and `moxylsp` setup for the built-in LSP client or nvim-lspconfig; see [its README](tools/editors/nvim/README.md).
 
 **Zed.** Copy the extension into Zed's extensions directory. It uses `moxylsp` from your `PATH`:
 
@@ -322,6 +336,22 @@ cp -r tools/editors/zed ~/.config/zed/extensions/moxy
 ```
 
 Other editors can use any C syntax mode for `.mxy` files and connect to `moxylsp` over stdio.
+
+**Debuggers.** Programs are built with `#line` directives, so breakpoints and stepping work in `.mxy` files. `tools/debug` adds formatters that show strings, lists, maps, `Result` values, enums and `ref struct` objects the way `print` would:
+
+```sh
+lldb -o 'command script import tools/debug/moxylldb.py' ./prog     # or add the import to ~/.lldbinit
+gdb -ex 'source tools/debug/moxygdb.py' ./prog                      # or add it to ~/.gdbinit
+```
+
+```
+(mxy_list *) shapes = 0x600003 len=2 [Shape::Rect(1, 2), Shape::Dot]
+(mxy_map *) m = 0x600005 len=2 {"a": 1, "b": 2}
+(mxy_res_int) e = Err("odd")
+(Person *) ann = 0x6000a0 Person(strong=2, weak=2) {name: "ann", buddy: null, kids: len=1 [Person@0x6000e0]}
+```
+
+See [tools/debug/README.md](tools/debug/README.md).
 
 ### Playground
 

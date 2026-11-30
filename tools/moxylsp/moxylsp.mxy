@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "json.h"
+#include "nav.h"
+#include "edit.h"
+#include "check.h"
 
 #include "lsp.mxy"
 

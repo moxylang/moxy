@@ -116,6 +116,26 @@ void json_free(JsonNode *n) {
     free(n);
 }
 
+JsonNode *json_clone(const JsonNode *n) {
+    if (!n) return NULL;
+    switch (n->type) {
+    case JN_BOOL: return json_bool(n->bval);
+    case JN_NUM: return json_number(n->nval);
+    case JN_STR: return json_string(n->sval);
+    case JN_ARR: {
+        JsonNode *a = json_array();
+        for (int i = 0; i < n->ilen; i++) json_array_push(a, json_clone(n->items[i]));
+        return a;
+    }
+    case JN_OBJ: {
+        JsonNode *o = json_object();
+        for (int i = 0; i < n->olen; i++) json_object_set(o, n->keys[i], json_clone(n->vals[i]));
+        return o;
+    }
+    default: return json_null();
+    }
+}
+
 /* ---- parser ---- */
 
 static const char *jp;
@@ -346,80 +366,15 @@ void doc_close(const char *uri) {
     }
 }
 
+int doc_count(void) { return ndocs; }
+
+const char *doc_uri_at(int i) { return docs[i].uri; }
+
 const char *doc_content(const char *uri) {
     for (int i = 0; i < ndocs; i++)
         if (strcmp(docs[i].uri, uri) == 0)
             return docs[i].content;
     return NULL;
-}
-
-/* ---- diagnostics via moxy check ---- */
-
-JsonNode *run_diagnostics(const char *content, const char *moxy_path) {
-    char tmp[256];
-    snprintf(tmp, 256, "/tmp/moxylsp_%d.mxy", getpid());
-    FILE *f = fopen(tmp, "w");
-    if (!f) return json_array();
-    fputs(content, f);
-    fclose(f);
-
-    char cmd[512];
-    snprintf(cmd, 512, "%s check %s 2>&1", moxy_path, tmp);
-    FILE *proc = popen(cmd, "r");
-    JsonNode *diags = json_array();
-
-    if (proc) {
-        char line[1024];
-        int err_line = -1, err_col = 0;
-        char err_msg[512] = "";
-
-        while (fgets(line, sizeof(line), proc)) {
-            if (strncmp(line, "error", 5) == 0) {
-                char *c = strchr(line + 5, ':');
-                if (c) {
-                    c++;
-                    while (*c == ' ') c++;
-                    char *nl = strchr(c, '\n');
-                    if (nl) *nl = '\0';
-                    snprintf(err_msg, 512, "%s", c);
-                }
-            }
-            char *arrow = strstr(line, "-->");
-            if (arrow) {
-                char *loc = arrow + 3;
-                while (*loc == ' ') loc++;
-                char *lc = strrchr(loc, ':');
-                if (lc) {
-                    err_col = atoi(lc + 1);
-                    *lc = '\0';
-                    char *lc2 = strrchr(loc, ':');
-                    if (lc2) err_line = atoi(lc2 + 1) - 1;
-                }
-                if (err_line >= 0 && err_msg[0]) {
-                    JsonNode *d = json_object();
-                    JsonNode *range = json_object();
-                    JsonNode *rs = json_object();
-                    json_object_set(rs, "line", json_int(err_line));
-                    json_object_set(rs, "character", json_int(err_col > 0 ? err_col - 1 : 0));
-                    JsonNode *re = json_object();
-                    json_object_set(re, "line", json_int(err_line));
-                    json_object_set(re, "character", json_int(err_col > 0 ? err_col + 10 : 80));
-                    json_object_set(range, "start", rs);
-                    json_object_set(range, "end", re);
-                    json_object_set(d, "range", range);
-                    json_object_set(d, "severity", json_int(1));
-                    json_object_set(d, "source", json_string("moxy"));
-                    json_object_set(d, "message", json_string(err_msg));
-                    json_array_push(diags, d);
-                    err_line = -1;
-                    err_msg[0] = '\0';
-                }
-            }
-        }
-        pclose(proc);
-    }
-    unlink(tmp);
-    return diags;
 }
 
 /* ---- document symbols ---- */
