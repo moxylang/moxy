@@ -569,6 +569,20 @@ void log(string s) { }
 - **Types as macro arguments.** C macros that take a type work as you'd expect: `va_arg(ap, int)`, `offsetof(Point, y)`.
 - **Generated C** is plain C11 with the GNU builtins `__atomic_*` and `__attribute__`, which gcc and clang support. `moxy emit file.mxy` shows it.
 
+### Debug builds
+
+`moxy run`, `moxy build` and `moxy test` without `--release` take a faster path to the C compiler. The generated C is the same as `moxy emit` prints; only the way it is compiled changes:
+
+- The compiler runs directly, without a shell. Flags that need a shell to mean what they say (quotes, `$`, backticks, globs) send the build back through `sh` as before.
+- On macOS, `cc` and `clang` in `/usr/bin` are resolved through `xcrun` once and cached, and the real compiler is run with the environment `xcrun` would give it.
+- The runtime at the top of every generated file is compiled once into a precompiled header, and the rest of the file is compiled from `name.body.c` next to the generated C. Headers are kept in `~/.cache/moxy` (`$XDG_CACHE_HOME/moxy`, or `$MOXY_CACHE`) for each compiler, flag set and Moxy version. If the compiler rejects a cached header, the build retries the whole file and drops it.
+- `moxy run` and `moxy test` build throwaway binaries without debug info (with it under `--sanitize`), which on macOS also skips `dsymutil`.
+- `moxy run` uses [tcc](https://bellard.org/tcc/) when one is on `PATH` (or named by `MOXY_TCC`; `MOXY_TCC=0` turns it off): it compiles and runs the program in memory, with no link step. Programs that start threads, builds with extra C sources or custom flags, and an explicit `CC` stay with `cc`. A file tcc can't compile, including one that calls an undeclared function, goes to `cc`, which reports the errors. tcc's warnings are not shown; `moxy build` shows `cc`'s.
+
+`MOXY_FAST=0` turns all of this off. `MOXY_TIME=1` prints how long each stage took, and `MOXY_VERBOSE=1` prints the compiler commands.
+
+On macOS the first launch of a newly linked binary takes roughly 70 to 100 ms longer than later launches of the same file. `moxy run` and `moxy test` through `cc` pay that on every program, because every build is a new file; tcc runs the program in memory and doesn't.
+
 ### C syntax Moxy doesn't parse
 
 Moxy parses your C, so it reads only the C it understands. These extensions are not accepted in `.mxy` code. They're fine inside C headers you `#include` and in the body of a `#define`, because Moxy passes both to the C compiler untouched (a macro *used* where a declaration keyword belongs is not understood).

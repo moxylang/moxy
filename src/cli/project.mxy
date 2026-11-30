@@ -5,6 +5,7 @@
 #include <goose.h>
 
 #include "index.mxy"
+#include "gen/index.mxy"
 #include "load/index.mxy"
 
 char *gen_header(const char *libname);
@@ -112,6 +113,7 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
 
     char *cpath = xfmt("%s/%s.c", gen_dir, cfg->name);
     info("Compiling", "%s v%s (%s)", cfg->name, cfg->version, mode);
+    stage_time(NULL);
     CompileOpts co = {1, 0, cpath};
     int threads = 0, has_main = 0;
     char *c = compile_to_c(entry, &co, &threads, &has_main);
@@ -131,6 +133,8 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
     cc.ldflags = conf.ldflags;
     cc.release = release;
     cc.threads = threads;
+    cc.ctext = c;
+    cc.prefix = codegen_prefix_len();
     vec_push(cc.sources, cpath);
     for (int i = 0; i < cfg->source_count; i++)
         if (str_ends(cfg->sources[i], ".c")) vec_push(cc.sources, xstrdup(cfg->sources[i]));
@@ -159,6 +163,7 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
         CcOpts one = cc;
         one.sources.items = &cc.sources.items[i];
         one.sources.len = 1;
+        if (i) one.ctext = NULL;
         char *stem = xstrdup(path_base(cc.sources.items[i]));
         stem[strlen(stem) - 2] = '\0';
         char *obj = xfmt("%s/%s.o", obj_dir, stem);

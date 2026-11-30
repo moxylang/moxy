@@ -128,6 +128,8 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 | `compile.mxy` (also) | `source_dirs` lists the directory of every loaded `.mxy` file; builds pass them as `-I` so C headers next to sources resolve |
 | `test.mxy` | finds tests, compiles each in-process, runs it, and compares against `.out`, `.code` or `.err` files |
 | `compile.mxy` | the pipeline in one call; errors jump back with `longjmp` instead of exiting, so one bad file doesn't stop a test run |
+| `cc.mxy`, `fast.mxy` | the C compiler command; debug builds run it without a shell (`spawn.mxy`), resolve the macOS `xcrun` shims once (`xcrun.mxy`), and compile the runtime prefix of the generated C into a cached precompiled header (`pch.mxy`, `cache.mxy`) |
+| `tcc.mxy` | debug `moxy run` through tcc, compiled and run in memory, when tcc is installed |
 
 ## Formatter and linter
 

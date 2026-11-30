@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "index.mxy"
+#include "gen/index.mxy"
 #include "load/index.mxy"
 
 int project_flags_for(const char *dir, char **cflags, char **ldflags, StrList *includes, StrList *sources);
@@ -174,6 +175,9 @@ static Outcome run_one(const char *path, int sanitize, int release, char **why) 
         cc.threads = threads;
         cc.sanitize = sanitize;
         cc.release = release;
+        cc.scratch = 1;
+        cc.ctext = c;
+        cc.prefix = codegen_prefix_len();
         vec_push(cc.sources, cpath);
         if (cc_run(&cc) != 0) {
             *why = xstrdup("C compile error");

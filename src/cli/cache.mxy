@@ -1,0 +1,55 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+
+#include "index.mxy"
+
+/* 64-bit FNV-1a; chain calls to hash several inputs */
+uint64_t hash_bytes(uint64_t h, const char *s, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        h ^= (unsigned char)s[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+uint64_t hash_str(uint64_t h, const char *s) {
+    h = hash_bytes(h, s, strlen(s));
+    return hash_bytes(h, "", 1);
+}
+
+/* $MOXY_CACHE, else $XDG_CACHE_HOME/moxy, else ~/.cache/moxy; NULL when none is usable */
+char *cache_root(void) {
+    const char *env = getenv("MOXY_CACHE");
+    char *dir = NULL;
+    if (env && *env) dir = xstrdup(env);
+    else if ((env = getenv("XDG_CACHE_HOME")) && *env) dir = path_join(env, "moxy");
+    else if ((env = getenv("HOME")) && *env) dir = xfmt("%s/.cache/moxy", env);
+    if (!dir || dir_make(dir) != 0) return NULL;
+    return dir;
+}
+
+/* MOXY_FAST=0 turns off the fast debug path: no precompiled runtime, no tcc,
+   and the compiler command runs through the shell as written */
+int fast_enabled(void) {
+    const char *env = getenv("MOXY_FAST");
+    return !env || strcmp(env, "0") != 0;
+}
+
+static double stage_last;
+
+static double stage_now(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return tv.tv_sec * 1000.0 + tv.tv_usec / 1000.0;
+}
+
+/* MOXY_TIME=1 prints how long each build stage took, to stderr; stage_time(NULL)
+   starts the clock */
+void stage_time(const char *what) {
+    double now = stage_now();
+    if (what && stage_last > 0 && getenv("MOXY_TIME")) fprintf(stderr, "moxy: %-10s %6.1f ms\n", what, now - stage_last);
+    stage_last = now;
+}

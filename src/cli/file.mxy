@@ -3,6 +3,7 @@
 
 #include "index.mxy"
 #include "diag/index.mxy"
+#include "gen/index.mxy"
 #include "load/index.mxy"
 #include "sema/index.mxy"
 
@@ -47,8 +48,9 @@ static char *stem_of(const char *path) {
     return dot ? xstrndup(base, (size_t)(dot - base)) : xstrdup(base);
 }
 
-/* compile `file` into a binary at `out`; returns 0 on success */
-static int build_binary(const FileArgs *a, const char *out, const char *cpath) {
+/* compiles `file` to C at `cpath` and fills `cc` to build it into `out`; 0 on success */
+static int prepare_binary(const FileArgs *a, const char *out, const char *cpath, CcOpts *cc) {
+    stage_time(NULL);
     char *dir = path_dir(a->file);
     load_add_include_dir(dir);
     CompileOpts co = {a->lines, 0, cpath};
@@ -63,18 +65,20 @@ static int build_binary(const FileArgs *a, const char *out, const char *cpath) {
         fprintf(stderr, "moxy: cannot write %s\n", cpath);
         return 1;
     }
-    CcOpts cc = {0};
+    stage_time("moxy");
     char *cflags = NULL, *ldflags = NULL;
-    project_flags_for(dir, &cflags, &ldflags, &cc.includes, &cc.sources);
-    source_dirs(&cc.includes);
-    cc.cflags = cflags;
-    cc.ldflags = ldflags;
-    cc.output = out;
-    cc.release = a->release;
-    cc.sanitize = a->sanitize;
-    cc.threads = threads;
-    vec_push(cc.sources, xstrdup(cpath));
-    return cc_run(&cc);
+    project_flags_for(dir, &cflags, &ldflags, &cc->includes, &cc->sources);
+    source_dirs(&cc->includes);
+    cc->cflags = cflags;
+    cc->ldflags = ldflags;
+    cc->output = out;
+    cc->release = a->release;
+    cc->sanitize = a->sanitize;
+    cc->threads = threads;
+    cc->ctext = c;
+    cc->prefix = codegen_prefix_len();
+    vec_push(cc->sources, xstrdup(cpath));
+    return 0;
 }
 
 int cmd_emit(int argc, char **argv) {
@@ -106,8 +110,13 @@ int cmd_run_file(int argc, char **argv) {
     char *stem = stem_of(a.file);
     char *cpath = xfmt("%s/%s.c", tmp, stem);
     char *bin = xfmt("%s/%s", tmp, stem);
-    int rc = build_binary(&a, bin, cpath);
-    if (rc == 0) rc = run_binary(bin, argc - a.rest, argv + a.rest);
+    CcOpts cc = {0};
+    cc.scratch = 1;
+    int rc = prepare_binary(&a, bin, cpath, &cc);
+    int ran = rc == 0 ? tcc_run(&cc, cpath, argc - a.rest, argv + a.rest) : -1;
+    if (ran >= 0) rc = ran;
+    else if (rc == 0 && (rc = cc_run(&cc)) == 0) rc = run_binary(bin, argc - a.rest, argv + a.rest);
+    stage_time("run");
     remove_tree(tmp);
     return rc;
 }
@@ -122,7 +131,9 @@ int cmd_build_file(int argc, char **argv) {
     const char *out = a.output ? a.output : stem;
     char *tmp = make_temp_dir();
     char *cpath = xfmt("%s/%s.c", tmp ? tmp : ".", stem);
-    int rc = build_binary(&a, out, cpath);
+    CcOpts cc = {0};
+    int rc = prepare_binary(&a, out, cpath, &cc);
+    if (rc == 0) rc = cc_run(&cc);
     if (tmp) remove_tree(tmp);
     return rc;
 }

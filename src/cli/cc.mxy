@@ -19,8 +19,10 @@ char *shell_quote(const char *s) {
 }
 
 int cc_run(const CcOpts *o) {
-    Buf cmd = {0};
     const char *cc = o->cc && *o->cc ? o->cc : getenv("CC") ? getenv("CC") : "cc";
+    int fast = cc_fast(o, cc);
+    if (fast >= 0) return fast;
+    Buf cmd = {0};
     buf_fmt(&cmd, "%s -std=c11", cc);
     buf_put(&cmd, o->release ? " -O2 -DNDEBUG" : " -g -O0");
     if (o->sanitize) buf_put(&cmd, " -fsanitize=address,undefined -fno-omit-frame-pointer");

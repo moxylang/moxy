@@ -9,6 +9,10 @@ typedef struct {
 /* generate C for the program last checked by sema_check */
 char *codegen(const GenOptions *opts);
 
+/* length of the last output's prefix: feature macros and the runtime, the same text
+   for most programs, so debug builds can precompile it */
+size_t codegen_prefix_len(void);
+
 /* a generated C expression and whether it carries its own reference */
 typedef struct {
     char *s;

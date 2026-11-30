@@ -1,0 +1,104 @@
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "index.mxy"
+
+/* On macOS, /usr/bin/cc and /usr/bin/clang are shims that run xcrun to find the real
+   compiler and SDK on every call, which costs 10 to 20 ms. Debug builds resolve them
+   once, cache the answer, and run the compiler directly with the environment xcrun
+   would have given it (see xcrun_env). The cache is keyed by what xcrun consults:
+   xcode-select's link, DEVELOPER_DIR, TOOLCHAINS and SDKROOT. With SDKROOT set, xcrun
+   leaves the environment alone and so does this. */
+
+static char *xcrun_line(const char *cmd) {
+    FILE *p = popen(cmd, "r");
+    if (!p) return NULL;
+    char line[4096];
+    char *got = fgets(line, sizeof(line), p) ? xstrdup(line) : NULL;
+    int rc = pclose(p);
+    if (!got || rc != 0) return NULL;
+    got[strcspn(got, "\n")] = '\0';
+    return *got ? got : NULL;
+}
+
+static char *xcrun_key(const char *name) {
+    char link[PATH_MAX];
+    ssize_t n = readlink("/var/db/xcode_select_link", link, sizeof(link) - 1);
+    link[n > 0 ? n : 0] = '\0';
+    const char *dev = getenv("DEVELOPER_DIR");
+    const char *chains = getenv("TOOLCHAINS");
+    const char *sdk = getenv("SDKROOT");
+    return xfmt("%s|%s|%s|%s|%s", name, link, dev ? dev : "", chains ? chains : "", sdk ? sdk : "");
+}
+
+/* reads "key\ntool\nsdk\n"; NULL unless the key matches and both paths still exist */
+static char *xcrun_cached(const char *file, const char *key, char **sdk) {
+    char *text = file_read(file);
+    if (!text) return NULL;
+    char *tool = strchr(text, '\n');
+    if (!tool) return NULL;
+    *tool++ = '\0';
+    char *s = strchr(tool, '\n');
+    if (!s) return NULL;
+    *s++ = '\0';
+    s[strcspn(s, "\n")] = '\0';
+    if (strcmp(text, key) != 0 || !is_program(tool) || !dir_exists(s)) return NULL;
+    *sdk = s;
+    return tool;
+}
+
+/* the compiler to run for `cc`; sets *sdk when xcrun would have chosen the SDK */
+char *xcrun_resolve(const char *cc, char **sdk) {
+    *sdk = NULL;
+#ifdef __APPLE__
+    char *found = find_program(cc);
+    if (!found) return xstrdup(cc);
+    char *real = path_real(found);
+    const char *name = path_base(real);
+    if (strcmp(real, "/usr/bin/cc") != 0 && strcmp(real, "/usr/bin/clang") != 0) return xstrdup(cc);
+    char *root = cache_root();
+    if (!root) return xstrdup(cc);
+    char *key = xcrun_key(name);
+    char *file = xfmt("%s/xcrun%s", root, name);
+    char *path = NULL;
+    char *tool = xcrun_cached(file, key, &path);
+    if (!tool) {
+        tool = xcrun_line(xfmt("xcrun --find %s 2>/dev/null", name));
+        path = xcrun_line("xcrun --show-sdk-path 2>/dev/null");
+        if (!tool || !path) return xstrdup(cc);
+        char *tmp = xfmt("%s.%d", file, (int)getpid());
+        if (file_write(tmp, xfmt("%s\n%s\n%s\n", key, tool, path)) == 0) rename(tmp, file);
+        else unlink(tmp);
+    }
+    if (!getenv("SDKROOT")) *sdk = path;
+    return tool;
+#else
+    return xstrdup(cc);
+#endif
+}
+
+static int xcrun_has(const StrList *args, const char *flag) {
+    for (int i = 0; i < args->len; i++)
+        if (str_starts(args->items[i], flag)) return 1;
+    return 0;
+}
+
+static char *xcrun_append(const char *name, const char *dir) {
+    const char *old = getenv(name);
+    return old && *old ? xfmt("%s=%s:%s", name, old, dir) : xfmt("%s=%s", name, dir);
+}
+
+/* what xcrun(1) does to the environment when it picks the SDK: SDKROOT, and
+   /usr/local/include and /usr/local/lib on CPATH and LIBRARY_PATH unless the
+   arguments name a sysroot or turn off the standard include paths */
+void xcrun_env(const char *sdk, const StrList *args, StrList *env) {
+    if (!sdk) return;
+    vec_push(*env, xfmt("SDKROOT=%s", sdk));
+    if (xcrun_has(args, "-isysroot") || xcrun_has(args, "--sysroot")) return;
+    if (!xcrun_has(args, "-nostdinc") && !xcrun_has(args, "-nostdsysteminc"))
+        vec_push(*env, xcrun_append("CPATH", "/usr/local/include"));
+    vec_push(*env, xcrun_append("LIBRARY_PATH", "/usr/local/lib"));
+}

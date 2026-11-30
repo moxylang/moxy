@@ -36,6 +36,10 @@ static void emit_static_asserts(Buf *b) {
     macros_end(&mc, b);
 }
 
+static size_t gen_prefix;
+
+size_t codegen_prefix_len(void) { return gen_prefix; }
+
 char *codegen(const GenOptions *opts) {
     gopts = opts;
     out_reset();
@@ -70,6 +74,7 @@ char *codegen(const GenOptions *opts) {
     buf_put(&all, "#ifndef _GNU_SOURCE\n#define _GNU_SOURCE 1\n#endif\n");
     if (prog.threads) buf_put(&all, "#define MXY_THREADS 1\n");
     buf_put(&all, embed_runtime());
+    gen_prefix = all.len;
     buf_put(&all, "\n/* directives */\n");
     emit_directives(&all, 0);
     buf_put(&all, "\n/* string literals */\n");
