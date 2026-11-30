@@ -150,7 +150,7 @@ static int builtin_has(Type *u, Iface *i) {
         return 1;
     case TY_NAMED: case TY_UNKNOWN:
         return w != STD_ORD;
-    case TY_LIST:
+    case TY_LIST: case TY_SLICE:
         return w != STD_ORD && satisfies(u->base, i, NULL);
     case TY_MAP:
         return w == STD_EQ && satisfies(u->key, i, NULL) && satisfies(u->base, i, NULL);

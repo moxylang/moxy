@@ -28,6 +28,7 @@ char *gen_lvalue(Node *n, Ctx *c) {
             char *i = gen_value(n->b, c);
             return xfmt("(*(%s *)mxy_list_at_mut(&%s, %s, %s, %s))", ctype(u->base), l, vw_of(u->base), i, loc);
         }
+        if (u->kind == TY_SLICE) return slice_elem(n, c);
         if (u->kind == TY_MAP) {
             char *m = gen_lvalue(n->a, c);
             char *k = key_temp(n->b, u->key, c);

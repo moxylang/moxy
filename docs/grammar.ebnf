@@ -189,8 +189,10 @@ init_decl  = declarator [ "=" initializer ] ;
    the initializer, which is then required:  auto n = xs.len;
    "auto" followed by a type is the C storage class. *)
 
-specifiers = spec_item { spec_item } { "[" "]" } ;
-             (* each trailing "[]" makes a Moxy list: int[] xs, string[][] grid *)
+specifiers = spec_item { spec_item } { "[" [ ".." ] "]" } ;
+             (* each trailing "[]" makes a Moxy list: int[] xs, string[][] grid;
+                "[..]" makes a slice, a view of a list, C array or slice:
+                int[..] mid, string[..][] parts *)
 
 spec_item  = storage | qualifier
            | "void" | "char" | "short" | "int" | "long" | "float" | "double"
@@ -318,7 +320,7 @@ local_decl = decl_group ;   (* no function definitions inside functions *)
    class, a type keyword, a Moxy type shape, or a known type name not
    followed by '{', '(', '.', '->' or '='. An unknown IDENT starts a
    declaration when followed by an IDENT other than "in", by "*"... IDENT
-   and then ';' '=' ',' or '[', or by "[" "]" IDENT. *)
+   and then ';' '=' ',' or '[', or by "[" "]" IDENT or "[" ".." "]" IDENT. *)
 
 for_c     = "for" "(" ( local_decl | [ expr ] ";" ) [ expr ] ";" [ expr ] ")" statement ;
 
@@ -326,7 +328,8 @@ for_in    = "for" IDENT [ "," IDENT ] "in" iterable statement ;
             (* no parentheses. With two names the first is the index
                (lists, arrays, strings) or the key (maps). *)
 iterable  = expr [ ( ".." | "..=" ) expr ] ;
-            (* a..b excludes b, a..=b includes it; ranges exist only here.
+            (* a..b excludes b, a..=b includes it. Outside for-in, ranges
+               appear only inside slice brackets (postfix_expr).
                Type{...} literals are not parsed in the head. *)
 
 defer     = "defer" ( block | statement ) ;
@@ -450,6 +453,8 @@ unary_expr  = ( "-" | "+" | "!" | "~" | "*" | "&" | "++" | "--" ) unary_expr
 
 postfix_expr = primary { "(" [ arg { "," arg } ] ")"
                        | "[" expr "]"
+                       | "[" [ expr ] ".." [ expr ] "]"     (* slice: a[i..j], a[i..], a[..j], a[..] *)
+                       | "[" [ expr ] "..=" expr "]"        (* inclusive slice: a[i..=j], a[..=j] *)
                        | ( "." | "->" ) ( IDENT | keyword )
                        | ( "." | "->" ) "[" IDENT "]"     (* v.[f], p->[f] *)
                        | "++" | "--" } ;

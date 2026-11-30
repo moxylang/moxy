@@ -1,0 +1,7 @@
+// a range that ends before it starts panics, on strings as on lists
+void main() {
+    string s = "hello";
+    print(s[1..=3]);
+    int a = 3;
+    print(s[a..=1]);
+}

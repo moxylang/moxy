@@ -181,6 +181,17 @@ static Type *check_binary(Node *n) {
         free(bs);
         return cmp ? ty_bool : ty_unknown;
     }
+    if (ua->kind == TY_SLICE || ub->kind == TY_SLICE) {
+        if ((op == P_EQ || op == P_NE) && slice_compare(n, a, b) && satisfies(n->a->type, std_iface(STD_EQ), NULL)) {
+            n->builtin = B_VAL_EQ;
+            return ty_bool;
+        }
+        char *as = type_str(a), *bs = type_str(b);
+        diag_error(n->loc, "'%s' is not defined between %s and %s", tok_spell((TokKind)op), as, bs);
+        free(as);
+        free(bs);
+        return cmp ? ty_bool : ty_unknown;
+    }
     if (cmp && ua->kind != TY_NULL && ub->kind != TY_NULL) {
         Type *r = check_op_method(n, a, b);
         if (r) return r;
@@ -285,6 +296,8 @@ static Type *check_assign(Node *n) {
             diag_error(n->loc, "strings are immutable; build a new string instead");
         else if (target->kind == N_MEMBER && target->builtin)
             diag_error(n->loc, "'%s' is read-only", target->name);
+        else if (target->kind == N_SLICE)
+            diag_error(n->loc, "cannot assign to a slice; assign to its elements, as in s[i] = x");
         else
             diag_error(n->loc, "the left side of an assignment must be a variable, field or element");
         return t;
@@ -353,10 +366,10 @@ static Type *check_index(Node *n) {
     Type *t = check_expr(&n->a, NULL);
     Type *u = type_unqual(t);
     switch (u->kind) {
-    case TY_LIST: case TY_STRING: {
+    case TY_LIST: case TY_SLICE: case TY_STRING: {
         Type *i = check_expr(&n->b, NULL);
         if (!type_is_integer(i) && !type_is_unknownish(i)) diag_error(n->b->loc, "index must be an integer");
-        return u->kind == TY_LIST ? u->base : ty_char;
+        return u->kind == TY_STRING ? ty_char : u->base;
     }
     case TY_MAP:
         check_expr(&n->b, u->key);
@@ -418,7 +431,7 @@ static Type *check_cast(Node *n) {
 
 static Type *check_list_lit(Node *n, Type *expected) {
     Type *ex = type_unqual(expected);
-    Type *elem = ex && ex->kind == TY_LIST ? ex->base : NULL;
+    Type *elem = ex && (ex->kind == TY_LIST || ex->kind == TY_SLICE) ? ex->base : NULL;
     if (!elem) {
         if (!n->list.len) {
             diag_error(n->loc, "cannot infer the element type of an empty list");
@@ -473,6 +486,7 @@ static Type *check_interp(Node *n) {
             continue;
         }
         Type *t = check_expr(&n->list.items[i], NULL);
+        slice_read(n->list.items[i]);
         /* a reflection name such as f.name folds into a literal piece */
         if (n->list.items[i]->kind == N_STR) n->list.items[i]->op = 2;
         if (type_unqual(t)->kind == TY_VOID) diag_error(part->loc, "cannot interpolate a void value");
@@ -529,6 +543,7 @@ static Type *check_inner(Node **slot, Type *expected) {
         return check_expr(&n->b, expected);
     case N_CALL: return check_call(slot, expected);
     case N_INDEX: return check_index(n);
+    case N_SLICE: return check_slice(n, expected);
     case N_MEMBER: {
         Type *folded = NULL;
         int r = reflect_member(slot, &folded);

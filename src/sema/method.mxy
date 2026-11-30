@@ -197,6 +197,11 @@ Type *check_member(Node **slot) {
     if (u->kind == TY_STRING) m = find_method(str_methods, n->name);
     else if (u->kind == TY_LIST) m = find_method(list_methods, n->name);
     else if (u->kind == TY_MAP) m = find_method(map_methods, n->name);
+    else if (u->kind == TY_SLICE && slice_property(n)) {
+        if (n->builtin == B_SLICE_LEN) return ty_long;
+        diag_error(n->loc, "'%s' is a method; call it as %s()", n->name, n->name);
+        return ty_unknown;
+    }
     if (m) {
         if (m->builtin == B_STR_LEN || m->builtin == B_LIST_LEN || m->builtin == B_MAP_LEN) {
             n->builtin = m->builtin;
@@ -292,6 +297,10 @@ Type *check_method(Node **slot, Type *expected) {
     if (u->kind == TY_PTR && type_unqual(u->base) == ty_buf) return check_buf_method(call);
     Type *it = check_int_method(call, callee, t);
     if (it) return it;
+    if (u->kind == TY_SLICE) {
+        Type *st = check_slice_method(call, t);
+        if (st) return st;
+    }
     const Method *m = NULL;
     switch (u->kind) {
     case TY_STRING: m = find_method(str_methods, callee->name); break;

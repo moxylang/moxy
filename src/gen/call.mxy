@@ -331,6 +331,7 @@ CExpr gen_call(Node *n, Ctx *c) {
         switch (rt->kind) {
         case TY_STRING: return gen_str_method(n, recv, c);
         case TY_LIST: return gen_list_method(n, recv, c);
+        case TY_SLICE: return gen_slice_method(n, recv, c);
         case TY_MAP: return gen_map_method(n, recv, c);
         case TY_RESULT: return gen_res_method(n, recv, c);
         default: break;
@@ -363,6 +364,7 @@ CExpr gen_member(Node *n, Ctx *c) {
     if (n->builtin == B_STR_LEN) return bor(xfmt("mxy_str_len(%s)", gen_borrow(n->a, c)));
     if (n->builtin == B_LIST_LEN) return bor(xfmt("mxy_list_len(%s)", gen_borrow(n->a, c)));
     if (n->builtin == B_MAP_LEN) return bor(xfmt("mxy_map_len(%s)", gen_borrow(n->a, c)));
+    if (n->builtin == B_SLICE_LEN) return bor(xfmt("(%s).len", gen_borrow(n->a, c)));
     char *access = member_access(n, c);
     if (n->flags & F_WEAK) {
         Type *ft = type_unqual(n->type);

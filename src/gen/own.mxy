@@ -20,6 +20,7 @@ char *retain_of(Type *t, const char *e) {
     switch (u->kind) {
     case TY_STRING: return xfmt("mxy_str_retain(%s)", e);
     case TY_LIST: return xfmt("mxy_list_retain(%s)", e);
+    case TY_SLICE: return xfmt("mxy_slice_retain(%s)", e);
     case TY_MAP: return xfmt("mxy_map_retain(%s)", e);
     case TY_CLOSURE: return xfmt("mxy_fn_retain(%s)", e);
     case TY_FUTURE: return xfmt("mxy_future_retain(%s)", e);
@@ -41,6 +42,7 @@ char *release_expr(Type *t, const char *e) {
     switch (u->kind) {
     case TY_STRING: return xfmt("mxy_str_release(%s)", e);
     case TY_LIST: return xfmt("mxy_list_release(%s)", e);
+    case TY_SLICE: return xfmt("mxy_slice_release(%s)", e);
     case TY_MAP: return xfmt("mxy_map_release(%s)", e);
     case TY_CLOSURE: return xfmt("mxy_fn_release(%s)", e);
     case TY_FUTURE: return xfmt("mxy_future_release(%s)", e);
@@ -150,6 +152,7 @@ static const char *prim_vw(TypeKind k) {
     case TY_LDOUBLE: return "&mxy_vw_ldouble";
     case TY_STRING: return "&mxy_vw_str";
     case TY_LIST: return "&mxy_vw_list";
+    case TY_SLICE: return "&mxy_vw_slice";
     case TY_MAP: return "&mxy_vw_map";
     case TY_CLOSURE: return "&mxy_vw_fn";
     case TY_FUTURE: return "&mxy_vw_future";

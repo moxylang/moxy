@@ -158,8 +158,9 @@ static void check_forin(Node *n) {
     } else {
         Type *t = check_expr(&n->a, NULL);
         Type *u = type_unqual(t);
+        slice_read(n->a);
         switch (u->kind) {
-        case TY_LIST:
+        case TY_LIST: case TY_SLICE:
             if (n->name2) {
                 loop_var(n->name, ty_long, n, 1);
                 loop_var(n->name2, u->base, n, 2);
@@ -362,4 +363,5 @@ void check_stmt(Node *n) {
     default:
         break;
     }
+    slice_flush();
 }

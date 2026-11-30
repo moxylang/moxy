@@ -1,0 +1,2 @@
+panic: slice 3..=1 out of range for string of length 5
+inverted.mxy:6:12

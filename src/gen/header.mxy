@@ -5,7 +5,7 @@
 static int c_friendly(Type *t) {
     Type *u = type_unqual(t);
     switch (u->kind) {
-    case TY_RESULT: case TY_ENUM:
+    case TY_RESULT: case TY_ENUM: case TY_SLICE:
         return 0;
     case TY_STRUCT:
         return u->is_ref || !u->decl || !type_is_managed(u);

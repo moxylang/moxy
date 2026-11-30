@@ -477,9 +477,14 @@ static Node *parse_postfix(void) {
         }
         if (t->kind == P_LBRACKET) {
             next();
+            Node *from = at(P_DOTDOT) || at(P_DOTDOTEQ) ? NULL : parse_expr();
+            if (at(P_DOTDOT) || at(P_DOTDOTEQ)) {
+                e = parse_slice(e, from, t->loc);
+                continue;
+            }
             Node *n = mk(N_INDEX, t->loc);
             n->a = e;
-            n->b = parse_expr();
+            n->b = from;
             expect(P_RBRACKET, "']'");
             e = n;
             continue;

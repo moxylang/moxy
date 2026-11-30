@@ -24,7 +24,7 @@ void need_type(Type *t) {
         free(m);
         break;
     }
-    case TY_LIST: case TY_FUTURE: case TY_PTR: case TY_ARRAY:
+    case TY_LIST: case TY_SLICE: case TY_FUTURE: case TY_PTR: case TY_ARRAY:
         need_type(t->base);
         break;
     case TY_MAP:

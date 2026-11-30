@@ -1,0 +1,7 @@
+// a range past the end of the list panics with the range and the location
+void main() {
+    int[] xs = [1, 2, 3];
+    print(xs[1..3]);
+    int n = 4;
+    print(xs[1..n]);
+}

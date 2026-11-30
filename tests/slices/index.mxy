@@ -1,0 +1,7 @@
+// indexing past the end of a slice panics with its location
+void main() {
+    int[] xs = [1, 2, 3, 4];
+    int[..] s = xs[1..3];
+    print(s[1]);
+    print(s[2]);
+}

@@ -91,6 +91,7 @@ static Type *check_builtin(Node **slot, const char *name) {
         for (int i = 0; i < n->list.len; i++) {
             Type *t = check_expr(&n->list.items[i], NULL);
             if (type_unqual(t)->kind == TY_VOID) diag_error(n->list.items[i]->loc, "cannot print a void value");
+            slice_read(n->list.items[i]);
         }
         return ty_void;
     }
@@ -125,6 +126,7 @@ static Type *check_builtin(Node **slot, const char *name) {
         Type *t = check_expr(&n->list.items[0], NULL);
         Type *u = type_unqual(t);
         if (u->kind == TY_VOID) diag_error(n->loc, "cannot convert a void value to a string");
+        slice_read(n->list.items[0]);
         int kind = type_is_char_ptr(u) ? CV_CSTR_TO_STR : CV_TO_STRING;
         if (u->kind == TY_STRING) {
             *slot = n->list.items[0];

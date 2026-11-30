@@ -53,6 +53,9 @@ int coerce(Node **slot, Type *to, const char *what) {
     case TY_LIST: case TY_MAP: case TY_FUTURE:
         if (f->kind == TY_NULL) return 1;
         break;
+    case TY_SLICE:
+        if (slice_view(slot, to, 0)) return 1;
+        break;
     case TY_CLOSURE: {
         if (f->kind == TY_NULL) return 1;
         Type *fn = func_of(f);
@@ -176,6 +179,19 @@ void mark_mutated(Node *target) {
     s->writes++;
 }
 
+/* can a view of this list place write through to it? Not a lambda's captured copy,
+   which is sliced as a value instead */
+int viewable_place(Node *target) {
+    Sym *s = root_sym(target);
+    return !s || s->kind != S_VAR || !(s->owner && s->owner != cur_fn && cur_fn && cur_fn->is_lambda);
+}
+
+/* a list place with a view that may be written through counts as changed */
+void mark_viewed(Node *target) {
+    Sym *s = root_sym(target);
+    if (s && s->kind == S_VAR) s->mutated = 1;
+}
+
 /* conditions accept numbers, pointers and strings (null checks) */
 Type *check_cond(Node **slot) {
     Type *t = check_expr(slot, NULL);
@@ -183,8 +199,9 @@ Type *check_cond(Node **slot) {
     if (!u) return t;
     if (u->kind == TY_VOID) {
         diag_error((*slot)->loc, "a void value cannot be used as a condition");
-    } else if (u->kind == TY_LIST || u->kind == TY_MAP) {
-        diag_error((*slot)->loc, "a %s cannot be used as a condition", u->kind == TY_LIST ? "list" : "map");
+    } else if (u->kind == TY_LIST || u->kind == TY_MAP || u->kind == TY_SLICE) {
+        diag_error((*slot)->loc, "a %s cannot be used as a condition",
+                   u->kind == TY_LIST ? "list" : u->kind == TY_MAP ? "map" : "slice");
         diag_hint("use .is_empty() or .len");
     } else if (u->kind == TY_STRUCT && !u->is_ref) {
         diag_error((*slot)->loc, "a struct value cannot be used as a condition");

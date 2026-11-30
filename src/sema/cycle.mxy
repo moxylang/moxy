@@ -97,6 +97,7 @@ static void cyc_walk(Cyc *g, Type *t, int from, Node *field, int many, TypeList 
         return;
     }
     case TY_LIST:
+    case TY_SLICE:
     case TY_ARRAY:
         cyc_walk(g, u->base, from, field, 1, seen);
         return;
