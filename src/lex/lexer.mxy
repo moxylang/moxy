@@ -245,6 +245,34 @@ static const struct { const char *op; TokKind kind; } ops[] = {
     {"~", P_TILDE}, {"!", P_BANG}, {"=", P_ASSIGN}, {"<", P_LT}, {">", P_GT},
 };
 
+/* keywords and operators grouped by first character, in table order (so operators stay
+   longest first); a token compares only against the entries that start like it */
+typedef struct {
+    unsigned char at[12];
+    int n;
+} LexFirst;
+
+static LexFirst kw_first[256];
+static LexFirst op_first[256];
+static size_t kw_len[64];
+static size_t op_len[64];
+static int lex_tables_ready;
+
+static void lex_tables(void) {
+    if (lex_tables_ready) return;
+    for (size_t i = 0; i < sizeof(keywords) / sizeof(keywords[0]); i++) {
+        LexFirst *f = &kw_first[(unsigned char)keywords[i].word[0]];
+        f->at[f->n++] = (unsigned char)i;
+        kw_len[i] = strlen(keywords[i].word);
+    }
+    for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
+        LexFirst *f = &op_first[(unsigned char)ops[i].op[0]];
+        f->at[f->n++] = (unsigned char)i;
+        op_len[i] = strlen(ops[i].op);
+    }
+    lex_tables_ready = 1;
+}
+
 static void run(Lexer *l) {
     while (l->src[l->pos]) {
         char c = l->src[l->pos];
@@ -288,8 +316,10 @@ static void run(Lexer *l) {
                 advance(l);
             TokKind kind = T_IDENT;
             size_t n = (size_t)(l->pos - start);
-            for (size_t i = 0; i < sizeof(keywords) / sizeof(keywords[0]); i++) {
-                if (strlen(keywords[i].word) == n && memcmp(keywords[i].word, l->src + start, n) == 0) {
+            const LexFirst *f = &kw_first[(unsigned char)c];
+            for (int j = 0; j < f->n; j++) {
+                int i = f->at[j];
+                if (kw_len[i] == n && memcmp(keywords[i].word, l->src + start, n) == 0) {
                     kind = keywords[i].kind;
                     break;
                 }
@@ -298,8 +328,10 @@ static void run(Lexer *l) {
             continue;
         }
         int matched = 0;
-        for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
-            size_t n = strlen(ops[i].op);
+        const LexFirst *f = &op_first[(unsigned char)c];
+        for (int j = 0; j < f->n; j++) {
+            int i = f->at[j];
+            size_t n = op_len[i];
             if (strncmp(l->src + l->pos, ops[i].op, n) == 0) {
                 Loc at = here(l);
                 int start = l->pos;
@@ -319,12 +351,14 @@ static void run(Lexer *l) {
 }
 
 TokenVec lex_file(int file, const char *src) {
+    lex_tables();
     Lexer l = {src, 0, file, 1, 1, 1, {0}};
     run(&l);
     return l.out;
 }
 
 TokenVec lex_fragment(const char *src, Loc at) {
+    lex_tables();
     Lexer l = {src, 0, at.file, at.line, at.col, 0, {0}};
     run(&l);
     return l.out;

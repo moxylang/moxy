@@ -38,13 +38,32 @@ static int seen(const char *key) {
     return 0;
 }
 
+/* filesystem answers for one load: every #include of a shared header probes the same
+   candidate paths, and realpath and getcwd are system calls */
+static StrMap probed;  /* candidate path -> its real path, or "" when it is not a file */
+static char *load_cwd;
+
+static void probe_reset(void) {
+    for (int i = 0; i < probed.cap; i++)
+        if (probed.keys[i]) free(probed.vals[i]);
+    strmap_free(&probed);
+    free(load_cwd);
+    load_cwd = path_cwd();
+}
+
+static const char *probe_real(const char *cand) {
+    char *r = strmap_get(&probed, cand);
+    if (!r) {
+        r = file_exists(cand) ? path_real(cand) : xstrdup("");
+        strmap_put(&probed, cand, r);
+    }
+    return *r ? r : NULL;
+}
+
 static char *display_path(const char *real) {
-    char *cwd = path_cwd();
-    if (cwd) {
-        size_t n = strlen(cwd);
-        int under = strncmp(real, cwd, n) == 0 && real[n] == '/';
-        free(cwd);
-        if (under) return xstrdup(real + n + 1);
+    if (load_cwd) {
+        size_t n = strlen(load_cwd);
+        if (strncmp(real, load_cwd, n) == 0 && real[n] == '/') return xstrdup(real + n + 1);
     }
     return xstrdup(real);
 }
@@ -68,13 +87,9 @@ static void load_into(TokenVec *out, int file, const char *dir, const char *self
 
 /* an existing candidate other than the including file itself */
 static int usable(const char *cand, const char *self, char **real) {
-    if (!file_exists(cand)) return 0;
-    char *r = path_real(cand);
-    if (self && strcmp(r, self) == 0) {
-        free(r);
-        return 0;
-    }
-    *real = r;
+    const char *r = probe_real(cand);
+    if (!r || (self && strcmp(r, self) == 0)) return 0;
+    *real = xstrdup(r);
     return 1;
 }
 
@@ -166,6 +181,7 @@ static TokenVec finish(TokenVec out, int file) {
 
 TokenVec load_program(const char *path) {
     TokenVec out = {0};
+    probe_reset();
     char *text = file_read(path);
     if (!text) {
         diag_error((Loc){-1, 0, 0, 0}, "cannot read '%s'", path);
@@ -185,6 +201,7 @@ TokenVec load_program(const char *path) {
 
 TokenVec load_source(const char *display, const char *src) {
     TokenVec out = {0};
+    probe_reset();
     int file = diag_add_file(display, display, xstrdup(src));
     char *dir = path_dir(display);
     load_into(&out, file, dir, NULL);

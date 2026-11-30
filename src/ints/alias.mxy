@@ -9,6 +9,8 @@ static const struct { const char *name; const char *cname; } int_aliases[] = {
 };
 
 const char *int_alias(const char *name) {
+    /* every alias starts with i, u or f; most identifiers stop here */
+    if (name[0] != 'i' && name[0] != 'u' && name[0] != 'f') return NULL;
     for (size_t i = 0; i < sizeof(int_aliases) / sizeof(int_aliases[0]); i++)
         if (strcmp(int_aliases[i].name, name) == 0) return int_aliases[i].cname;
     return NULL;
