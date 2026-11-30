@@ -84,7 +84,7 @@ void check_function(Node *fn) {
     FnCtx *saved = cur_fn;
     Scope *saved_scope = cur_scope;
     cur_fn = ctx;
-    cur_scope = ns_scope(fn->ns);
+    cur_scope = sym->members ? sym->members : ns_scope(fn->ns);
     scope_push(SC_FUNC);
     declare_params(&fn->params, ctx);
     check_block_list(&fn->a->list);

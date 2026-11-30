@@ -1,0 +1,7 @@
+#include "pair.mxy"
+
+Pair<int, string> left_pair() { return Pair{ .first = 1, .second = "left" }; }
+
+int left_first() { return first([10, 20]); }
+
+Option<string> left_name() { return Option::Some("lefty"); }

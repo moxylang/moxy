@@ -1,0 +1,4 @@
+'+' is not defined between T and T
+'==' is not defined between T and T
+a value of type parameter T cannot be used as a condition
+return value: expected int, found T

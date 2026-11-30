@@ -1,0 +1,5 @@
+struct Box<T> { U value; }
+
+T id<T>(V x) { return x; }
+
+void main() {}

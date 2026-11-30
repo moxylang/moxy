@@ -1,0 +1,389 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Type-argument inference: match the generic's parameter types against the types of
+   the values given (unify), then rebuild types with the parameters replaced (subst). */
+
+typedef struct {
+    Generic *g;
+    Type **binds; /* per type parameter, NULL until inferred */
+    int failed;
+    int written;  /* the arguments were given explicitly */
+} Infer;
+
+static Infer infer_new(Generic *g) {
+    Infer in = {g, xcalloc((size_t)g->params.len + 1, sizeof(Type *)), 0, 0};
+    return in;
+}
+
+static int param_index(Infer *in, Type *p) {
+    for (int i = 0; i < in->g->params.len; i++)
+        if (in->g->params.items[i] == p) return i;
+    return -1;
+}
+
+static void infer_unify(Infer *in, Type *pat, Type *act, Loc loc) {
+    pat = type_unqual(pat);
+    act = type_unqual(act);
+    if (!pat || !act || in->failed) return;
+    if (pat->kind == TY_PARAM) {
+        int i = param_index(in, pat);
+        if (i < 0 || act->kind == TY_NULL || act->kind == TY_UNKNOWN || act->kind == TY_VOID) return;
+        Type *cur = in->binds[i];
+        if (!cur) {
+            in->binds[i] = act;
+        } else if (type_eq(cur, act)) {
+        } else if (type_is_arith(cur) && type_is_arith(act)) {
+            in->binds[i] = type_common(cur, act);
+        } else {
+            char *a = type_str(cur), *b = type_str(act);
+            diag_error(loc, "conflicting types for %s in %s: %s and %s", pat->name, in->g->decl->name, a, b);
+            diag_hint("pass the type arguments explicitly: %s<...>", in->g->decl->name);
+            free(a);
+            free(b);
+            in->failed = 1;
+        }
+        return;
+    }
+    switch (pat->kind) {
+    case TY_PTR: case TY_ARRAY:
+        if (act->kind == TY_PTR || act->kind == TY_ARRAY) infer_unify(in, pat->base, act->base, loc);
+        return;
+    case TY_LIST: case TY_RESULT: case TY_FUTURE:
+        if (act->kind == pat->kind) infer_unify(in, pat->base, act->base, loc);
+        return;
+    case TY_MAP:
+        if (act->kind == TY_MAP) {
+            infer_unify(in, pat->key, act->key, loc);
+            infer_unify(in, pat->base, act->base, loc);
+        }
+        return;
+    case TY_FUNC: case TY_CLOSURE: {
+        Type *f = act;
+        if (f->kind == TY_PTR && type_unqual(f->base)->kind == TY_FUNC) f = type_unqual(f->base);
+        if ((f->kind != TY_FUNC && f->kind != TY_CLOSURE) || f->params.len != pat->params.len) return;
+        for (int i = 0; i < pat->params.len; i++) infer_unify(in, pat->params.items[i], f->params.items[i], loc);
+        infer_unify(in, pat->base, f->base, loc);
+        return;
+    }
+    case TY_STRUCT: case TY_ENUM:
+        if (pat->generic && act->generic == pat->generic)
+            for (int i = 0; i < pat->args.len && i < act->args.len; i++)
+                infer_unify(in, pat->args.items[i], act->args.items[i], loc);
+        return;
+    default:
+        return;
+    }
+}
+
+/* t with the inferred parameters put in; unbound ones become unknown when `loose` */
+static Type *subst(Infer *in, Type *t, int loose, Loc loc) {
+    if (!t || !type_has_param(t)) return t;
+    Type *u = type_unqual(t);
+    Type *r = u;
+    switch (u->kind) {
+    case TY_PARAM: {
+        int i = param_index(in, u);
+        if (i >= 0 && in->binds[i]) r = in->binds[i];
+        else if (i >= 0 && loose) r = ty_unknown;
+        break;
+    }
+    case TY_PTR: r = type_ptr(subst(in, u->base, loose, loc)); break;
+    case TY_ARRAY:
+        r = type_array(subst(in, u->base, loose, loc), u->len);
+        r->cname = u->cname;
+        break;
+    case TY_LIST: r = type_list(subst(in, u->base, loose, loc)); break;
+    case TY_RESULT: r = type_result(subst(in, u->base, loose, loc)); break;
+    case TY_FUTURE: r = type_future(subst(in, u->base, loose, loc)); break;
+    case TY_MAP: r = type_map(subst(in, u->key, loose, loc), subst(in, u->base, loose, loc)); break;
+    case TY_FUNC: case TY_CLOSURE: {
+        TypeList params = {0};
+        for (int i = 0; i < u->params.len; i++) vec_push(params, subst(in, u->params.items[i], loose, loc));
+        Type *ret = subst(in, u->base, loose, loc);
+        r = u->kind == TY_FUNC ? type_func(ret, params, u->variadic) : type_closure(ret, params);
+        break;
+    }
+    case TY_STRUCT: case TY_ENUM: {
+        if (!u->generic) break;
+        TypeList args = {0};
+        for (int i = 0; i < u->args.len; i++) {
+            Type *a = subst(in, u->args.items[i], loose, loc);
+            if (type_unqual(a)->kind == TY_UNKNOWN) return ty_unknown;
+            vec_push(args, a);
+        }
+        r = generic_type(u->generic, args, loc);
+        break;
+    }
+    default:
+        break;
+    }
+    return type_qual(r, t->quals & (Q_CONST | Q_VOLATILE));
+}
+
+static TypeList bound_list(Infer *in) {
+    TypeList l = {0};
+    for (int i = 0; i < in->g->params.len; i++) vec_push(l, in->binds[i]);
+    return l;
+}
+
+static int all_bound(Infer *in) {
+    for (int i = 0; i < in->g->params.len; i++)
+        if (!in->binds[i]) return 0;
+    return 1;
+}
+
+static int any_abstract(Infer *in) {
+    for (int i = 0; i < in->g->params.len; i++)
+        if (type_has_param(in->binds[i])) return 1;
+    return 0;
+}
+
+/* report the first parameter nothing determined; 0 when all are known */
+static int report_unbound(Infer *in, Loc loc, const char *what, const char *example) {
+    for (int i = 0; i < in->g->params.len; i++) {
+        if (in->binds[i]) continue;
+        diag_error(loc, "cannot infer type parameter %s of %s", in->g->params.items[i]->name, what);
+        diag_hint("%s", example);
+        return 1;
+    }
+    return 0;
+}
+
+static char *param_names(Generic *g) {
+    Buf b = {0};
+    for (int i = 0; i < g->params.len; i++) buf_fmt(&b, "%s%s", i ? ", " : "", g->params.items[i]->name);
+    return buf_take(&b);
+}
+
+/* "int, int": stand-in arguments for the examples in hints */
+static char *sample_args(Generic *g) {
+    Buf b = {0};
+    for (int i = 0; i < g->params.len; i++) buf_fmt(&b, "%sint", i ? ", " : "");
+    return buf_take(&b);
+}
+
+/* values whose type comes from where they are used: checked after inference */
+static int context_typed(Node *a) {
+    switch (a->kind) {
+    case N_LAMBDA: case N_INITLIST: case N_NULL: case N_OK: case N_ERR:
+        return 1;
+    case N_LIST:
+        return a->list.len == 0;
+    case N_IDENT:
+        return strstr(a->name, "::") != NULL;
+    case N_CALL:
+        return a->a->kind == N_IDENT && strstr(a->a->name, "::") != NULL;
+    default:
+        return 0;
+    }
+}
+
+/* a number passed where a parameter already bound to a number is expected:
+   pick(1, 2.5) makes T double rather than truncating 2.5 */
+static int widens(Infer *in, Type *pt, Node *a) {
+    Type *u = type_unqual(pt);
+    if (in->written || u->kind != TY_PARAM || context_typed(a)) return 0;
+    int i = param_index(in, u);
+    return i >= 0 && in->binds[i] && type_is_arith(in->binds[i]);
+}
+
+/* name(args) where name is a generic function */
+Type *check_generic_call(Node *n, Sym *s, Type *expected) {
+    Generic *g = s->generic;
+    Node *callee = n->a;
+    Type *sig = generic_signature(g);
+    Infer in = infer_new(g);
+    const char *fname = g->decl->name;
+    if (callee->tref && callee->tref->targs.len) {
+        if (!explicit_targs(g, callee->tref, in.binds)) {
+            for (int i = 0; i < n->list.len; i++) check_init(&n->list.items[i], NULL);
+            return ty_unknown;
+        }
+        in.written = 1;
+    }
+    if (!sig || sig->kind != TY_FUNC) return ty_unknown;
+    int nargs = n->list.len, np = sig->params.len;
+    if (nargs < np || (nargs > np && !sig->variadic))
+        diag_error(n->loc, "%s takes %d argument%s, got %d", fname, np, np == 1 ? "" : "s", nargs);
+    char *later = xcalloc((size_t)nargs + 1, 1);
+    for (int i = 0; i < nargs; i++) {
+        Node **a = &n->list.items[i];
+        Type *pt = i < np ? sig->params.items[i] : NULL;
+        if (!pt || !type_has_param(pt)) {
+            check_init(a, pt);
+        } else if (all_bound(&in) && !widens(&in, pt, *a)) {
+            check_init(a, subst(&in, pt, 1, (*a)->loc));
+        } else if (context_typed(*a)) {
+            later[i] = 1;
+        } else {
+            infer_unify(&in, pt, check_init(a, NULL), (*a)->loc);
+        }
+    }
+    if (expected && s->is_async) {
+        /* an async function's signature returns what its Future holds */
+        Type *ex = type_unqual(expected);
+        expected = ex->kind == TY_FUTURE ? ex->base : NULL;
+    }
+    if (!all_bound(&in) && expected && type_has_param(sig->base)) infer_unify(&in, sig->base, expected, n->loc);
+    for (int i = 0; i < nargs; i++) {
+        if (!later[i]) continue;
+        Node **a = &n->list.items[i];
+        Type *pt = sig->params.items[i];
+        infer_unify(&in, pt, check_init(a, subst(&in, pt, 1, (*a)->loc)), (*a)->loc);
+    }
+    free(later);
+    if (in.failed) return ty_unknown;
+    char *names = sample_args(g);
+    char *example = xfmt("name the type at the call, as in %s<%s>(...)", fname, names);
+    int unbound = report_unbound(&in, n->loc, fname, example);
+    free(names);
+    free(example);
+    if (unbound) return ty_unknown;
+    for (int i = 0; i < nargs && i < np; i++) {
+        char *what = xfmt("argument %d of %s", i + 1, fname);
+        coerce(&n->list.items[i], subst(&in, sig->params.items[i], 0, n->loc), what);
+        free(what);
+    }
+    for (int i = np; i < nargs; i++)
+        if (n->list.items[i]->kind == N_STR) n->list.items[i]->op = 1;
+    n->builtin = B_FUNC;
+    if (any_abstract(&in) || g->failed) {
+        callee->sym = s;
+        Type *ret = subst(&in, sig->base, 1, n->loc);
+        return s->is_async ? type_future(ret) : ret;
+    }
+    Sym *inst = generic_fn(g, bound_list(&in), n->loc);
+    callee->sym = inst;
+    callee->type = inst->type;
+    Type *ft = type_unqual(inst->type);
+    if (inst->is_async) {
+        n->builtin = B_ASYNC_CALL;
+        prog.threads = 1;
+        return type_future(ft->base);
+    }
+    return ft->base;
+}
+
+/* first<int> used as a value */
+Type *generic_fn_value(Node *n, Sym *s) {
+    Generic *g = s->generic;
+    if (!n->tref || !n->tref->targs.len) {
+        char *names = param_names(g);
+        diag_error(n->loc, "'%s' is generic; call it, or name one instance as %s<%s>", g->decl->name, g->decl->name,
+                   names);
+        free(names);
+        return ty_unknown;
+    }
+    generic_signature(g);
+    Infer in = infer_new(g);
+    if (!explicit_targs(g, n->tref, in.binds)) return ty_unknown;
+    if (any_abstract(&in) || g->failed) return subst(&in, g->sym->type, 1, n->loc);
+    Sym *inst = generic_fn(g, bound_list(&in), n->loc);
+    n->sym = inst;
+    return inst->type;
+}
+
+static Node *field_at(Type *s, int idx, int *slot) {
+    Node *decl = type_unqual(s)->decl;
+    int k = 0;
+    for (int i = 0; i < decl->list.len; i++) {
+        Node *f = decl->list.items[i];
+        if (f->kind != N_FIELD) continue;
+        if (k++ == idx) {
+            *slot = i;
+            return f;
+        }
+    }
+    return NULL;
+}
+
+/* Pair{ .first = 1, .second = "a" }: the arguments come from the field values */
+Type *generic_structlit(Node *n, Type *expected) {
+    if (n->tref->targs.len) return NULL;
+    Sym *s = lookup_quiet(n->tref->name);
+    if (!s || s->kind != S_TYPE || !s->generic) return NULL;
+    Generic *g = s->generic;
+    s->used = 1;
+    if (g->decl->kind != N_STRUCT) {
+        diag_error(n->loc, "%s is an enum; build it with %s::Variant(...)", g->decl->name, g->decl->name);
+        return ty_unknown;
+    }
+    Type *ex = type_unqual(expected);
+    if (ex && ex->generic == g) return expected;
+    Type *self = generic_self(g);
+    if (!self->decl || n->b->kind != N_INITLIST) return ty_unknown;
+    Infer in = infer_new(g);
+    int pos = 0;
+    for (int i = 0; i < n->b->list.len; i++) {
+        Node *item = n->b->list.items[i];
+        Node **slot;
+        Node *f;
+        int at = 0;
+        if (item->kind == N_DESIG && item->name && !strchr(item->name, '.')) {
+            f = type_field(self, item->name, NULL, NULL);
+            slot = &item->b;
+            if (f) {
+                for (int k = 0, idx = 0; k < self->decl->list.len; k++) {
+                    if (self->decl->list.items[k]->kind != N_FIELD) continue;
+                    idx++;
+                    if (self->decl->list.items[k] == f) pos = idx;
+                }
+            }
+        } else if (item->kind == N_DESIG || item->kind == N_KV) {
+            continue;
+        } else {
+            f = field_at(self, pos++, &at);
+            slot = &n->b->list.items[i];
+        }
+        if (!f || !type_has_param(f->type) || context_typed(*slot)) continue;
+        infer_unify(&in, f->type, check_init(slot, NULL), (*slot)->loc);
+    }
+    if (in.failed) return ty_unknown;
+    char *names = sample_args(g);
+    char *example = xfmt("name the type, as in %s<%s>{ ... }", g->decl->name, names);
+    char *what = xfmt("%s in this literal", g->decl->name);
+    int unbound = report_unbound(&in, n->loc, what, example);
+    free(names);
+    free(example);
+    free(what);
+    if (unbound) return ty_unknown;
+    init_prechecked = 1;
+    return generic_type(g, bound_list(&in), n->loc);
+}
+
+/* Option::Some(1), Option<int>::None: the instance a variant constructor builds */
+Type *generic_variant(Node *n, Generic *g, const char *variant, Type *expected) {
+    TypeRef *tr = n->kind == N_CALL ? n->a->tref : n->tref;
+    Infer in = infer_new(g);
+    if (tr && tr->targs.len) {
+        if (!explicit_targs(g, tr, in.binds)) return NULL;
+        return generic_type(g, bound_list(&in), n->loc);
+    }
+    Type *ex = type_unqual(expected);
+    if (ex && ex->generic == g) return expected;
+    Type *self = generic_self(g);
+    Node *v = find_variant(self, variant);
+    if (!v) {
+        diag_error(n->loc, "%s has no variant '%s'", g->decl->name, variant);
+        return NULL;
+    }
+    NodeList *args = n->kind == N_CALL ? &n->list : NULL;
+    for (int i = 0; args && i < args->len && i < v->params.len; i++) {
+        Type *pt = v->params.items[i].type->resolved;
+        if (!type_has_param(pt) || context_typed(args->items[i])) continue;
+        infer_unify(&in, pt, check_init(&args->items[i], NULL), args->items[i]->loc);
+    }
+    if (in.failed) return NULL;
+    char *names = sample_args(g);
+    char *example = xfmt("name the type, as in %s<%s>::%s, or store it in a typed variable", g->decl->name, names, variant);
+    char *what = xfmt("%s::%s", g->decl->name, variant);
+    int unbound = report_unbound(&in, n->loc, what, example);
+    free(names);
+    free(example);
+    free(what);
+    if (unbound) return NULL;
+    return generic_type(g, bound_list(&in), n->loc);
+}

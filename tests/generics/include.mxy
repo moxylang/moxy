@@ -1,0 +1,12 @@
+// one instantiation program-wide: Pair<int, string>, first<int> and Option<string> are
+// used from three files but defined once, or the C compiler would reject the program
+
+#include "lib/left.mxy"
+#include "lib/right.mxy"
+
+void main() {
+    Pair<int, string>[] all = [left_pair(), right_pair(), Pair{ .first = 3, .second = "main" }];
+    for p in all { print(p.first, p.second); }
+    print(left_first() + right_first() + first([0]));
+    print(or_else(left_name(), "?"), or_else(right_name(), "?"));
+}

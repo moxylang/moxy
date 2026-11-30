@@ -1,0 +1,20 @@
+// generic declarations shared by include.mxy through two other files
+
+struct Pair<A, B> {
+    A first;
+    B second;
+}
+
+enum Option<T> {
+    Some(T value),
+    None
+}
+
+T first<T>(T[] xs) { return xs[0]; }
+
+T or_else<T>(Option<T> o, T fallback) {
+    match o {
+        Some(v) => return v,
+        None => return fallback,
+    }
+}

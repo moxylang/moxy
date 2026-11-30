@@ -133,6 +133,8 @@ int type_eq(Type *a, Type *b) {
         return strcmp(a->name, b->name) == 0;
     case TY_STRUCT: case TY_ENUM: case TY_CENUM:
         return a->decl && a->decl == b->decl;
+    case TY_PARAM:
+        return 0;
     default:
         return 1;
     }
@@ -166,9 +168,10 @@ int type_is_char_ptr(Type *t) {
 /* the C tag of a struct or union: its name, unless a variable or function took that */
 const char *type_tag(Type *t) { return t->ctag ? t->ctag : t->cname; }
 
+/* a bounded type parameter is checked per instantiation, like a value from C */
 int type_is_unknownish(Type *t) {
     t = type_unqual(t);
-    return !t || t->kind == TY_UNKNOWN || t->kind == TY_NAMED;
+    return !t || t->kind == TY_UNKNOWN || t->kind == TY_NAMED || (t->kind == TY_PARAM && t->bound);
 }
 
 int type_is_scalar(Type *t) {

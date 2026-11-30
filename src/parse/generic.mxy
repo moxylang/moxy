@@ -1,0 +1,255 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* Generic names and type parameters. `<` after a name opens a type-argument list only
+   when the program declares that name as a generic type or function; anywhere else it
+   stays C's less-than. */
+
+enum { G_TYPE = 1, G_FUNC = 2 };
+
+static StrMap generic_names;
+
+typedef struct {
+    char **items;
+    int len;
+    int cap;
+} NameStack;
+
+/* type parameter names visible while parsing a generic declaration */
+static NameStack tparam_names;
+
+/* the type parameters of the generic function whose declarator is being parsed */
+static TypeParamList pending_tparams;
+static int pending_lt = -1;
+
+static const char *generic_leaf(const char *path) {
+    const char *last = path;
+    for (const char *p = path; (p = strstr(p, "::")); p += 2) last = p + 2;
+    return last;
+}
+
+int is_generic_type(const char *name) {
+    return (int)(long)strmap_get(&generic_names, generic_leaf(name)) == G_TYPE;
+}
+
+int is_generic_fn(const char *name) {
+    return (int)(long)strmap_get(&generic_names, generic_leaf(name)) == G_FUNC;
+}
+
+int tparam_visible(const char *name) {
+    for (int i = tparam_names.len - 1; i >= 0; i--)
+        if (strcmp(tparam_names.items[i], name) == 0) return 1;
+    return 0;
+}
+
+int tparams_push(TypeParamList *list) {
+    int depth = tparam_names.len;
+    for (int i = 0; i < list->len; i++) vec_push(tparam_names, list->items[i].name);
+    return depth;
+}
+
+void tparams_pop(int depth) { tparam_names.len = depth; }
+
+/* index of the '>' closing the '<' at `open`, or -1 when the tokens between can't be type
+   arguments. A `>>` closes two lists. */
+static int angle_close(int open) {
+    int depth = 0;
+    for (int i = open; i < P.len; i++) {
+        switch (P.toks[i].kind) {
+        case P_LT: depth++; break;
+        case P_GT:
+            if (--depth == 0) return i;
+            break;
+        case P_SHR:
+            depth -= 2;
+            if (depth == 0) return i;
+            if (depth < 0) return -1;
+            break;
+        case T_IDENT: case K_VOID: case K_CHAR: case K_SHORT: case K_INT: case K_LONG: case K_FLOAT:
+        case K_DOUBLE: case K_SIGNED: case K_UNSIGNED: case K_BOOL: case K_STRING: case K_CONST:
+        case K_VOLATILE: case K_STRUCT: case K_UNION: case K_ENUM: case P_STAR: case P_COMMA:
+        case P_LBRACKET: case P_RBRACKET: case P_COLONCOLON: case P_LPAREN: case P_RPAREN: case P_ARROW:
+        case P_COLON: case P_PLUS:
+            break;
+        default:
+            return -1;
+        }
+    }
+    return -1;
+}
+
+/* in an expression: `name<...>` followed by '(', '{' or '::'; a generic function's name
+   may also stand alone as a value (`id<int>`) */
+int targs_ahead(int ahead, int fn) {
+    int open = P.pos + ahead;
+    if (P.toks[open].kind != P_LT) return 0;
+    int close = angle_close(open);
+    if (close < 0) return 0;
+    TokKind k = P.toks[close + 1].kind;
+    if (k == P_LPAREN || k == P_LBRACE || k == P_COLONCOLON) return 1;
+    return fn && (k == P_SEMI || k == P_COMMA || k == P_RPAREN || k == P_RBRACKET || k == P_RBRACE);
+}
+
+/* a '<' ... '>' that reads as a type list */
+int angle_ahead(int ahead) { return P.toks[P.pos + ahead].kind == P_LT && angle_close(P.pos + ahead) > 0; }
+
+/* `Name<...> {`: a generic struct or enum definition */
+int tparams_def_ahead(int ahead) {
+    int open = P.pos + ahead;
+    if (P.toks[open].kind != P_LT) return 0;
+    int close = angle_close(open);
+    return close > 0 && P.toks[close].kind == P_GT && P.toks[close + 1].kind == P_LBRACE;
+}
+
+/* <int, string>; a closing `>>` is split so the enclosing list sees its own '>' */
+void parse_targs(TypeRefList *out) {
+    Token *open = expect(P_LT, "'<'");
+    if (at(P_GT)) fail(open->loc, "a type-argument list needs at least one type");
+    for (;;) {
+        vec_push(*out, parse_type_name());
+        if (!accept(P_COMMA)) break;
+    }
+    if (at(P_SHR)) {
+        peek()->kind = P_GT;
+        peek()->loc.col++;
+    } else {
+        expect(P_GT, "'>' to close the type arguments");
+    }
+}
+
+/* <T, U: Ord + Hash> */
+void parse_tparams(TypeParamList *out) {
+    expect(P_LT, "'<'");
+    for (;;) {
+        Token *n = expect(T_IDENT, "a type parameter name");
+        TypeParam tp = {xstrdup(n->text), n->loc, {0}};
+        for (int i = 0; i < out->len; i++)
+            if (strcmp(out->items[i].name, n->text) == 0) fail(n->loc, "type parameter '%s' is declared twice", n->text);
+        if (accept(P_COLON)) {
+            for (;;) {
+                Token *b = expect(T_IDENT, "an interface name");
+                TypeRef *r = tref_new(TR_NAME, b->loc);
+                r->name = xstrdup(b->text);
+                vec_push(tp.bounds, r);
+                if (!accept(P_PLUS)) break;
+            }
+        }
+        vec_push(*out, tp);
+        if (!accept(P_COMMA)) break;
+    }
+    expect(P_GT, "'>' to close the type parameters");
+}
+
+/* the names of a parameter list starting at the '<' at `open`, without consuming it */
+static void peek_tparam_names(int open, TypeParamList *out) {
+    int close = angle_close(open);
+    for (int i = open + 1; i < close; i++) {
+        TokKind prev = P.toks[i - 1].kind;
+        if (P.toks[i].kind == T_IDENT && (prev == P_LT || prev == P_COMMA)) {
+            TypeParam tp = {P.toks[i].text, P.toks[i].loc, {0}};
+            vec_push(*out, tp);
+        }
+    }
+}
+
+/* a top-level declaration of a generic function: `R name<T>(...)`. Returns the depth to
+   restore with tparams_pop, after making the parameter names known as types. */
+int generic_fn_begin(void) {
+    for (int i = P.pos; i < P.len; i++) {
+        Token *t = &P.toks[i];
+        if (t->kind == P_LPAREN && i > 0 && P.toks[i - 1].kind == T_IDENT && strcmp(P.toks[i - 1].text, "fn") == 0) {
+            int close = match_paren(i);
+            if (close < 0) return -1;
+            i = close;
+            continue;
+        }
+        if (t->kind == P_LPAREN || t->kind == P_SEMI || t->kind == P_LBRACE || t->kind == P_ASSIGN ||
+            t->kind == T_EOF)
+            return -1;
+        if (t->kind == T_IDENT && P.toks[i + 1].kind == P_LT && is_generic_fn(t->text)) {
+            TypeParamList names = {0};
+            peek_tparam_names(i + 1, &names);
+            int depth = tparams_push(&names);
+            free(names.items);
+            pending_lt = i + 1;
+            return depth;
+        }
+    }
+    return -1;
+}
+
+/* called by the declarator right after the function's name */
+void generic_fn_tparams(void) {
+    if (pending_lt != P.pos) return;
+    pending_lt = -1;
+    pending_tparams = (TypeParamList){0};
+    parse_tparams(&pending_tparams);
+}
+
+TypeParamList generic_fn_take(void) {
+    TypeParamList l = pending_tparams;
+    pending_tparams = (TypeParamList){0};
+    return l;
+}
+
+static int params_shape(int open) {
+    int i = open + 1;
+    for (;;) {
+        if (P.toks[i].kind != T_IDENT) return 0;
+        i++;
+        if (P.toks[i].kind == P_COLON) {
+            i++;
+            for (;;) {
+                if (P.toks[i].kind != T_IDENT) return 0;
+                i++;
+                if (P.toks[i].kind != P_PLUS) break;
+                i++;
+            }
+        }
+        if (P.toks[i].kind == P_GT) return i;
+        if (P.toks[i].kind != P_COMMA) return 0;
+        i++;
+    }
+}
+
+/* `namespace a::b {` ends at `open` */
+static int namespace_brace(int open) {
+    int i = open - 1;
+    while (i >= 2 && P.toks[i].kind == T_IDENT && P.toks[i - 1].kind == P_COLONCOLON) i -= 2;
+    return i >= 1 && P.toks[i].kind == T_IDENT && P.toks[i - 1].kind == T_IDENT &&
+           strcmp(P.toks[i - 1].text, "namespace") == 0;
+}
+
+/* learn generic names before parsing: `struct Name<`, `enum Name<`, and top-level `name<T>(` */
+void generics_prescan(void) {
+    strmap_free(&generic_names);
+    tparam_names.len = 0;
+    pending_lt = -1;
+    int depth = 0;
+    NameStack braces = {0}; /* per open brace: NULL for a namespace, which stays top level */
+    for (int i = 0; i + 1 < P.len; i++) {
+        Token *t = &P.toks[i];
+        if (t->kind == P_LBRACE) {
+            int ns = namespace_brace(i);
+            vec_push(braces, ns ? NULL : t->text);
+            if (!ns) depth++;
+        } else if (t->kind == P_RBRACE && braces.len) {
+            if (vec_last(braces)) depth--;
+            braces.len--;
+        }
+        if ((t->kind == K_STRUCT || t->kind == K_UNION || t->kind == K_ENUM) && P.toks[i + 1].kind == T_IDENT &&
+            P.toks[i + 2].kind == P_LT) {
+            strmap_put(&generic_names, P.toks[i + 1].text, (void *)G_TYPE);
+            i++;
+            continue;
+        }
+        if (depth || t->kind != T_IDENT || P.toks[i + 1].kind != P_LT) continue;
+        TokKind prev = i ? P.toks[i - 1].kind : T_EOF;
+        if (prev == K_STRUCT || prev == K_UNION || prev == K_ENUM || prev == P_DOT || prev == P_ARROW) continue;
+        int close = params_shape(i + 1);
+        if (close > 0 && P.toks[close + 1].kind == P_LPAREN && !strmap_get(&generic_names, t->text))
+            strmap_put(&generic_names, t->text, (void *)G_FUNC);
+    }
+    free(braces.items);
+}

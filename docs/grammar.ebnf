@@ -100,9 +100,37 @@ static_assert = "_Static_assert" "(" assign_expr [ "," assign_expr ] ")" ";" ;
      enum Mode { A, B };                                               C
      enum Level { Low = 1, High = 2 }                                  C  *)
 
-moxy_enum     = "enum" IDENT "{" [ variant { "," variant } [ "," ] ] "}" [ ";" ] ;
+moxy_enum     = "enum" IDENT [ type_params ] "{" [ variant { "," variant } [ "," ] ] "}" [ ";" ] ;
+                (* with type_params it is always a Moxy enum *)
 variant       = IDENT [ "(" [ variant_field { "," variant_field } [ "," ] ] ")" ] ;
 variant_field = type_name [ IDENT ] ;   (* unnamed fields are called _0, _1, ... *)
+
+
+(* ---- 3a. Generics -------------------------------------------------- *)
+
+(* Type parameters follow the declared name of a struct, ref struct,
+   Moxy enum or function; generic declarations appear only at top level
+   or directly inside a namespace, and not inside a typedef.
+
+     struct Pair<A, B> { A first; B second; }
+     enum Option<T> { Some(T value), None }
+     T max<T: Ord>(T a, T b) { ... }
+
+   A prescan of the whole program learns the generic names first:
+   "struct", "union" or "enum" IDENT "<", and at top level an IDENT
+   followed by a type_params-shaped list and "(". While a generic
+   declaration is parsed, its parameter names are type names. *)
+
+type_params = "<" type_param { "," type_param } ">" ;
+type_param  = IDENT [ ":" IDENT { "+" IDENT } ] ;   (* bounds name interfaces *)
+
+type_args   = "<" type_name { "," type_name } ">" ;
+              (* a ">>" closing two lists is split. "<" after a name starts
+                 type_args only when the name is a known generic; otherwise
+                 it is less-than. In an expression the list must be followed
+                 by "(", "{" or "::", or, after a generic function's name,
+                 by ";" "," ")" "]" or "}". After a known non-generic type
+                 name a type-shaped "<...>" is an error. *)
 
 
 (* ---- 4. Declarations ----------------------------------------------- *)
@@ -142,7 +170,7 @@ qualifier  = "const" | "volatile" | "restrict" ;
 
 type_ref   = type_path | moxy_type ;
 
-type_path  = IDENT { "::" IDENT } ;
+type_path  = IDENT { "::" IDENT } [ type_args ] ;   (* type_args: generic types only *)
              (* a known type name: a struct/union/enum tag or typedef seen
                 anywhere in the program, an @type name, or a common C
                 typedef (size_t, int64_t, FILE, pthread_t, ...). An unknown
@@ -157,7 +185,8 @@ moxy_type  = "map" "[" type_name "," type_name "]"
                 These words are types only in these shapes and only when
                 no user type has the same name. *)
 
-tag_spec   = ( "struct" | "union" ) ( IDENT [ struct_body ] | struct_body )
+tag_spec   = "struct" IDENT type_params struct_body       (* generic; also after "ref" *)
+           | ( "struct" | "union" ) ( IDENT [ struct_body ] | struct_body )
            | "enum" ( IDENT [ c_enum_body ] | c_enum_body ) ;
 
 struct_body = "{" { member } "}" ;
@@ -174,7 +203,8 @@ enumerator  = IDENT [ "=" cond_expr ] ;
 (* ---- 5. Declarators ------------------------------------------------ *)
 
 declarator  = { "*" { qualifier } } direct_decl ;
-direct_decl = ( "(" declarator ")" | [ IDENT ] ) { decl_suffix } ;
+direct_decl = ( "(" declarator ")" | [ IDENT [ type_params ] ] ) { decl_suffix } ;
+              (* type_params only on a top-level function declaration *)
               (* "(" opens a nested declarator when followed by "*", "(",
                  or IDENT ")" where IDENT is not a type name:
                    int (*cmp)(const void *, const void *);
@@ -357,7 +387,10 @@ primary     = INT | FLOAT | CHAR | STRING { STRING }
             | "(" type_name ")" brace_init            (* compound literal *)
             | "(" expr ")"
             | type_path brace_init                    (* struct literal *)
-            | IDENT { "::" IDENT } ;                  (* name, ns::name, Enum::Variant *)
+            | IDENT { "::" IDENT } [ type_args [ "::" IDENT ] ] ;
+              (* name, ns::name, Enum::Variant; with type_args:
+                 first<long>(xs), id<int>, Option<int>::None,
+                 Pair<int, string>{ ... } *)
               (* type_path brace_init needs the last segment to be a known
                  type name: Point{ .x = 1 }, geo::Point{ 1, 2 }.
                  Enum::Variant(args) is a call on the path. *)

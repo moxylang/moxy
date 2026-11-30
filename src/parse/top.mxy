@@ -64,6 +64,7 @@ Node *parse_decl_group(int top) {
             fn->name = name;
             fn->tref = t->inner;
             fn->params = fparams;
+            fn->tparams = generic_fn_take();
             fn->flags = sp.storage;
             if (t->variadic) fn->op = 1;
             if (at(P_LBRACE)) {
@@ -214,7 +215,9 @@ static void parse_top_one(NodeList *out, const char *ns) {
         add_decl(out, parse_moxy_enum(), ns, start);
         return;
     }
+    int scope = is_ref ? -1 : generic_fn_begin();
     Node *group = parse_decl_group(1);
+    if (scope >= 0) tparams_pop(scope);
     for (int i = 0; i < group->list.len; i++) {
         Node *d = group->list.items[i];
         if (is_ref && d->kind == N_STRUCT) d->flags |= F_REF;
@@ -237,6 +240,7 @@ Node *parse_program(TokenVec toks) {
     conds.len = 0;
     types_reset();
     types_prescan();
+    generics_prescan();
     Node *prog = node_new(N_BLOCK, toks.items[0].loc);
     parse_top_list(&prog->list, "", 0);
     if (conds.len) fail(peek()->loc, "unterminated #if block");

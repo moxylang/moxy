@@ -1,0 +1,8 @@
+struct Pair<A, B> { A first; B second; }
+
+T id<T>(T x) { return x; }
+
+void main() {
+    Pair q;
+    auto f = id;
+}

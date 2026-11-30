@@ -1,0 +1,56 @@
+// what generic bodies may hold: closures over T values, defer, local types, futures
+
+struct Pair<A, B> {
+    A first;
+    B second;
+}
+
+fn() -> T constant<T>(T x) { return () => x; }
+
+fn(T) -> Pair<T, U> pair_with<T, U>(U tag) { return (T v) => Pair<T, U>{ .first = v, .second = tag }; }
+
+T logged<T>(string name, T x) {
+    defer print("leaving", name);
+    print("in", name);
+    return x;
+}
+
+int count_distinct<T>(T[] xs, fn(T, T) -> bool same) {
+    struct Seen { int n; }
+    Seen seen = Seen{ 0 };
+    T[] kept = [];
+    for x in xs {
+        bool found = false;
+        for k in kept {
+            if (same(k, x)) found = true;
+        }
+        if (!found) {
+            kept.push(x);
+            seen.n++;
+        }
+    }
+    return seen.n;
+}
+
+Future<T> later<T>(T x) { return x; }
+
+Future<U> apply_later<T, U>(T x, fn(T) -> U f) { return f(x); }
+
+void main() {
+    fn() -> string hi = constant("hi");
+    fn() -> int seven = constant(7);
+    print(hi(), seven());
+
+    fn(int) -> Pair<int, string> tag = pair_with<int, string>("tagged");
+    Pair<int, string> p = tag(5);
+    print(p.first, p.second);
+
+    print(logged("a", 1) + logged("b", 2));
+
+    print(count_distinct([1, 2, 2, 3, 1], (int a, int b) => a == b));
+    print(count_distinct(["x", "y", "x"], (string a, string b) => a == b));
+
+    Future<string> f = later("from a thread");
+    Future<int> g = apply_later("four", (string s) => s.len);
+    print(await f, await g);
+}

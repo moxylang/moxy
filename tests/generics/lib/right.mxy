@@ -1,0 +1,7 @@
+#include "pair.mxy"
+
+Pair<int, string> right_pair() { return Pair<int, string>{ 2, "right" }; }
+
+int right_first() { return first([30]); }
+
+Option<string> right_name() { return Option::None; }

@@ -147,6 +147,7 @@ static void pass_declare(Node *root) {
     }
     for (int i = 0; i < root->list.len; i++) {
         Node *n = root->list.items[i];
+        if (declare_generic(n)) continue;
         switch (n->kind) {
         case N_STRUCT: define_struct(n, NULL); break;
         case N_CENUM: define_cenum(n); break;
@@ -205,18 +206,18 @@ void complete_struct(Node *decl) {
     }
 }
 
-static void complete_enum(Node *n) {
+void complete_enum(Node *n) {
     for (int i = 0; i < n->list.len; i++) {
         Node *v = n->list.items[i];
         for (int j = 0; j < v->params.len; j++) resolve_type(v->params.items[j].type);
     }
 }
 
-static void resolve_signature(Node *fn) {
+void resolve_signature(Node *fn) {
     Sym *s = fn->sym;
     if (!s) return;
     Scope *saved = cur_scope;
-    cur_scope = scope_of(fn);
+    cur_scope = s->members ? s->members : scope_of(fn);
     Type *ret = resolve_type(fn->tref);
     TypeList params = {0};
     for (int i = 0; i < fn->params.len; i++) {
@@ -300,8 +301,20 @@ static void check_global(Node *v) {
 
 void tags_reset(void);
 
+/* function bodies from `from` on, including instances added while checking; returns the count */
+static int check_bodies(int from) {
+    int i = from;
+    for (; i < prog.funcs.len; i++) {
+        Node *fn = prog.funcs.items[i];
+        if (check_instance(fn)) continue;
+        if (fn->a && fn->sym && (fn->sym->decl == fn || alt_branch(fn->sym->decl, fn))) check_function(fn);
+    }
+    return i;
+}
+
 static void reset(void) {
     tags_reset();
+    generics_reset();
     memset(&prog, 0, sizeof(prog));
     global_scope = NULL;
     cur_scope = NULL;
@@ -317,13 +330,16 @@ int sema_check(Node *root, int lint) {
     prog.prog = root;
     int before = diag_errors();
     pass_declare(root);
+    generics_prepare();
     for (int i = 0; i < prog.structs.len; i++) {
+        if (prog.structs.items[i]->flags & F_INSTANCE) continue;
         Scope *saved = cur_scope;
         cur_scope = scope_of(prog.structs.items[i]);
         complete_struct(prog.structs.items[i]);
         cur_scope = saved;
     }
     for (int i = 0; i < prog.enums.len; i++) {
+        if (prog.enums.items[i]->flags & F_INSTANCE) continue;
         Scope *saved = cur_scope;
         cur_scope = scope_of(prog.enums.items[i]);
         complete_enum(prog.enums.items[i]);
@@ -348,10 +364,9 @@ int sema_check(Node *root, int lint) {
     }
     for (int i = 0; i < prog.globals.len; i++) resolve_global(prog.globals.items[i]);
     for (int i = 0; i < prog.globals.len; i++) check_global(prog.globals.items[i]);
-    for (int i = 0; i < prog.funcs.len; i++) {
-        Node *fn = prog.funcs.items[i];
-        if (fn->a && fn->sym && (fn->sym->decl == fn || alt_branch(fn->sym->decl, fn))) check_function(fn);
-    }
+    generics_check_patterns();
+    int checked = check_bodies(0);
     for (int i = 0; i < prog.asserts.len; i++) check_expr(&prog.asserts.items[i]->a, NULL);
+    check_bodies(checked);
     return diag_errors() - before;
 }

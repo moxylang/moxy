@@ -37,7 +37,16 @@ static Type *resolve_name(TypeRef *tr) {
     for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++)
         if (strcmp(builtins[i].name, tr->name) == 0) return *builtins[i].type;
     if (strcmp(tr->name, "auto") == 0) return ty_unknown;
+    if (tr->targs.len) return resolve_generic_ref(tr);
     Sym *s = lookup_quiet(tr->name);
+    if (s && s->kind == S_TYPE && s->generic) {
+        Generic *g = s->generic;
+        Buf b = {0};
+        for (int i = 0; i < g->decl->tparams.len; i++) buf_fmt(&b, "%s%s", i ? ", " : "", g->decl->tparams.items[i].name);
+        diag_error(tr->loc, "'%s' is generic; give its type arguments, as in %s<%s>", tr->name, tr->name, buf_str(&b));
+        buf_free(&b);
+        return ty_unknown;
+    }
     if (s && s->kind == S_TYPE) {
         s->used = 1;
         return typedef_type(s);
@@ -52,6 +61,7 @@ static Type *resolve_name(TypeRef *tr) {
     }
     Sym *tag = lookup_tag(tr->name);
     if (tag && tag->type && tag->type->decl) return tag->type;
+    if (!s && unknown_param_name(tr)) return ty_unknown;
     return type_named(tr->name);
 }
 
@@ -160,6 +170,10 @@ int is_struct_alias(Sym *s) { return s && s->kind == S_TYPE && s->decl && s->dec
 
 Type *define_struct(Node *decl, const char *typedef_name) {
     if (decl->type) return decl->type;
+    if (decl->tparams.len) {
+        diag_error(decl->loc, "generic structs are declared on their own at the top level");
+        decl->tparams.len = 0;
+    }
     Type *t = NULL;
     /* a definition in a body is a new type for that block, emitted at file scope under a unique name */
     int local = in_body() && (decl->flags & F_BODY);

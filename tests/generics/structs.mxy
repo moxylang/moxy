@@ -1,0 +1,68 @@
+// generic structs: explicit and inferred arguments, nesting, lists, printing
+
+struct Pair<A, B> {
+    A first;
+    B second;
+}
+
+struct Box<T> {
+    T value;
+    string label;
+}
+
+// anonymous members are made per instance too
+struct Tagged<T> {
+    struct { T value; int count; } slot;
+    union { int i; float f; } raw;
+}
+
+struct Holder {
+    Pair<int, double> point;
+    Box<string>[] boxes;
+}
+
+void main() {
+    Pair<int, string> p = Pair<int, string>{ .first = 1, .second = "one" };
+    print(p.first, p.second);
+
+    // arguments inferred from the field values
+    auto q = Pair{ .first = 2.5, .second = "two" };
+    print(q.first, q.second);
+    auto r = Pair{ 3, 'c' };
+    print(r.first, r.second);
+
+    // the declared type supplies the arguments
+    Pair<long, string> s = { .first = 4, .second = "four" };
+    print(s.first + 1);
+
+    // nested arguments, with `>>` closing two lists
+    Pair<int, Pair<string, bool>> n = Pair<int, Pair<string, bool>>{ .first = 5, .second = Pair{ .first = "in", .second = true } };
+    print(n.second.first, n.second.second);
+
+    // lists of instances
+    Pair<int, string>[] ps = [p, Pair<int, string>{ 6, "six" }];
+    ps.push(Pair{ .first = 7, .second = "seven" });
+    for e in ps { print(e.first, e.second); }
+    print(ps.len);
+
+    // printing and interpolation
+    print(p);
+    print("p is \(p), q.second is \(q.second)");
+    string text = string(n);
+    print(text);
+
+    // instances as fields of an ordinary struct
+    Holder h = Holder{ .point = Pair<int, double>{ 1, 2.0 }, .boxes = [Box<string>{ "x", "first box" }] };
+    h.boxes.push(Box{ .value = "y", .label = "second box" });
+    print(h.point.second, h.boxes[1].value, h.boxes[1].label);
+
+    Tagged<string> tg = {};
+    tg.slot.value = "inner";
+    tg.raw.i = 3;
+    print(tg.slot.value, tg.raw.i);
+
+    // assignment and equality of fields through instances
+    Pair<int, string> copy = p;
+    copy.second = "changed";
+    print(p.second, copy.second);
+}

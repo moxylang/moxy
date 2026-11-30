@@ -18,8 +18,15 @@ Node *find_variant(Type *e, const char *name) {
 
 /* Enum::Variant or Enum::Variant(args); n is N_IDENT or N_CALL */
 Type *variant_ctor(Node *n, Sym *enum_sym, const char *variant, Type *expected) {
-    (void)expected;
     Type *e = enum_sym->type;
+    if (enum_sym->generic) {
+        e = generic_variant(n, enum_sym->generic, variant, expected);
+        if (!e) {
+            for (int i = 0; n->kind == N_CALL && i < n->list.len; i++)
+                if (!n->list.items[i]->type) check_init(&n->list.items[i], NULL);
+            return ty_unknown;
+        }
+    }
     Node *v = find_variant(e, variant);
     if (!v) {
         diag_error(n->loc, "%s has no variant '%s'", type_unqual(e)->name, variant);
@@ -40,9 +47,11 @@ Type *variant_ctor(Node *n, Sym *enum_sym, const char *variant, Type *expected) 
     }
     for (int i = 0; i < nargs && i < v->params.len; i++) {
         Type *pt = v->params.items[i].type->resolved;
-        check_init(&args->items[i], pt);
+        if (!args->items[i]->type) check_init(&args->items[i], pt);
         coerce(&args->items[i], pt, "variant value");
     }
+    for (int i = v->params.len; i < nargs; i++)
+        if (!args->items[i]->type) check_init(&args->items[i], NULL);
     return e;
 }
 
@@ -193,6 +202,7 @@ Type *check_call(Node **slot, Type *expected) {
         callee->sym = s;
         switch (s->kind) {
         case S_FUNC:
+            if (s->generic) return check_generic_call(n, s, expected);
             return call_function(n, s);
         case S_VAR:
             check_expr(&n->a, NULL);

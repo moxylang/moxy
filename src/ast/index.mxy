@@ -22,6 +22,19 @@ typedef struct {
     int cap;
 } SymList;
 
+/* a generic's type parameter: <T>, <T: Ord + Hash> */
+typedef struct {
+    char *name;
+    Loc loc;
+    TypeRefList bounds; /* interface names; stored, not yet checked */
+} TypeParam;
+
+typedef struct {
+    TypeParam *items;
+    int len;
+    int cap;
+} TypeParamList;
+
 /* qualifiers */
 enum { Q_CONST = 1, Q_VOLATILE = 2, Q_RESTRICT = 4 };
 
@@ -49,6 +62,7 @@ struct TypeRef {
     TypeRef *key;
     Node *size;
     TypeRefList params;
+    TypeRefList targs;  /* TR_NAME: type arguments, Pair<int, string> */
     int variadic;
     Node *def;
     Type *resolved;
@@ -113,7 +127,7 @@ typedef enum {
     N_INTERP,      /* list: N_STR pieces and expressions */
     N_BOOL,        /* op = 1 | 0 */
     N_NULL,
-    N_IDENT,       /* name (may contain "::") */
+    N_IDENT,       /* name (may contain "::"), tref = explicit type arguments: first<long>, Option<int>::None */
     N_UNARY,       /* op, a */
     N_POSTFIX,     /* op, a */
     N_BINARY,      /* op, a, b */
@@ -159,6 +173,7 @@ enum {
     F_THREADLOCAL = 1 << 11,
     F_ARROWPATTERN = 1 << 12,
     F_PARENS = 1 << 13,
+    F_INSTANCE = 1 << 14, /* a copy of a generic declaration made for one set of type arguments */
 };
 
 struct Node {
@@ -176,6 +191,7 @@ struct Node {
     NodeList list;
     TypeRef *tref;
     ParamList params;
+    TypeParamList tparams; /* N_FUNC, N_STRUCT, N_ENUM: generic type parameters */
 
     /* filled in by sema */
     Type *type;
@@ -189,5 +205,9 @@ struct Node {
 Node *node_new(NodeKind kind, Loc loc);
 TypeRef *tref_new(TypeRefKind kind, Loc loc);
 Node *node_clone(Node *n);
+/* deep copies of unchecked syntax, for instantiating generics */
+Node *node_copy(Node *n);
+TypeRef *tref_copy(TypeRef *t);
 
 #include "ast.mxy"
+#include "copy.mxy"

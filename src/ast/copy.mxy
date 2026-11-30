@@ -1,0 +1,60 @@
+#include "index.mxy"
+
+#include <string.h>
+
+/* Generic declarations stay unchecked; every instance checks its own copy, since sema
+   annotates and rewrites the tree. Names and texts are shared: nothing mutates them. */
+
+static void copy_trefs(TypeRefList *to, TypeRefList *from) {
+    TypeRefList out = {0};
+    for (int i = 0; i < from->len; i++) vec_push(out, tref_copy(from->items[i]));
+    *to = out;
+}
+
+static void copy_params(ParamList *to, ParamList *from) {
+    ParamList out = {0};
+    for (int i = 0; i < from->len; i++) {
+        Param p = from->items[i];
+        p.type = tref_copy(p.type);
+        p.sym = NULL;
+        vec_push(out, p);
+    }
+    *to = out;
+}
+
+TypeRef *tref_copy(TypeRef *t) {
+    if (!t) return NULL;
+    TypeRef *c = xmalloc(sizeof(TypeRef));
+    memcpy(c, t, sizeof(TypeRef));
+    c->resolved = NULL;
+    c->inner = tref_copy(t->inner);
+    c->key = tref_copy(t->key);
+    c->size = node_copy(t->size);
+    c->def = node_copy(t->def);
+    copy_trefs(&c->params, &t->params);
+    copy_trefs(&c->targs, &t->targs);
+    return c;
+}
+
+Node *node_copy(Node *n) {
+    if (!n) return NULL;
+    Node *c = xmalloc(sizeof(Node));
+    memcpy(c, n, sizeof(Node));
+    c->a = node_copy(n->a);
+    c->b = node_copy(n->b);
+    c->c = node_copy(n->c);
+    c->d = node_copy(n->d);
+    NodeList list = {0};
+    for (int i = 0; i < n->list.len; i++) vec_push(list, node_copy(n->list.items[i]));
+    c->list = list;
+    c->tref = tref_copy(n->tref);
+    copy_params(&c->params, &n->params);
+    c->tparams = (TypeParamList){0};
+    c->captures = (SymList){0};
+    c->type = NULL;
+    c->sym = NULL;
+    c->builtin = 0;
+    c->lvalue = 0;
+    c->id = 0;
+    return c;
+}
