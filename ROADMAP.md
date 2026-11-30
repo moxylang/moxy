@@ -65,6 +65,7 @@ Full design, measurements and rationale: [docs/design/memory.md](docs/design/mem
 ### M2: count less, count cheaper
 
 - [ ] Non-atomic reference counts by default. An atomic increment/decrement pair costs 13.3 ns on arm64 against 2.5 ns for a plain pair. A value becomes thread-shared, and switches to atomic counting, only when it crosses a thread boundary (`Future` arguments, results, captures, and anything reachable from them). The compiler knows every crossing point.
+- [ ] Mark shared values lazily, at the first retain from another thread, so handing a large structure to a `Future` doesn't walk all of it up front.
 - [ ] Ownership inference (Perceus-style): the last use of a variable moves instead of retaining, and dead retain/release pairs are removed. Target: 90% of retain/release calls removed from the compiler's own generated C.
 - [ ] Reuse in place: when a uniquely owned value is released and a same-sized one is allocated in the same function, reuse the memory.
 - [ ] Borrow parameters across calls, extending the existing "callee retains only if it modifies" rule.
@@ -75,17 +76,19 @@ Full design, measurements and rationale: [docs/design/memory.md](docs/design/mem
 - [ ] Escape checking: a value leaving the region (returned, stored outside, captured by a future) is copied out automatically into the normal heap, or rejected at compile time when copying isn't possible (`ref struct` identity). The compiler states which one it did.
 - [ ] Region parameters for functions that allocate into the caller's region (`string[] tokens(string src) in region`).
 - [ ] Explicit arenas as values for C-style code that wants to hold one across calls.
+- [ ] Debug builds poison freed arenas and check every region pointer on load. The whole test suite runs this way, so a missed escape shows up as a panic, not a use-after-free.
+- [ ] Make copy-outs visible: `moxy lint` reports each one with its size class, and `--explain-regions` prints every escape decision.
 
 ### M4: cycles and diagnostics
 
 - [ ] Static cycle check: warn when a `ref struct` type can reach itself through strong fields only, with a fix-it suggesting `weak`. One million two-node cycles leak 130 MB silently today.
 - [ ] Debug-build leak report at exit: every live `ref struct` with its allocation site.
-- [ ] `unowned` references for back-pointers that are known to outlive their holder.
+- [ ] `unowned` references for back-pointers that are known to outlive their holder, checked in debug builds.
 - [ ] Optional cycle collector (`--cycles`, trial deletion on `ref struct` only) if real programs still need it after the static check. Not before.
 
 ### Gate
 
-After M2, publish the bench suite. If allocation-heavy benchmarks are still more than 1.5x their C malloc baseline, revisit the design before starting M3.
+Every M step keeps the self-compile budget (under 100 ms), checked in CI. After M2, publish the bench suite. If allocation-heavy benchmarks are still more than 1.5x their C malloc baseline, revisit the design before starting M3.
 
 ## Phase 3: prove the pitch
 
