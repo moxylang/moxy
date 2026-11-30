@@ -1,0 +1,33 @@
+#include <stdio.h>
+
+enum ShapeKind { SHAPE_CIRCLE, SHAPE_RECT, SHAPE_EMPTY };
+
+/* a tag enum plus a union, switched on the tag: suggestion only */
+struct Shape {
+    enum ShapeKind kind;
+    union {
+        struct { double r; } circle;
+        struct { double w, h; } rect;
+    } as;
+};
+
+static double area(struct Shape s) {
+    switch (s.kind) {
+        case SHAPE_CIRCLE: return 3.0 * s.as.circle.r * s.as.circle.r;
+        case SHAPE_RECT: return s.as.rect.w * s.as.rect.h;
+        case SHAPE_EMPTY: return 0;
+    }
+    return 0;
+}
+
+int main(void) {
+    struct Shape shapes[3];
+    shapes[0].kind = SHAPE_CIRCLE;
+    shapes[0].as.circle.r = 2;
+    shapes[1].kind = SHAPE_RECT;
+    shapes[1].as.rect.w = 3;
+    shapes[1].as.rect.h = 4;
+    shapes[2].kind = SHAPE_EMPTY;
+    for (int i = 0; i < 3; i++) printf("area %.1f\n", area(shapes[i]));
+    return 0;
+}

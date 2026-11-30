@@ -132,6 +132,8 @@ static int expect_failure(const char *path, const char *errfile, const char *log
 
 typedef enum { T_PASS, T_FAIL, T_SKIP } Outcome;
 
+static int rerun_test(const char *path, int sanitize, int release, char **why);
+
 static Outcome run_one(const char *path, int sanitize, int release, char **why) {
     *why = NULL;
     char *tmp = make_temp_dir();
@@ -203,9 +205,15 @@ static Outcome run_one(const char *path, int sanitize, int release, char **why) 
             if (result == T_FAIL && got && *got && !file_exists(exp_path)) fputs(got, stderr);
         }
     }
+    if (result == T_PASS && fix_test(path, sanitize, release, rerun_test, why)) result = T_FAIL;
     load_dirs_restore(mark);
     remove_tree(tmp);
     return result;
+}
+
+/* runs a moxy fix result through the same checks */
+static int rerun_test(const char *path, int sanitize, int release, char **why) {
+    return run_one(path, sanitize, release, why) == T_FAIL;
 }
 
 int run_tests(StrList *paths, int sanitize, int release) {

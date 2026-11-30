@@ -1,0 +1,86 @@
+--- a/cleanup.mxy
++++ b/cleanup.mxy
+@@ -7,44 +7,45 @@
+     int rc = -1;
+     char *buf = NULL;
+     FILE *f = NULL;
++    defer {
++        if (f) fclose(f);
++        free(buf);
++        fputs("cleaned up\n", stdout);
++    }
+ 
+     buf = malloc(64);
+-    if (!buf) goto cleanup;
+-    if (fail_at == 1) goto cleanup;
++    if (!buf) return rc;
++    if (fail_at == 1) return rc;
+     f = fopen("/dev/null", "r");
+-    if (!f) goto cleanup;
++    if (!f) return rc;
+     if (fail_at == 2) {
+         fputs("failing late\n", stdout);
+-        goto cleanup;
++        return rc;
+     }
+     strcpy(buf, name);
+     fputs(buf, stdout);
+     fputs("\n", stdout);
+     rc = 0;
+-    cleanup:
+-    if (f) fclose(f);
+-    free(buf);
+-    fputs("cleaned up\n", stdout);
+     return rc;
+ }
+ 
+ /* void function: the gotos become plain returns */
+ static void report(int n) {
+     int *xs = malloc(sizeof(int) * 4);
+-    if (n < 0) goto done;
++    defer {
++        free(xs);
++        fputs("report done\n", stdout);
++    }
++    if (n < 0) return;
+     xs[0] = n;
+     fputs(n > 9 ? "big\n" : "small\n", stdout);
+-    done:
+-    free(xs);
+-    fputs("report done\n", stdout);
+ }
+ 
+ /* a jump to an exit label with nothing to clean up */
+ static int sign(int n) {
+     int r = 0;
+-    if (n == 0) goto out;
++    if (n == 0) return r;
+     r = n > 0 ? 1 : -1;
+-    out:
+     return r;
+ }
+ 
+@@ -91,15 +92,15 @@
+ /* a jump over code rather than to cleanup: suggestion only */
+ static void skip(int n) {
+     if (n) goto later;
+-    printf("not skipped\n");
++    print("not skipped");
+     later:
+-    printf("later\n");
++    print("later");
+     int twice = n * 2;
+-    printf("twice %d\n", twice);
++    print("twice \(twice)");
+ }
+ 
+ int main(void) {
+-    for (int i = 0; i < 3; i++) printf("load %d -> %d\n", i, load("data", i));
++    for (int i = 0; i < 3; i++) print("load \(i) -> \(load("data", i))");
+     report(4);
+     report(-1);
+     report(12);
+cleanup.mxy:56:17: suggestion: 'goto free_a' could become 'defer', but the function has 2 labels; defer replaces a single cleanup label
+cleanup.mxy:71:18: suggestion: 'goto cleanup' could become 'defer', but this return leaves without running the code after 'cleanup'
+cleanup.mxy:88:5: suggestion: 'goto cleanup' could become 'defer', but the cleanup code uses 'rc', which is returned
+cleanup.mxy:97:5: suggestion: 'goto later' could become 'defer', but the code after 'later' isn't cleanup code (it has declarations, or statements other than calls, assignments, ifs and loops)

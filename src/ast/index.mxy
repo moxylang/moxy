@@ -187,6 +187,7 @@ struct Node {
     char *cond;      /* enclosing preprocessor condition (top level) */
     char *ns;        /* enclosing namespace path (top level), "" for global */
     int pos;         /* index of the node's first token in the spliced stream, -1 if unknown */
+    int start, stop; /* statements and blocks: their tokens [start, stop); stop is 0 if unknown */
     Node *a, *b, *c, *d;
     NodeList list;
     TypeRef *tref;

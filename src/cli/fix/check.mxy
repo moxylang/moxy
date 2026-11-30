@@ -1,0 +1,60 @@
+#include <stdio.h>
+#include <string.h>
+
+#include "index.mxy"
+
+/* a test x.mxy with an x.fix file: moxy fix must print exactly x.fix (the diff, then the
+   suggestions), a second run must change nothing, and the fixed program must pass the
+   same .out and .code checks as the original */
+int fix_test(const char *path, int sanitize, int release, int (*rerun)(const char *, int, int, char **), char **why) {
+    char *stem = xstrndup(path, strlen(path) - 4);
+    char *want_path = xfmt("%s.fix", stem);
+    if (!file_exists(want_path)) return 0;
+    char *src = file_read(path);
+    FixNotes notes = {0};
+    int count = 0;
+    char *out = src ? fix_source(path, src, &notes, &count) : NULL;
+    if (!out) {
+        *why = xstrdup("moxy fix failed");
+        return 1;
+    }
+    const char *name = path_base(path);
+    Buf got = {0};
+    buf_put(&got, fix_diff(name, src, out));
+    buf_put(&got, fix_notes_text(name, &notes, src, out, 1));
+    char *want = file_read(want_path);
+    if (!want || !str_eq(want, buf_str(&got))) {
+        fprintf(stderr, "--- expected\n%s--- got\n%s", want ? want : "", buf_str(&got));
+        *why = xfmt("fix output differs from %s", want_path);
+        return 1;
+    }
+    FixNotes again = {0};
+    int more = 0;
+    char *twice = fix_source(path, out, &again, &more);
+    if (!twice || more) {
+        *why = xstrdup("a second moxy fix still changes the file");
+        return 1;
+    }
+    if (str_eq(out, src)) return 0;
+    char *tmp = make_temp_dir();
+    if (!tmp) {
+        *why = xstrdup("cannot create a temporary directory");
+        return 1;
+    }
+    char *fixed = path_join(tmp, name);
+    file_write(fixed, out);
+    const char *exts[] = {".out", ".code"};
+    for (int i = 0; i < 2; i++) {
+        char *from = xfmt("%s%s", stem, exts[i]);
+        char *data = file_exists(from) ? file_read(from) : NULL;
+        if (data) file_write(xfmt("%.*s%s", (int)strlen(fixed) - 4, fixed, exts[i]), data);
+    }
+    char *inner = NULL;
+    int failed = rerun(fixed, sanitize, release, &inner);
+    remove_tree(tmp);
+    if (failed) {
+        *why = xfmt("the fixed program fails: %s", inner ? inner : "?");
+        return 1;
+    }
+    return 0;
+}

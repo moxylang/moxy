@@ -1,0 +1,65 @@
+--- a/growable.mxy
++++ b/growable.mxy
+@@ -8,39 +8,26 @@
+ 
+ /* a local ptr + len + cap triple: becomes int[] with push */
+ static long squares(int n) {
+-    int *xs = NULL;
+-    int len = 0, cap = 0;
++    int[] xs = [];
+     for (int i = 1; i <= n; i++) {
+-        if (len == cap) {
+-            cap = cap ? cap * 2 : 4;
+-            xs = realloc(xs, cap * sizeof *xs);
+-        }
+-        xs[len++] = i * i;
++        xs.push(i * i);
+     }
+     long total = 0;
+-    for (int i = 0; i < len; i++) total += xs[i];
+-    printf("%d squares\n", len);
+-    free(xs);
++    for (int i = 0; i < xs.len; i++) total += xs[i];
++    print("\(xs.len) squares");
+     return total;
+ }
+ 
+ /* struct elements, allocated up front */
+ static void points(int n) {
+-    int cap = 2;
+-    int count = 0;
+-    Point *pts = malloc(cap * sizeof(Point));
++    Point[] pts = [];
+     for (int i = 0; i < n; i++) {
+-        if (count >= cap) {
+-            cap *= 2;
+-            pts = realloc(pts, cap * sizeof(Point));
+-        }
+-        pts[count++] = (Point) { i, i * 10 };
++        pts.push((Point) { i, i * 10 });
+     }
+-    for (int i = 0; i < count; i++) {
++    for (int i = 0; i < pts.len; i++) {
+         pts[i].y += 1;
+-        printf("(%d, %d)\n", pts[i].x, pts[i].y);
++        print("(\(pts[i].x), \(pts[i].y))");
+     }
+-    free(pts);
+ }
+ 
+ static long sum(const int *xs, int n) {
+@@ -82,9 +69,9 @@
+ }
+ 
+ int main(void) {
+-    printf("squares %ld\n", squares(5));
++    print("squares \(squares(5))");
+     points(3);
+-    printf("passed %ld\n", passed(10));
+-    printf("last %d\n", last(4));
++    print("passed \(passed(10))");
++    print("last \(last(4))");
+     return 0;
+ }
+growable.mxy:54:10: suggestion: 'xs' grows with realloc and could be a list, but it is passed to 'sum'
+growable.mxy:70:10: suggestion: 'xs' grows with realloc and could be a list, but it is indexed where no loop keeps the index below 'len'

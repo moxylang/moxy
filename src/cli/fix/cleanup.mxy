@@ -1,0 +1,282 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* goto cleanup -> defer.
+
+   When every goto in a function jumps to one label at the end of its body, and the code
+   after the label releases resources and returns, that code can run as a defer instead:
+   each goto becomes the return the label ended with. The rewrite needs:
+
+   - no other label, and no return before the final one (it would skip the cleanup);
+   - cleanup code that looks like cleanup: calls, assignments, ifs, loops and blocks, no
+     declarations, and at least one call handed a variable (the resource it releases);
+   - cleanup code that doesn't jump (return, goto, break outside its own loops, switch);
+   - a returned value the cleanup can't change: a constant, or a local or parameter whose
+     address is never taken and that the cleanup doesn't name;
+   - every goto placed after the declarations of the locals the cleanup uses, which must be
+     at the top of the body, so the defer is in place on every path that reaches the label. */
+
+static int fx_cleanup_ok(Node *n, int loops) {
+    if (!n) return 1;
+    switch (n->kind) {
+    case N_RETURN: case N_GOTO: case N_LABEL: case N_DEFER: case N_LAMBDA: case N_DIRECTIVE: case N_SWITCH:
+        return 0;
+    case N_BREAK: case N_CONTINUE: return loops > 0;
+    case N_WHILE: case N_DO: case N_FOR: case N_FORIN: loops++; break;
+    default: break;
+    }
+    if (!fx_cleanup_ok(n->a, loops) || !fx_cleanup_ok(n->b, loops) || !fx_cleanup_ok(n->c, loops) ||
+        !fx_cleanup_ok(n->d, loops))
+        return 0;
+    for (int i = 0; i < n->list.len; i++)
+        if (!fx_cleanup_ok(n->list.items[i], loops)) return 0;
+    return 1;
+}
+
+/* calls, assignments, ifs, loops and blocks of those */
+static int fx_cleanup_shape(Node *n) {
+    if (!n) return 1;
+    switch (n->kind) {
+    case N_EMPTY: return 1;
+    case N_EXPR: {
+        Node *e = fx_strip(n->a);
+        return e->kind == N_CALL || e->kind == N_ASSIGN || e->kind == N_POSTFIX ||
+               (e->kind == N_UNARY && (e->op == P_INC || e->op == P_DEC));
+    }
+    case N_IF: return fx_cleanup_shape(n->b) && fx_cleanup_shape(n->c);
+    case N_WHILE: return fx_cleanup_shape(n->b);
+    case N_DO: return fx_cleanup_shape(n->a);
+    case N_FOR: return fx_cleanup_shape(n->d);
+    case N_BLOCK:
+        for (int i = 0; i < n->list.len; i++)
+            if (!fx_cleanup_shape(n->list.items[i])) return 0;
+        return 1;
+    default: return 0;
+    }
+}
+
+/* some call in the cleanup code is handed a variable: the resource it releases */
+static int fx_releases(NodeList *cleanup) {
+    for (int i = 0; i < cleanup->len; i++) {
+        NodeList calls = {0};
+        fx_collect(cleanup->items[i], N_CALL, &calls);
+        for (int c = 0; c < calls.len; c++)
+            for (int a = 0; a < calls.items[c]->list.len; a++) {
+                Node *arg = fx_strip(calls.items[c]->list.items[a]);
+                if (arg->kind == N_IDENT && arg->sym && arg->sym->kind == S_VAR) return 1;
+            }
+        vec_free(calls);
+    }
+    return 0;
+}
+
+static int fx_constant(Node *e) {
+    e = fx_strip(e);
+    if (e->kind == N_UNARY && (e->op == P_MINUS || e->op == P_PLUS)) e = fx_strip(e->a);
+    switch (e->kind) {
+    case N_INT: case N_FLOAT: case N_CHAR: case N_STR: case N_BOOL: case N_NULL: return 1;
+    case N_IDENT: return fx_is_zero(e) || (e->sym && e->sym->kind == S_CONST);
+    default: return 0;
+    }
+}
+
+static int fx_void_fn(Node *fn) {
+    Type *ft = fn->sym ? type_unqual(fn->sym->type) : NULL;
+    return ft && ft->kind == TY_FUNC && type_unqual(ft->base)->kind == TY_VOID;
+}
+
+/* the top-level statement of body that declares the variable, or -1 */
+static int fx_decl_index(Node *body, Node *decl, int before) {
+    for (int j = 0; j < before; j++) {
+        Node *s = body->list.items[j];
+        if (s->kind != N_DECLS) continue;
+        for (int i = 0; i < s->list.len; i++)
+            if (s->list.items[i] == decl) return j;
+    }
+    return -1;
+}
+
+/* the returned value reads the same before the cleanup as after it; why it may not, or NULL */
+static const char *fx_steady_return(Node *body, Node *ret, NodeList *cleanup) {
+    Node *e = ret ? fx_strip(ret->a) : NULL;
+    if (!e || fx_constant(e)) return NULL;
+    Sym *s = e->kind == N_IDENT ? e->sym : NULL;
+    if (!s || !(fx_local(s) || (s->kind == S_VAR && s->param)) || s->addr_taken)
+        return "it returns a value the cleanup code could change; return a local variable or a constant";
+    for (int i = 0; i < cleanup->len; i++)
+        if (fx_mentions(cleanup->items[i], s)) return xfmt("the cleanup code uses '%s', which is returned", s->name);
+    NodeList vars = {0};
+    fx_collect(body, N_VAR, &vars);
+    for (int i = 0; i < vars.len; i++)
+        if (vars.items[i]->sym != s && str_eq(vars.items[i]->name, s->name))
+            return xfmt("another variable is also named '%s'", s->name);
+    return NULL;
+}
+
+/* index of the last top-level declaration the cleanup code needs (-1 for none), or -2 with *why */
+static int fx_defer_point(Node *body, int label, NodeList *cleanup, const char **why) {
+    int p = -1;
+    for (int i = 0; i < cleanup->len; i++) {
+        NodeList ids = {0};
+        fx_collect(cleanup->items[i], N_IDENT, &ids);
+        for (int j = 0; j < ids.len; j++) {
+            Sym *s = ids.items[j]->sym;
+            if (!s || s->kind != S_VAR || s->global || s->param || !s->decl) continue;
+            int inside = 0;
+            for (int c = 0; c < cleanup->len && !inside; c++) inside = fx_owner(cleanup->items[c], s->decl) != NULL;
+            if (inside) continue;
+            int at = fx_decl_index(body, s->decl, label);
+            if (at < 0) {
+                *why = xfmt("the cleanup code uses '%s', which is declared inside a nested block", s->name);
+                return -2;
+            }
+            if (at > p) p = at;
+        }
+        vec_free(ids);
+    }
+    return p;
+}
+
+void fx_cleanup(Fix *f, Node *fn) {
+    Node *body = fn->a;
+    NodeList gotos = {0}, labels = {0}, rets = {0}, tail = {0};
+    fx_collect(body, N_GOTO, &gotos);
+    if (!gotos.len) return;
+    fx_collect(body, N_LABEL, &labels);
+    fx_collect(body, N_RETURN, &rets);
+    Loc at = gotos.items[0]->loc;
+    char *what = xfmt("'goto %s' could become 'defer', but", gotos.items[0]->name);
+    if (labels.len != 1) {
+        fx_note(f, at, "%s the function has %d labels; defer replaces a single cleanup label", what, labels.len);
+        return;
+    }
+    Node *label = labels.items[0];
+    int k = -1;
+    for (int i = 0; i < body->list.len; i++)
+        if (body->list.items[i] == label) k = i;
+    if (k < 0) {
+        fx_note(f, label->loc, "%s label '%s' is inside a nested block", what, label->name);
+        return;
+    }
+    if (label->a && label->a->kind != N_EMPTY) vec_push(tail, label->a);
+    for (int i = k + 1; i < body->list.len; i++) vec_push(tail, body->list.items[i]);
+    Node *ret = tail.len && vec_last(tail)->kind == N_RETURN ? vec_last(tail) : NULL;
+    NodeList cleanup = {0};
+    for (int i = 0; i < tail.len; i++)
+        if (tail.items[i] != ret) vec_push(cleanup, tail.items[i]);
+    if (!ret && !fx_void_fn(fn)) {
+        fx_note(f, label->loc, "%s nothing after label '%s' returns a value", what, label->name);
+        return;
+    }
+    for (int i = 0; i < rets.len; i++)
+        if (rets.items[i] != ret) {
+            fx_note(f, rets.items[i]->loc, "%s this return leaves without running the code after '%s'", what,
+                    label->name);
+            return;
+        }
+    for (int i = 0; i < cleanup.len; i++)
+        if (!fx_cleanup_ok(cleanup.items[i], 0)) {
+            fx_note(f, cleanup.items[i]->loc, "%s the code after '%s' jumps (return, goto, break or switch)", what,
+                    label->name);
+            return;
+        }
+    for (int i = 0; i < cleanup.len; i++)
+        if (!fx_cleanup_shape(cleanup.items[i])) {
+            fx_note(f, cleanup.items[i]->loc,
+                    "%s the code after '%s' isn't cleanup code (it has declarations, or statements other than calls, "
+                    "assignments, ifs and loops)",
+                    what, label->name);
+            return;
+        }
+    if (cleanup.len && !fx_releases(&cleanup)) {
+        fx_note(f, label->loc, "%s the code after '%s' releases nothing (no call there is handed a variable)", what,
+                label->name);
+        return;
+    }
+    const char *why = fx_steady_return(body, ret, &cleanup);
+    if (why) {
+        fx_note(f, ret->loc, "%s %s", what, why);
+        return;
+    }
+    int p = fx_defer_point(body, k, &cleanup, &why);
+    if (p == -2) {
+        fx_note(f, label->loc, "%s %s", what, why);
+        return;
+    }
+    int after = p >= 0 ? body->list.items[p]->stop : body->start + 1;
+    for (int i = 0; i < gotos.len; i++)
+        if (gotos.items[i]->start < after) {
+            fx_note(f, gotos.items[i]->loc, "%s this goto comes before a variable the cleanup code uses is declared",
+                    what);
+            return;
+        }
+    if (!fx_own_toks(f, body->start, body->stop)) return;
+    for (int i = body->start; i < body->stop; i++)
+        if (f->toks[i].kind == T_DIRECTIVE) {
+            fx_note(f, at, "%s the function has preprocessor directives", what);
+            return;
+        }
+    if (fx_in_macro(f, label->name)) {
+        fx_note(f, at, "%s a macro mentions '%s'", what, label->name);
+        return;
+    }
+
+    /* the text */
+    int lab = fx_tok_from(f, label->start), colon = fx_tok_to(f, label->start + 1);
+    int open = fx_tok_from(f, body->start);
+    char *indent = fx_indent(f, fx_stmt_from(f, body->list.items[0]));
+    char *outer = fx_indent(f, open);
+    const char *unit = strlen(indent) > strlen(outer) && str_starts(indent, outer) ? indent + strlen(outer) : "    ";
+    int ok = fx_starts_line(f, lab);
+    FixEdits g = {0};
+    int end = colon;
+    if (cleanup.len) {
+        int first = fx_stmt_from(f, cleanup.items[0]);
+        end = fx_stmt_to(f, vec_last(cleanup));
+        ok = ok && fx_ends_line(f, end);
+        int on_label = first < fx_line_after(f, colon);
+        if (!on_label) ok = ok && fx_ends_line(f, colon);
+        char *text = on_label ? xfmt("%s%s", indent, fx_slice(f, first, fx_line_after(f, end)))
+                              : fx_slice(f, fx_line_after(f, colon), fx_line_after(f, end));
+        Node *one = cleanup.items[0];
+        int simple = cleanup.len == 1 && one->kind == N_EXPR && f->toks[one->start].kind == T_IDENT &&
+                     f->toks[one->start + 1].kind == P_LPAREN && !strchr(fx_slice(f, first, end), '\n');
+        char *defer = simple ? xfmt("%sdefer %s", indent, fx_slice(f, first, fx_line_after(f, end)))
+                             : xfmt("%sdefer {\n%s%s}\n", indent, fx_reindent(text, unit), indent);
+        int ins;
+        if (p >= 0) {
+            int to = fx_stmt_to(f, body->list.items[p]);
+            ok = ok && fx_ends_line(f, to);
+            ins = fx_line_after(f, to);
+        } else {
+            ok = ok && fx_ends_line(f, open + 1);
+            ins = fx_line_after(f, open);
+        }
+        fx_edit(&g, ins, ins, defer);
+    } else if (!ret) {
+        ok = ok && fx_ends_line(f, colon);
+    }
+    char *jump = xstrdup("return;");
+    if (ret && ret->a) {
+        int last = f->toks[ret->stop - 1].kind == P_SEMI ? ret->stop - 1 : ret->stop;
+        char *value = fx_toks_text(f, ret->start + 1, last);
+        if (!value) return;
+        jump = xfmt("return %s;", value);
+    }
+    for (int i = 0; i < gotos.len; i++)
+        fx_edit(&g, fx_stmt_from(f, gotos.items[i]), fx_stmt_to(f, gotos.items[i]), xstrdup(jump));
+    if (ret) {
+        int r = fx_stmt_from(f, ret);
+        if (fx_starts_line(f, r)) fx_edit(&g, fx_line_begin(f, lab), fx_line_begin(f, r), xstrdup(""));
+        else fx_edit(&g, fx_line_begin(f, lab), r, xstrdup(indent));
+    } else {
+        fx_edit(&g, fx_line_begin(f, lab), fx_line_after(f, end), xstrdup(""));
+    }
+    if (!ok) {
+        vec_free(g);
+        fx_note(f, at, "%s the code around '%s' doesn't sit on lines of its own", what, label->name);
+        return;
+    }
+    if (fx_commit(f, &g) < 0) fx_note(f, at, "%s the code around '%s' doesn't sit on lines of its own", what, label->name);
+}

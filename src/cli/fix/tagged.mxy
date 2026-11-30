@@ -1,0 +1,54 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* a struct holding a C enum tag and a union, switched on by the tag, says what a Moxy enum
+   with payloads says. This is only ever a suggestion: the rewrite changes the type's layout
+   and every use of it, and moxy fix doesn't prove those equivalent. */
+
+static Node *fx_field_of(Node *s, int want_union) {
+    for (int i = 0; i < s->list.len; i++) {
+        Node *fd = s->list.items[i];
+        if (fd->kind != N_FIELD || !fd->tref || !fd->tref->resolved) continue;
+        Type *t = type_unqual(fd->tref->resolved);
+        if (!want_union && t->kind == TY_CENUM && fd->name) return fd;
+        if (want_union && t->kind == TY_STRUCT && t->is_union) return fd;
+    }
+    return NULL;
+}
+
+static void fx_tagged_struct(Fix *f, Node *root, Node *s, const char *name) {
+    if (!name || !(s->flags & F_BODY) || (s->flags & F_UNION) || s->tparams.len || s->loc.file != f->file) return;
+    Node *tag = fx_field_of(s, 0), *un = fx_field_of(s, 1);
+    if (!tag || !un) return;
+    NodeList sw = {0};
+    fx_collect(root, N_SWITCH, &sw);
+    for (int i = 0; i < sw.len; i++) {
+        Node *c = fx_strip(sw.items[i]->a);
+        if (!c || c->kind != N_MEMBER || !str_eq(c->name, tag->name)) continue;
+        Type *t = type_unqual(fx_strip(c->a)->type);
+        if (t && t->kind == TY_PTR) t = type_unqual(t->base);
+        if (!t || t->kind != TY_STRUCT || t->decl != s) continue;
+        fx_note(f, s->loc,
+                "struct %s pairs a tag ('%s') with a union and is switched on by its tag: an enum with payloads and "
+                "match would say the same, with every case checked (not rewritten: that changes the type's layout and "
+                "every use of it)",
+                name, tag->name);
+        break;
+    }
+    vec_free(sw);
+}
+
+static void fx_tagged_list(Fix *f, Node *root, NodeList *list) {
+    for (int i = 0; i < list->len; i++) {
+        Node *n = list->items[i];
+        if (n->kind == N_STRUCT) fx_tagged_struct(f, root, n, n->name);
+        else if (n->kind == N_TYPEDEF && n->tref && n->tref->kind == TR_TAG && n->tref->def &&
+                 n->tref->def->kind == N_STRUCT)
+            fx_tagged_struct(f, root, n->tref->def, n->tref->def->name ? n->tref->def->name : n->name);
+        else if (n->kind == N_DECLS || n->kind == N_NAMESPACE)
+            fx_tagged_list(f, root, &n->list);
+    }
+}
+
+void fx_tagged(Fix *f, Node *root) { fx_tagged_list(f, root, &root->list); }

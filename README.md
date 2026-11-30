@@ -283,6 +283,7 @@ A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). Libr
 | `name.out` | standard output must match exactly |
 | `name.code` | expected exit code (for example `101` for a panic) |
 | `name.err` | compilation must fail with each listed message |
+| `name.fix` | `moxy fix` must print exactly this diff and these suggestions, and the fixed program must pass the same checks |
 
 `moxy test --sanitize` runs the tests under AddressSanitizer and UndefinedBehaviorSanitizer. On Linux it also runs LeakSanitizer.
 
@@ -292,6 +293,7 @@ A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). Libr
 |---|---|
 | `moxy fmt [paths] [--check]` | format source (configure with `moxyfmt.yaml`) |
 | `moxy lint [paths]` | unused variables, shadowing, empty blocks |
+| `moxy fix [--write] [paths]` | modernize C (goto cleanup, realloc arrays, char buffers, printf); previews a diff, applies with `--write` |
 | `moxy check [--types] [paths]` | type-check only; `--types` also prints the inferred type of each `auto` local, for editors |
 | `moxy emit file.mxy [-o out.c]` | the generated C |
 

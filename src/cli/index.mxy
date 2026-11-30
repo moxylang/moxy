@@ -58,6 +58,7 @@ int project_main(int argc, char **argv);
 #include "cc.mxy"
 #include "compile.mxy"
 #include "file.mxy"
+#include "fix/index.mxy"
 #include "fmtcmd.mxy"
 #include "lintcmd.mxy"
 #include "project.mxy"

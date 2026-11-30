@@ -1,0 +1,157 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* line diffs (Myers' O(ND) algorithm) and unified diff output */
+
+typedef struct {
+    const char **at;
+    int *len;
+    int n;
+} FxLines;
+
+static FxLines fx_split(const char *s) {
+    FxLines l = {0};
+    int cap = 1;
+    for (const char *p = s; *p; p++)
+        if (*p == '\n') cap++;
+    l.at = xmalloc(sizeof(char *) * (size_t)cap);
+    l.len = xmalloc(sizeof(int) * (size_t)cap);
+    while (*s) {
+        const char *nl = strchr(s, '\n');
+        int n = nl ? (int)(nl - s) + 1 : (int)strlen(s);
+        l.at[l.n] = s;
+        l.len[l.n++] = n;
+        s += n;
+    }
+    return l;
+}
+
+static int fx_same(FxLines *a, int i, FxLines *b, int j) {
+    return a->len[i] == b->len[j] && memcmp(a->at[i], b->at[j], (size_t)a->len[i]) == 0;
+}
+
+/* the edit script: one step per line, 'e' in both, 'd' only in a, 'i' only in b */
+static char *fx_script(FxLines *a, FxLines *b, int *steps) {
+    int pre = 0, suf = 0;
+    while (pre < a->n && pre < b->n && fx_same(a, pre, b, pre)) pre++;
+    while (suf < a->n - pre && suf < b->n - pre && fx_same(a, a->n - 1 - suf, b, b->n - 1 - suf)) suf++;
+    int n = a->n - pre - suf, m = b->n - pre - suf, max = n + m, off = max + 1;
+    int *v = xcalloc((size_t)(2 * max + 3), sizeof(int));
+    int **trace = xcalloc((size_t)(max + 1), sizeof(int *));
+    int depth = 0;
+    for (int d = 0; d <= max; d++) {
+        trace[d] = xmalloc(sizeof(int) * (size_t)(2 * d + 1));
+        memcpy(trace[d], v + off - d, sizeof(int) * (size_t)(2 * d + 1));
+        int done = 0;
+        for (int k = -d; k <= d && !done; k += 2) {
+            int x = k == -d || (k != d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
+            int y = x - k;
+            while (x < n && y < m && fx_same(a, pre + x, b, pre + y)) {
+                x++;
+                y++;
+            }
+            v[off + k] = x;
+            done = x >= n && y >= m;
+        }
+        if (done) {
+            depth = d;
+            break;
+        }
+    }
+    char *rev = xmalloc((size_t)(n + m + 1));
+    int r = 0, x = n, y = m;
+    for (int d = depth; d > 0; d--) {
+        int *w = trace[d];
+        int k = x - y;
+        int pk = k == -d || (k != d && w[k - 1 + d] < w[k + 1 + d]) ? k + 1 : k - 1;
+        int px = w[pk + d], py = px - pk;
+        while (x > px && y > py) {
+            rev[r++] = 'e';
+            x--;
+            y--;
+        }
+        rev[r++] = x == px ? 'i' : 'd';
+        x = px;
+        y = py;
+    }
+    while (x > 0 && y > 0) {
+        rev[r++] = 'e';
+        x--;
+        y--;
+    }
+    char *out = xmalloc((size_t)(pre + r + suf + 1));
+    int s = 0;
+    for (int i = 0; i < pre; i++) out[s++] = 'e';
+    for (int i = r - 1; i >= 0; i--) out[s++] = rev[i];
+    for (int i = 0; i < suf; i++) out[s++] = 'e';
+    out[s] = '\0';
+    for (int d = 0; d <= max && trace[d]; d++) free(trace[d]);
+    free(trace);
+    free(v);
+    free(rev);
+    *steps = s;
+    return out;
+}
+
+static void fx_put_line(Buf *b, char mark, const char *at, int len) {
+    buf_putc(b, mark);
+    buf_putn(b, at, (size_t)len);
+    if (!len || at[len - 1] != '\n') buf_put(b, "\n\\ No newline at end of file\n");
+}
+
+/* a unified diff from a to b with three lines of context, "" when they are equal */
+char *fix_diff(const char *name, const char *a, const char *b) {
+    FxLines la = fx_split(a), lb = fx_split(b);
+    int steps;
+    char *ops = fx_script(&la, &lb, &steps);
+    int *ai = xmalloc(sizeof(int) * (size_t)(steps + 1)), *bj = xmalloc(sizeof(int) * (size_t)(steps + 1));
+    for (int t = 0, i = 0, j = 0; t <= steps; t++) {
+        ai[t] = i;
+        bj[t] = j;
+        if (t < steps && ops[t] != 'i') i++;
+        if (t < steps && ops[t] != 'd') j++;
+    }
+    Buf out = {0};
+    int t = 0;
+    while (t < steps) {
+        if (ops[t] == 'e') {
+            t++;
+            continue;
+        }
+        if (!out.len) buf_fmt(&out, "--- a/%s\n+++ b/%s\n", name, name);
+        int start = t > 3 ? t - 3 : 0, last = t;
+        for (int u = t; u < steps; u++) {
+            if (ops[u] != 'e') last = u;
+            else if (u - last > 6) break;
+        }
+        int stop = last + 4 < steps ? last + 4 : steps;
+        int na = ai[stop] - ai[start], nb = bj[stop] - bj[start];
+        buf_fmt(&out, "@@ -%d,%d +%d,%d @@\n", na ? ai[start] + 1 : ai[start], na, nb ? bj[start] + 1 : bj[start], nb);
+        for (int u = start; u < stop; u++) {
+            if (ops[u] == 'e') fx_put_line(&out, ' ', la.at[ai[u]], la.len[ai[u]]);
+            else if (ops[u] == 'd') fx_put_line(&out, '-', la.at[ai[u]], la.len[ai[u]]);
+            else fx_put_line(&out, '+', lb.at[bj[u]], lb.len[bj[u]]);
+        }
+        t = stop;
+    }
+    free(ops);
+    free(ai);
+    free(bj);
+    return buf_take(&out);
+}
+
+/* the line of a that line `line` of b stands for: the same line, or where an inserted one goes */
+int fix_map_line(const char *a, const char *b, int line) {
+    FxLines la = fx_split(a), lb = fx_split(b);
+    int steps;
+    char *ops = fx_script(&la, &lb, &steps);
+    int i = 0, j = 0;
+    for (int t = 0; t < steps; t++) {
+        if (ops[t] != 'd' && j + 1 == line) break;
+        if (ops[t] != 'i') i++;
+        if (ops[t] != 'd') j++;
+    }
+    free(ops);
+    return i + 1 > la.n && la.n ? la.n : i + 1;
+}

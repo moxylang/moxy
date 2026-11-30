@@ -1,0 +1,22 @@
+data
+cleaned up
+load 0 -> 0
+cleaned up
+load 1 -> -1
+failing late
+cleaned up
+load 2 -> -1
+small
+report done
+report done
+big
+report done
+sign -1 0 1
+cascade 1 1 0
+early 5 0 -1
+changes 5 6
+not skipped
+later
+twice 0
+later
+twice 8

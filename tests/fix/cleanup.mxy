@@ -1,0 +1,113 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* every exit goes through one cleanup label: becomes defer */
+static int load(const char *name, int fail_at) {
+    int rc = -1;
+    char *buf = NULL;
+    FILE *f = NULL;
+
+    buf = malloc(64);
+    if (!buf) goto cleanup;
+    if (fail_at == 1) goto cleanup;
+    f = fopen("/dev/null", "r");
+    if (!f) goto cleanup;
+    if (fail_at == 2) {
+        fputs("failing late\n", stdout);
+        goto cleanup;
+    }
+    strcpy(buf, name);
+    fputs(buf, stdout);
+    fputs("\n", stdout);
+    rc = 0;
+    cleanup:
+    if (f) fclose(f);
+    free(buf);
+    fputs("cleaned up\n", stdout);
+    return rc;
+}
+
+/* void function: the gotos become plain returns */
+static void report(int n) {
+    int *xs = malloc(sizeof(int) * 4);
+    if (n < 0) goto done;
+    xs[0] = n;
+    fputs(n > 9 ? "big\n" : "small\n", stdout);
+    done:
+    free(xs);
+    fputs("report done\n", stdout);
+}
+
+/* a jump to an exit label with nothing to clean up */
+static int sign(int n) {
+    int r = 0;
+    if (n == 0) goto out;
+    r = n > 0 ? 1 : -1;
+    out:
+    return r;
+}
+
+/* two labels: suggestion only */
+static int cascade(int n) {
+    int rc = 1;
+    char *a = malloc(8);
+    char *b = NULL;
+    if (n == 0) goto free_a;
+    b = malloc(8);
+    if (n == 1) goto free_b;
+    rc = 0;
+    free_b:
+    free(b);
+    free_a:
+    free(a);
+    return rc;
+}
+
+/* an early return that skips cleanup: suggestion only */
+static int early(int n) {
+    int rc = 0;
+    char *p = malloc(4);
+    if (n > 100) return -1;
+    if (n > 10) goto cleanup;
+    rc = n;
+    cleanup:
+    free(p);
+    return rc;
+}
+
+/* the cleanup changes the returned value: suggestion only */
+static int changes(int n) {
+    int rc = n;
+    char *p = malloc(4);
+    if (n > 3) goto cleanup;
+    rc = rc * 2;
+    cleanup:
+    free(p);
+    rc = rc + 1;
+    return rc;
+}
+
+/* a jump over code rather than to cleanup: suggestion only */
+static void skip(int n) {
+    if (n) goto later;
+    printf("not skipped\n");
+    later:
+    printf("later\n");
+    int twice = n * 2;
+    printf("twice %d\n", twice);
+}
+
+int main(void) {
+    for (int i = 0; i < 3; i++) printf("load %d -> %d\n", i, load("data", i));
+    report(4);
+    report(-1);
+    report(12);
+    printf("sign %d %d %d\n", sign(-5), sign(0), sign(7));
+    printf("cascade %d %d %d\n", cascade(0), cascade(1), cascade(2));
+    printf("early %d %d %d\n", early(5), early(50), early(500));
+    printf("changes %d %d\n", changes(2), changes(5));
+    skip(0);
+    skip(4);
+    return 0;
+}

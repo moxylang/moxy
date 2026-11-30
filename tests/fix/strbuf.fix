@@ -1,0 +1,61 @@
+--- a/strbuf.mxy
++++ b/strbuf.mxy
+@@ -3,35 +3,32 @@
+ 
+ /* a char buffer built with strcpy and strcat: becomes string */
+ static void greet(const char *name, int times) {
+-    char line[128];
+-    strcpy(line, "hello, ");
+-    strcat(line, name);
+-    for (int i = 0; i < times; i++) strcat(line, "!");
+-    printf("%s (%d bytes)\n", line, (int)strlen(line));
++    string line = "hello, ";
++    line += name;
++    for (int i = 0; i < times; i++) line += "!";
++    print("\(line) (\((int)strlen(line)) bytes)");
+ }
+ 
+ /* sprintf with formats that map exactly */
+ static void label(int id, const char *kind) {
+-    char buf[64];
+-    sprintf(buf, "%s #%d", kind, id);
+-    puts(buf);
+-    buf[0] = '\0';
+-    strcat(buf, "reset");
+-    puts(buf);
++    string buf = "\(kind) #\(id)";
++    print(buf);
++    buf = "";
++    buf += "reset";
++    print(buf);
+ }
+ 
+ /* snprintf that provably fits */
+ static void small(int n) {
+-    char buf[32];
+-    snprintf(buf, sizeof buf, "n=%d", n);
+-    printf("[%s]\n", buf);
++    string buf = "n=\(n)";
++    print("[\(buf)]");
+ }
+ 
+ /* snprintf that may truncate: suggestion only */
+ static void clipped(const char *s) {
+     char buf[8];
+     snprintf(buf, sizeof buf, "<%s>", s);
+-    printf("[%s]\n", buf);
++    print("[\(buf)]");
+ }
+ 
+ /* a buffer handed to a function that writes into it: suggestion only */
+@@ -39,7 +36,7 @@
+     char buf[16];
+     memset(buf, 0, sizeof buf);
+     strcpy(buf, "filled");
+-    printf("%s\n", buf);
++    print(buf);
+ }
+ 
+ int main(void) {
+strbuf.mxy:33:14: suggestion: 'buf' is built with C string calls and could be a string, but snprintf may cut its output at 7 bytes, and a string never does
+strbuf.mxy:40:12: suggestion: 'buf' is built with C string calls and could be a string, but it is passed to 'memset'

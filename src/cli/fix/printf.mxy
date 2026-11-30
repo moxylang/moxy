@@ -1,0 +1,89 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* reading it can't be changed by a call in another argument: a literal, or a local whose
+   address is never taken */
+static int fx_steady(Node *n) {
+    n = fx_strip(n);
+    switch (n->kind) {
+    case N_INT: case N_FLOAT: case N_CHAR: case N_STR: case N_BOOL: case N_NULL: return 1;
+    case N_CAST: return fx_steady(n->a);
+    case N_IDENT: return n->sym && (n->sym->kind == S_CONST || (fx_local(n->sym) && !n->sym->addr_taken));
+    default: return 0;
+    }
+}
+
+/* C leaves the order of argument evaluation open and interpolation goes left to right, so
+   at most one argument may have effects, and then only beside steady ones */
+int fx_order_safe(Node **args, int n) {
+    int effects = 0, unsteady = 0;
+    for (int i = 0; i < n; i++) {
+        if (fx_effects(args[i])) effects++;
+        else if (!fx_steady(args[i])) unsteady++;
+    }
+    return effects == 0 || (effects == 1 && unsteady == 0);
+}
+
+/* the format is one conversion and nothing else, so print(x) says it */
+static int fx_single_conv(const char *body) {
+    size_t n = strlen(body);
+    if (n < 2 || n > 5 || body[0] != '%') return 0;
+    for (size_t i = 1; i + 1 < n; i++)
+        if (body[i] != 'l' && body[i] != 'z') return 0;
+    return strchr("diucs", body[n - 1]) != NULL;
+}
+
+/* printf("...\n", args), fprintf(stdout, ...) and puts(s) as statements become print */
+static void fx_printf_stmt(Fix *f, Node *s) {
+    Node *call = fx_strip(s->a);
+    int is_puts = fx_is_call(call, "puts"), is_fprintf = fx_is_call(call, "fprintf");
+    if (!is_puts && !is_fprintf && !fx_is_call(call, "printf")) return;
+    int first = is_fprintf ? 1 : 0;
+    if (call->list.len <= first) return;
+    if (is_fprintf) {
+        Node *out = fx_strip(call->list.items[0]);
+        if (out->kind != N_IDENT || out->sym || !str_eq(out->name, "stdout")) return;
+    }
+    if (!fx_own_toks(f, s->start, s->stop) || f->toks[s->start].kind != T_IDENT ||
+        f->toks[s->start + 1].kind != P_LPAREN)
+        return;
+    int starts[64], stops[64];
+    int n = fx_call_args(f, s->start + 1, starts, stops, 64);
+    if (n != call->list.len) return;
+    char **texts = fx_arg_texts(f, starts, stops, n);
+    Node **args = call->list.items;
+    char *text = NULL;
+    if (is_puts) {
+        if (n != 1 || !texts[0] || !fx_cstringish(args[0])) return;
+        text = xfmt("print(%s)", texts[0]);
+    } else {
+        Node *fmt = fx_strip(args[first]);
+        char *body;
+        if (fmt->kind != N_STR || stops[first] != starts[first] + 1 || !fx_fmt_body(fmt->text, 1, &body)) return;
+        int nargs = n - first - 1;
+        for (int i = first + 1; i < n; i++)
+            if (!texts[i]) return;
+        if (!fx_order_safe(args + first + 1, nargs)) return;
+        long bound;
+        const char *why;
+        char *inner = fx_format(body, args + first + 1, texts + first + 1, nargs, &bound, &why);
+        if (!inner) return;
+        text = nargs == 1 && fx_single_conv(body) ? xfmt("print(%s)", texts[first + 1])
+                                                    : xfmt("print(\"%s\")", inner);
+    }
+    int close = fx_match_paren(f, s->start + 1);
+    FixEdits g = {0};
+    fx_edit(&g, fx_tok_from(f, s->start), fx_tok_to(f, close), text);
+    fx_commit(f, &g);
+}
+
+void fx_printf(Fix *f, Node *fn) {
+    /* a program that defines its own print keeps its printf calls */
+    if (scope_get(global_scope, "print")) return;
+    NodeList stmts = {0};
+    fx_collect(fn->a, N_EXPR, &stmts);
+    for (int i = 0; i < stmts.len; i++)
+        if (stmts.items[i]->stop > 0) fx_printf_stmt(f, stmts.items[i]);
+    vec_free(stmts);
+}
