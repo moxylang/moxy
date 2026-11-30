@@ -1,0 +1,269 @@
+#include <stdio.h>
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Which types implement which interfaces. A type implements an interface through an
+   impl block, or, for Eq, Ord, Hash and Format, because it is built in (numbers, strings,
+   pointers) or because every field implements it (user structs and enums get structural
+   Eq, Hash and Format). A type parameter implements exactly what its bounds name. */
+
+typedef struct {
+    Iface *iface;
+    TypeList args;
+} Bound;
+
+typedef struct {
+    Bound *items;
+    int len;
+    int cap;
+} BoundList;
+
+typedef struct {
+    Generic *g;
+    TypeList args;
+    Loc site;
+} Pending;
+
+typedef struct {
+    Pending *items;
+    int len;
+    int cap;
+} PendingList;
+
+static StrMap memo;         /* "id:iface" -> 1 yes, 2 no, 3 being decided */
+static StrMap param_bounds; /* TY_PARAM id -> BoundList * */
+static PendingList pending; /* bounds met before the impls were known */
+static int impls_ready;
+
+void bounds_reset(void) {
+    strmap_free(&memo);
+    strmap_free(&param_bounds);
+    pending.len = 0;
+    impls_ready = 0;
+}
+
+static TypeParam *tparam_of(Type *p, int *index) {
+    Generic *g = p->generic;
+    if (!g) return NULL;
+    for (int i = 0; i < g->params.len; i++)
+        if (g->params.items[i] == p) {
+            if (index) *index = i;
+            return &g->decl->tparams.items[i];
+        }
+    for (int i = 0; i < g->decl->tparams.len; i++)
+        if (str_eq(g->decl->tparams.items[i].name, p->name)) {
+            if (index) *index = i;
+            return &g->decl->tparams.items[i];
+        }
+    return NULL;
+}
+
+/* the bounds of a type parameter, resolved in its generic's scope */
+static BoundList *bounds_of(Type *p, int quiet) {
+    char key[24];
+    snprintf(key, sizeof key, "%d", p->id);
+    BoundList *bl = strmap_get(&param_bounds, key);
+    if (bl) return bl;
+    bl = xcalloc(1, sizeof(BoundList));
+    strmap_put(&param_bounds, key, bl);
+    TypeParam *tp = tparam_of(p, NULL);
+    if (!tp) return bl;
+    Scope *saved = cur_scope;
+    cur_scope = p->generic->scope;
+    for (int i = 0; i < tp->bounds.len; i++) {
+        Bound b = {0};
+        b.iface = iface_ref(tref_copy(tp->bounds.items[i]), &b.args, quiet);
+        if (b.iface) vec_push(*bl, b);
+    }
+    cur_scope = saved;
+    return bl;
+}
+
+/* report bounds that name no interface; once per generic declaration */
+void declare_bounds(Generic *g) {
+    for (int i = 0; i < g->params.len; i++) bounds_of(g->params.items[i], 0);
+}
+
+static int args_match(TypeList *a, TypeList *b) {
+    if (!a || !b) return 1;
+    if (a->len != b->len) return 0;
+    for (int i = 0; i < a->len; i++)
+        if (!type_eq(a->items[i], b->items[i])) return 0;
+    return 1;
+}
+
+int param_has(Type *p, Iface *i) {
+    BoundList *bl = bounds_of(p, 1);
+    for (int k = 0; k < bl->len; k++)
+        if (bl->items[k].iface == i) return 1;
+    return 0;
+}
+
+static int param_has_args(Type *p, Iface *i, TypeList *args) {
+    BoundList *bl = bounds_of(p, 1);
+    for (int k = 0; k < bl->len; k++)
+        if (bl->items[k].iface == i && args_match(&bl->items[k].args, args)) return 1;
+    return 0;
+}
+
+/* the bound interface declaring a method; 0 when none does */
+int param_methods(Type *p, const char *name, Iface **found, TypeList *args) {
+    BoundList *bl = bounds_of(p, 1);
+    for (int k = 0; k < bl->len; k++) {
+        if (!iface_method(bl->items[k].iface, name)) continue;
+        *found = bl->items[k].iface;
+        *args = bl->items[k].args;
+        return 1;
+    }
+    return 0;
+}
+
+static int fields_have(Node *decl, Iface *i) {
+    for (int k = 0; k < decl->list.len; k++) {
+        Node *f = decl->list.items[k];
+        if (f->kind == N_FIELD && f->type && !satisfies(f->type, i, NULL)) return 0;
+    }
+    return 1;
+}
+
+static int payloads_have(Node *decl, Iface *i) {
+    for (int k = 0; k < decl->list.len; k++) {
+        Node *v = decl->list.items[k];
+        for (int j = 0; j < v->params.len; j++) {
+            Type *pt = v->params.items[j].type->resolved;
+            if (pt && !satisfies(pt, i, NULL)) return 0;
+        }
+    }
+    return 1;
+}
+
+/* Eq, Ord, Hash and Format without an impl */
+static int builtin_has(Type *u, Iface *i) {
+    int w = i->std;
+    if (w == STD_FORMAT) return u->kind != TY_VOID;
+    if (w != STD_EQ && w != STD_ORD && w != STD_HASH) return 0;
+    if (type_is_arith(u) || u->kind == TY_STRING) return 1;
+    switch (u->kind) {
+    case TY_PTR: case TY_NULL: case TY_FUNC:
+        return 1;
+    case TY_NAMED: case TY_UNKNOWN:
+        return w != STD_ORD;
+    case TY_LIST:
+        return w != STD_ORD && satisfies(u->base, i, NULL);
+    case TY_MAP:
+        return w == STD_EQ && satisfies(u->key, i, NULL) && satisfies(u->base, i, NULL);
+    case TY_RESULT:
+        return w != STD_ORD && (type_unqual(u->base)->kind == TY_VOID || satisfies(u->base, i, NULL));
+    case TY_STRUCT:
+        if (u->is_ref) return w != STD_ORD;
+        if (w == STD_ORD) return 0;
+        if (!u->decl || u->is_union) return 1;
+        return fields_have(u->decl, i);
+    case TY_ENUM:
+        if (w == STD_ORD) return 0;
+        return !u->decl || payloads_have(u->decl, i);
+    default:
+        return 0;
+    }
+}
+
+int satisfies(Type *t, Iface *i, TypeList *args) {
+    Type *u = type_unqual(t);
+    if (!u || !i) return 0;
+    if (u->kind == TY_UNKNOWN) return 1;
+    if (u->kind == TY_PARAM) return param_has_args(u, i, args);
+    if (args && args->len) return impl_of(u, i, args, NULL);
+    char key[64];
+    snprintf(key, sizeof key, "%d:%s", u->id, i->name);
+    intptr_t seen = (intptr_t)strmap_get(&memo, key);
+    if (seen) return seen != 2;
+    strmap_put(&memo, key, (void *)3);
+    int r = impl_of(u, i, NULL, NULL) || builtin_has(u, i);
+    strmap_put(&memo, key, (void *)(intptr_t)(r ? 1 : 2));
+    return r;
+}
+
+static char *iface_display(Iface *i, TypeList *args) {
+    if (!args || !args->len) return xstrdup(i->name);
+    Buf b = {0};
+    buf_fmt(&b, "%s<", i->name);
+    for (int k = 0; k < args->len; k++) {
+        char *a = type_str(args->items[k]);
+        buf_fmt(&b, "%s%s", k ? ", " : "", a);
+        free(a);
+    }
+    buf_put(&b, ">");
+    return buf_take(&b);
+}
+
+static const char *owner_name(Generic *g) {
+    if (g->decl->kind == N_IMPL) return "this impl";
+    return g->decl->name;
+}
+
+/* each argument against its parameter's bounds; reports every one missing */
+int check_bounds(Generic *g, TypeList *args, Loc site) {
+    if (!impls_ready) {
+        Pending p = {g, *args, site};
+        vec_push(pending, p);
+        return 1;
+    }
+    int ok = 1;
+    for (int k = 0; k < g->params.len && k < args->len; k++) {
+        Type *a = args->items[k];
+        if (!a || type_unqual(a)->kind == TY_UNKNOWN) continue;
+        BoundList *bl = bounds_of(g->params.items[k], 1);
+        TypeParam *tp = &g->decl->tparams.items[k];
+        for (int j = 0; j < bl->len; j++) {
+            Bound *b = &bl->items[j];
+            TypeList bargs = {0};
+            for (int m = 0; m < b->args.len; m++) vec_push(bargs, generic_subst(g, args, b->args.items[m]));
+            if (satisfies(a, b->iface, &bargs)) continue;
+            char *as = type_str(a), *is = iface_display(b->iface, &bargs);
+            char *bs = iface_display(b->iface, &b->args);
+            diag_error(site, "%s does not implement %s", as, is);
+            diag_note(tp->loc, "required by the bound %s: %s on %s", tp->name, bs, owner_name(g));
+            Type *ua = type_unqual(a);
+            if (ua->kind == TY_PARAM) diag_hint("add the bound where %s is declared: <%s: %s>", ua->name, ua->name, bs);
+            else if (b->iface->std == IF_USER || b->iface->std == STD_ORD || b->iface->std == IF_INTO)
+                diag_hint("implement it: impl %s for %s { ... }", is, as);
+            free(as);
+            free(is);
+            free(bs);
+            ok = 0;
+        }
+    }
+    return ok;
+}
+
+/* the impls are known: check the bounds that were met before */
+void bounds_ready(void) {
+    impls_ready = 1;
+    for (int i = 0; i < pending.len; i++) check_bounds(pending.items[i].g, &pending.items[i].args, pending.items[i].site);
+    pending.len = 0;
+}
+
+/* inside an instance of a bounded generic, the impl a bound of the receiver's parameter
+   names for this method: show<T: Into<string>> calls the Into<string> impl's into() */
+Impl *bound_impl(Type *recv, const char *method) {
+    FnCtx *f = cur_fn;
+    while (f && f->is_lambda && f->outer) f = f->outer;
+    Sym *s = f && f->node ? f->node->sym : NULL;
+    if (!s || !s->origin) return NULL;
+    Generic *g = s->origin;
+    for (int k = 0; k < g->params.len && k < s->oargs.len; k++) {
+        if (!type_eq(s->oargs.items[k], recv)) continue;
+        BoundList *bl = bounds_of(g->params.items[k], 1);
+        for (int j = 0; j < bl->len; j++) {
+            Bound *b = &bl->items[j];
+            if (!iface_method(b->iface, method)) continue;
+            TypeList bargs = {0};
+            for (int m = 0; m < b->args.len; m++) vec_push(bargs, generic_subst(g, &s->oargs, b->args.items[m]));
+            Impl *im = NULL;
+            if (impl_of(recv, b->iface, &bargs, &im) && im) return im;
+        }
+    }
+    return NULL;
+}

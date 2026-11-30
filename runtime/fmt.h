@@ -1,4 +1,12 @@
 /* moxy runtime: formatting and value witnesses for builtin types */
+/* the shortest digits can come out as 1e+01; below 1e16 write them out as 10 instead */
+MXY_FN void mxy_fmt_plain(char *tmp, size_t size, int prec, double v) {
+    const char *e = strchr(tmp, 'e');
+    if (!e) return;
+    int exp = atoi(e + 1);
+    if (exp >= prec && exp < 16) snprintf(tmp, size, "%.*g", exp + 1, v);
+}
+
 MXY_FN void mxy_fmt_double(mxy_buf *b, double v) {
     char tmp[64];
     if (v != v) {
@@ -9,10 +17,12 @@ MXY_FN void mxy_fmt_double(mxy_buf *b, double v) {
         mxy_buf_puts(b, v > 0 ? "inf" : "-inf");
         return;
     }
-    for (int prec = 1; prec <= 17; prec++) {
+    int prec = 1;
+    for (; prec <= 17; prec++) {
         snprintf(tmp, sizeof(tmp), "%.*g", prec, v);
         if (strtod(tmp, NULL) == v) break;
     }
+    mxy_fmt_plain(tmp, sizeof(tmp), prec, v);
     mxy_buf_puts(b, tmp);
     if (!strpbrk(tmp, ".eni")) mxy_buf_puts(b, ".0");
 }
@@ -23,10 +33,12 @@ MXY_FN void mxy_fmt_float(mxy_buf *b, float v) {
         mxy_buf_puts(b, "nan");
         return;
     }
-    for (int prec = 1; prec <= 9; prec++) {
+    int prec = 1;
+    for (; prec <= 9; prec++) {
         snprintf(tmp, sizeof(tmp), "%.*g", prec, (double)v);
         if (strtof(tmp, NULL) == v) break;
     }
+    mxy_fmt_plain(tmp, sizeof(tmp), prec, (double)v);
     mxy_buf_puts(b, tmp);
     if (!strpbrk(tmp, ".eni")) mxy_buf_puts(b, ".0");
 }

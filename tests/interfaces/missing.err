@@ -1,0 +1,3 @@
+impl Shape for Square is missing method 'name'
+method 'area' doesn't match interface Shape: expected double area(), found int area()
+'extra' is not a method of interface Shape

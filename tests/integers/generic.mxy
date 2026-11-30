@@ -1,6 +1,11 @@
-T twice<T: Num>(T x) { return x + x; }
+// arithmetic reached through a bounded type parameter is checked per instance
+interface Num { Self plus(Self other); }
 
-// a generic instance checks its own arithmetic
+impl Num for int { int plus(int other) { return *self + other; } }
+impl Num for double { double plus(double other) { return *self + other; } }
+
+T twice<T: Num>(T x) { return x.plus(x); }
+
 void main() {
     print(twice(2.5), twice(21));
     print(twice(2000000000));

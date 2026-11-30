@@ -1,0 +1,175 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* impl and interface blocks. `impl`, `interface` and `dyn` are contextual words: each
+   means something only where C would otherwise be a syntax error. */
+
+static StrMap iface_names;
+
+static const char *std_ifaces[] = {"Eq", "Ord", "Hash", "Format", "Into", "Drop", NULL};
+
+int is_iface_name(const char *name) {
+    for (int i = 0; std_ifaces[i]; i++)
+        if (strcmp(std_ifaces[i], name) == 0) return 1;
+    const char *leaf = name;
+    for (const char *p = name; (p = strstr(p, "::")); p += 2) leaf = p + 2;
+    return strmap_get(&iface_names, leaf) != NULL;
+}
+
+/* learn interface names before parsing, so `dyn Shape` parses wherever it is used */
+void ifaces_prescan(void) {
+    strmap_free(&iface_names);
+    for (int i = 0; i + 2 < P.len; i++) {
+        Token *t = &P.toks[i];
+        if (t->kind == T_IDENT && strcmp(t->text, "interface") == 0 && P.toks[i + 1].kind == T_IDENT &&
+            (P.toks[i + 2].kind == P_LBRACE || P.toks[i + 2].kind == P_LT))
+            strmap_put(&iface_names, P.toks[i + 1].text, (void *)1);
+    }
+}
+
+/* `dyn Name` at `ahead`, where Name is an interface */
+int dyn_ahead(int ahead) {
+    Token *t = peek_at(ahead);
+    return t->kind == T_IDENT && strcmp(t->text, "dyn") == 0 && !types_has("dyn") &&
+           peek_at(ahead + 1)->kind == T_IDENT && is_iface_name(peek_at(ahead + 1)->text);
+}
+
+static char *path_after(Token *first) {
+    Buf b = {0};
+    buf_put(&b, first->text);
+    while (at(P_COLONCOLON) && peek_at(1)->kind == T_IDENT) {
+        next();
+        buf_put(&b, "::");
+        buf_put(&b, next()->text);
+    }
+    return buf_take(&b);
+}
+
+/* dyn Shape, dyn Into<string> */
+TypeRef *parse_dyn(void) {
+    Token *kw = next();
+    TypeRef *d = tref_new(TR_DYN, kw->loc);
+    d->name = path_after(next());
+    if (at(P_LT) && angle_ahead(0)) parse_targs(&d->targs);
+    return d;
+}
+
+int impl_ahead(void) {
+    if (!at_word("impl") || types_has("impl")) return 0;
+    Token *n = peek_at(1);
+    return n->kind == T_IDENT || n->kind == P_LT || n->kind == K_STRING || n->kind == K_INT || n->kind == K_CHAR ||
+           n->kind == K_LONG || n->kind == K_DOUBLE || n->kind == K_FLOAT || n->kind == K_SHORT || n->kind == K_BOOL ||
+           n->kind == K_UNSIGNED || n->kind == K_SIGNED || n->kind == K_STRUCT;
+}
+
+int interface_ahead(void) {
+    return at_word("interface") && peek_at(1)->kind == T_IDENT &&
+           (peek_at(2)->kind == P_LBRACE || peek_at(2)->kind == P_LT);
+}
+
+/* `Self` names the implementing type inside both kinds of block */
+static int push_self(TypeParamList *tparams) {
+    int depth = tparams_push(tparams);
+    TypeParamList self = {0};
+    TypeParam tp = {"Self", peek()->loc, {0}};
+    vec_push(self, tp);
+    tparams_push(&self);
+    free(self.items);
+    return depth;
+}
+
+static Param self_param(Loc loc) {
+    TypeRef *t = tref_new(TR_NAME, loc);
+    t->name = xstrdup("Self");
+    Param p = {xstrdup("self"), t, loc, NULL};
+    return p;
+}
+
+/* `T pick<T>(...)` inside a block: generic methods aren't supported yet */
+static void no_method_tparams(void) {
+    for (int i = P.pos; i + 1 < P.len; i++) {
+        TokKind k = P.toks[i].kind;
+        if (k == P_LPAREN || k == P_SEMI || k == P_LBRACE || k == P_RBRACE || k == T_EOF) return;
+        if (k != T_IDENT || P.toks[i + 1].kind != P_LT) continue;
+        int close = targs_close(i + 1);
+        if (close > 0 && P.toks[close + 1].kind == P_LPAREN)
+            fail(P.toks[i].loc, "methods can't have their own type parameters yet");
+    }
+}
+
+static void method_list(Node *owner, int iface) {
+    expect(P_LBRACE, "'{'");
+    while (!at(P_RBRACE)) {
+        if (at(T_EOF)) fail(owner->loc, "unterminated %s block", iface ? "interface" : "impl");
+        if (accept(P_SEMI)) continue;
+        Loc loc = peek()->loc;
+        no_method_tparams();
+        Node *group = parse_decl_group(1);
+        for (int i = 0; i < group->list.len; i++) {
+            Node *d = group->list.items[i];
+            if (d->kind != N_FUNC)
+                fail(d->loc.line ? d->loc : loc, iface ? "an interface holds method declarations only"
+                                                        : "an impl block holds methods only; fields belong in the type");
+            if (d->tparams.len) fail(d->loc, "methods can't have their own type parameters yet");
+            d->flags |= F_METHOD;
+            if (d->flags & F_STATIC) {
+                d->flags &= ~F_STATIC;
+            } else {
+                d->flags |= F_SELF;
+                ParamList params = {0};
+                vec_push(params, self_param(d->loc));
+                for (int j = 0; j < d->params.len; j++) vec_push(params, d->params.items[j]);
+                d->params = params;
+            }
+            if (!iface && !d->a) fail(d->loc, "method '%s' needs a body", d->name);
+            vec_push(owner->list, d);
+        }
+    }
+    expect(P_RBRACE, iface ? "'}' to close the interface" : "'}' to close the impl block");
+}
+
+/* is `Name for` or `Name<...> for` next: the interface of `impl Iface for Type` */
+static int iface_header_ahead(void) {
+    if (!at(T_IDENT)) return 0;
+    int i = 0;
+    while (peek_at(i + 1)->kind == P_COLONCOLON && peek_at(i + 2)->kind == T_IDENT) i += 2;
+    if (peek_at(i + 1)->kind == K_FOR) return 1;
+    if (peek_at(i + 1)->kind != P_LT) return 0;
+    int close = targs_close(P.pos + i + 1);
+    return close > 0 && P.toks[close + 1].kind == K_FOR;
+}
+
+/* impl Point { ... }, impl Shape for Point { ... }, impl<T> Pair<T, T> { ... } */
+Node *parse_impl(void) {
+    Token *kw = next();
+    Node *n = mk(N_IMPL, kw->loc);
+    if (at(P_LT)) parse_tparams(&n->tparams);
+    int depth = push_self(&n->tparams);
+    if (iface_header_ahead()) {
+        Token *name = next();
+        Node *ta = mk(N_TYPEARG, name->loc);
+        ta->tref = tref_new(TR_NAME, name->loc);
+        ta->tref->name = path_after(name);
+        if (at(P_LT)) parse_targs(&ta->tref->targs);
+        next(); /* for */
+        n->a = ta;
+    }
+    n->tref = parse_type_name();
+    method_list(n, 0);
+    tparams_pop(depth);
+    return n;
+}
+
+/* interface Shape { double area(); string name() { return "shape"; } } */
+Node *parse_interface(void) {
+    next();
+    Token *name = expect(T_IDENT, "an interface name");
+    Node *n = mk(N_INTERFACE, name->loc);
+    n->name = xstrdup(name->text);
+    if (at(P_LT)) parse_tparams(&n->tparams);
+    int depth = push_self(&n->tparams);
+    method_list(n, 1);
+    tparams_pop(depth);
+    return n;
+}

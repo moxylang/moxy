@@ -1,0 +1,36 @@
+// unmet bounds name the type, the interface and the bound that asked for it
+interface Shape { double area(); }
+
+struct P { int x; }
+struct Sq { double s; }
+
+impl Shape for Sq {
+    double area() { return self.s; }
+}
+
+double total<T: Shape>(T[] xs) { return 0; }
+
+struct Sorted<T: Ord> { T[] items; }
+
+T pick<T: Hash + Eq>(T a) { return a; }
+
+string conv<T: Into<string>>(T x) { return x.into(); }
+
+U first<U>(U[] xs) {
+    return xs[0].area();
+}
+
+double nobound<T>(T x) { return x.area(); }
+
+double wrong<T: Bogus>(T x) { return 0; }
+
+double typebound<T: P>(T x) { return 0; }
+
+void main() {
+    total([Sq{ 1 }]);
+    total([P{ 1 }]);
+    Sorted<P> s = Sorted<P>{ .items = [] };
+    fn(int) -> int f = (int x) => x;
+    pick(f);
+    conv(5);
+}

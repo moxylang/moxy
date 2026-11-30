@@ -159,6 +159,11 @@ int parse_specifiers(Specs *out) {
                 next();
                 continue;
             }
+            if (dyn_ahead(0)) {
+                named = parse_dyn();
+                saw = 1;
+                continue;
+            }
             if (is_type_start_at(0)) {
                 Token *n = peek();
                 if ((strcmp(n->text, "Result") == 0 || strcmp(n->text, "Future") == 0 ||
@@ -382,6 +387,11 @@ int moxy_enum_ahead(void) {
         if (k == P_ASSIGN && depth == 0) return 0;
     }
     TokKind after = P.toks[close + 1].kind;
+    if (after == T_IDENT && (strcmp(P.toks[close + 1].text, "impl") == 0 || strcmp(P.toks[close + 1].text, "interface") == 0)) {
+        /* `enum E { A, B } impl;` declares a variable named impl, as in C */
+        TokKind next = P.toks[close + 2].kind;
+        return next != P_SEMI && next != P_COMMA && next != P_ASSIGN && next != P_LBRACKET;
+    }
     return after != P_SEMI && after != T_IDENT && after != P_STAR;
 }
 

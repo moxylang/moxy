@@ -1,0 +1,252 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Interfaces. The standard ones (Eq, Ord, Hash, Format, Into, Drop) are built here as if
+   they had been written in Moxy; user interfaces come from `interface` blocks. Interface
+   names live apart from ordinary names, so a C typedef called Hash never collides. */
+
+Type *ty_buf;
+static StrMap ifaces;
+static Iface *stds[IF_USER];
+
+static TypeRef *tname(const char *name) {
+    TypeRef *t = tref_new(TR_NAME, (Loc){0});
+    t->name = xstrdup(name);
+    return t;
+}
+
+static Node *builtin_method(const char *ret, const char *name, TypeRef *arg) {
+    Node *fn = node_new(N_FUNC, (Loc){0});
+    fn->name = xstrdup(name);
+    fn->tref = tname(ret);
+    fn->flags = F_METHOD | F_SELF;
+    Param self = {xstrdup("self"), tname("Self"), (Loc){0}, NULL};
+    vec_push(fn->params, self);
+    if (arg) {
+        Param p = {xstrdup(arg->kind == TR_PTR ? "b" : "other"), arg, (Loc){0}, NULL};
+        vec_push(fn->params, p);
+    }
+    return fn;
+}
+
+static Iface *add_iface(Node *decl, int std) {
+    Iface *i = xcalloc(1, sizeof(Iface));
+    i->decl = decl;
+    i->std = std;
+    i->name = *decl->ns ? xfmt("%s::%s", decl->ns, decl->name) : xstrdup(decl->name);
+    i->cname = cname_for(decl->ns, decl->name);
+    strmap_put(&ifaces, i->name, i);
+    return i;
+}
+
+static void std_iface_new(int which, const char *name, Node *m) {
+    Node *n = node_new(N_INTERFACE, (Loc){0});
+    n->name = xstrdup(name);
+    n->ns = xstrdup("");
+    vec_push(n->list, m);
+    if (which == IF_INTO) {
+        TypeParam u = {xstrdup("U"), (Loc){0}, {0}};
+        vec_push(n->tparams, u);
+    }
+    stds[which] = add_iface(n, which);
+}
+
+void ifaces_reset(void) {
+    strmap_free(&ifaces);
+    ty_buf = type_named("Buf");
+    free(ty_buf->cname);
+    ty_buf->cname = xstrdup("mxy_buf");
+    std_iface_new(STD_EQ, "Eq", builtin_method("bool", "eq", tname("Self")));
+    std_iface_new(STD_ORD, "Ord", builtin_method("int", "cmp", tname("Self")));
+    std_iface_new(STD_HASH, "Hash", builtin_method("uint64_t", "hash", NULL));
+    TypeRef *buf = tref_new(TR_PTR, (Loc){0});
+    buf->inner = tname("Buf");
+    std_iface_new(STD_FORMAT, "Format", builtin_method("void", "format", buf));
+    std_iface_new(IF_INTO, "Into", builtin_method("U", "into", NULL));
+    std_iface_new(STD_DROP, "Drop", builtin_method("void", "drop", NULL));
+}
+
+Iface *std_iface(int which) { return stds[which]; }
+
+/* the interface behind a dyn type */
+Iface *iface_of_decl(Node *decl) {
+    char *full = decl->ns && *decl->ns ? xfmt("%s::%s", decl->ns, decl->name) : xstrdup(decl->name);
+    Iface *i = strmap_get(&ifaces, full);
+    free(full);
+    return i;
+}
+
+void declare_iface(Node *n) {
+    char *full = *n->ns ? xfmt("%s::%s", n->ns, n->name) : xstrdup(n->name);
+    Iface *prev = strmap_get(&ifaces, full);
+    if (prev) {
+        if (prev->std != IF_USER) diag_error(n->loc, "'%s' is a standard interface; pick another name", n->name);
+        else {
+            diag_error(n->loc, "interface '%s' is declared twice", n->name);
+            diag_note(prev->decl->loc, "first declaration is here");
+        }
+        free(full);
+        return;
+    }
+    free(full);
+    StrMap seen = {0};
+    for (int i = 0; i < n->list.len; i++) {
+        Node *m = n->list.items[i];
+        if (strmap_get(&seen, m->name)) diag_error(m->loc, "interface %s declares '%s' twice", n->name, m->name);
+        strmap_put(&seen, m->name, m);
+        if (!(m->flags & F_SELF)) diag_error(m->loc, "interface methods can't be static");
+        for (int j = 1; j < m->params.len; j++)
+            if (str_eq(m->params.items[j].name, "self"))
+                diag_error(m->params.items[j].loc, "'self' is implicit in methods; remove this parameter");
+    }
+    strmap_free(&seen);
+    vec_push(prog.ifaces, n);
+    add_iface(n, IF_USER);
+}
+
+/* a name as written, looked up from the current namespace outwards */
+Iface *iface_lookup(const char *name) {
+    const char *ns = cur_scope && cur_scope->ns ? cur_scope->ns : "";
+    char *path = xstrdup(ns);
+    for (;;) {
+        char *full = *path ? xfmt("%s::%s", path, name) : xstrdup(name);
+        Iface *i = strmap_get(&ifaces, full);
+        free(full);
+        if (i) {
+            free(path);
+            return i;
+        }
+        if (!*path) break;
+        char *cut = NULL;
+        for (char *p = path; (p = strstr(p, "::")); p += 2) cut = p;
+        if (cut) *cut = '\0';
+        else *path = '\0';
+    }
+    free(path);
+    return NULL;
+}
+
+/* Name or Name<args> naming an interface; args receives its resolved arguments */
+Iface *iface_ref(TypeRef *tr, TypeList *args, int quiet) {
+    Iface *i = iface_lookup(tr->name);
+    if (!i) {
+        if (!quiet) {
+            Sym *s = lookup_quiet(tr->name);
+            if (s && s->kind == S_TYPE) diag_error(tr->loc, "'%s' is a type, not an interface", tr->name);
+            else diag_error(tr->loc, "unknown interface '%s'", tr->name);
+        }
+        return NULL;
+    }
+    int want = i->decl->tparams.len;
+    if (tr->targs.len != want) {
+        if (!quiet) {
+            if (want) diag_error(tr->loc, "interface %s takes %d type argument%s, as in %s<string>", i->name, want, want == 1 ? "" : "s", i->name);
+            else diag_error(tr->loc, "interface %s takes no type arguments", i->name);
+        }
+        return NULL;
+    }
+    TypeList out = {0};
+    for (int k = 0; k < tr->targs.len; k++) vec_push(out, resolve_type(tr->targs.items[k]));
+    if (args) *args = out;
+    return i;
+}
+
+Node *iface_method(Iface *i, const char *name) {
+    for (int k = 0; k < i->decl->list.len; k++)
+        if (str_eq(i->decl->list.items[k]->name, name)) return i->decl->list.items[k];
+    return NULL;
+}
+
+/* a scope in which the interface's own signatures resolve: Self and its parameters bound */
+Scope *iface_scope(Iface *i, TypeList *args, Scope *parent, Type *self) {
+    Scope *s = xcalloc(1, sizeof(Scope));
+    s->parent = parent;
+    s->kind = SC_NS;
+    s->ns = parent && parent->ns ? parent->ns : xstrdup("");
+    Sym *st = sym_new(S_TYPE, "Self", (Loc){0});
+    st->type = self;
+    st->used = 1;
+    scope_declare(s, st);
+    for (int k = 0; i && k < i->decl->tparams.len && args && k < args->len; k++) {
+        Sym *p = sym_new(S_TYPE, i->decl->tparams.items[k].name, (Loc){0});
+        p->type = args->items[k];
+        p->used = 1;
+        scope_declare(s, p);
+    }
+    return s;
+}
+
+/* a method signature uses Self somewhere other than the receiver */
+static int mentions_self(TypeRef *t) {
+    if (!t) return 0;
+    if (t->kind == TR_NAME && str_eq(t->name, "Self")) return 1;
+    if (mentions_self(t->inner) || mentions_self(t->key)) return 1;
+    for (int k = 0; k < t->params.len; k++)
+        if (mentions_self(t->params.items[k])) return 1;
+    for (int k = 0; k < t->targs.len; k++)
+        if (mentions_self(t->targs.items[k])) return 1;
+    return 0;
+}
+
+/* dyn Shape */
+Type *resolve_dyn(TypeRef *tr) {
+    Iface *i = iface_ref(tr, NULL, 0);
+    if (!i) return ty_unknown;
+    if (i->decl->tparams.len) {
+        diag_error(tr->loc, "dyn %s: generic interfaces can't be used with dyn yet", i->name);
+        return ty_unknown;
+    }
+    if (i->std == STD_DROP) {
+        diag_error(tr->loc, "dyn Drop has no methods to call; every dyn value already drops what it holds");
+        return ty_unknown;
+    }
+    if (!i->dyn) {
+        for (int k = 0; k < i->decl->list.len; k++) {
+            Node *m = i->decl->list.items[k];
+            for (int j = 1; j < m->params.len; j++)
+                if (mentions_self(m->params.items[j].type)) {
+                    diag_error(tr->loc, "interface %s can't be used with dyn: method '%s' takes Self", i->name, m->name);
+                    diag_hint("a dyn value doesn't know which type it holds, so it can't accept another one");
+                    return ty_unknown;
+                }
+            if (mentions_self(m->tref)) {
+                diag_error(tr->loc, "interface %s can't be used with dyn: method '%s' returns Self", i->name, m->name);
+                return ty_unknown;
+            }
+        }
+        char *name = xfmt("dyn %s", i->name);
+        char *cname = xfmt("dyn_%s", i->cname);
+        i->dyn = type_dyn(i->decl, name, cname, (TypeList){0});
+        free(name);
+        free(cname);
+    }
+    return i->dyn;
+}
+
+/* a method's signature for a receiver of type self, self first */
+Type *iface_sig(Iface *i, Node *m, TypeList *args, Type *self) {
+    Scope *saved = cur_scope;
+    cur_scope = iface_scope(i, args, ns_scope(i->decl->ns), self);
+    TypeList params = {0};
+    vec_push(params, self);
+    for (int k = 1; k < m->params.len; k++) {
+        Type *p = resolve_type(tref_copy(m->params.items[k].type));
+        Type *u = type_unqual(p);
+        if (u->kind == TY_ARRAY) p = type_ptr(u->base);
+        vec_push(params, p);
+    }
+    Type *ret = resolve_type(tref_copy(m->tref));
+    cur_scope = saved;
+    return type_func(ret, params, 0);
+}
+
+/* an interface declaring a method of this name, for hints */
+Iface *iface_declaring(const char *method) {
+    for (int k = 0; k < ifaces.cap; k++) {
+        Iface *i = ifaces.vals[k];
+        if (ifaces.keys[k] && i && iface_method(i, method)) return i;
+    }
+    return NULL;
+}

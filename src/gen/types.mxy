@@ -219,6 +219,15 @@ static void emit_moxy_enum_head(Node *decl) {
     close_cond(b, decl->cond);
 }
 
+/* the type descriptor closes a ref struct's helpers, which then join the rest */
+static void ref_descriptor(Type *u, Buf *own) {
+    const char *T = u->cname;
+    buf_fmt(own, "static const mxy_type __mxy_type_%s = {__mxy_dropf_%s, __mxy_fmtf_%s, \"%s\", sizeof(%s), MXY_DEBUG};\n", T, T,
+            T, u->name, T);
+    buf_put(&out.helpers, buf_str(own));
+    buf_free(own);
+}
+
 static void emit_ref_helpers(Type *u) {
     Node *decl = u->decl;
     const char *T = u->cname;
@@ -227,6 +236,10 @@ static void emit_ref_helpers(Type *u) {
     Buf *b = &own;
     buf_fmt(&out.hproto, "static void __mxy_dropf_%s(void *p);\nstatic void __mxy_fmtf_%s(mxy_buf *b, const void *p);\n", T, T);
     buf_fmt(b, "static void __mxy_dropf_%s(void *p) {\n    %s *o = (%s *)p;\n    (void)o;\n", T, T, T);
+    if (u->std[STD_DROP]) {
+        need_proto(u->std[STD_DROP]);
+        buf_fmt(b, "    %s(o);\n", u->std[STD_DROP]->cname);
+    }
     for (int i = 0; i < decl->list.len; i++) {
         Node *f = decl->list.items[i];
         if (f->kind != N_FIELD || !f->name || !managed(f->type)) continue;
@@ -239,6 +252,12 @@ static void emit_ref_helpers(Type *u) {
     buf_put(b, "}\n");
     buf_fmt(b, "static void __mxy_fmtf_%s(mxy_buf *b, const void *p) {\n    const %s *x = (const %s *)p;\n    (void)x;\n",
             T, T, T);
+    if (u->std[STD_FORMAT]) {
+        need_proto(u->std[STD_FORMAT]);
+        buf_fmt(b, "    %s((%s *)p, b);\n}\n", u->std[STD_FORMAT]->cname, T);
+        ref_descriptor(u, b);
+        return;
+    }
     buf_fmt(b, "    mxy_buf_puts(b, \"%s {\");\n", u->name);
     int first = 1;
     for (int i = 0; i < decl->list.len; i++) {
@@ -249,7 +268,7 @@ static void emit_ref_helpers(Type *u) {
         Type *fu = type_unqual(f->type);
         if (f->a) {
             buf_fmt(b, "    MXY_FMT_ANY(b, x->%s);\n", f->name);
-        } else if (fu->kind == TY_STRUCT && fu->is_ref) {
+        } else if (fu->kind == TY_STRUCT && fu->is_ref && !fu->std[STD_FORMAT]) {
             buf_fmt(b, "    if (x->%s) mxy_buf_printf(b, \"%s@%%p\", (const void *)x->%s); else mxy_buf_puts(b, \"null\");\n",
                     f->name, fu->name, f->name);
         } else if (fu->kind == TY_ARRAY) {
@@ -261,10 +280,7 @@ static void emit_ref_helpers(Type *u) {
         }
     }
     buf_fmt(b, "    mxy_buf_puts(b, \"%s}\");\n}\n", first ? "" : " ");
-    buf_fmt(b, "static const mxy_type __mxy_type_%s = {__mxy_dropf_%s, __mxy_fmtf_%s, \"%s\", sizeof(%s), MXY_DEBUG};\n", T, T, T,
-            u->name, T);
-    buf_put(&out.helpers, buf_str(&own));
-    buf_free(&own);
+    ref_descriptor(u, b);
 }
 
 static void emit_typedef(Node *td) {

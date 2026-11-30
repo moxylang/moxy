@@ -222,6 +222,9 @@ Type *check_call(Node **slot, Type *expected) {
     const char *last = NULL;
     for (const char *p = name; (p = strstr(p, "::")); p += 2) last = p;
     if (last) {
+        int handled = 0;
+        Type *r = check_static_path(n, expected, &handled);
+        if (handled) return r;
         char *prefix = xstrndup(name, (size_t)(last - name));
         Sym *e = lookup_quiet(prefix);
         free(prefix);

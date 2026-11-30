@@ -46,7 +46,8 @@ The parser is a recursive-descent parser for C11 declarations and statements plu
 | `top.mxy` | declarations, namespaces, `using`, and conditional directives |
 | `alias.mxy` | the contextual integer names (`i8` ... `u64`, `isize`, `usize`, `f32`, `f64`): a prescan drops a name the program declares as a value; elsewhere it is a type where a type can follow |
 | `span.mxy` | the source text between two tokens; an `assert` call keeps its condition's text for the failure message |
-| `generic.mxy` | a prescan for generic names (`struct Name<`, `name<T>(`), type-parameter and type-argument lists, and the rule that `<` after any other name is less-than |
+| `generic.mxy` | a prescan for generic names (`struct Name<`, `name<T>(`), type-parameter and type-argument lists (bounds included), and the rule that `<` after any other name is less-than |
+| `impl.mxy` | `impl` and `interface` blocks, a prescan for interface names so `dyn Name` parses anywhere, `dyn` types, and the implicit `self` parameter |
 
 Each top-level declaration records the preprocessor condition it sits under, for example `defined(DEBUG) && !(X)`, so code generation can reproduce `#if` blocks around everything it emits, even after reordering.
 
@@ -63,10 +64,18 @@ Sema resolves every name and computes a type for every expression.
 | `conv.mxy` | assignability; inserts `N_CONV` nodes for implicit conversions (C string to `string`, function to closure, capture-free lambda to C function pointer) |
 | `stmt.mxy`, `match.mxy`, `lambda.mxy` | statements, exhaustiveness checking, lambda return inference, lint checks |
 | `ints.mxy` | `wrapping_` and `saturating_` methods on integers |
-| `generic.mxy`, `infer.mxy` | generics: declarations, the instance cache, type-argument inference (see below) |
+| `generic.mxy`, `infer.mxy` | generics: declarations, the instance cache, type-argument inference and target matching (see below) |
 | `cycle.mxy` | the strong reference cycle warning: a graph of `ref struct` types and their strong fields, split into strongly connected components (see [memory.md](memory.md#cycles)) |
+| `iface.mxy` | interfaces: the standard ones (`Eq`, `Ord`, `Hash`, `Format`, `Into`, `Drop`) built as if written in Moxy, user interfaces, lookup through namespaces, method signatures with `Self` bound, `dyn` types |
+| `bound.mxy` | which types implement which interfaces (impls, built-in types, structural `Eq`/`Hash`/`Format`), bounds of type parameters, and bound checks at each instantiation |
+| `impl.mxy` | impl blocks: methods become functions named after their type, impls indexed by target (exact type or generic), clashes between impls, the standard methods each user type gets |
+| `conform.mxy` | an impl of an interface has every required method, nothing extra, and the declared signatures |
+| `dispatch.mxy` | method calls: user methods, bounded type parameters, standard methods on built-in types, `Type::name` paths, `==` and `<` through `eq()` and `cmp()` |
+| `dyn.mxy` | conversions to `dyn`, calls through the vtable, and the methods each vtable needs |
 
 Generics are monomorphized in sema. A generic declaration itself is never checked; `ast/copy.mxy` copies it. One copy is checked against the type parameters as opaque `TY_PARAM` types, so errors in a generic body are reported once, at the body. Each distinct argument list gets another copy, resolved under a scope that binds the parameter names to the arguments, and named `Pair__int__string` or `first__long`; from then on it is an ordinary struct, enum or (static) function in `prog`, so code generation knows nothing about generics. Each generic keeps a cache of its instances keyed by the arguments, so every instantiation in the program happens once.
+
+Methods are ordinary functions too. An `impl` block's methods are declared after every type is known, each named after its target (`Point_len`), with the receiver as the first parameter. A method of a generic impl is a generic function whose parameters are the impl's; looking a method up on `Pair<int, int>` matches the impl's target against the instance and instantiates the method for the bound arguments. Bounds are checked whenever a generic is instantiated, once the impls are known. Interfaces are compile-time: a bounded generic's instance calls the concrete method directly, and only a conversion to `dyn` records a vtable.
 
 Identifiers that Moxy can't resolve are treated as C (`TY_UNKNOWN`): they pass through, and the C compiler checks them. Values of unknown type can't become lists, maps or other managed values.
 
@@ -99,6 +108,8 @@ Functions are generated first and type definitions last, so every type a functio
 
 **Types and helpers** (`types.mxy`, `helpers.mxy`): user structs, tagged enums and `Result<T>` structs are emitted in dependency order. Every type that is stored in a collection or printed gets a *value witness*, a table of copy, drop, equality, hash, compare and format functions. That lets one runtime implementation of lists and maps serve every element type.
 
+**Methods** (`method.mxy`, `dyn.mxy`): a method call is a plain call with the receiver first (`Point_len(&p)`; a receiver that isn't a variable is stored in a temporary first). A user type's `eq`, `hash`, `cmp`, `format` and `drop` methods go into its value witness and release helper, so lists, maps, printing and releases use them. Each `dyn` interface gets a vtable struct (`mxy_vt_Shape`), and each interface and type a static vtable of thunks that take the boxed value as `void *`.
+
 **Functions** (`func.mxy`):
 
 - Lambdas become functions that take their closure as the first argument; captured variables live in an environment struct after the closure header.
@@ -123,6 +134,7 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 | `leak.h` | the debug-build leak report: live counts per allocation site (`MXY_SITE`), printed by `mxy_leaks` when `main` returns |
 | `obj.h` | ref objects: a 16-byte header (count word, pointer to a static `mxy_type` descriptor); `weak` and `unowned` fields |
 | `fn.h` | closures |
+| `dyn.h` | `dyn` values: a reference-counted box holding a copy of the value, and the vtable head (drop, format, name, size) every vtable starts with |
 | `future.h` | thread-per-call futures, over a small thread/lock/condition shim: pthreads, or Win32 threads, SRW locks and condition variables |
 | `process.h` | `args()`, assertions, file reading, `std/os` `run()` (`sh`, or `cmd.exe /d /s /c` on Windows) |
 | `fault.h` | SIGSEGV/SIGBUS handlers (an unhandled-exception filter on Windows), installed by `main`, that report faults as panics |

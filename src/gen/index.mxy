@@ -186,11 +186,24 @@ char *fn_closure(Sym *fn);
 void gen_globals(void);
 void gen_main_wrapper(void);
 char *capture_ref(Sym *s);
+void need_proto(Sym *s);
+
+/* method.mxy */
+CExpr gen_method_call(Node *n, Ctx *c);
+CExpr gen_std_call(Node *n, Ctx *c);
+CExpr gen_buf_put(Node *n, Ctx *c);
+CExpr gen_op_method(Node *n, Ctx *c);
+
+/* dyn.mxy */
+CExpr gen_dyn_call(Node *n, Ctx *c);
+CExpr gen_to_dyn(Node *n, Ctx *c);
+void dyn_gen_reset(void);
 
 #include "arith.mxy"
 #include "assert.mxy"
 #include "call.mxy"
 #include "codegen.mxy"
+#include "dyn.mxy"
 #include "expr.mxy"
 #include "func.mxy"
 #include "header.mxy"
@@ -199,6 +212,7 @@ char *capture_ref(Sym *s);
 #include "lvalue.mxy"
 #include "macros.mxy"
 #include "match.mxy"
+#include "method.mxy"
 #include "out.mxy"
 #include "own.mxy"
 #include "stmt.mxy"

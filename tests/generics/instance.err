@@ -1,2 +1,2 @@
-'>' is not defined between P and P
-in bigger<P>, instantiated here
+P does not implement Ord
+required by the bound T: Ord on bigger

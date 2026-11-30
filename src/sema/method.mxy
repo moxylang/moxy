@@ -53,7 +53,9 @@ static const Method *find_method(const Method *table, const char *name) {
 
 static int sortable(Type *t) {
     Type *u = type_unqual(t);
-    return type_is_arith(u) || u->kind == TY_STRING || type_is_unknownish(u);
+    if (type_is_arith(u) || u->kind == TY_STRING || type_is_unknownish(u)) return 1;
+    if (u->kind == TY_PARAM) return param_has(u, std_iface(STD_ORD));
+    return (u->kind == TY_STRUCT || u->kind == TY_ENUM) && satisfies(u, std_iface(STD_ORD), NULL);
 }
 
 static void arg(Node *call, int i, Type *t, const char *what) {
@@ -97,6 +99,9 @@ static Type *list_method(Node *call, Node *recv, const Method *m, Type *lt) {
         if (!sortable(elem)) {
             char *s = type_str(elem);
             diag_error(call->loc, "cannot sort a list of %s", s);
+            Type *eu = type_unqual(elem);
+            if (eu->kind == TY_STRUCT || eu->kind == TY_ENUM || eu->kind == TY_PARAM)
+                diag_hint("%s does not implement Ord; give it a cmp() with impl Ord for %s", s, s);
             free(s);
         }
         return ty_void;
@@ -186,7 +191,7 @@ static Type *struct_of(Type *t, int arrow, int *is_ptr) {
 /* field access or a builtin property such as `.len` */
 Type *check_member(Node **slot) {
     Node *n = *slot;
-    Type *t = check_expr(&n->a, NULL);
+    Type *t = self_through(&n->a, check_expr(&n->a, NULL));
     Type *u = type_unqual(t);
     const Method *m = NULL;
     if (u->kind == TY_STRING) m = find_method(str_methods, n->name);
@@ -202,6 +207,7 @@ Type *check_member(Node **slot) {
     }
     int is_ptr = 0;
     Type *s = struct_of(t, n->op == P_ARROW, &is_ptr);
+    if (s && is_ptr && n->op == P_DOT && n->a->kind == N_IDENT && n->a->sym && n->a->sym->is_self) n->op = P_ARROW;
     if (s) {
         if (n->op == P_ARROW && !is_ptr && !s->is_ref) {
             diag_error(n->loc, "'->' needs a pointer; use '.' on struct values");
@@ -253,12 +259,37 @@ static Type *field_call(Node *call, Node *callee, Type *ft) {
     return fn->base;
 }
 
+/* b.put(value) inside a format() method */
+static Type *check_buf_method(Node *call) {
+    Node *callee = call->a;
+    if (!str_eq(callee->name, "put")) {
+        diag_error(callee->loc, "Buf has no method '%s'; write to it with put(value)", callee->name);
+        for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
+        return ty_unknown;
+    }
+    if (call->list.len != 1) {
+        diag_error(call->loc, "put() takes 1 argument, got %d", call->list.len);
+        for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
+        return ty_void;
+    }
+    Type *t = check_expr(&call->list.items[0], NULL);
+    if (type_unqual(t)->kind == TY_VOID) diag_error(call->list.items[0]->loc, "cannot put a void value");
+    call->builtin = B_BUF_PUT;
+    return ty_void;
+}
+
 Type *check_method(Node **slot, Type *expected) {
-    (void)expected;
     Node *call = *slot;
     Node *callee = call->a;
     Type *t = check_expr(&callee->a, NULL);
     Type *u = type_unqual(t);
+    if (u->kind == TY_DYN) return check_dyn_call(call, t, expected);
+    if (u->kind == TY_PARAM) return check_param_method(call, t, expected);
+    Type *user = check_user_method(call, t, expected);
+    if (user) return user;
+    t = self_through(&callee->a, t);
+    u = type_unqual(t);
+    if (u->kind == TY_PTR && type_unqual(u->base) == ty_buf) return check_buf_method(call);
     Type *it = check_int_method(call, callee, t);
     if (it) return it;
     const Method *m = NULL;
@@ -295,10 +326,24 @@ Type *check_method(Node **slot, Type *expected) {
     }
     int is_ptr = 0;
     Type *s = struct_of(t, callee->op == P_ARROW, &is_ptr);
+    if (s && is_ptr && callee->op == P_DOT && callee->a->kind == N_IDENT && callee->a->sym && callee->a->sym->is_self)
+        callee->op = P_ARROW;
     if (s && s->decl) {
         Type *ft = NULL;
         if (type_field(s, callee->name, &ft, NULL)) return field_call(call, callee, ft);
+    }
+    if (!type_is_unknownish(u) || u->kind == TY_NAMED) {
+        Type *std = check_std_method(call, t);
+        if (std) return std;
+    }
+    if (s && s->decl) {
         diag_error(callee->loc, "%s has no field or method '%s'", s->name, callee->name);
+        Impl *im = NULL;
+        if (near_miss(s, callee->name, &im)) {
+            char *bounds = type_str(im->target);
+            diag_note(im->decl->loc, "impl for %s has '%s', but %s doesn't meet its bounds", bounds, callee->name, s->name);
+            free(bounds);
+        }
         for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
         return ty_unknown;
     }

@@ -67,8 +67,16 @@ static Type *check_ident(Node *n, Type *expected) {
         diag_error(n->loc, "'string' is a type; did you mean string(value)?");
         return ty_unknown;
     }
+    /* outside methods an unknown `self` is left to C, like any other name */
+    if (str_eq(n->name, "self") && in_static_method()) {
+        diag_error(n->loc, "a static method has no self");
+        return ty_unknown;
+    }
     const char *sep = strstr(n->name, "::");
     if (sep) {
+        int handled = 0;
+        Type *r = check_static_path(n, expected, &handled);
+        if (handled) return r;
         const char *last = n->name;
         for (const char *p = n->name; (p = strstr(p, "::")); p += 2) last = p;
         char *prefix = xstrndup(n->name, (size_t)(last - n->name));
@@ -145,15 +153,33 @@ static Type *check_binary(Node *n) {
         check_cond(&n->b);
         return ty_bool;
     }
-    if ((ua->kind == TY_PARAM && !ua->bound) || (ub->kind == TY_PARAM && !ub->bound)) {
-        Type *p = ua->kind == TY_PARAM && !ua->bound ? ua : ub;
+    int cmp = op == P_EQ || op == P_NE || op == P_LT || op == P_GT || op == P_LE || op == P_GE;
+    if (ua->kind == TY_PARAM || ub->kind == TY_PARAM) {
+        Type *p = ua->kind == TY_PARAM ? ua : ub;
+        int need = op == P_EQ || op == P_NE ? STD_EQ : cmp ? STD_ORD : -1;
+        if (need >= 0 && type_eq(ua, ub) && param_has(p, std_iface(need))) return ty_bool;
         char *as = type_str(a), *bs = type_str(b);
         diag_error(n->loc, "'%s' is not defined between %s and %s", tok_spell((TokKind)op), as, bs);
-        diag_hint("%s is a type parameter with no bound, so its values can only be copied, passed and stored",
-                  p->name);
+        if (need >= 0 && type_eq(ua, ub))
+            diag_hint("add %s to the bounds of %s: <%s: %s>", std_iface(need)->name, p->name, p->name, std_iface(need)->name);
+        else if (!p->bound)
+            diag_hint("%s is a type parameter with no bound, so its values can only be copied, passed and stored", p->name);
+        else
+            diag_hint("%s is a type parameter; only its bounds' methods and operators apply", p->name);
         free(as);
         free(bs);
-        return op == P_EQ || op == P_NE || op == P_LT || op == P_GT || op == P_LE || op == P_GE ? ty_bool : ty_unknown;
+        return cmp ? ty_bool : ty_unknown;
+    }
+    if (ua->kind == TY_DYN || ub->kind == TY_DYN) {
+        char *as = type_str(a), *bs = type_str(b);
+        diag_error(n->loc, "'%s' is not defined between %s and %s", tok_spell((TokKind)op), as, bs);
+        free(as);
+        free(bs);
+        return cmp ? ty_bool : ty_unknown;
+    }
+    if (cmp && ua->kind != TY_NULL && ub->kind != TY_NULL) {
+        Type *r = check_op_method(n, a, b);
+        if (r) return r;
     }
     if (ua->kind == TY_STRING || ub->kind == TY_STRING) {
         int other_null = ua->kind == TY_NULL || ub->kind == TY_NULL;
@@ -194,7 +220,8 @@ static Type *check_binary(Node *n) {
             n->builtin = B_LIST_CONCAT;
             return a;
         }
-        if ((op == P_EQ || op == P_NE) && type_eq(ua, ub) && ua->kind != TY_STRUCT) {
+        if ((op == P_EQ || op == P_NE) && type_eq(ua, ub) &&
+            ((ua->kind != TY_STRUCT && ua->kind != TY_ENUM) || satisfies(ua, std_iface(STD_EQ), NULL))) {
             n->builtin = B_VAL_EQ;
             return ty_bool;
         }
@@ -258,10 +285,12 @@ static Type *check_assign(Node *n) {
             diag_error(n->loc, "the left side of an assignment must be a variable, field or element");
         return t;
     }
-    mark_mutated(target);
-    if (target->kind == N_IDENT && target->sym && target->sym->kind == S_VAR && target->sym->decl &&
-        (target->sym->decl->flags & F_WEAK)) {
+    if (target->kind == N_IDENT && target->sym && target->sym->is_self) {
+        diag_error(n->loc, "cannot assign to 'self'");
+        diag_hint("change its fields instead, as in self.x = ...");
+        return t;
     }
+    mark_mutated(target);
     Type *u = type_unqual(t);
     if (n->op == P_ASSIGN) {
         check_init(&n->b, t);
@@ -348,11 +377,11 @@ static Type *check_cast(Node *n) {
     Type *to = resolve_type(n->tref);
     Type *from = check_expr(&n->a, to);
     Type *ut = type_unqual(to), *uf = type_unqual(from);
-    if ((ut->kind == TY_PARAM && !ut->bound) || (uf->kind == TY_PARAM && !uf->bound)) {
+    if (ut->kind == TY_PARAM || uf->kind == TY_PARAM) {
         if (type_eq(ut, uf)) return to;
         char *a = type_str(from), *b = type_str(to);
         diag_error(n->loc, "cannot cast %s to %s", a, b);
-        diag_hint("a type parameter with no bound has no conversions");
+        diag_hint("a type parameter has no conversions; give it a bound with a method that converts");
         free(a);
         free(b);
         return to;

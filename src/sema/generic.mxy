@@ -70,6 +70,16 @@ static Scope *binding_scope(Generic *g, TypeList *args) {
         p->used = 1;
         scope_declare(s, p);
     }
+    if (g->selfref) {
+        /* Self is the impl's target over these arguments, resolved where they are bound */
+        Node *td = node_new(N_TYPEDEF, g->decl->loc);
+        td->name = xstrdup("Self");
+        td->tref = tref_copy(g->selfref);
+        Sym *self = sym_new(S_TYPE, "Self", g->decl->loc);
+        self->decl = td;
+        self->used = 1;
+        scope_declare(s, self);
+    }
     return s;
 }
 
@@ -126,6 +136,25 @@ int declare_generic(Node *n) {
     g->scope = binding_scope(g, &g->params);
     vec_push(generics, g);
     return 1;
+}
+
+/* a generic that isn't a name in any scope: a method of a generic impl, or the impl itself.
+   Tracked ones have their bodies checked with the other generic functions. */
+Generic *generic_new(Node *decl, Sym *sym, int track, TypeRef *selfref) {
+    Generic *g = xcalloc(1, sizeof(Generic));
+    g->decl = decl;
+    g->sym = sym;
+    g->selfref = selfref;
+    if (sym) sym->generic = g;
+    for (int i = 0; i < decl->tparams.len; i++) {
+        TypeParam *tp = &decl->tparams.items[i];
+        Type *p = type_param(tp->name, tp->bounds.len > 0);
+        p->generic = g;
+        vec_push(g->params, p);
+    }
+    g->scope = binding_scope(g, &g->params);
+    if (track) vec_push(generics, g);
+    return g;
 }
 
 static char *display_name(Generic *g, TypeList *args) {
@@ -202,6 +231,7 @@ Type *generic_type(Generic *g, TypeList args, Loc loc) {
     }
     strmap_put(&g->insts, key, t);
     free(key);
+    if (!abstract_args(&args)) check_bounds(g, &args, loc);
     Scope *saved = cur_scope;
     FnCtx *saved_fn = cur_fn;
     cur_scope = binding_scope(g, &args);
@@ -225,6 +255,7 @@ Type *generic_type(Generic *g, TypeList args, Loc loc) {
     } else {
         if (d->kind == N_ENUM) vec_push(prog.enums, d);
         else vec_push(prog.structs, d);
+        impl_attach(t);
     }
     return t;
 }
@@ -277,6 +308,8 @@ Sym *generic_fn(Generic *g, TypeList args, Loc site) {
     s->has_body = 1;
     s->decl = fn;
     s->members = binding_scope(g, &args);
+    s->origin = g;
+    s->oargs = args;
     fn->sym = s;
     strmap_put(&g->insts, key, s);
     free(key);
@@ -289,6 +322,7 @@ Sym *generic_fn(Generic *g, TypeList args, Loc site) {
 
 /* resolve every generic struct and enum over its own parameters */
 void generics_prepare(void) {
+    for (int i = 0; i < generics.len; i++) declare_bounds(generics.items[i]);
     for (int i = 0; i < generics.len; i++) {
         Generic *g = generics.items[i];
         if (g->decl->kind == N_FUNC) continue;

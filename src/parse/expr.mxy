@@ -408,7 +408,7 @@ static Node *parse_primary(void) {
         if (at(P_LBRACE) && !P.no_struct_lit) {
             const char *last = strrchr(name, ':');
             last = last ? last + 1 : name;
-            if (types_has(last)) {
+            if (types_has(last) || (strcmp(name, "Self") == 0 && tparam_visible("Self"))) {
                 Node *n = mk(N_STRUCTLIT, loc);
                 n->tref = tref_new(TR_NAME, loc);
                 n->tref->name = name;

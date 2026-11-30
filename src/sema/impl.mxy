@@ -1,0 +1,455 @@
+#include <stdio.h>
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* impl blocks. Every method becomes an ordinary function named after its type
+   (Point_len, Pair_sum__int) whose first parameter is the receiver: a pointer for value
+   types, the reference itself for ref structs. Impls are indexed by their target: a
+   concrete type by its exact spelling, a generic impl (impl<T> Pair<T, T>) by the generic
+   it targets, matched against each instance when a method is looked up. */
+
+typedef struct {
+    Impl **items;
+    int len;
+    int cap;
+} ImplList;
+
+static ImplList all;
+static StrMap by_key;   /* target key -> ImplList * */
+static StrMap attached; /* type ids whose standard methods are filled in */
+
+void impls_reset(void) {
+    all.len = 0;
+    strmap_free(&by_key);
+    strmap_free(&attached);
+}
+
+static char *exact_key(Type *t) { return type_mangle_arg(type_unqual(t), 1); }
+
+static char *generic_key(Generic *g) { return xfmt("g:%s", g->sym ? g->sym->cname : g->decl->name); }
+
+static ImplList *impls_at(const char *key, int make) {
+    ImplList *l = strmap_get(&by_key, key);
+    if (!l && make) {
+        l = xcalloc(1, sizeof(ImplList));
+        strmap_put(&by_key, key, l);
+    }
+    return l;
+}
+
+/* the C prefix of a target's methods: Point, geo__Point, Pair (generic), list_int */
+static char *method_prefix(Impl *im) {
+    Type *u = type_unqual(im->target);
+    if (im->g && u->generic) return xstrdup(u->generic->sym->cname);
+    return type_mangle_arg(u, 0);
+}
+
+static char *method_cname(Impl *im, Node *fn) {
+    char *prefix = method_prefix(im);
+    Buf b = {0};
+    buf_fmt(&b, "%s_%s", prefix, fn->name);
+    for (int i = 0; i < im->iargs.len; i++) {
+        char *a = type_mangle_arg(im->iargs.items[i], 0);
+        buf_fmt(&b, "__%s", a);
+        free(a);
+    }
+    free(prefix);
+    return buf_take(&b);
+}
+
+Node *impl_fn(Impl *im, const char *name) {
+    for (int i = 0; i < im->methods.len; i++)
+        if (str_eq(im->methods.items[i]->name, name)) return im->methods.items[i];
+    return NULL;
+}
+
+char *impl_title(Impl *im) {
+    char *t = type_str(im->target);
+    char *r = im->iface ? xfmt("impl %s for %s", im->iface->name, t) : xfmt("impl %s", t);
+    free(t);
+    return r;
+}
+
+static int targs_same(TypeList *a, TypeList *b) {
+    if (a->len != b->len) return 0;
+    for (int i = 0; i < a->len; i++)
+        if (!type_eq(a->items[i], b->items[i])) return 0;
+    return 1;
+}
+
+/* a value receiver is passed by address, so `self` is a pointer */
+static void self_by_pointer(Node *fn) {
+    TypeRef *p = tref_new(TR_PTR, fn->params.items[0].type->loc);
+    p->inner = fn->params.items[0].type;
+    fn->params.items[0].type = p;
+}
+
+static int target_ok(Impl *im) {
+    Node *n = im->decl;
+    Type *u = type_unqual(im->target);
+    if (u->kind == TY_UNKNOWN) return 0;
+    if (u->kind == TY_VOID || u->kind == TY_DYN || u->kind == TY_FUNC || u->kind == TY_NULL || u->kind == TY_PARAM) {
+        char *s = type_str(im->target);
+        diag_error(n->tref->loc, "methods can't be added to %s", s);
+        free(s);
+        return 0;
+    }
+    if (im->g) {
+        TypeList self = {0};
+        if (!u->generic || (u->kind != TY_STRUCT && u->kind != TY_ENUM)) {
+            diag_error(n->tref->loc, "a generic impl must be for a generic struct or enum, as in impl<T> Box<T>");
+            return 0;
+        }
+        if (!generic_match(im->g, im->target, im->target, &self)) {
+            diag_error(n->loc, "every type parameter of this impl must appear in its target");
+            return 0;
+        }
+        free(self.items);
+    }
+    if (im->iface && im->iface->std != IF_USER && im->iface->std != IF_INTO) {
+        int user = (u->kind == TY_STRUCT && u->decl && !u->is_union) || (u->kind == TY_ENUM && u->decl);
+        if (!user) {
+            char *s = type_str(im->target);
+            if (im->iface->std == STD_DROP) diag_error(n->loc, "Drop can only be implemented for structs and enums, not %s", s);
+            else diag_error(n->loc, "%s already implements %s; built-in types can't replace it", s, im->iface->name);
+            free(s);
+            return 0;
+        }
+        if (im->iface->std == STD_DROP && u->kind == TY_ENUM && u->simple) {
+            diag_error(n->loc, "Drop needs an enum whose variants carry values; %s is a plain C enum", u->name);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void check_params(Node *fn) {
+    int first = (fn->flags & F_SELF) ? 1 : 0;
+    for (int j = first; j < fn->params.len; j++) {
+        if (!str_eq(fn->params.items[j].name, "self")) continue;
+        if (first) diag_error(fn->params.items[j].loc, "'self' is implicit in methods; remove this parameter");
+        else diag_error(fn->params.items[j].loc, "a static method has no self; remove 'static' to take one");
+    }
+}
+
+static void add_method(Impl *im, Node *fn, StrMap *names) {
+    Node *prev = strmap_get(names, fn->name);
+    if (prev) {
+        diag_error(fn->loc, "method '%s' is defined twice", fn->name);
+        if (prev->loc.line) diag_note(prev->loc, "first definition is here");
+        return;
+    }
+    strmap_put(names, fn->name, fn);
+    check_params(fn);
+    Type *u = type_unqual(im->target);
+    if ((fn->flags & F_SELF) && !(u->kind == TY_STRUCT && u->is_ref)) self_by_pointer(fn);
+    fn->ns = im->decl->ns;
+    fn->cond = im->decl->cond;
+    fn->pos = im->decl->pos;
+    vec_push(im->methods, fn);
+}
+
+/* a method named in another impl of the same target */
+static void check_clash(Impl *im, ImplList *list) {
+    for (int i = 0; i < list->len; i++) {
+        Impl *other = list->items[i];
+        if (other == im || other->failed) continue;
+        if (im->iface && other->iface == im->iface) {
+            if (targs_same(&im->iargs, &other->iargs)) {
+                char *t = type_str(im->target);
+                diag_error(im->decl->loc, "%s already implements %s", t, im->iface->name);
+                diag_note(other->decl->loc, "the other impl is here");
+                free(t);
+                im->failed = 1;
+                return;
+            }
+            continue;
+        }
+        for (int k = 0; k < im->methods.len; k++) {
+            Node *fn = im->methods.items[k];
+            Node *o = impl_fn(other, fn->name);
+            if (!o) continue;
+            char *t = type_str(im->target);
+            diag_error(fn->loc.line ? fn->loc : im->decl->loc, "%s already has a method '%s'", t, fn->name);
+            if (o->loc.line) diag_note(o->loc, "the other one is here");
+            free(t);
+        }
+    }
+}
+
+static void declare_methods(Impl *im) {
+    for (int k = 0; k < im->methods.len; k++) {
+        Node *fn = im->methods.items[k];
+        Sym *s = sym_new(S_FUNC, fn->name, fn->loc);
+        free(s->cname);
+        s->cname = method_cname(im, fn);
+        s->global = 1;
+        s->decl = fn;
+        s->has_body = 1;
+        fn->sym = s;
+        if (im->g) {
+            fn->tparams = im->decl->tparams;
+            generic_new(fn, s, 1, im->decl->tref);
+        } else {
+            s->members = im->scope;
+            vec_push(prog.funcs, fn);
+        }
+    }
+}
+
+static Impl *declare_impl(Node *n) {
+    Impl *im = xcalloc(1, sizeof(Impl));
+    im->decl = n;
+    Scope *saved = cur_scope;
+    cur_scope = ns_scope(n->ns);
+    if (n->tparams.len) {
+        im->g = generic_new(n, NULL, 0, NULL);
+        cur_scope = im->g->scope;
+        declare_bounds(im->g);
+    }
+    im->target = resolve_type(n->tref);
+    if (n->a) {
+        im->iface = iface_ref(n->a->tref, &im->iargs, 0);
+        if (!im->iface) im->failed = 1;
+    }
+    Scope *base = cur_scope;
+    cur_scope = saved;
+    if (im->failed || !target_ok(im)) {
+        im->failed = 1;
+        return im;
+    }
+    im->scope = iface_scope(im->iface, &im->iargs, base, im->target);
+    StrMap names = {0};
+    for (int i = 0; i < n->list.len; i++) add_method(im, n->list.items[i], &names);
+    if (im->iface) {
+        /* default bodies the impl doesn't replace */
+        Node *idecl = im->iface->decl;
+        for (int i = 0; i < idecl->list.len; i++) {
+            Node *m = idecl->list.items[i];
+            if (!m->a || strmap_get(&names, m->name)) continue;
+            Node *copy = node_copy(m);
+            copy->flags |= F_DEFAULT;
+            add_method(im, copy, &names);
+        }
+    }
+    strmap_free(&names);
+    return im;
+}
+
+void impls_declare(void) {
+    for (int i = 0; i < prog.impls.len; i++) {
+        Impl *im = declare_impl(prog.impls.items[i]);
+        vec_push(all, im);
+        if (im->failed) continue;
+        Type *u = type_unqual(im->target);
+        char *key = im->g ? generic_key(u->generic) : exact_key(u);
+        ImplList *list = impls_at(key, 1);
+        free(key);
+        check_clash(im, list);
+        if (im->failed) continue;
+        vec_push(*list, im);
+        declare_methods(im);
+    }
+    bounds_ready();
+    /* types made before the impls were known: Drop changes whether they need releasing */
+    for (int i = 0; i < prog.structs.len; i++)
+        if (prog.structs.items[i]->type) impl_attach(prog.structs.items[i]->type);
+    for (int i = 0; i < prog.enums.len; i++)
+        if (prog.enums.items[i]->type) impl_attach(prog.enums.items[i]->type);
+    for (int i = 0; i < prog.structs.len; i++)
+        if (prog.structs.items[i]->type) prog.structs.items[i]->type->managed = -1;
+    for (int i = 0; i < prog.enums.len; i++)
+        if (prog.enums.items[i]->type) prog.enums.items[i]->type->managed = -1;
+}
+
+/* the bounds of a generic impl, for these arguments, without reporting */
+static int impl_bounds_ok(Impl *im, TypeList *args) {
+    for (int k = 0; k < im->g->params.len && k < args->len; k++) {
+        Type *p = im->g->params.items[k];
+        TypeParam *tp = &im->decl->tparams.items[k];
+        for (int j = 0; j < tp->bounds.len; j++) {
+            TypeList bargs = {0};
+            Scope *saved = cur_scope;
+            cur_scope = im->g->scope;
+            Iface *i = iface_ref(tref_copy(tp->bounds.items[j]), &bargs, 1);
+            cur_scope = saved;
+            if (!i) continue;
+            for (int m = 0; m < bargs.len; m++) bargs.items[m] = generic_subst(im->g, args, bargs.items[m]);
+            if (!satisfies(args->items[k], i, &bargs)) return 0;
+        }
+        (void)p;
+    }
+    return 1;
+}
+
+/* the impl of interface i for u, and the arguments of a generic impl that matched */
+static Impl *impl_find(Type *u, Iface *i, TypeList *iargs, TypeList *margs) {
+    char *key = exact_key(u);
+    ImplList *l = impls_at(key, 0);
+    free(key);
+    for (int k = 0; l && k < l->len; k++) {
+        Impl *im = l->items[k];
+        if (im->iface != i) continue;
+        if (iargs && !targs_same(&im->iargs, iargs)) continue;
+        if (margs) *margs = (TypeList){0};
+        return im;
+    }
+    if (!u->generic || (u->kind != TY_STRUCT && u->kind != TY_ENUM)) return NULL;
+    key = generic_key(u->generic);
+    l = impls_at(key, 0);
+    free(key);
+    for (int k = 0; l && k < l->len; k++) {
+        Impl *im = l->items[k];
+        if (im->iface != i) continue;
+        TypeList args = {0};
+        if (!generic_match(im->g, im->target, u, &args)) continue;
+        if (iargs) {
+            TypeList got = {0};
+            for (int m = 0; m < im->iargs.len; m++) vec_push(got, generic_subst(im->g, &args, im->iargs.items[m]));
+            int same = targs_same(&got, iargs);
+            free(got.items);
+            if (!same) continue;
+        }
+        if (!impl_bounds_ok(im, &args)) continue;
+        if (margs) *margs = args;
+        return im;
+    }
+    return NULL;
+}
+
+int impl_of(Type *t, Iface *i, TypeList *iargs, Impl **out) {
+    Impl *im = impl_find(type_unqual(t), i, iargs, NULL);
+    if (out) *out = im;
+    return im != NULL;
+}
+
+static int abstract(TypeList *args) {
+    for (int i = 0; i < args->len; i++)
+        if (type_has_param(args->items[i])) return 1;
+    return 0;
+}
+
+/* the function for one method of a matched impl */
+static void method_ref(Impl *im, Node *fn, TypeList *args, Loc site, MethodRef *out) {
+    out->impl = im;
+    out->fn = fn;
+    out->sym = fn->sym;
+    if (!im->g) {
+        out->type = fn->sym->type;
+        return;
+    }
+    Generic *mg = fn->sym->generic;
+    Type *sig = generic_signature(mg);
+    if (abstract(args) || mg->failed) {
+        out->type = generic_subst(mg, args, sig);
+        return;
+    }
+    out->sym = generic_fn(mg, *args, site);
+    out->type = out->sym->type;
+}
+
+/* every method `name` of t, concrete impls first */
+int find_methods(Type *t, const char *name, MethodRef *out, int max, Loc site) {
+    Type *u = type_unqual(t);
+    int n = 0;
+    char *key = exact_key(u);
+    ImplList *l = impls_at(key, 0);
+    free(key);
+    for (int k = 0; l && k < l->len && n < max; k++) {
+        Impl *im = l->items[k];
+        Node *fn = im->failed ? NULL : impl_fn(im, name);
+        TypeList none = {0};
+        if (fn) method_ref(im, fn, &none, site, &out[n++]);
+    }
+    if (n || !u->generic || (u->kind != TY_STRUCT && u->kind != TY_ENUM)) return n;
+    key = generic_key(u->generic);
+    l = impls_at(key, 0);
+    free(key);
+    for (int k = 0; l && k < l->len && n < max; k++) {
+        Impl *im = l->items[k];
+        Node *fn = im->failed ? NULL : impl_fn(im, name);
+        if (!fn) continue;
+        TypeList args = {0};
+        if (!generic_match(im->g, im->target, u, &args) || !impl_bounds_ok(im, &args)) continue;
+        method_ref(im, fn, &args, site, &out[n++]);
+    }
+    return n;
+}
+
+/* a generic impl whose target fits but whose bounds don't: for the error message */
+int near_miss(Type *t, const char *name, Impl **out) {
+    Type *u = type_unqual(t);
+    if (!u->generic) return 0;
+    char *key = generic_key(u->generic);
+    ImplList *l = impls_at(key, 0);
+    free(key);
+    for (int k = 0; l && k < l->len; k++) {
+        Impl *im = l->items[k];
+        TypeList args = {0};
+        if (im->failed || !impl_fn(im, name) || !generic_match(im->g, im->target, u, &args)) continue;
+        *out = im;
+        return 1;
+    }
+    return 0;
+}
+
+static const char *std_names[] = {"eq", "cmp", "hash", "format", "drop"};
+
+/* the user method behind a standard interface, made if it's an instance */
+Sym *std_method(Type *t, int which, Loc site) {
+    Type *u = type_unqual(t);
+    TypeList args = {0};
+    Impl *im = impl_find(u, std_iface(which), NULL, &args);
+    if (!im) return NULL;
+    Node *fn = impl_fn(im, std_names[which]);
+    if (!fn) return NULL;
+    MethodRef m;
+    method_ref(im, fn, &args, site, &m);
+    return m.sym->generic ? NULL : m.sym;
+}
+
+void impl_attach(Type *t) {
+    Type *u = type_unqual(t);
+    if (impl_find(u, std_iface(STD_DROP), NULL, NULL)) u->drops = 1;
+}
+
+/* fill in the standard methods of every user type; returns how many types it visited */
+int impls_finish(void) {
+    int n = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        NodeList *l = pass ? &prog.enums : &prog.structs;
+        for (int i = 0; i < l->len; i++) {
+            Type *t = l->items[i]->type;
+            if (!t || !t->decl || (pass == 0 && !(l->items[i]->flags & F_BODY))) continue;
+            char key[24];
+            snprintf(key, sizeof key, "%d", t->id);
+            if (strmap_get(&attached, key)) continue;
+            strmap_put(&attached, key, (void *)1);
+            for (int w = 0; w < STD_COUNT; w++) t->std[w] = std_method(t, w, t->decl->loc);
+            n++;
+        }
+    }
+    return n;
+}
+
+void impls_validate(void) {
+    for (int i = 0; i < all.len; i++) impl_conform(all.items[i]);
+}
+
+static FnCtx *outer_fn(void) {
+    FnCtx *f = cur_fn;
+    while (f && f->is_lambda && f->outer) f = f->outer;
+    return f;
+}
+
+int in_method(void) {
+    FnCtx *f = outer_fn();
+    return f && f->node && f->node->kind == N_FUNC && (f->node->flags & F_METHOD);
+}
+
+int in_static_method(void) {
+    FnCtx *f = outer_fn();
+    return in_method() && !(f->node->flags & F_SELF);
+}

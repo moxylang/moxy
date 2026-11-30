@@ -1,0 +1,104 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* dyn Iface: the only dynamic dispatch. A value becomes dyn only where a dyn type is
+   asked for; the conversion boxes a copy of it and pairs it with a static vtable of
+   the methods its impl provides, recorded here for code generation. */
+
+static StrMap records; /* "dyn_Shape|Point" -> SymList *, in the interface's method order */
+
+void dyn_reset(void) { strmap_free(&records); }
+
+static SymList *dyn_record(Type *dyn, Type *concrete, Loc site) {
+    Type *d = type_unqual(dyn), *c = type_unqual(concrete);
+    char *ck = type_mangle_arg(c, 1);
+    char *key = xfmt("%s|%s", d->cname, ck);
+    free(ck);
+    SymList *l = strmap_get(&records, key);
+    if (l) {
+        free(key);
+        return l;
+    }
+    Iface *i = iface_of_decl(d->decl);
+    Impl *im = NULL;
+    if (!i || !impl_of(c, i, NULL, &im)) {
+        free(key);
+        return NULL;
+    }
+    l = xcalloc(1, sizeof(SymList));
+    for (int k = 0; k < i->decl->list.len; k++) {
+        Node *m = i->decl->list.items[k];
+        MethodRef ms[8];
+        int n = find_methods(c, m->name, ms, 8, site);
+        Sym *s = NULL;
+        for (int j = 0; j < n; j++)
+            if (ms[j].impl == im) s = ms[j].sym;
+        vec_push(*l, s);
+    }
+    strmap_put(&records, key, l);
+    free(key);
+    return l;
+}
+
+SymList *dyn_methods(Type *dyn, Type *concrete) { return dyn_record(dyn, concrete, (Loc){0}); }
+
+int dyn_convert(Node **slot, Type *to, const char *what) {
+    Node *n = *slot;
+    Type *f = type_unqual(n->type), *t = type_unqual(to);
+    char *ts = type_str(to), *fs = type_str(n->type);
+    int ok = 0;
+    Iface *i = iface_of_decl(t->decl);
+    if (f->kind == TY_DYN) {
+        diag_error(n->loc, "%s: expected %s, found %s", what, ts, fs);
+    } else if (f->kind == TY_NULL) {
+        diag_error(n->loc, "%s: a %s always holds a value; it can't be null", what, ts);
+    } else if (f->kind == TY_UNKNOWN || f->kind == TY_NAMED) {
+        diag_error(n->loc, "%s: cannot make a %s from a C value of unknown type", what, ts);
+    } else if (f->kind == TY_PARAM) {
+        ok = i && param_has(f, i);
+        if (!ok) diag_error(n->loc, "%s: %s does not implement %s", what, fs, i ? i->name : "?");
+    } else if (!i || !impl_of(f, i, NULL, NULL)) {
+        diag_error(n->loc, "%s: %s does not implement %s", what, fs, i ? i->name : "?");
+        if (i) diag_hint("a %s needs an impl %s for %s", ts, i->name, fs);
+    } else {
+        ok = 1;
+        if (!type_has_param(f)) dyn_record(to, f, n->loc);
+    }
+    free(ts);
+    free(fs);
+    if (ok) *slot = wrap_conv(n, to, CV_TO_DYN);
+    return ok;
+}
+
+/* s.area() through the vtable */
+Type *check_dyn_call(Node *call, Type *t, Type *expected) {
+    (void)expected;
+    Node *callee = call->a;
+    Iface *i = iface_of_decl(type_unqual(t)->decl);
+    int slot = -1;
+    for (int k = 0; i && k < i->decl->list.len; k++)
+        if (str_eq(i->decl->list.items[k]->name, callee->name)) slot = k;
+    if (slot < 0) {
+        char *s = type_str(t);
+        diag_error(callee->loc, "%s has no method '%s'", s, callee->name);
+        free(s);
+        for (int k = 0; k < call->list.len; k++) check_init(&call->list.items[k], NULL);
+        return ty_unknown;
+    }
+    Type *ft = iface_sig(i, i->decl->list.items[slot], NULL, t);
+    Type *u = type_unqual(ft);
+    int want = u->params.len - 1, got = call->list.len;
+    if (got != want)
+        diag_error(call->loc, "%s() takes %d argument%s, got %d", callee->name, want, want == 1 ? "" : "s", got);
+    for (int k = 0; k < got; k++) {
+        Type *pt = k + 1 < u->params.len ? u->params.items[k + 1] : NULL;
+        check_init(&call->list.items[k], pt);
+        if (pt) coerce(&call->list.items[k], pt, "argument");
+    }
+    call->builtin = B_DYN_CALL;
+    call->op = slot;
+    callee->type = ft;
+    return u->base;
+}

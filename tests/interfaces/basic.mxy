@@ -1,0 +1,95 @@
+// interfaces: required and default methods, bounded generics, generic interfaces
+interface Shape {
+    double area();
+    string name();
+    string describe() { return "\(self.name()) of area \(self.area())"; }
+}
+
+struct Square { double side; }
+ref struct Circle { double r; }
+enum Blob { Small, Big(double size) }
+
+impl Shape for Square {
+    double area() { return self.side * self.side; }
+    string name() { return "square"; }
+}
+
+impl Shape for Circle {
+    double area() { return 3.0 * self.r * self.r; }
+    string name() { return "circle"; }
+    string describe() { return "a circle, r=\(self.r)"; }
+}
+
+impl Shape for Blob {
+    double area() {
+        match *self {
+            Small => return 1,
+            Big(s) => return s,
+        }
+    }
+    string name() { return "blob"; }
+}
+
+double total<T: Shape>(T[] xs) {
+    double t = 0;
+    for x in xs { t += x.area(); }
+    return t;
+}
+
+string tell<T: Shape>(T x) { return x.describe(); }
+
+// a bound used inside another bounded generic
+double twice<T: Shape>(T x) { return total([x, x]); }
+
+interface Convert<U> {
+    U convert();
+}
+
+impl Convert<int> for Square {
+    int convert() { return (int)self.side; }
+}
+
+impl Convert<string> for Square {
+    string convert() { return "sq\(self.side)"; }
+}
+
+string show<T: Convert<string>>(T x) { return "<" + x.convert() + ">"; }
+
+interface Labeled { string label(); }
+
+impl Labeled for Square {
+    string label() { return "labeled \(self.name())"; }
+}
+
+string both<T: Shape + Labeled>(T x) { return "\(x.area()) \(x.label())"; }
+
+namespace geo {
+    interface Sized { long size(); }
+}
+
+impl geo::Sized for Circle {
+    long size() { return (long)self.r; }
+}
+
+long sizeof_all<T: geo::Sized>(T[] xs) {
+    long n = 0;
+    for x in xs { n += x.size(); }
+    return n;
+}
+
+void main() {
+    Square s = Square{ .side = 2 };
+    Circle c = Circle{ .r = 1 };
+    print(s.describe());
+    print(c.describe());
+    print(Blob::Big(7).describe(), Blob::Small.area());
+    print(total([Square{ .side = 1 }, Square{ .side = 3 }]));
+    print(total([c, Circle{ .r = 2 }]));
+    print(tell(s), tell(c));
+    print(twice(Blob::Big(2.5)));
+    int n = s.convert();
+    string t = s.convert();
+    print(n, t, show(s));
+    print(both(s));
+    print(sizeof_all([c, Circle{ .r = 4 }]));
+}

@@ -145,8 +145,15 @@ static void pass_declare(Node *root) {
             if (n->tref->def->kind == N_STRUCT) define_struct(n->tref->def, n->name);
         }
     }
+    for (int i = 0; i < root->list.len; i++)
+        if (root->list.items[i]->kind == N_INTERFACE) declare_iface(root->list.items[i]);
     for (int i = 0; i < root->list.len; i++) {
         Node *n = root->list.items[i];
+        if (n->kind == N_IMPL) {
+            vec_push(prog.impls, n);
+            continue;
+        }
+        if (n->kind == N_INTERFACE) continue;
         if (declare_generic(n)) continue;
         switch (n->kind) {
         case N_STRUCT: define_struct(n, NULL); break;
@@ -249,7 +256,7 @@ void resolve_signature(Node *fn) {
     if (s->type && fn->a == NULL) return;
     s->type = ft;
     fn->type = ft;
-    if (strcmp(fn->name, "main") == 0 && !*fn->ns && fn->a) {
+    if (strcmp(fn->name, "main") == 0 && !*fn->ns && fn->a && !(fn->flags & F_METHOD)) {
         prog.main = fn;
         if (ur->kind != TY_VOID && ur->kind != TY_INT)
             diag_error(fn->loc, "main must return void or int");
@@ -322,12 +329,16 @@ static int check_bodies(int from) {
 static void reset(void) {
     tags_reset();
     generics_reset();
+    bounds_reset();
+    impls_reset();
+    dyn_reset();
     memset(&prog, 0, sizeof(prog));
     global_scope = NULL;
     cur_scope = NULL;
     cur_fn = NULL;
     global_scope = scope_push(SC_GLOBAL);
     global_scope->ns = xstrdup("");
+    ifaces_reset();
 }
 
 int sema_check(Node *root, int lint) {
@@ -361,6 +372,7 @@ int sema_check(Node *root, int lint) {
         else resolve_type(td->tref);
         cur_scope = saved;
     }
+    impls_declare();
     for (int i = 0; i < prog.funcs.len; i++) {
         Node *fn = prog.funcs.items[i];
         if (fn->a) resolve_signature(fn);
@@ -369,12 +381,20 @@ int sema_check(Node *root, int lint) {
         Node *fn = prog.funcs.items[i];
         if (!fn->a) resolve_signature(fn);
     }
+    impls_validate();
     for (int i = 0; i < prog.globals.len; i++) resolve_global(prog.globals.items[i]);
     for (int i = 0; i < prog.globals.len; i++) check_global(prog.globals.items[i]);
     generics_check_patterns();
     int checked = check_bodies(0);
     for (int i = 0; i < prog.asserts.len; i++) check_expr(&prog.asserts.items[i]->a, NULL);
-    check_bodies(checked);
+    checked = check_bodies(checked);
+    /* the standard methods of every user type, and whatever instances those need */
+    for (;;) {
+        int funcs = prog.funcs.len;
+        int types = impls_finish();
+        checked = check_bodies(checked);
+        if (!types && prog.funcs.len == funcs) break;
+    }
     if (diag_errors() == before) check_cycles();
     return diag_errors() - before;
 }

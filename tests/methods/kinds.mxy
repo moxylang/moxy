@@ -1,0 +1,83 @@
+// methods on enums, ref structs, generic instances, C types and built-in types
+#include <stdio.h>
+
+enum Shape { Circle(double r), Rect(double w, double h), Empty }
+
+impl Shape {
+    double area() {
+        match *self {
+            Circle(r) => return 3.0 * r * r,
+            Rect(w, h) => return w * h,
+            Empty => return 0,
+        }
+    }
+    static Shape square(double s) { return Shape::Rect(s, s); }
+}
+
+ref struct Counter { string name; int n; }
+
+impl Counter {
+    void bump() { self.n++; }
+    string label() { return "\(self.name)=\(self.n)"; }
+    static Counter named(string name) { return Counter{ .name = name }; }
+}
+
+struct Pair<A, B> { A first; B second; }
+
+impl<T: Eq> Pair<T, T> {
+    bool same() { return self.first == self.second; }
+    Pair<T, T> swapped() { return Pair<T, T>{ .first = self.second, .second = self.first }; }
+    static Pair<T, T> both(T v) { return Pair<T, T>{ .first = v, .second = v }; }
+}
+
+impl Pair<string, int> {
+    string show() { return "\(self.first):\(self.second)"; }
+}
+
+impl FILE {
+    void say(string s) { fputs(s, self); }
+}
+
+impl string {
+    string shout() { return self.upper() + "!"; }
+    long len() { return 99; }
+}
+
+impl int[] {
+    int total() {
+        int t = 0;
+        for x in *self { t += x; }
+        return t;
+    }
+}
+
+namespace geo {
+    struct V { int x; }
+    impl V {
+        static V make(int x) { return V{ x }; }
+        int get() { return self.x; }
+    }
+}
+
+void main() {
+    print(Shape::Circle(1).area(), Shape::square(3).area(), Shape::Empty.area());
+    Counter c = Counter::named("hits");
+    c.bump();
+    c.bump();
+    Counter same = c;
+    same.bump();
+    print(c.label());
+    Pair<int, int> p = Pair<int, int>{ .first = 2, .second = 5 };
+    print(p.same(), p.swapped().first);
+    Pair<string, string> s = Pair<string, string>{ .first = "a", .second = "b" };
+    print(s.same(), Pair<string, string>::both("z").same());
+    print(Pair<long, long>::both(21).same());
+    Pair<string, int> si = Pair<string, int>{ .first = "x", .second = 1 };
+    print(si.show());
+    FILE *out = stdout;
+    out.say("to stdout\n");
+    print("hey".shout(), "abc".len());
+    int[] xs = [1, 2, 3];
+    print(xs.total(), xs.len);
+    print(geo::V::make(4).get());
+}

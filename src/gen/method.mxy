@@ -1,0 +1,96 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* Method calls compile to plain calls: p.len() is Point_len(&p), n.len() on a ref
+   struct is Node_len(n). A receiver that isn't a variable is stored in a temporary
+   first so it has an address. */
+
+static char *receiver(Node *recv, int by_addr, Ctx *c) {
+    if (!by_addr) return gen_borrow(recv, c);
+    if (is_lvalue(recv)) return xfmt("&%s", gen_lvalue(recv, c));
+    CExpr e = gen_init(recv, recv->type, c);
+    if (e.s[0] == '{') e.s = xfmt("(%s)%s", ctype(recv->type), e.s);
+    char *t = hoist(c, e.s, recv->type, e.owned);
+    return xfmt("&%s", t);
+}
+
+static TypeList rest_params(Type *ft) {
+    Type *u = type_unqual(ft);
+    TypeList rest = {0};
+    for (int i = 1; i < u->params.len; i++) vec_push(rest, u->params.items[i]);
+    return rest;
+}
+
+CExpr gen_method_call(Node *n, Ctx *c) {
+    Node *callee = n->a;
+    Sym *s = callee->sym;
+    char *self = receiver(callee->a, n->op, c);
+    TypeList rest = rest_params(s->type);
+    char *args = arg_list(&n->list, &rest, 0, c);
+    return (CExpr){xfmt("%s(%s%s%s)", s->cname, self, *args ? ", " : "", args), managed(n->type)};
+}
+
+/* a borrowed value of t in a temporary, for runtime calls that take addresses */
+static char *value_temp(Node *e, Type *t, int deref, Ctx *c) {
+    char *v = gen_borrow(e, c);
+    if (deref) v = xfmt("(*%s)", v);
+    return hoist(c, v, t, 0);
+}
+
+static int plain_scalar(Type *u) { return type_is_arith(u) || u->kind == TY_PTR || u->kind == TY_NULL; }
+
+CExpr gen_std_call(Node *n, Ctx *c) {
+    Node *recv = n->a->a;
+    Type *rt = type_unqual(recv->type);
+    Type *t = n->op ? type_unqual(rt->base) : rt;
+    char *vw = vw_of(t);
+    char *a = value_temp(recv, t, n->op, c);
+    switch (n->builtin) {
+    case B_STD_EQ: {
+        char *b = value_temp(n->list.items[0], t, 0, c);
+        if (plain_scalar(t)) return bor(xfmt("(%s == %s)", a, b));
+        if (t->kind == TY_STRING) return bor(xfmt("mxy_str_eq(%s, %s)", a, b));
+        return bor(xfmt("mxy_vw_eq(%s, &%s, &%s)", vw, a, b));
+    }
+    case B_STD_CMP: {
+        char *b = value_temp(n->list.items[0], t, 0, c);
+        if (plain_scalar(t)) return bor(xfmt("((%s > %s) - (%s < %s))", a, b, a, b));
+        char *r = fresh("r");
+        raw_line(&c->pre, c->indent, "int %s = (%s)->cmp(&%s, &%s);", r, vw, a, b);
+        return bor(xfmt("((%s > 0) - (%s < 0))", r, r));
+    }
+    case B_STD_HASH:
+        return bor(xfmt("mxy_vw_hash(%s, &%s)", vw, a));
+    case B_STD_FORMAT: {
+        char *b = gen_value(n->list.items[0], c);
+        raw_line(&c->pre, c->indent, "mxy_vw_fmt(%s, %s, &%s, 0);", vw, b, a);
+        return bor(xstrdup("((void)0)"));
+    }
+    default:
+        return bor(xstrdup("0"));
+    }
+}
+
+CExpr gen_buf_put(Node *n, Ctx *c) {
+    char *b = gen_value(n->a->a, c);
+    char *bp = hoist(c, b, n->a->a->type, 0);
+    fmt_into(c, bp, n->list.items[0], 0);
+    return bor(xstrdup("((void)0)"));
+}
+
+/* a == b through eq(), a < b through cmp() */
+CExpr gen_op_method(Node *n, Ctx *c) {
+    Sym *s = n->sym;
+    Type *t = type_unqual(n->a->type);
+    char *a = hoist(c, gen_borrow(n->a, c), t, 0);
+    char *b = hoist(c, gen_borrow(n->b, c), t, 0);
+    int ref = t->kind == TY_STRUCT && t->is_ref;
+    char *self = ref ? a : xfmt("&%s", a);
+    if (n->builtin == B_OP_EQ) {
+        const char *neg = n->op == P_NE ? "!" : "";
+        if (ref) return bor(xfmt("(%s(%s == %s || (%s && %s && %s(%s, %s))))", neg, a, b, a, b, s->cname, a, b));
+        return bor(xfmt("(%s%s(%s, %s))", neg, s->cname, self, b));
+    }
+    return bor(xfmt("(%s(%s, %s) %s 0)", s->cname, self, b, cmp_op(n->op)));
+}

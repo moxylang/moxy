@@ -1,0 +1,25 @@
+// dyn needs an impl, a non-generic interface, and methods that don't take or return Self
+interface Shape { double area(); }
+interface Same { bool same(Self other); }
+interface Maker { Self make(); }
+interface Conv<U> { U conv(); }
+
+struct P { int x; }
+struct Sq { double s; }
+
+impl Shape for Sq {
+    double area() { return self.s; }
+}
+
+void main() {
+    dyn Shape a = Sq{ 1 };
+    dyn Shape b = P{ 1 };
+    dyn Same c;
+    dyn Maker d;
+    dyn Conv<int> e;
+    dyn Drop f;
+    dyn Shape g = null;
+    bool h = a == a;
+    a.perimeter();
+    dyn Shape i = 5;
+}

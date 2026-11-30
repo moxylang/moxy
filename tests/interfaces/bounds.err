@@ -1,0 +1,10 @@
+P does not implement Shape
+required by the bound T: Shape on total
+P does not implement Ord
+required by the bound T: Ord on Sorted
+does not implement Hash
+int does not implement Into<string>
+U has no method 'area'
+add a bound that declares it: <T: Shape>
+unknown interface 'Bogus'
+'P' is a type, not an interface
