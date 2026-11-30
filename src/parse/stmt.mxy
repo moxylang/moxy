@@ -5,13 +5,16 @@
 Node *parse_block(void) {
     int saved_arm = P.in_arm;
     P.in_arm = 0;
+    int start = P.pos;
     Token *open = expect(P_LBRACE, "'{'");
     Node *b = mk(N_BLOCK, open->loc);
+    b->start = start;
     while (!at(P_RBRACE)) {
         if (at(T_EOF)) fail(open->loc, "unclosed '{' — reached end of file");
         vec_push(b->list, parse_stmt());
     }
     next();
+    b->stop = P.pos;
     P.in_arm = saved_arm;
     return b;
 }
@@ -206,7 +209,7 @@ static int defer_ahead(void) {
     return !(k == T_IDENT && (k2 == P_SEMI || k2 == P_ASSIGN));
 }
 
-Node *parse_stmt(void) {
+static Node *stmt_inner(void) {
     Token *t = peek();
     switch (t->kind) {
     case T_DIRECTIVE: {
@@ -319,4 +322,13 @@ Node *parse_stmt(void) {
     }
     if (is_decl_start()) return parse_local_decls();
     return expr_stmt();
+}
+
+/* records each statement's token range, so tools like `moxy fix` can rewrite source text */
+Node *parse_stmt(void) {
+    int start = P.pos;
+    Node *n = stmt_inner();
+    n->start = start;
+    n->stop = P.pos;
+    return n;
 }

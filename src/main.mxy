@@ -14,7 +14,8 @@ static void usage(void) {
     printf("  moxy test [files|dirs] [--sanitize]   run tests (tests/ and *.test.mxy)\n");
     printf("  moxy fmt [files] [--check]         format source\n");
     printf("  moxy lint [files]                  report unused or shadowed variables\n");
-    printf("  moxy doc [paths] [-o dir] [--format html|md]   generate API docs from /// comments\n\n");
+    printf("  moxy doc [paths] [-o dir] [--format html|md]   generate API docs from /// comments\n");
+    printf("  moxy fix [--write] [files|dirs]    modernize C: preview as a diff, apply with --write\n\n");
     printf("projects (moxy.yaml):\n");
     printf("  moxy new <name> | init             create a project\n");
     printf("  moxy build | run | test [--release] [-p member]\n");
@@ -69,6 +70,7 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "fmt") == 0) return cmd_fmt(argc - 2, argv + 2);
     if (strcmp(cmd, "doc") == 0) return cmd_doc(argc - 2, argv + 2);
     if (strcmp(cmd, "lint") == 0) return cmd_lint(argc - 2, argv + 2);
+    if (strcmp(cmd, "fix") == 0) return cmd_fix(argc - 2, argv + 2);
     if (strcmp(cmd, "run") == 0 && has_mxy_arg(argc, argv)) return cmd_run_file(argc - 2, argv + 2);
     if (strcmp(cmd, "build") == 0 && has_mxy_arg(argc, argv)) return cmd_build_file(argc - 2, argv + 2);
     if (strcmp(cmd, "test") == 0 && (has_mxy_arg(argc, argv) || !file_exists("moxy.yaml")))

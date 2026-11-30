@@ -1,0 +1,81 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+#include "load/index.mxy"
+
+static int fx_by_line(const void *a, const void *b) {
+    const FixNote *x = a;
+    const FixNote *y = b;
+    if (x->line != y->line) return x->line < y->line ? -1 : 1;
+    return (x->col > y->col) - (x->col < y->col);
+}
+
+/* one "file:line:col: suggestion: ..." line per note. Notes come from the fixed text;
+   with map, their lines are moved back to where they are in orig */
+char *fix_notes_text(const char *name, FixNotes *notes, const char *orig, const char *fixed, int map) {
+    qsort(notes->items, (size_t)notes->len, sizeof(FixNote), fx_by_line);
+    Buf b = {0};
+    for (int i = 0; i < notes->len; i++) {
+        FixNote *n = &notes->items[i];
+        int line = map && !str_eq(orig, fixed) ? fix_map_line(orig, fixed, n->line) : n->line;
+        buf_fmt(&b, "%s:%d:%d: suggestion: %s\n", name, line, n->col, n->text);
+    }
+    return buf_take(&b);
+}
+
+/* moxy fix [--write] [files|dirs]: the diff goes to stdout, suggestions to stderr */
+int cmd_fix(int argc, char **argv) {
+    int write = 0, named = 0;
+    StrList files = {0};
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--write") == 0 || strcmp(argv[i], "-w") == 0) {
+            write = 1;
+        } else {
+            named = 1;
+            collect_mxy(argv[i], &files);
+        }
+    }
+    if (!named) collect_mxy(".", &files);
+    int errors = 0, rewrites = 0, suggestions = 0;
+    for (int i = 0; i < files.len; i++) {
+        const char *path = files.items[i];
+        char *src = file_read(path);
+        if (!src) {
+            fprintf(stderr, "moxy fix: cannot read '%s'\n", path);
+            errors++;
+            continue;
+        }
+        int mark = load_dirs_mark();
+        load_add_include_dir(path_dir(path));
+        FixNotes notes = {0};
+        int n = 0;
+        char *out = fix_source(path, src, &notes, &n);
+        load_dirs_restore(mark);
+        if (!out) {
+            errors++;
+            continue;
+        }
+        if (!write) {
+            char *d = fix_diff(path, src, out);
+            fputs(d, stdout);
+            free(d);
+        } else if (n && file_write(path, out) != 0) {
+            fprintf(stderr, "moxy fix: cannot write '%s'\n", path);
+            errors++;
+        } else if (n) {
+            fprintf(stderr, "  fixed %s (%d rewrite%s)\n", path, n, n == 1 ? "" : "s");
+        }
+        char *text = fix_notes_text(path, &notes, src, out, !write);
+        fputs(text, stderr);
+        free(text);
+        rewrites += n;
+        suggestions += notes.len;
+    }
+    fflush(stdout);
+    if (files.len)
+        fprintf(stderr, "\n  %d rewrite%s%s, %d suggestion%s\n", rewrites, rewrites == 1 ? "" : "s",
+                write || !rewrites ? "" : " (preview; apply with --write)", suggestions, suggestions == 1 ? "" : "s");
+    return errors ? 1 : 0;
+}

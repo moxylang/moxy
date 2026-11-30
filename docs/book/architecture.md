@@ -128,7 +128,7 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 
 ## Command line (`src/cli`, `src/main.mxy`)
 
-`main.mxy` handles the commands that work on files (`moxy file.mxy`, `run file.mxy`, `build file.mxy`, `check`, `test`, `fmt`, `lint`, `emit`, `doc`), and hands everything else to `goose_main`. `-p member` changes into a workspace member first.
+`main.mxy` handles the commands that work on files (`moxy file.mxy`, `run file.mxy`, `build file.mxy`, `check`, `test`, `fmt`, `lint`, `fix`, `emit`, `doc`), and hands everything else to `goose_main`. `-p member` changes into a workspace member first.
 
 | File | Contents |
 |---|---|
@@ -138,6 +138,7 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 | `compile.mxy` (also) | `source_files` lists the `.mxy` files of the last compile for the cache; `source_dirs` lists the directory of every loaded `.mxy` file; builds pass them as `-I` so C headers next to sources resolve |
 | `test.mxy` | finds tests, compiles each in-process, runs it, and compares against `.out`, `.code`, `.stderr`, `.err` or `.warn` files; a program that reports leaked objects fails |
 | `compile.mxy` | the pipeline in one call; errors jump back with `longjmp` instead of exiting, so one bad file doesn't stop a test run |
+| `fix/` | `moxy fix`: each pass parses and checks the file, rules turn proven-equivalent patterns into text edits (statements carry their token range, `Node.start`/`stop`), and passes repeat until nothing changes; `diff.mxy` prints the unified diff. A test `x.mxy` with `x.fix` checks the diff, then runs the fixed program against the same `.out` |
 
 ## Formatter and linter
 

@@ -1,0 +1,382 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* a local T *p grown with realloc, plus a length and a capacity -> T[] with push.
+
+       int *xs = NULL;                          int[] xs = [];
+       int len = 0, cap = 0;
+       if (len == cap) {
+           cap = cap ? cap * 2 : 4;
+           xs = realloc(xs, cap * sizeof *xs);
+       }
+       xs[len++] = v;                           xs.push(v);
+       for (i = 0; i < len; i++) ... xs[i]      for (i = 0; i < xs.len; i++) ... xs[i]
+       free(xs);
+
+   Every use of p must be one of those: growth code (an if comparing len with cap whose
+   body only sets cap and reallocs p), a push p[len++] = v, an index that a for loop keeps
+   below len (i counts up from 0 while i < len, and the body changes neither), or free(p).
+   len may change only through pushes, so it always equals the list's length; its other
+   reads become p.len. cap may appear only in the growth code and in p's first malloc. */
+
+typedef struct {
+    Sym *p;
+    Sym *len;
+    Sym *cap;
+    NodeList grows;
+} FxGrow;
+
+static Node *fx_uncast(Node *n) {
+    n = fx_strip(n);
+    while (n && n->kind == N_CAST) n = fx_strip(n->a);
+    return n;
+}
+
+static int fx_counter(Sym *s) {
+    return fx_local(s) && !s->addr_taken && type_is_integer(type_unqual(s->type));
+}
+
+/* the use is written: assigned, incremented, decremented or has its address taken */
+static int fx_written(FixUse *u) {
+    Node *par = fx_parent(u, 1);
+    if (!par) return 0;
+    if (par->kind == N_ASSIGN) return fx_strip(par->a) == u->node;
+    if (par->kind == N_POSTFIX) return 1;
+    return par->kind == N_UNARY && (par->op == P_INC || par->op == P_DEC || par->op == P_AMP);
+}
+
+static int fx_writes(Node *n, Sym *s) {
+    FixUses us = {0};
+    fx_uses(n, s, &us);
+    for (int i = 0; i < us.len; i++)
+        if (fx_written(&us.items[i])) return 1;
+    return 0;
+}
+
+/* p[len++] = value as a whole statement: the statement, with len */
+static Node *fx_push(FixUse *u, Sym **len) {
+    Node *idx = fx_parent(u, 1), *as = fx_parent(u, 2), *st = fx_parent(u, 3);
+    if (!idx || idx->kind != N_INDEX || fx_strip(idx->a) != u->node) return NULL;
+    Node *inc = fx_strip(idx->b);
+    if (!inc || inc->kind != N_POSTFIX || inc->op != P_INC) return NULL;
+    Node *l = fx_strip(inc->a);
+    if (l->kind != N_IDENT || !l->sym) return NULL;
+    if (!as || as->kind != N_ASSIGN || as->op != P_ASSIGN || fx_strip(as->a) != idx) return NULL;
+    if (!st || st->kind != N_EXPR || !st->stop || fx_strip(st->a) != as) return NULL;
+    *len = l->sym;
+    return st;
+}
+
+/* p = realloc(p, size) as the target u */
+static int fx_realloc_of(FixUse *u) {
+    Node *as = fx_parent(u, 1);
+    return as && as->kind == N_ASSIGN && as->op == P_ASSIGN && fx_strip(as->a) == u->node &&
+           fx_is_call(fx_uncast(as->b), "realloc");
+}
+
+/* every mention of p in n sits inside a sizeof */
+static int fx_only_sized(Node *n, Sym *p) {
+    FixUses us = {0};
+    fx_uses(n, p, &us);
+    for (int i = 0; i < us.len; i++) {
+        int sized = 0;
+        for (int d = 0; d < us.items[i].depth; d++)
+            if (us.items[i].path[d]->kind == N_SIZEOF) sized = 1;
+        if (!sized) return 0;
+    }
+    return 1;
+}
+
+/* a statement of the growth code: sets cap, or reallocs p by a size from cap */
+static int fx_grow_stmt(Node *s, FxGrow *gr) {
+    Node *e = s->kind == N_EXPR ? fx_strip(s->a) : NULL;
+    if (!e || e->kind != N_ASSIGN) return 0;
+    Node *t = fx_strip(e->a);
+    if (t->kind != N_IDENT) return 0;
+    if (t->sym == gr->cap)
+        return !fx_effects(e->b) && !fx_mentions(e->b, gr->p) && !fx_mentions(e->b, gr->len);
+    if (t->sym != gr->p || e->op != P_ASSIGN || !fx_is_call(fx_uncast(e->b), "realloc")) return 0;
+    Node *call = fx_uncast(e->b);
+    if (call->list.len != 2) return 0;
+    Node *from = fx_strip(call->list.items[0]), *size = call->list.items[1];
+    return from->kind == N_IDENT && from->sym == gr->p && !fx_effects(size) && !fx_mentions(size, gr->len) &&
+           fx_only_sized(size, gr->p);
+}
+
+/* the if around a realloc of p, when it is growth code; it also names cap */
+static Node *fx_grow_if(FixUse *u, FxGrow *gr) {
+    Node *st = fx_parent(u, 2), *up = fx_parent(u, 3);
+    if (!st || st->kind != N_EXPR || !up) return NULL;
+    Node *iff = up->kind == N_BLOCK ? fx_parent(u, 4) : up;
+    if (!iff || iff->kind != N_IF || iff->c || (iff->b != st && iff->b != up)) return NULL;
+    Node *c = fx_strip(iff->a);
+    if (!c || c->kind != N_BINARY) return NULL;
+    Node *l = fx_strip(c->a), *r = fx_strip(c->b);
+    if (l->kind != N_IDENT || r->kind != N_IDENT) return NULL;
+    Sym *cap = NULL;
+    if ((c->op == P_EQ || c->op == P_GE) && l->sym == gr->len) cap = r->sym;
+    else if ((c->op == P_EQ || c->op == P_LE) && r->sym == gr->len) cap = l->sym;
+    if (!cap || cap == gr->len || !fx_counter(cap) || (gr->cap && gr->cap != cap)) return NULL;
+    gr->cap = cap;
+    Node *body = iff->b;
+    int n = body->kind == N_BLOCK ? body->list.len : 1;
+    for (int i = 0; i < n; i++)
+        if (!fx_grow_stmt(body->kind == N_BLOCK ? body->list.items[i] : body, gr)) return NULL;
+    return iff;
+}
+
+static int fx_in_grow(FixUse *u, FxGrow *gr) {
+    for (int i = 0; i < gr->grows.len; i++)
+        if (fx_under(u, gr->grows.items[i])) return 1;
+    return 0;
+}
+
+/* for (i = 0; i < len; i++) */
+static int fx_counts_up(Node *loop, Sym *i, Sym *len) {
+    Node *init = loop->a, *cond = fx_strip(loop->b), *step = fx_strip(loop->c);
+    int from0 = 0;
+    if (init && init->kind == N_DECLS && init->list.len == 1 && init->list.items[0]->sym == i)
+        from0 = fx_is_zero(init->list.items[0]->a);
+    if (init && init->kind == N_EXPR) {
+        Node *e = fx_strip(init->a);
+        from0 = e->kind == N_ASSIGN && e->op == P_ASSIGN && fx_strip(e->a)->kind == N_IDENT &&
+                fx_strip(e->a)->sym == i && fx_is_zero(e->b);
+    }
+    if (!from0 || !cond || cond->kind != N_BINARY || cond->op != P_LT || !step) return 0;
+    Node *ca = fx_strip(cond->a), *cb = fx_strip(cond->b);
+    if (ca->kind != N_IDENT || ca->sym != i || cb->kind != N_IDENT || cb->sym != len) return 0;
+    if ((step->kind != N_POSTFIX && step->kind != N_UNARY) || step->op != P_INC) return 0;
+    Node *s = fx_strip(step->a);
+    return s->kind == N_IDENT && s->sym == i;
+}
+
+/* p[i] where a for loop around it keeps i below len, and the element's address isn't taken */
+static int fx_bounded(FixUse *u, Node *idx, FxGrow *gr) {
+    Node *i = fx_strip(idx->b);
+    if (i->kind != N_IDENT || !fx_counter(i->sym)) return 0;
+    for (int d = u->depth - 2; d >= 0 && u->path[d]->stop == 0; d--)
+        if (u->path[d]->kind == N_UNARY && u->path[d]->op == P_AMP) return 0;
+    for (int d = u->depth - 1; d >= 1; d--) {
+        Node *loop = u->path[d - 1];
+        if (loop->kind != N_FOR || loop->d != u->path[d] || !fx_counts_up(loop, i->sym, gr->len)) continue;
+        return !fx_writes(loop->d, i->sym) && !fx_writes(loop->d, gr->len);
+    }
+    return 0;
+}
+
+/* deletes free(p): its lines, or the defer holding it */
+static int fx_drop_free(Fix *f, FixUse *u, FixEdits *g) {
+    Node *call = fx_parent(u, 1), *st = fx_parent(u, 2), *up = fx_parent(u, 3), *up2 = fx_parent(u, 4);
+    if (!call || !fx_is_call(call, "free") || call->list.len != 1) return 0;
+    if (!st || st->kind != N_EXPR || !st->stop || fx_strip(st->a) != call || !up) return 0;
+    if (up->kind == N_DEFER) {
+        fx_delete_lines(f, g, up);
+        return 1;
+    }
+    if (up->kind != N_BLOCK) return 0;
+    fx_delete_lines(f, g, up->list.len == 1 && up2 && up2->kind == N_DEFER ? up2 : st);
+    return 1;
+}
+
+/* T *p = ... becomes T[] p = []; */
+static char *fx_list_decl(Fix *f, Node *decls, const char *name) {
+    if (!fx_own_toks(f, decls->start, decls->stop)) return NULL;
+    int at = -1;
+    for (int i = decls->start; i < decls->stop && at < 0; i++)
+        if (f->toks[i].kind == T_IDENT && str_eq(f->toks[i].text, name)) at = i;
+    if (at < decls->start + 2 || f->toks[at - 1].kind != P_STAR) return NULL;
+    for (int i = decls->start; i < at - 1; i++)
+        if (f->toks[i].kind == P_STAR) return NULL;
+    return xfmt("%s[] %s = [];", fx_toks_text(f, decls->start, at - 1), name);
+}
+
+/* len's or cap's declaration, deleted when it declares nothing else */
+static int fx_drop_decl(Fix *f, Node *body, Sym *s, FxGrow *gr, FixEdits *g, Node **done) {
+    Node *decls = fx_owner(body, s->decl);
+    if (!decls || decls->kind != N_DECLS || !decls->stop) return 0;
+    for (int i = 0; i < decls->list.len; i++) {
+        Sym *o = decls->list.items[i]->sym;
+        if (o != gr->len && o != gr->cap) return 0;
+    }
+    if (decls != *done) fx_delete_lines(f, g, decls);
+    *done = decls;
+    return 1;
+}
+
+static char *fx_len_text(FixUse *u, FxGrow *gr) {
+    Node *par = fx_parent(u, 1);
+    int cmp = par && par->kind == N_BINARY &&
+              (par->op == P_LT || par->op == P_LE || par->op == P_GT || par->op == P_GE || par->op == P_EQ ||
+               par->op == P_NE);
+    if (cmp || (par && (par->kind == N_INTERP || (par->kind == N_CALL && par->builtin == B_PRINT))))
+        return xfmt("%s.len", gr->p->name);
+    char *t = type_cdecl(gr->len->type, "");
+    size_t n = strlen(t);
+    while (n && t[n - 1] == ' ') t[--n] = '\0';
+    return xfmt("(%s)%s.len", t, gr->p->name);
+}
+
+static void fx_growable_var(Fix *f, Node *fn, Node *v) {
+    Node *body = fn->a;
+    FxGrow gr = {v->sym, NULL, NULL, {0}};
+    FixUses uses = {0};
+    fx_uses(body, gr.p, &uses);
+    int reallocs = 0;
+    for (int i = 0; i < uses.len; i++) reallocs += fx_realloc_of(&uses.items[i]);
+    if (!reallocs) return;
+    char *what = xfmt("'%s' grows with realloc and could be a list, but", v->name);
+    Type *elem = type_unqual(gr.p->type)->base;
+    Type *ue = type_unqual(elem);
+    if (!fx_local(gr.p)) {
+        fx_note(f, v->loc, "%s it is static", what);
+        return;
+    }
+    if (elem->quals || !(type_is_arith(ue) || (ue->kind == TY_STRUCT && !ue->is_union && !ue->is_ref))) {
+        fx_note(f, v->loc, "%s its elements aren't numbers or plain structs", what);
+        return;
+    }
+    if (fx_uses_goto(body)) {
+        fx_note(f, v->loc, "%s the function uses goto, which would skip releasing the list", what);
+        return;
+    }
+    for (int i = 0; i < uses.len; i++) {
+        Sym *len = NULL;
+        if (!fx_push(&uses.items[i], &len)) continue;
+        if (gr.len && gr.len != len) {
+            fx_note(f, v->loc, "%s it is filled through two different counters", what);
+            return;
+        }
+        gr.len = len;
+    }
+    if (!gr.len) {
+        fx_note(f, v->loc, "%s it isn't filled with %s[len++] = value", what, v->name);
+        return;
+    }
+    if (!fx_counter(gr.len) || !gr.len->decl->a || !fx_is_zero(gr.len->decl->a) ||
+        fx_strip(gr.len->decl->a)->kind != N_INT) {
+        fx_note(f, v->loc, "%s its length '%s' isn't a local counter starting at 0", what, gr.len->name);
+        return;
+    }
+    for (int i = 0; i < uses.len; i++) {
+        if (!fx_realloc_of(&uses.items[i])) continue;
+        Node *iff = fx_grow_if(&uses.items[i], &gr);
+        if (!iff) {
+            fx_note(f, uses.items[i].node->loc,
+                    "%s it is reallocated outside an if that compares '%s' with a capacity and only grows it", what,
+                    gr.len->name);
+            return;
+        }
+        vec_push(gr.grows, iff);
+    }
+    if (fx_in_macro(f, v->name) || fx_in_macro(f, gr.len->name) || fx_in_macro(f, gr.cap->name)) {
+        fx_note(f, v->loc, "%s a macro mentions it, its length or its capacity", what);
+        return;
+    }
+    Node *init = fx_uncast(v->a);
+    if (!init || !(fx_is_zero(init) || (fx_is_call(init, "malloc") && init->list.len == 1 &&
+                                         !fx_effects(init->list.items[0]) && !fx_mentions(init, gr.len) &&
+                                         fx_only_sized(init, gr.p)))) {
+        fx_note(f, v->loc, "%s it doesn't start as NULL or a malloc", what);
+        return;
+    }
+    Node *pdecls = fx_owner(body, v);
+    Node *block = pdecls ? fx_owner(body, pdecls) : NULL;
+    if (!pdecls || pdecls->kind != N_DECLS || pdecls->list.len != 1 || !block || block->kind != N_BLOCK) {
+        fx_note(f, v->loc, "%s it shares its declaration with other names", what);
+        return;
+    }
+    NodeList vars = {0};
+    fx_collect(body, N_VAR, &vars);
+    for (int i = 0; i < vars.len; i++)
+        if (vars.items[i] != v && str_eq(vars.items[i]->name, v->name)) {
+            fx_note(f, v->loc, "%s another variable is also named '%s'", what, v->name);
+            return;
+        }
+    FixEdits g = {0};
+    const char *why = NULL;
+    for (int i = 0; i < gr.grows.len && !why; i++) fx_delete_lines(f, &g, gr.grows.items[i]);
+    for (int i = 0; i < uses.len && !why; i++) {
+        FixUse *u = &uses.items[i];
+        if (fx_in_grow(u, &gr)) continue;
+        Sym *len = NULL;
+        Node *st = fx_push(u, &len);
+        if (st) {
+            Node *as = fx_strip(st->a);
+            if (fx_mentions(as->b, gr.p) || fx_mentions(as->b, gr.len) || fx_mentions(as->b, gr.cap)) {
+                why = "a pushed value reads the array, its length or its capacity";
+                break;
+            }
+            int eq = -1;
+            for (int t = st->start; t < st->stop && eq < 0; t++)
+                if (f->toks[t].kind == P_ASSIGN) eq = t;
+            int last = f->toks[st->stop - 1].kind == P_SEMI ? st->stop - 1 : st->stop;
+            char *value = eq > 0 ? fx_toks_text(f, eq + 1, last) : NULL;
+            if (!value) {
+                why = "a push isn't laid out the way moxy fix reads it";
+                break;
+            }
+            fx_edit(&g, fx_stmt_from(f, st), fx_stmt_to(f, st), xfmt("%s.push(%s);", v->name, value));
+            continue;
+        }
+        Node *par = fx_parent(u, 1);
+        if (par && par->kind == N_INDEX && fx_strip(par->a) == u->node) {
+            if (!fx_bounded(u, par, &gr)) why = xfmt("it is indexed where no loop keeps the index below '%s'", gr.len->name);
+            continue;
+        }
+        if (par && par->kind == N_CALL && fx_drop_free(f, u, &g)) continue;
+        if (par && par->kind == N_CALL && fx_is_call(par, "free"))
+            why = "it is freed where deleting the call would leave a dangling if or loop";
+        else
+            why = fx_describe(par);
+    }
+    FixUses lens = {0};
+    fx_uses(body, gr.len, &lens);
+    int scope_from = fx_stmt_to(f, pdecls), scope_to = fx_stmt_to(f, block);
+    for (int i = 0; i < lens.len && !why; i++) {
+        FixUse *u = &lens.items[i];
+        if (fx_in_grow(u, &gr)) continue;
+        Node *par = fx_parent(u, 1), *idx = fx_parent(u, 2);
+        if (par && par->kind == N_POSTFIX && idx && idx->kind == N_INDEX && fx_strip(idx->a)->kind == N_IDENT &&
+            fx_strip(idx->a)->sym == gr.p)
+            continue;
+        if (fx_written(u)) {
+            why = xfmt("'%s' changes outside the pushes", gr.len->name);
+            break;
+        }
+        int off = fx_loc_off(f, u->node->loc);
+        if (off < 0 || off < scope_from || off > scope_to) {
+            why = xfmt("'%s' is read where '%s' isn't in scope", gr.len->name, v->name);
+            break;
+        }
+        fx_edit(&g, off, off + u->node->loc.span, fx_len_text(u, &gr));
+    }
+    FixUses caps = {0};
+    fx_uses(body, gr.cap, &caps);
+    for (int i = 0; i < caps.len && !why; i++)
+        if (!fx_in_grow(&caps.items[i], &gr) && !fx_under(&caps.items[i], v))
+            why = xfmt("its capacity '%s' is used outside the growth code", gr.cap->name);
+    Node *done = NULL;
+    if (!why && (!fx_drop_decl(f, body, gr.len, &gr, &g, &done) || !fx_drop_decl(f, body, gr.cap, &gr, &g, &done)))
+        why = "its length or capacity shares a declaration with other names";
+    char *decl = why ? NULL : fx_list_decl(f, pdecls, v->name);
+    if (!why && !decl) why = "its declaration isn't laid out the way moxy fix reads it";
+    if (why) {
+        vec_free(g);
+        fx_note(f, v->loc, "%s %s", what, why);
+        return;
+    }
+    fx_edit(&g, fx_stmt_from(f, pdecls), fx_stmt_to(f, pdecls), decl);
+    if (fx_commit(f, &g) < 0) fx_note(f, v->loc, "%s its code doesn't sit on lines of its own", what);
+}
+
+void fx_growable(Fix *f, Node *fn) {
+    NodeList vars = {0};
+    fx_collect(fn->a, N_VAR, &vars);
+    for (int i = 0; i < vars.len; i++) {
+        Node *v = vars.items[i];
+        Type *t = v->sym ? type_unqual(v->sym->type) : NULL;
+        if (t && t->kind == TY_PTR && t->base) fx_growable_var(f, fn, v);
+    }
+    vec_free(vars);
+}

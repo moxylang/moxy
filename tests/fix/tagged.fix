@@ -1,0 +1,1 @@
+tagged.mxy:6:1: suggestion: struct Shape pairs a tag ('kind') with a union and is switched on by its tag: an enum with payloads and match would say the same, with every case checked (not rewritten: that changes the type's layout and every use of it)

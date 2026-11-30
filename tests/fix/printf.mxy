@@ -1,0 +1,45 @@
+#include <stdio.h>
+
+enum Level { LOW = 1, HIGH = 2 };
+
+static int calls = 0;
+
+static int next(void) {
+    calls++;
+    return calls;
+}
+
+int main(void) {
+    int n = 42;
+    long big = 9000000000L;
+    unsigned u = 4000000000u;
+    char c = 'x';
+    const char *name = "moxy";
+    char word[8] = "abc";
+    enum Level level = HIGH;
+
+    /* formats that map exactly */
+    printf("plain line\n");
+    printf("%d\n", n);
+    printf("n=%d big=%ld u=%u\n", n, big, u);
+    printf("char %c, name %s, word %s\n", c, name, word);
+    printf("100%% sure, level %d\n", level);
+    printf("next %d\n", next());
+    fprintf(stdout, "to stdout %s\n", name);
+    puts("from puts");
+    puts(name);
+    printf("\n");
+
+    /* formats that don't: left alone */
+    printf("%5d|\n", n);
+    printf("%.2f\n", 3.14159);
+    printf("%x\n", n);
+    printf("%d", n);
+    printf("\n");
+    printf("%d\n", c);
+    printf("%d %d\n", next(), next());
+    fprintf(stderr, "to stderr %d\n", n);
+    int written = printf("counted\n");
+    printf("%d\n", written);
+    return 0;
+}

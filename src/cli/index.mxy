@@ -65,6 +65,7 @@ int project_main(int argc, char **argv);
 #include "cache/index.mxy"
 #include "doc/index.mxy"
 #include "file.mxy"
+#include "fix/index.mxy"
 #include "fmtcmd.mxy"
 #include "lintcmd.mxy"
 #include "pkg/index.mxy"

@@ -1,0 +1,241 @@
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+
+/* char buf[N] built with strcpy, strcat, sprintf or snprintf -> string.
+
+   The buffer may only be written by those calls as whole statements (or emptied with
+   buf[0] = '\0'), and read where a C string is read and not kept: a %s argument of the
+   printf family, puts, fputs, strlen, strcmp, atoi and the like, the source of another
+   strcpy or strcat, print and interpolation. A string is a const char * in C, so those
+   readers see the same bytes. snprintf is rewritten only when its output provably fits,
+   since a string grows where snprintf would cut. */
+
+static const char *fx_buf_readers[] = {"puts", "fputs", "strlen", "strcmp", "strncmp", "atoi", "atol", "atof", NULL};
+
+static int fx_arg_index(Node *call, Node *a) {
+    for (int i = 0; i < call->list.len; i++)
+        if (fx_strip(call->list.items[i]) == a) return i;
+    return -1;
+}
+
+static int fx_fmt_index(Node *call) {
+    if (fx_is_call(call, "printf")) return 0;
+    if (fx_is_call(call, "fprintf") || fx_is_call(call, "sprintf")) return 1;
+    if (fx_is_call(call, "snprintf")) return 2;
+    return -1;
+}
+
+/* the call reads the buffer as a C string and doesn't keep the pointer */
+static int fx_buf_read(Node *call, Node *use) {
+    if (call->builtin == B_PRINT) return 1;
+    int i = fx_arg_index(call, use);
+    if (i < 0) return 0;
+    for (int r = 0; fx_buf_readers[r]; r++)
+        if (fx_is_call(call, fx_buf_readers[r])) return 1;
+    if ((fx_is_call(call, "strcpy") || fx_is_call(call, "strcat")) && i == 1) return 1;
+    int fi = fx_fmt_index(call);
+    if (fi < 0 || i <= fi) return 0;
+    Node *fmt = fx_strip(call->list.items[fi]);
+    return fmt->kind == N_STR && fx_conv_at(fmt->text, i - fi - 1) == 's';
+}
+
+/* strcpy, strcat, sprintf or snprintf into the buffer, as a whole statement */
+static Node *fx_writer(FixUse *u, Node **stmt) {
+    Node *call = fx_parent(u, 1), *s = fx_parent(u, 2);
+    if (!call || call->kind != N_CALL || fx_arg_index(call, u->node) != 0) return NULL;
+    if (!fx_is_call(call, "strcpy") && !fx_is_call(call, "strcat") && !fx_is_call(call, "sprintf") &&
+        !fx_is_call(call, "snprintf"))
+        return NULL;
+    if (!s || s->kind != N_EXPR || !s->stop || fx_strip(s->a) != call) return NULL;
+    *stmt = s;
+    return call;
+}
+
+/* the statement that replaces a writer, or NULL with *why */
+static char *fx_write_text(Fix *f, Node *v, Node *call, Node *st, const char **why) {
+    int is_snprintf = fx_is_call(call, "snprintf");
+    for (int i = 1; i < call->list.len; i++)
+        if (!(is_snprintf && i == 1) && fx_mentions(call->list.items[i], v->sym)) {
+            *why = "a call reads the buffer while it writes it";
+            return NULL;
+        }
+    int starts[64], stops[64];
+    int n = fx_own_toks(f, st->start, st->stop) && f->toks[st->start + 1].kind == P_LPAREN
+                ? fx_call_args(f, st->start + 1, starts, stops, 64)
+                : -1;
+    if (n != call->list.len) {
+        *why = "a call that writes it isn't laid out the way moxy fix reads calls";
+        return NULL;
+    }
+    Node **args = call->list.items;
+    if (fx_is_call(call, "strcpy") || fx_is_call(call, "strcat")) {
+        if (n != 2 || !fx_stringish(args[1])) {
+            *why = "it copies from something that isn't a C string";
+            return NULL;
+        }
+        return xfmt("%s %s %s;", v->name, fx_is_call(call, "strcpy") ? "=" : "+=",
+                    fx_toks_text(f, starts[1], stops[1]));
+    }
+    int fi = is_snprintf ? 2 : 1;
+    Node *fmt = n > fi ? fx_strip(args[fi]) : NULL;
+    char *body;
+    if (!fmt || fmt->kind != N_STR || stops[fi] != starts[fi] + 1 || !fx_fmt_body(fmt->text, 0, &body)) {
+        *why = "a format isn't a plain string literal";
+        return NULL;
+    }
+    char **texts = fx_arg_texts(f, starts, stops, n);
+    for (int i = fi + 1; i < n; i++)
+        if (!texts[i]) {
+            *why = "a format argument spans lines";
+            return NULL;
+        }
+    if (!fx_order_safe(args + fi + 1, n - fi - 1)) {
+        *why = "format arguments have effects whose order C leaves open";
+        return NULL;
+    }
+    long bound;
+    const char *w = NULL;
+    char *inner = fx_format(body, args + fi + 1, texts + fi + 1, n - fi - 1, &bound, &w);
+    if (!inner) {
+        *why = xfmt("in a format, %s", w);
+        return NULL;
+    }
+    if (is_snprintf) {
+        Node *size = fx_strip(args[1]);
+        Node *of = size->kind == N_SIZEOF && size->a ? fx_strip(size->a) : NULL;
+        long cap = type_unqual(v->sym->type)->len;
+        int whole = (of && of->kind == N_IDENT && of->sym == v->sym) || (size->kind == N_INT && atol(size->text) == cap);
+        if (!whole) {
+            *why = "snprintf is given a size other than the buffer's";
+            return NULL;
+        }
+        if (bound < 0 || bound > cap - 1) {
+            *why = xfmt("snprintf may cut its output at %ld bytes, and a string never does", cap - 1);
+            return NULL;
+        }
+    }
+    return xfmt("%s = \"%s\";", v->name, inner);
+}
+
+static int fx_is_nul(Node *n) {
+    n = fx_strip(n);
+    if (n && n->kind == N_CHAR) return str_eq(n->text, "\\0");
+    return fx_is_zero(n);
+}
+
+/* buf[0] = '\0' as a whole statement */
+static Node *fx_reset(FixUse *u) {
+    Node *idx = fx_parent(u, 1), *as = fx_parent(u, 2), *s = fx_parent(u, 3);
+    if (!idx || idx->kind != N_INDEX || fx_strip(idx->a) != u->node || !fx_is_zero(idx->b)) return NULL;
+    if (!as || as->kind != N_ASSIGN || as->op != P_ASSIGN || fx_strip(as->a) != idx || !fx_is_nul(as->b)) return NULL;
+    if (!s || s->kind != N_EXPR || !s->stop || fx_strip(s->a) != as) return NULL;
+    return s;
+}
+
+/* sizeof(buf) as the size of a snprintf into buf belongs to that writer */
+static int fx_sized(FixUse *u) {
+    Node *size = fx_parent(u, 1), *call = fx_parent(u, 2);
+    if (!size || size->kind != N_SIZEOF || !call || call->kind != N_CALL || !fx_is_call(call, "snprintf")) return 0;
+    if (fx_arg_index(call, size) != 1) return 0;
+    Node *dest = fx_strip(call->list.items[0]);
+    return dest->kind == N_IDENT && dest->sym == u->node->sym;
+}
+
+/* the initializer as the inside of a string literal, or NULL */
+static char *fx_buf_init(Node *init) {
+    init = fx_strip(init);
+    if (!init) return xstrdup("");
+    if (init->kind == N_STR) return xstrdup(init->text);
+    if (init->kind == N_INITLIST && init->list.len == 1 && fx_is_nul(init->list.items[0])) return xstrdup("");
+    return NULL;
+}
+
+static void fx_strbuf_var(Fix *f, Node *fn, Node *v) {
+    FixUses uses = {0};
+    fx_uses(fn->a, v->sym, &uses);
+    int writers = 0;
+    for (int i = 0; i < uses.len; i++) {
+        Node *st;
+        if (fx_writer(&uses.items[i], &st)) writers++;
+    }
+    if (!writers) return;
+    char *what = xfmt("'%s' is built with C string calls and could be a string, but", v->name);
+    Node *decls = fx_owner(fn->a, v);
+    if (!fx_local(v->sym)) {
+        fx_note(f, v->loc, "%s it is static", what);
+        return;
+    }
+    if (fx_uses_goto(fn->a)) {
+        fx_note(f, v->loc, "%s the function uses goto, which would skip releasing it", what);
+        return;
+    }
+    if (fx_in_macro(f, v->name)) {
+        fx_note(f, v->loc, "%s a macro mentions it", what);
+        return;
+    }
+    if (!decls || decls->kind != N_DECLS || decls->list.len != 1 || !decls->stop) {
+        fx_note(f, v->loc, "%s it shares its declaration with other names", what);
+        return;
+    }
+    char *init = fx_buf_init(v->a);
+    if (!init) {
+        fx_note(f, v->loc, "%s its initializer isn't a string literal", what);
+        return;
+    }
+    /* a write right after the declaration becomes its initializer */
+    Node *block = fx_owner(fn->a, decls), *next = NULL;
+    for (int i = 0; block && block->kind == N_BLOCK && i + 1 < block->list.len; i++)
+        if (block->list.items[i] == decls) next = block->list.items[i + 1];
+    char *first = NULL;
+    FixEdits g = {0};
+    for (int i = 0; i < uses.len; i++) {
+        FixUse *u = &uses.items[i];
+        Node *st = NULL, *call = fx_writer(u, &st);
+        if (call) {
+            const char *why = NULL;
+            char *text = fx_write_text(f, v, call, st, &why);
+            if (!text) {
+                vec_free(g);
+                fx_note(f, u->node->loc, "%s %s", what, why);
+                return;
+            }
+            char *assign = xfmt("%s = ", v->name);
+            if (st == next && str_starts(text, assign)) {
+                first = text + strlen(assign);
+                fx_delete_lines(f, &g, st);
+            } else {
+                fx_edit(&g, fx_stmt_from(f, st), fx_stmt_to(f, st), text);
+            }
+            continue;
+        }
+        Node *reset = fx_reset(u);
+        if (reset) {
+            fx_edit(&g, fx_stmt_from(f, reset), fx_stmt_to(f, reset), xfmt("%s = \"\";", v->name));
+            continue;
+        }
+        if (fx_sized(u)) continue;
+        Node *par = fx_parent(u, 1);
+        if (par && ((par->kind == N_CALL && fx_buf_read(par, u->node)) || par->kind == N_INTERP)) continue;
+        vec_free(g);
+        fx_note(f, u->node->loc, "%s %s", what, fx_describe(par));
+        return;
+    }
+    if (!fx_own_toks(f, decls->start, decls->stop)) return;
+    char *decl = first ? xfmt("string %s = %s", v->name, first) : xfmt("string %s = \"%s\";", v->name, init);
+    fx_edit(&g, fx_stmt_from(f, decls), fx_stmt_to(f, decls), decl);
+    if (fx_commit(f, &g) < 0) fx_note(f, v->loc, "%s its code doesn't sit on lines of its own", what);
+}
+
+void fx_strbuf(Fix *f, Node *fn) {
+    NodeList vars = {0};
+    fx_collect(fn->a, N_VAR, &vars);
+    for (int i = 0; i < vars.len; i++) {
+        Node *v = vars.items[i];
+        Type *t = v->sym ? type_unqual(v->sym->type) : NULL;
+        if (t && t->kind == TY_ARRAY && t->len > 0 && t->base->kind == TY_CHAR && !t->base->quals)
+            fx_strbuf_var(f, fn, v);
+    }
+    vec_free(vars);
+}

@@ -646,6 +646,21 @@ The hosted index (`github.com/moxylang/index`) has not been created yet. Until i
 - **Types as macro arguments.** C macros that take a type work as you'd expect: `va_arg(ap, int)`, `offsetof(Point, y)`.
 - **Generated C** is plain C11 with the GNU builtins `__atomic_*` and `__attribute__`, which gcc and clang support. `moxy emit file.mxy` shows it.
 
+### Modernizing C with `moxy fix`
+
+A C file renamed to `.mxy` already compiles. `moxy fix [--write] [files|dirs]` then offers mechanical modernizations. Without `--write` it prints a unified diff to standard output and changes nothing; with `--write` it applies the diff. Suggestions it could not apply go to standard error as `file:line:col: suggestion: ...`, each with the reason.
+
+A rewrite is applied only when the compiler can show the program behaves the same; anything short of that stays a suggestion.
+
+| C | becomes | when |
+|---|---|---|
+| `goto cleanup;` jumps to one label at the end of the function | `defer { ... }` after the declarations the cleanup uses; each `goto` becomes the final `return` | there is one label, no other `return`, the cleanup doesn't jump, and the returned value is a constant or a local the cleanup doesn't touch |
+| `T *p` grown with `realloc`, a length and a capacity | `T[] p = [];`, `p.push(v)`, reads of the length become `p.len` | `T` is a number or a plain struct; every use is the growth `if`, a push `p[len++] = v`, `free(p)`, or `p[i]` inside `for (i = 0; i < len; i++)` that changes neither |
+| `char buf[N]` filled with `strcpy`, `strcat`, `sprintf`, `snprintf` | `string buf`, with `=`, `+=` and interpolation | the buffer is only written by those calls and only read where C reads a string without keeping it (`%s`, `puts`, `strlen`, `strcmp`, ...); `snprintf` only when the output provably fits |
+| `printf("...\n", args)`, `fprintf(stdout, ...)`, `puts(s)` as statements | `print("...\(arg)...")` | the format ends in `\n` and uses only `%d %i %u %ld %lu %lld %llu %zu %c %s %%`, without flags, width or precision, each matching its argument's type; `%f` and friends print differently and are left alone |
+
+A struct holding a C enum tag and a union, switched on by its tag, is reported as a candidate for an enum with payloads and `match`; that change is never applied automatically. Fixes are repeated until nothing changes, so running `moxy fix` twice gives the same result as running it once.
+
 ### C syntax Moxy doesn't parse
 
 Moxy parses your C, so it reads only the C it understands. These extensions are not accepted in `.mxy` code. They're fine inside C headers you `#include` and in the body of a `#define`, because Moxy passes both to the C compiler untouched (a macro *used* where a declaration keyword belongs is not understood).

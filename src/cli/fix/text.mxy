@@ -1,0 +1,131 @@
+#include <ctype.h>
+#include <string.h>
+
+#include "index.mxy"
+
+int fx_loc_off(Fix *f, Loc loc) {
+    if (loc.file != f->file || loc.line < 1 || loc.line > f->nlines) return -1;
+    return f->lines[loc.line - 1] + loc.col - 1;
+}
+
+int fx_tok_from(Fix *f, int tok) { return fx_loc_off(f, f->toks[tok].loc); }
+
+int fx_tok_to(Fix *f, int tok) {
+    int at = fx_tok_from(f, tok);
+    return at < 0 ? -1 : at + f->toks[tok].loc.span;
+}
+
+int fx_stmt_from(Fix *f, Node *s) { return s && s->stop > s->start ? fx_tok_from(f, s->start) : -1; }
+
+int fx_stmt_to(Fix *f, Node *s) { return s && s->stop > s->start ? fx_tok_to(f, s->stop - 1) : -1; }
+
+/* every token in [start, stop) comes from the file being fixed, so their text is one piece */
+int fx_own_toks(Fix *f, int start, int stop) {
+    if (stop <= start || stop > f->ntoks) return 0;
+    for (int i = start; i < stop; i++)
+        if (f->toks[i].loc.file != f->file || f->toks[i].kind == T_EOF) return 0;
+    return 1;
+}
+
+int fx_line_begin(Fix *f, int off) {
+    while (off > 0 && f->src[off - 1] != '\n') off--;
+    return off;
+}
+
+int fx_line_after(Fix *f, int off) {
+    while (f->src[off] && f->src[off] != '\n') off++;
+    return f->src[off] ? off + 1 : off;
+}
+
+/* only blanks come before off on its line */
+int fx_starts_line(Fix *f, int off) {
+    for (int i = fx_line_begin(f, off); i < off; i++)
+        if (f->src[i] != ' ' && f->src[i] != '\t') return 0;
+    return 1;
+}
+
+/* only blanks or a // comment follow off on its line */
+int fx_ends_line(Fix *f, int off) {
+    const char *s = f->src;
+    while (s[off] == ' ' || s[off] == '\t' || s[off] == '\r') off++;
+    return s[off] == '\n' || s[off] == '\0' || (s[off] == '/' && s[off + 1] == '/');
+}
+
+char *fx_slice(Fix *f, int from, int to) { return xstrndup(f->src + from, (size_t)(to - from)); }
+
+/* the source text of tokens [start, stop), or NULL if they aren't all in this file */
+char *fx_toks_text(Fix *f, int start, int stop) {
+    if (!fx_own_toks(f, start, stop)) return NULL;
+    return fx_slice(f, fx_tok_from(f, start), fx_tok_to(f, stop - 1));
+}
+
+/* the blanks that start the line holding off */
+char *fx_indent(Fix *f, int off) {
+    int b = fx_line_begin(f, off), e = b;
+    while (f->src[e] == ' ' || f->src[e] == '\t') e++;
+    return fx_slice(f, b, e);
+}
+
+/* puts add in front of every non-empty line of text */
+char *fx_reindent(const char *text, const char *add) {
+    Buf b = {0};
+    int bol = 1;
+    for (const char *p = text; *p; p++) {
+        if (bol && *p != '\n') buf_put(&b, add);
+        buf_putc(&b, *p);
+        bol = *p == '\n';
+    }
+    return buf_take(&b);
+}
+
+/* the token that closes the bracket at open, or -1 */
+int fx_match_paren(Fix *f, int open) {
+    int depth = 0;
+    for (int i = open; i < f->ntoks; i++) {
+        TokKind k = f->toks[i].kind;
+        if (k == P_LPAREN || k == P_LBRACKET || k == P_LBRACE) depth++;
+        else if (k == P_RPAREN || k == P_RBRACKET || k == P_RBRACE) {
+            if (--depth == 0) return i;
+        } else if (k == T_EOF) {
+            break;
+        }
+    }
+    return -1;
+}
+
+/* token ranges of the arguments of the call whose '(' is at open; their count, or -1 */
+int fx_call_args(Fix *f, int open, int *starts, int *stops, int max) {
+    int close = fx_match_paren(f, open);
+    if (close < 0) return -1;
+    if (close == open + 1) return 0;
+    int n = 0, depth = 0, from = open + 1;
+    for (int i = open + 1; i <= close; i++) {
+        TokKind k = f->toks[i].kind;
+        if (i == close || (depth == 0 && k == P_COMMA)) {
+            if (n == max) return -1;
+            starts[n] = from;
+            stops[n] = i;
+            n++;
+            from = i + 1;
+            continue;
+        }
+        if (k == P_LPAREN || k == P_LBRACKET || k == P_LBRACE) depth++;
+        if (k == P_RPAREN || k == P_RBRACKET || k == P_RBRACE) depth--;
+    }
+    return n;
+}
+
+/* a directive (most likely a macro body) names this identifier, so it may have uses Moxy can't see */
+int fx_in_macro(Fix *f, const char *name) {
+    size_t n = strlen(name);
+    for (int i = 0; i < f->ntoks; i++) {
+        if (f->toks[i].kind != T_DIRECTIVE) continue;
+        const char *t = f->toks[i].text;
+        for (const char *p = strstr(t, name); p; p = strstr(p + 1, name)) {
+            int before = p > t && (isalnum((unsigned char)p[-1]) || p[-1] == '_');
+            int after = isalnum((unsigned char)p[n]) || p[n] == '_';
+            if (!before && !after) return 1;
+        }
+    }
+    return 0;
+}

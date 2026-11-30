@@ -1,0 +1,48 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* parse comma-separated numbers: goto cleanup, a growable array and printf together */
+static int parse_numbers(const char *text, long *out_total) {
+    int rc = -1;
+    int *nums = NULL;
+    int count = 0, cap = 0;
+    char *copy = malloc(strlen(text) + 1);
+    if (!copy) goto cleanup;
+    strcpy(copy, text);
+    for (char *tok = strtok(copy, ","); tok; tok = strtok(NULL, ",")) {
+        int v = atoi(tok);
+        if (v < 0) {
+            printf("negative value %d\n", v);
+            goto cleanup;
+        }
+        if (count == cap) {
+            cap = cap ? cap * 2 : 4;
+            nums = realloc(nums, cap * sizeof *nums);
+        }
+        nums[count++] = v;
+    }
+    long total = 0;
+    for (int i = 0; i < count; i++) total += nums[i];
+    printf("%d numbers\n", count);
+    *out_total = total;
+    rc = 0;
+    cleanup:
+    free(nums);
+    free(copy);
+    return rc;
+}
+
+static void summary(const char *title, long total) {
+    char line[80];
+    sprintf(line, "%s: %ld", title, total);
+    strcat(line, " (done)");
+    puts(line);
+}
+
+int main(void) {
+    long total = 0;
+    if (parse_numbers("4,8,15,16,23,42", &total) == 0) summary("sum", total);
+    if (parse_numbers("1,-2,3", &total) != 0) printf("rejected\n");
+    return 0;
+}

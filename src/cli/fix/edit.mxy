@@ -1,0 +1,81 @@
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+
+void fx_edit(FixEdits *group, int start, int stop, char *text) {
+    FixEdit e = {start, stop, text};
+    vec_push(*group, e);
+}
+
+/* removes the lines a statement occupies; the group can't commit unless it has them to itself */
+void fx_delete_lines(Fix *f, FixEdits *group, Node *s) {
+    int from = fx_stmt_from(f, s), to = fx_stmt_to(f, s);
+    if (from < 0 || to < 0 || !fx_own_toks(f, s->start, s->stop) || !fx_starts_line(f, from) ||
+        !fx_ends_line(f, to)) {
+        fx_edit(group, -1, -1, NULL);
+        return;
+    }
+    fx_edit(group, fx_line_begin(f, from), fx_line_after(f, to), xstrdup(""));
+}
+
+static int fx_overlap(FixEdit *a, FixEdit *b) {
+    if (a->start == a->stop && b->start == b->stop) return a->start == b->start;
+    if (a->start == a->stop) return a->start > b->start && a->start < b->stop;
+    if (b->start == b->stop) return b->start > a->start && b->start < a->stop;
+    return a->start < b->stop && b->start < a->stop;
+}
+
+/* takes every edit of one rewrite, or none: 1 when taken, 0 when another rewrite in this
+   pass got there first (the next pass retries), -1 when the code doesn't have the line
+   layout the rewrite needs */
+int fx_commit(Fix *f, FixEdits *group) {
+    int r = 1;
+    for (int i = 0; i < group->len && r == 1; i++) {
+        FixEdit *e = &group->items[i];
+        if (e->start < 0 || e->stop < e->start || !e->text) {
+            r = -1;
+            break;
+        }
+        for (int j = 0; j < i && r == 1; j++)
+            if (fx_overlap(e, &group->items[j])) r = -1;
+        for (int j = 0; j < f->edits.len && r == 1; j++)
+            if (fx_overlap(e, &f->edits.items[j])) r = 0;
+    }
+    if (r == 1) {
+        for (int i = 0; i < group->len; i++) vec_push(f->edits, group->items[i]);
+        f->rewrites++;
+    }
+    vec_free(*group);
+    return r;
+}
+
+void fx_note(Fix *f, Loc loc, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    FixNote n = {loc.line, loc.col, xvfmt(fmt, ap)};
+    va_end(ap);
+    if (loc.file == f->file) vec_push(f->notes, n);
+}
+
+static int fx_by_start(const void *a, const void *b) {
+    const FixEdit *x = a;
+    const FixEdit *y = b;
+    if (x->start != y->start) return x->start < y->start ? -1 : 1;
+    return (x->stop > y->stop) - (x->stop < y->stop);
+}
+
+char *fx_apply(const char *src, FixEdits *edits) {
+    qsort(edits->items, (size_t)edits->len, sizeof(FixEdit), fx_by_start);
+    Buf b = {0};
+    int at = 0;
+    for (int i = 0; i < edits->len; i++) {
+        FixEdit *e = &edits->items[i];
+        buf_putn(&b, src + at, (size_t)(e->start - at));
+        buf_put(&b, e->text);
+        at = e->stop;
+    }
+    buf_put(&b, src + at);
+    return buf_take(&b);
+}

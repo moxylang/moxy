@@ -1,0 +1,149 @@
+#include "base/index.mxy"
+#include "ast/index.mxy"
+#include "lex/index.mxy"
+#include "sema/index.mxy"
+
+/* moxy fix: mechanical modernizations for C living in .mxy files.
+
+   A pass parses and checks the file, then each rule looks at the checked AST and
+   proposes edits to the file's text. A rule edits only what it can show behaves the
+   same; otherwise it leaves a suggestion that says why. Passes repeat on the new text
+   until nothing changes, so rules that touch the same code (a printf inside a cleanup
+   block, say) each get a turn. */
+
+/* replace bytes [start, stop) of the file with text */
+typedef struct {
+    int start;
+    int stop;
+    char *text;
+} FixEdit;
+
+typedef struct {
+    FixEdit *items;
+    int len;
+    int cap;
+} FixEdits;
+
+typedef struct {
+    int line;
+    int col;
+    char *text;
+} FixNote;
+
+typedef struct {
+    FixNote *items;
+    int len;
+    int cap;
+} FixNotes;
+
+/* one pass over one file */
+typedef struct {
+    int file;        /* diag id of the file being fixed */
+    const char *src; /* its text */
+    Token *toks;     /* the spliced token stream the AST was parsed from */
+    int ntoks;
+    int *lines;      /* byte offset where each line starts */
+    int nlines;
+    FixEdits edits;  /* accepted in this pass */
+    FixNotes notes;
+    int rewrites;
+} Fix;
+
+/* an identifier naming a symbol, with its ancestors (outermost first, N_CONV left out) */
+typedef struct {
+    Node *node;
+    Node **path;
+    int depth;
+} FixUse;
+
+typedef struct {
+    FixUse *items;
+    int len;
+    int cap;
+} FixUses;
+
+/* text.mxy: offsets into the file */
+int fx_loc_off(Fix *f, Loc loc);
+int fx_tok_from(Fix *f, int tok);
+int fx_tok_to(Fix *f, int tok);
+int fx_stmt_from(Fix *f, Node *s);
+int fx_stmt_to(Fix *f, Node *s);
+int fx_own_toks(Fix *f, int start, int stop);
+int fx_line_begin(Fix *f, int off);
+int fx_line_after(Fix *f, int off);
+int fx_starts_line(Fix *f, int off);
+int fx_ends_line(Fix *f, int off);
+char *fx_slice(Fix *f, int from, int to);
+char *fx_toks_text(Fix *f, int start, int stop);
+char *fx_indent(Fix *f, int off);
+char *fx_reindent(const char *text, const char *add);
+int fx_match_paren(Fix *f, int open);
+int fx_call_args(Fix *f, int open, int *starts, int *stops, int max);
+int fx_in_macro(Fix *f, const char *name);
+
+/* edit.mxy */
+void fx_edit(FixEdits *group, int start, int stop, char *text);
+void fx_delete_lines(Fix *f, FixEdits *group, Node *s);
+int fx_commit(Fix *f, FixEdits *group);
+void fx_note(Fix *f, Loc loc, const char *fmt, ...);
+char *fx_apply(const char *src, FixEdits *edits);
+
+/* walk.mxy */
+void fx_uses(Node *root, Sym *sym, FixUses *out);
+Node *fx_parent(FixUse *u, int up);
+int fx_under(FixUse *u, Node *n);
+Node *fx_strip(Node *n);
+int fx_mentions(Node *n, Sym *sym);
+void fx_collect(Node *n, NodeKind kind, NodeList *out);
+Node *fx_owner(Node *root, Node *target);
+int fx_is_call(Node *n, const char *name);
+int fx_effects(Node *n);
+int fx_local(Sym *s);
+int fx_is_zero(Node *n);
+int fx_uses_goto(Node *body);
+const char *fx_describe(Node *par);
+
+/* format.mxy */
+int fx_stringish(Node *arg);
+int fx_cstringish(Node *arg);
+char *fx_format(const char *fmt, Node **args, char **texts, int nargs, long *bound, const char **why);
+int fx_conv_at(const char *fmt, int k);
+char **fx_arg_texts(Fix *f, int *starts, int *stops, int n);
+int fx_fmt_body(const char *raw, int need_newline, char **body);
+
+/* printf.mxy: C evaluates arguments in any order, interpolation left to right */
+int fx_order_safe(Node **args, int n);
+
+/* the rules */
+void fx_cleanup(Fix *f, Node *fn);
+void fx_growable(Fix *f, Node *fn);
+void fx_strbuf(Fix *f, Node *fn);
+void fx_printf(Fix *f, Node *fn);
+void fx_tagged(Fix *f, Node *root);
+
+/* pass.mxy: the fixed text of src (path places it for includes and messages), or NULL
+   when the file doesn't compile; notes are the suggestions left in the result */
+char *fix_source(const char *path, const char *src, FixNotes *notes, int *rewrites);
+
+/* diff.mxy */
+char *fix_diff(const char *name, const char *a, const char *b);
+int fix_map_line(const char *a, const char *b, int line);
+
+/* cmd.mxy, check.mxy */
+char *fix_notes_text(const char *name, FixNotes *notes, const char *orig, const char *fixed, int map);
+int cmd_fix(int argc, char **argv);
+int fix_test(const char *path, int sanitize, int release, int (*rerun)(const char *, int, int, char **), char **why);
+
+#include "text.mxy"
+#include "edit.mxy"
+#include "walk.mxy"
+#include "format.mxy"
+#include "cleanup.mxy"
+#include "growable.mxy"
+#include "strbuf.mxy"
+#include "printf.mxy"
+#include "tagged.mxy"
+#include "pass.mxy"
+#include "diff.mxy"
+#include "cmd.mxy"
+#include "check.mxy"

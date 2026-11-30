@@ -1,0 +1,162 @@
+#include <string.h>
+
+#include "index.mxy"
+
+Node *fx_strip(Node *n) {
+    while (n && n->kind == N_CONV) n = n->a;
+    return n;
+}
+
+static void fx_visit(Node *n, Sym *sym, NodeList *path, FixUses *out);
+
+static void fx_visit_tref(TypeRef *t, Sym *sym, NodeList *path, FixUses *out) {
+    if (!t) return;
+    fx_visit(t->size, sym, path, out);
+    fx_visit_tref(t->inner, sym, path, out);
+    fx_visit_tref(t->key, sym, path, out);
+    for (int i = 0; i < t->params.len; i++) fx_visit_tref(t->params.items[i], sym, path, out);
+}
+
+static void fx_visit(Node *n, Sym *sym, NodeList *path, FixUses *out) {
+    if (!n) return;
+    if (n->kind == N_CONV) {
+        fx_visit(n->a, sym, path, out);
+        return;
+    }
+    if (n->kind == N_IDENT && n->sym == sym) {
+        FixUse u = {n, xmalloc(sizeof(Node *) * (size_t)(path->len + 1)), path->len};
+        if (path->len) memcpy(u.path, path->items, sizeof(Node *) * (size_t)path->len);
+        vec_push(*out, u);
+    }
+    vec_push(*path, n);
+    fx_visit(n->a, sym, path, out);
+    fx_visit(n->b, sym, path, out);
+    fx_visit(n->c, sym, path, out);
+    fx_visit(n->d, sym, path, out);
+    for (int i = 0; i < n->list.len; i++) fx_visit(n->list.items[i], sym, path, out);
+    if (n->kind == N_VAR || n->kind == N_CAST || n->kind == N_SIZEOF || n->kind == N_COMPOUND)
+        fx_visit_tref(n->tref, sym, path, out);
+    path->len--;
+}
+
+/* every identifier inside root that names sym */
+void fx_uses(Node *root, Sym *sym, FixUses *out) {
+    NodeList path = {0};
+    fx_visit(root, sym, &path, out);
+    vec_free(path);
+}
+
+/* the node `up` levels above the use (1 is the parent), or NULL */
+Node *fx_parent(FixUse *u, int up) { return up >= 1 && up <= u->depth ? u->path[u->depth - up] : NULL; }
+
+int fx_under(FixUse *u, Node *n) {
+    for (int i = 0; i < u->depth; i++)
+        if (u->path[i] == n) return 1;
+    return 0;
+}
+
+int fx_mentions(Node *n, Sym *sym) {
+    FixUses u = {0};
+    fx_uses(n, sym, &u);
+    int found = u.len;
+    for (int i = 0; i < u.len; i++) free(u.items[i].path);
+    vec_free(u);
+    return found;
+}
+
+/* every node of a kind inside n, outside lambdas */
+void fx_collect(Node *n, NodeKind kind, NodeList *out) {
+    if (!n) return;
+    if (n->kind == kind) vec_push(*out, n);
+    if (n->kind == N_LAMBDA) return;
+    fx_collect(n->a, kind, out);
+    fx_collect(n->b, kind, out);
+    fx_collect(n->c, kind, out);
+    fx_collect(n->d, kind, out);
+    for (int i = 0; i < n->list.len; i++) fx_collect(n->list.items[i], kind, out);
+}
+
+/* the node that holds target as a direct child */
+Node *fx_owner(Node *root, Node *target) {
+    if (!root || root == target) return NULL;
+    Node *kids[4] = {root->a, root->b, root->c, root->d};
+    for (int i = 0; i < 4; i++)
+        if (kids[i] == target) return root;
+    for (int i = 0; i < root->list.len; i++)
+        if (root->list.items[i] == target) return root;
+    for (int i = 0; i < 4; i++) {
+        Node *r = fx_owner(kids[i], target);
+        if (r) return r;
+    }
+    for (int i = 0; i < root->list.len; i++) {
+        Node *r = fx_owner(root->list.items[i], target);
+        if (r) return r;
+    }
+    return NULL;
+}
+
+/* a call of the C function `name`, not one the program defines */
+int fx_is_call(Node *n, const char *name) {
+    n = fx_strip(n);
+    return n && n->kind == N_CALL && n->builtin == B_UNKNOWN_CALL && n->a->kind == N_IDENT && !n->a->sym &&
+           str_eq(n->a->name, name);
+}
+
+/* evaluating it may change state: it calls, assigns or increments */
+int fx_effects(Node *n) {
+    if (!n) return 0;
+    switch (n->kind) {
+    case N_CALL: case N_ASSIGN: case N_POSTFIX: case N_AWAIT: case N_LAMBDA: return 1;
+    case N_UNARY:
+        if (n->op == P_INC || n->op == P_DEC) return 1;
+        break;
+    case N_SIZEOF: return 0;
+    default: break;
+    }
+    if (fx_effects(n->a) || fx_effects(n->b) || fx_effects(n->c) || fx_effects(n->d)) return 1;
+    for (int i = 0; i < n->list.len; i++)
+        if (fx_effects(n->list.items[i])) return 1;
+    return 0;
+}
+
+/* an automatic local variable of the function (not a parameter, global or static) */
+int fx_local(Sym *s) {
+    return s && s->kind == S_VAR && !s->global && !s->param && s->decl && s->decl->kind == N_VAR &&
+           !(s->decl->flags & (F_STATIC | F_EXTERN | F_THREADLOCAL));
+}
+
+/* 0, NULL or null, possibly cast */
+int fx_is_zero(Node *n) {
+    n = fx_strip(n);
+    if (!n) return 0;
+    if (n->kind == N_CAST) return fx_is_zero(n->a);
+    if (n->kind == N_NULL) return 1;
+    if (n->kind == N_INT) return str_eq(n->text, "0");
+    return n->kind == N_IDENT && !n->sym && str_eq(n->name, "NULL");
+}
+
+/* what the parent of a use does with it, for a suggestion's reason */
+const char *fx_describe(Node *par) {
+    if (!par) return "it is used in a way moxy fix can't follow";
+    switch (par->kind) {
+    case N_CALL:
+        return par->a->kind == N_IDENT ? xfmt("it is passed to '%s'", par->a->name) : "it is passed to a function";
+    case N_INDEX: return "it is indexed";
+    case N_UNARY: return par->op == P_AMP ? "its address is taken" : "it is dereferenced";
+    case N_ASSIGN: return "it is assigned";
+    case N_RETURN: return "it is returned";
+    case N_SIZEOF: return "its size is taken";
+    case N_VAR: return xfmt("it is stored in '%s'", par->name);
+    case N_BINARY: return "it is used in arithmetic or a comparison";
+    default: return "it is used in a way moxy fix can't follow";
+    }
+}
+
+int fx_uses_goto(Node *body) {
+    NodeList found = {0};
+    fx_collect(body, N_GOTO, &found);
+    fx_collect(body, N_LABEL, &found);
+    int n = found.len;
+    vec_free(found);
+    return n;
+}

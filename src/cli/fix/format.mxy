@@ -1,0 +1,179 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* prints the same through %s and through interpolation: a C string or a string */
+int fx_stringish(Node *arg) {
+    Node *a = fx_strip(arg);
+    if (a->kind == N_STR) return 1;
+    Type *t = type_unqual(arg->type);
+    return t && (t->kind == TY_STRING || type_is_char_ptr(t));
+}
+
+/* prints through %s exactly as through interpolation: a C string or a literal. A null
+   Moxy string would print "null" where printf prints "(null)", so strings don't count */
+int fx_cstringish(Node *arg) {
+    Node *a = fx_strip(arg);
+    if (a->kind == N_STR) return 1;
+    Type *t = type_unqual(arg->type);
+    return t && t->kind != TY_STRING && type_is_char_ptr(t);
+}
+
+/* conversion `spec` (length modifier and letter) prints the argument exactly as \( ) does */
+static int fx_spec_fits(const char *spec, Node *arg) {
+    if (str_eq(spec, "s")) return fx_cstringish(arg);
+    Type *t = type_unqual(arg->type);
+    if (!t) return 0;
+    switch (t->kind) {
+    case TY_INT: case TY_SHORT: case TY_SCHAR: case TY_CENUM:
+        return str_eq(spec, "d") || str_eq(spec, "i");
+    case TY_UCHAR: case TY_USHORT:
+        return str_eq(spec, "d") || str_eq(spec, "i") || str_eq(spec, "u");
+    case TY_UINT: return str_eq(spec, "u");
+    case TY_LONG: return str_eq(spec, "ld") || str_eq(spec, "li");
+    case TY_ULONG: return str_eq(spec, "lu") || str_eq(spec, "zu");
+    case TY_LLONG: return str_eq(spec, "lld") || str_eq(spec, "lli");
+    case TY_ULLONG: return str_eq(spec, "llu");
+    case TY_CHAR: return str_eq(spec, "c");
+    case TY_NAMED: return str_eq(spec, "zu") && str_eq(t->name, "size_t");
+    default: return 0;
+    }
+}
+
+/* the most bytes the conversion can print, or -1 when it has no limit */
+static long fx_spec_width(const char *spec, Node *arg) {
+    if (str_eq(spec, "c")) return 1;
+    if (str_eq(spec, "s")) {
+        Node *a = fx_strip(arg);
+        return a->kind == N_STR ? (long)strlen(a->text) : -1;
+    }
+    if (spec[0] == 'l' || spec[0] == 'z') return 20;
+    return 11;
+}
+
+/* checks a format literal's escapes; with need_newline it must end in \n, which is dropped.
+   body gets the rest. 0 when the text holds "\(" or lacks the newline */
+int fx_fmt_body(const char *raw, int need_newline, char **body) {
+    int n = (int)strlen(raw), last = -1;
+    for (int i = 0; i < n;) {
+        if (raw[i] != '\\') {
+            i++;
+            continue;
+        }
+        if (raw[i + 1] == '(' || !raw[i + 1]) return 0;
+        last = i;
+        i += 2;
+    }
+    if (!need_newline) {
+        *body = xstrdup(raw);
+        return 1;
+    }
+    if (last < 0 || last != n - 2 || raw[n - 1] != 'n') return 0;
+    *body = xstrndup(raw, (size_t)(n - 2));
+    return 1;
+}
+
+static int fx_flag_char(char c) { return c && strchr("-+ #0123456789.*hlLzjt", c) != NULL; }
+
+/* builds the inside of an interpolated string that equals printf(fmt, args...):
+   "n = %d" with n gives "n = \(n)". NULL, with *why set, when a conversion could print
+   differently. *bound gets an upper limit on the output's length, or -1 for none */
+char *fx_format(const char *fmt, Node **args, char **texts, int nargs, long *bound, const char **why) {
+    Buf b = {0};
+    long len = 0;
+    int used = 0;
+    for (const char *p = fmt; *p;) {
+        if (*p == '\\') {
+            buf_putn(&b, p, 2);
+            if (len >= 0) len += 2;
+            p += 2;
+            continue;
+        }
+        if (*p != '%') {
+            buf_putc(&b, *p++);
+            if (len >= 0) len++;
+            continue;
+        }
+        if (p[1] == '%') {
+            buf_putc(&b, '%');
+            if (len >= 0) len++;
+            p += 2;
+            continue;
+        }
+        const char *s = p + 1, *e = s;
+        while (fx_flag_char(*e)) e++;
+        if (!*e || e - s > 3) {
+            *why = "a conversion has flags, a width or a precision";
+            buf_free(&b);
+            return NULL;
+        }
+        char spec[8];
+        memcpy(spec, s, (size_t)(e - s + 1));
+        spec[e - s + 1] = '\0';
+        if (!strchr("diucs", *e) || strpbrk(spec, "-+ #0123456789.*hLjt")) {
+            *why = xfmt("'%%%s' has no exact equivalent in interpolation", spec);
+            buf_free(&b);
+            return NULL;
+        }
+        if (used >= nargs) {
+            *why = "there are more conversions than arguments";
+            buf_free(&b);
+            return NULL;
+        }
+        if (!fx_spec_fits(spec, args[used])) {
+            *why = xfmt("argument %d doesn't print the same way through '%%%s'", used + 1, spec);
+            buf_free(&b);
+            return NULL;
+        }
+        long w = fx_spec_width(spec, args[used]);
+        len = len < 0 || w < 0 ? -1 : len + w;
+        buf_put(&b, "\\(");
+        buf_put(&b, texts[used]);
+        buf_putc(&b, ')');
+        used++;
+        p = e + 1;
+    }
+    if (used != nargs) {
+        *why = "there are more arguments than conversions";
+        buf_free(&b);
+        return NULL;
+    }
+    *bound = len;
+    return buf_take(&b);
+}
+
+/* the letter of the k-th conversion in fmt, or 0 when it can't be told (a '*' width) */
+int fx_conv_at(const char *fmt, int k) {
+    int n = 0;
+    for (const char *p = fmt; *p; p++) {
+        if (*p == '\\' && p[1]) {
+            p++;
+            continue;
+        }
+        if (*p != '%') continue;
+        if (p[1] == '%') {
+            p++;
+            continue;
+        }
+        p++;
+        while (fx_flag_char(*p)) {
+            if (*p == '*') return 0;
+            p++;
+        }
+        if (!*p) return 0;
+        if (n++ == k) return *p;
+    }
+    return 0;
+}
+
+/* the source text of each argument; an entry is NULL when its text can't sit inside a
+   string literal (it spans lines or holds a backslash) */
+char **fx_arg_texts(Fix *f, int *starts, int *stops, int n) {
+    char **out = xcalloc((size_t)(n + 1), sizeof(char *));
+    for (int i = 0; i < n; i++) {
+        char *t = fx_toks_text(f, starts[i], stops[i]);
+        if (t && (strchr(t, '\n') || strchr(t, '\\'))) t = NULL;
+        out[i] = t;
+    }
+    return out;
+}

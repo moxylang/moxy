@@ -1,0 +1,52 @@
+#include <stdio.h>
+#include <string.h>
+
+/* a char buffer built with strcpy and strcat: becomes string */
+static void greet(const char *name, int times) {
+    char line[128];
+    strcpy(line, "hello, ");
+    strcat(line, name);
+    for (int i = 0; i < times; i++) strcat(line, "!");
+    printf("%s (%d bytes)\n", line, (int)strlen(line));
+}
+
+/* sprintf with formats that map exactly */
+static void label(int id, const char *kind) {
+    char buf[64];
+    sprintf(buf, "%s #%d", kind, id);
+    puts(buf);
+    buf[0] = '\0';
+    strcat(buf, "reset");
+    puts(buf);
+}
+
+/* snprintf that provably fits */
+static void small(int n) {
+    char buf[32];
+    snprintf(buf, sizeof buf, "n=%d", n);
+    printf("[%s]\n", buf);
+}
+
+/* snprintf that may truncate: suggestion only */
+static void clipped(const char *s) {
+    char buf[8];
+    snprintf(buf, sizeof buf, "<%s>", s);
+    printf("[%s]\n", buf);
+}
+
+/* a buffer handed to a function that writes into it: suggestion only */
+static void filled(void) {
+    char buf[16];
+    memset(buf, 0, sizeof buf);
+    strcpy(buf, "filled");
+    printf("%s\n", buf);
+}
+
+int main(void) {
+    greet("moxy", 3);
+    label(7, "item");
+    small(42);
+    clipped("a long string");
+    filled();
+    return 0;
+}

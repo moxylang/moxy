@@ -1,0 +1,86 @@
+#include <setjmp.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "index.mxy"
+#include "diag/index.mxy"
+#include "load/index.mxy"
+#include "parse/index.mxy"
+
+static void fx_lines(Fix *f) {
+    int n = 1;
+    for (const char *p = f->src; *p; p++)
+        if (*p == '\n') n++;
+    f->lines = xmalloc(sizeof(int) * (size_t)n);
+    f->nlines = 0;
+    f->lines[f->nlines++] = 0;
+    for (int i = 0; f->src[i]; i++)
+        if (f->src[i] == '\n') f->lines[f->nlines++] = i + 1;
+}
+
+static void fx_rules(Fix *f, NodeList *list) {
+    for (int i = 0; i < list->len; i++) {
+        Node *n = list->items[i];
+        if (n->kind == N_NAMESPACE) fx_rules(f, &n->list);
+        if (n->kind != N_FUNC || !n->a || n->tparams.len || (n->flags & F_INSTANCE) || n->loc.file != f->file)
+            continue;
+        fx_printf(f, n);
+        fx_strbuf(f, n);
+        fx_growable(f, n);
+        fx_cleanup(f, n);
+    }
+}
+
+/* parses and checks text, then lets every rule propose edits; 0 when it doesn't compile */
+static int fx_pass(Fix *f, const char *path, const char *text) {
+    jmp_buf jb;
+    memset(f, 0, sizeof(*f));
+    if (setjmp(jb)) {
+        diag_set_recover(NULL);
+        return 0;
+    }
+    diag_set_recover(&jb);
+    diag_reset();
+    load_reset();
+    int file = diag_file_count();
+    TokenVec toks = load_source(path, text);
+    diag_check();
+    Node *root = parse_program(toks);
+    sema_check(root, 0);
+    diag_check();
+    diag_set_recover(NULL);
+    f->file = file;
+    f->src = diag_file(file)->text;
+    f->toks = toks.items;
+    f->ntoks = toks.len;
+    fx_lines(f);
+    fx_tagged(f, root);
+    fx_rules(f, &root->list);
+    return 1;
+}
+
+char *fix_source(const char *path, const char *src, FixNotes *notes, int *rewrites) {
+    int quiet = diag_quiet_warnings(1);
+    char *text = xstrdup(src);
+    *rewrites = 0;
+    notes->len = 0;
+    for (int pass = 0;; pass++) {
+        Fix f;
+        if (!fx_pass(&f, path, text)) {
+            if (pass > 0)
+                fprintf(stderr, "moxy fix: %s: internal error: a rewrite left the file broken, so nothing was changed\n",
+                        path);
+            diag_quiet_warnings(quiet);
+            free(text);
+            return NULL;
+        }
+        *notes = f.notes;
+        if (!f.edits.len || pass == 8) break;
+        char *next = fx_apply(text, &f.edits);
+        free(text);
+        text = next;
+        *rewrites += f.rewrites;
+    }
+    diag_quiet_warnings(quiet);
+    return text;
+}

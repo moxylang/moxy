@@ -1,0 +1,90 @@
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct {
+    int x;
+    int y;
+} Point;
+
+/* a local ptr + len + cap triple: becomes int[] with push */
+static long squares(int n) {
+    int *xs = NULL;
+    int len = 0, cap = 0;
+    for (int i = 1; i <= n; i++) {
+        if (len == cap) {
+            cap = cap ? cap * 2 : 4;
+            xs = realloc(xs, cap * sizeof *xs);
+        }
+        xs[len++] = i * i;
+    }
+    long total = 0;
+    for (int i = 0; i < len; i++) total += xs[i];
+    printf("%d squares\n", len);
+    free(xs);
+    return total;
+}
+
+/* struct elements, allocated up front */
+static void points(int n) {
+    int cap = 2;
+    int count = 0;
+    Point *pts = malloc(cap * sizeof(Point));
+    for (int i = 0; i < n; i++) {
+        if (count >= cap) {
+            cap *= 2;
+            pts = realloc(pts, cap * sizeof(Point));
+        }
+        pts[count++] = (Point) { i, i * 10 };
+    }
+    for (int i = 0; i < count; i++) {
+        pts[i].y += 1;
+        printf("(%d, %d)\n", pts[i].x, pts[i].y);
+    }
+    free(pts);
+}
+
+static long sum(const int *xs, int n) {
+    long s = 0;
+    for (int i = 0; i < n; i++) s += xs[i];
+    return s;
+}
+
+/* the array is passed to another function: suggestion only */
+static long passed(int n) {
+    int *xs = NULL;
+    int len = 0, cap = 0;
+    for (int i = 0; i < n; i++) {
+        if (len == cap) {
+            cap = cap ? cap * 2 : 4;
+            xs = realloc(xs, cap * sizeof *xs);
+        }
+        xs[len++] = i;
+    }
+    long s = sum(xs, len);
+    free(xs);
+    return s;
+}
+
+/* reads an element by an index that is not a loop over the length: suggestion only */
+static int last(int n) {
+    int *xs = NULL;
+    int len = 0, cap = 0;
+    for (int i = 0; i < n; i++) {
+        if (len == cap) {
+            cap = cap ? cap * 2 : 4;
+            xs = realloc(xs, cap * sizeof *xs);
+        }
+        xs[len++] = i * 3;
+    }
+    int v = xs[len - 1];
+    free(xs);
+    return v;
+}
+
+int main(void) {
+    printf("squares %ld\n", squares(5));
+    points(3);
+    printf("passed %ld\n", passed(10));
+    printf("last %d\n", last(4));
+    return 0;
+}
