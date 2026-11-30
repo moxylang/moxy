@@ -76,7 +76,7 @@ static CExpr store_managed(Node *target, CExpr val, Type *t, Ctx *c) {
 static int same_place(Node *a, Node *b) {
     if (a->kind != b->kind) return 0;
     if (a->kind == N_IDENT) return a->sym && a->sym == b->sym;
-    if (a->kind != N_MEMBER || (a->flags & F_WEAK) || (b->flags & F_WEAK)) return 0;
+    if (a->kind != N_MEMBER || ((a->flags | b->flags) & (F_WEAK | F_UNOWNED))) return 0;
     return a->op == b->op && str_eq(a->name, b->name) && same_place(a->a, b->a);
 }
 
@@ -145,12 +145,13 @@ CExpr gen_assign(Node *n, Ctx *c) {
             Type *u = type_unqual(target->a->type);
             if (u->kind == TY_MAP || (u->kind == TY_LIST && managed(u->base))) return assign_index(n, c);
         }
-        if (target->flags & F_WEAK) {
+        if (target->flags & (F_WEAK | F_UNOWNED)) {
+            const char *kind = (target->flags & F_WEAK) ? "weak" : "unowned";
             char *v = gen_borrow(n->b, c);
             char *nv = hoist(c, v, t, 0);
             char *lv = gen_lvalue(target, c);
-            raw_line(&c->pre, c->indent, "mxy_obj_weak_retain(%s);", nv);
-            raw_line(&c->pre, c->indent, "mxy_obj_weak_release(%s);", lv);
+            raw_line(&c->pre, c->indent, "mxy_obj_%s_retain(%s);", kind, nv);
+            raw_line(&c->pre, c->indent, "mxy_obj_%s_release(%s);", kind, lv);
             raw_line(&c->pre, c->indent, "%s = %s;", lv, nv);
             return bor(nv);
         }

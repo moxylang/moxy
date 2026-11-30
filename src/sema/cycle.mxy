@@ -1,0 +1,297 @@
+#include "index.mxy"
+
+/* the static cycle check. Every ref struct type is a node; every strong field
+   that can hold another ref struct is an edge, followed through lists, maps,
+   arrays, value structs, enum payloads, Result, Future and generic instances. An
+   edge is "many" when a collection sits on the way (Node[] children) and "one"
+   otherwise (Node next).
+
+   Recursive types are normal, so a type that can reach itself is not enough. The
+   rule, per strongly connected group of types:
+
+   - a group that holds its members through collections and also points back with
+     a to-one field (Node[] children + Node parent; Parent { Child[] kids } +
+     Child { Parent owner }) warns at every to-one field inside the group. A
+     collection owns children, and a to-one strong reference from a child back
+     into the group is the back-pointer that closes the cycle.
+   - two or more types that only point at each other one-to-one (Person { Flat home }
+     + Flat { Person tenant }) warn at the field that closes the loop, found by a
+     depth-first walk from the type declared first.
+   - a single type that only points at itself one way (linked lists, binary trees,
+     n-ary trees, adjacency lists) does not warn: its values are usually acyclic.
+
+   `strong` on a field silences it. */
+
+typedef struct {
+    int from;
+    int to;
+    Node *field;
+    int many;
+} CycEdge;
+
+typedef struct {
+    CycEdge *items;
+    int len;
+    int cap;
+} CycEdges;
+
+typedef struct {
+    int *items;
+    int len;
+    int cap;
+} IntVec;
+
+typedef struct {
+    TypeList types;  /* the ref struct types, in declaration order */
+    CycEdges edges;
+    int *comp;       /* strongly connected component of each type */
+    StrMap warned;   /* field locations already reported (instances share them) */
+} Cyc;
+
+static int cyc_index(Cyc *g, Type *t) {
+    for (int i = 0; i < g->types.len; i++)
+        if (g->types.items[i] == t) return i;
+    return -1;
+}
+
+static void cyc_add_type(Cyc *g, Type *t) {
+    if (t && t->kind == TY_STRUCT && t->is_ref && t->decl && cyc_index(g, t) < 0) vec_push(g->types, t);
+}
+
+/* every ref struct the value of type t can hold strongly */
+static void cyc_walk(Cyc *g, Type *t, int from, Node *field, int many, TypeList *seen) {
+    Type *u = type_unqual(t);
+    if (!u) return;
+    switch (u->kind) {
+    case TY_STRUCT: {
+        if (u->is_ref) {
+            int to = cyc_index(g, u);
+            if (to >= 0) {
+                CycEdge e = {from, to, field, many};
+                vec_push(g->edges, e);
+            }
+            return;
+        }
+        if (!u->decl || u->is_union) return;
+        for (int i = 0; i < seen->len; i++)
+            if (seen->items[i] == u) return;
+        vec_push(*seen, u);
+        for (int i = 0; i < u->decl->list.len; i++) {
+            Node *f = u->decl->list.items[i];
+            if (f->kind != N_FIELD || !f->type || (f->flags & F_UNOWNED)) continue;
+            cyc_walk(g, f->type, from, field, many, seen);
+        }
+        return;
+    }
+    case TY_ENUM: {
+        if (u->simple || !u->decl) return;
+        for (int i = 0; i < seen->len; i++)
+            if (seen->items[i] == u) return;
+        vec_push(*seen, u);
+        for (int i = 0; i < u->decl->list.len; i++) {
+            Node *v = u->decl->list.items[i];
+            for (int j = 0; j < v->params.len; j++)
+                if (v->params.items[j].type->resolved)
+                    cyc_walk(g, v->params.items[j].type->resolved, from, field, many, seen);
+        }
+        return;
+    }
+    case TY_LIST:
+    case TY_ARRAY:
+        cyc_walk(g, u->base, from, field, 1, seen);
+        return;
+    case TY_MAP:
+        cyc_walk(g, u->key, from, field, 1, seen);
+        cyc_walk(g, u->base, from, field, 1, seen);
+        return;
+    case TY_RESULT:
+    case TY_FUTURE:
+        cyc_walk(g, u->base, from, field, many, seen);
+        return;
+    default:
+        return;
+    }
+}
+
+static void cyc_edges(Cyc *g) {
+    for (int i = 0; i < g->types.len; i++) {
+        Node *decl = g->types.items[i]->decl;
+        for (int j = 0; j < decl->list.len; j++) {
+            Node *f = decl->list.items[j];
+            if (f->kind != N_FIELD || !f->type || (f->flags & (F_WEAK | F_UNOWNED))) continue;
+            TypeList seen = {0};
+            cyc_walk(g, f->type, i, f, 0, &seen);
+            vec_free(seen);
+        }
+    }
+}
+
+/* Tarjan's strongly connected components; a handful of types, so recursion is fine */
+typedef struct {
+    int *index;
+    int *low;
+    int *on;
+    IntVec stack;
+    int next;
+    int comps;
+} Tarjan;
+
+static void cyc_connect(Cyc *g, Tarjan *tj, int v) {
+    tj->index[v] = tj->low[v] = tj->next++;
+    vec_push(tj->stack, v);
+    tj->on[v] = 1;
+    for (int i = 0; i < g->edges.len; i++) {
+        CycEdge *e = &g->edges.items[i];
+        if (e->from != v) continue;
+        if (tj->index[e->to] < 0) {
+            cyc_connect(g, tj, e->to);
+            if (tj->low[e->to] < tj->low[v]) tj->low[v] = tj->low[e->to];
+        } else if (tj->on[e->to] && tj->index[e->to] < tj->low[v]) {
+            tj->low[v] = tj->index[e->to];
+        }
+    }
+    if (tj->low[v] != tj->index[v]) return;
+    int w;
+    do {
+        w = tj->stack.items[--tj->stack.len];
+        tj->on[w] = 0;
+        g->comp[w] = tj->comps;
+    } while (w != v);
+    tj->comps++;
+}
+
+static int cyc_components(Cyc *g) {
+    int n = g->types.len;
+    Tarjan tj = {0};
+    tj.index = xmalloc(sizeof(int) * (size_t)n);
+    tj.low = xmalloc(sizeof(int) * (size_t)n);
+    tj.on = xcalloc((size_t)n, sizeof(int));
+    g->comp = xmalloc(sizeof(int) * (size_t)n);
+    for (int i = 0; i < n; i++) tj.index[i] = -1;
+    for (int i = 0; i < n; i++)
+        if (tj.index[i] < 0) cyc_connect(g, &tj, i);
+    free(tj.index);
+    free(tj.low);
+    free(tj.on);
+    vec_free(tj.stack);
+    return tj.comps;
+}
+
+static int cyc_inside(Cyc *g, CycEdge *e, int c) { return g->comp[e->from] == c && g->comp[e->to] == c; }
+
+static const char *cyc_name(Cyc *g, int i) { return g->types.items[i]->name; }
+
+/* "Parent.kids -> Child": the shortest way back from `from` to `to` inside component c */
+static void cyc_path(Cyc *g, int c, int from, int to, Buf *b) {
+    int n = g->types.len;
+    int *via = xmalloc(sizeof(int) * (size_t)n);
+    for (int i = 0; i < n; i++) via[i] = -1;
+    IntVec queue = {0};
+    vec_push(queue, from);
+    via[from] = -2;
+    for (int q = 0; q < queue.len && via[to] == -1; q++) {
+        int v = queue.items[q];
+        for (int i = 0; i < g->edges.len; i++) {
+            CycEdge *e = &g->edges.items[i];
+            if (e->from != v || !cyc_inside(g, e, c) || via[e->to] != -1) continue;
+            via[e->to] = i;
+            vec_push(queue, e->to);
+        }
+    }
+    IntVec steps = {0};
+    for (int v = to; v != from && via[v] >= 0; v = g->edges.items[via[v]].from) vec_push(steps, via[v]);
+    for (int i = steps.len - 1; i >= 0; i--) {
+        CycEdge *e = &g->edges.items[steps.items[i]];
+        buf_fmt(b, " -> %s.%s", cyc_name(g, e->from), e->field->name);
+    }
+    vec_free(steps);
+    vec_free(queue);
+    free(via);
+}
+
+static void cyc_warn(Cyc *g, CycEdge *e, int c, CycEdge *many) {
+    Node *f = e->field;
+    char *key = xfmt("%d:%d:%d", f->loc.file, f->loc.line, f->loc.col);
+    if ((f->flags & F_STRONG) || strmap_get(&g->warned, key)) {
+        free(key);
+        return;
+    }
+    strmap_put(&g->warned, key, f);
+    free(key);
+    Buf b = {0};
+    buf_fmt(&b, "%s.%s", cyc_name(g, e->from), f->name);
+    if (e->from != e->to) cyc_path(g, c, e->to, e->from, &b);
+    buf_fmt(&b, " -> %s", cyc_name(g, e->from));
+    if (many && many->from == e->from && many->to == e->from && e->from == e->to)
+        buf_fmt(&b, ", and %s.%s holds %s values too", cyc_name(g, many->from), many->field->name, cyc_name(g, e->to));
+    diag_warn(f->loc, "strong reference cycle: %s", buf_str(&b));
+    buf_free(&b);
+    Type *ft = type_unqual(f->type);
+    if (ft->kind == TY_STRUCT && ft->is_ref)
+        diag_hint("make it weak: weak %s %s; (or mark it strong to keep it)", ft->name, f->name);
+    else
+        diag_hint("hold the back-pointer in a weak field instead (or mark this field strong to keep it)");
+}
+
+/* the edges a depth-first walk from v finds going back to a type still on its path.
+   A type's links to itself are left alone, as they are for a type on its own */
+static void cyc_back(Cyc *g, int c, int v, int *state) {
+    state[v] = 1;
+    for (int i = 0; i < g->edges.len; i++) {
+        CycEdge *e = &g->edges.items[i];
+        if (e->from != v || e->to == v || !cyc_inside(g, e, c)) continue;
+        if (state[e->to] == 1) cyc_warn(g, e, c, NULL);
+        else if (state[e->to] == 0) cyc_back(g, c, e->to, state);
+    }
+    state[v] = 2;
+}
+
+static void cyc_component(Cyc *g, int c) {
+    CycEdge *many = NULL;
+    int ones = 0, members = 0, first = -1;
+    for (int i = 0; i < g->types.len; i++) {
+        if (g->comp[i] != c) continue;
+        members++;
+        if (first < 0) first = i;
+    }
+    for (int i = 0; i < g->edges.len; i++) {
+        CycEdge *e = &g->edges.items[i];
+        if (!cyc_inside(g, e, c)) continue;
+        if (e->many) {
+            if (!many) many = e;
+        } else {
+            ones++;
+        }
+    }
+    if (!ones) return;
+    if (many) {
+        for (int i = 0; i < g->edges.len; i++) {
+            CycEdge *e = &g->edges.items[i];
+            if (!e->many && cyc_inside(g, e, c)) cyc_warn(g, e, c, many);
+        }
+        return;
+    }
+    if (members < 2) return;
+    int *state = xcalloc((size_t)g->types.len, sizeof(int));
+    cyc_back(g, c, first, state);
+    free(state);
+}
+
+void check_cycles(void) {
+    Cyc g;
+    memset(&g, 0, sizeof(g));
+    /* generics over their own parameters first, so their cycles are named Group<T> */
+    TypeList selves = {0};
+    generic_selves(&selves);
+    for (int i = 0; i < selves.len; i++) cyc_add_type(&g, selves.items[i]);
+    vec_free(selves);
+    for (int i = 0; i < prog.structs.len; i++) cyc_add_type(&g, prog.structs.items[i]->type);
+    if (!g.types.len) return;
+    cyc_edges(&g);
+    int comps = cyc_components(&g);
+    for (int c = 0; c < comps; c++) cyc_component(&g, c);
+    vec_free(g.types);
+    vec_free(g.edges);
+    free(g.comp);
+    strmap_free(&g.warned);
+}

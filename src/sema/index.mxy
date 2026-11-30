@@ -148,6 +148,10 @@ Type *resolve_type(TypeRef *tr);
 Type *define_struct(Node *decl, const char *typedef_name);
 void struct_cede_name(Type *t);
 void complete_struct(Node *decl);
+const char *refqual_name(int flags);
+/* cycle.mxy: warn about ref struct types that can hold themselves through strong fields */
+void check_cycles(void);
+void generic_selves(TypeList *out);
 int is_struct_alias(Sym *s);
 Type *define_cenum(Node *decl);
 char *const_text(Node *e);
@@ -198,6 +202,7 @@ Type *generic_fn_value(Node *n, Sym *s);
 
 #include "call.mxy"
 #include "conv.mxy"
+#include "cycle.mxy"
 #include "decl.mxy"
 #include "expr.mxy"
 #include "generic.mxy"

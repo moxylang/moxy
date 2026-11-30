@@ -247,12 +247,23 @@ static int string_type_at(int ahead) {
            n == K_STRING || n == K_NULL || n == K_CONST || n == K_VOLATILE;
 }
 
+/* weak, unowned or strong before a field's type: its F_ flag, or 0. The newer two
+   stay ordinary names when a C typedef already took them */
+int ref_qualifier(Token *t) {
+    if (t->kind != T_IDENT) return 0;
+    if (strcmp(t->text, "weak") == 0) return F_WEAK;
+    if (types_has(t->text)) return 0;
+    if (strcmp(t->text, "unowned") == 0) return F_UNOWNED;
+    if (strcmp(t->text, "strong") == 0) return F_STRONG;
+    return 0;
+}
+
 int is_type_start_at(int ahead) {
     Token *t = peek_at(ahead);
     if (t->kind == K_STRING) return string_type_at(ahead);
     if (is_type_keyword(t->kind)) return 1;
     if (moxy_type_at(ahead)) return 1;
-    if (t->kind == T_IDENT && strcmp(t->text, "weak") == 0 && peek_at(ahead + 1)->kind == T_IDENT) return 1;
+    if (ref_qualifier(t) && peek_at(ahead + 1)->kind == T_IDENT) return 1;
     if (t->kind != T_IDENT) return 0;
     /* namespaced type: a::b::T */
     int i = ahead;

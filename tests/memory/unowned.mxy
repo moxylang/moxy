@@ -1,0 +1,33 @@
+// unowned fields: a back-pointer that keeps nothing alive and costs no counting
+ref struct Account {
+    string name;
+    Card[] cards;
+}
+
+ref struct Card {
+    int number;
+    unowned Account owner;
+}
+
+Card issue(Account a, int number) {
+    Card c = Card{ .number = number, .owner = a };
+    a.cards.push(c);
+    return c;
+}
+
+void main() {
+    Account a = Account{ .name = "ann" };
+    Card c = issue(a, 1);
+    issue(a, 2);
+    print(c.owner.name);
+    print(a.cards[1].owner == a);
+
+    Account b = Account{ .name = "bob" };
+    c.owner = b; // reassigning swaps the reference, still uncounted
+    print(c.owner.name);
+    c.owner = a;
+    b = null;
+
+    Card loose = Card{ .number = 3 };
+    print(loose.owner == null);
+}

@@ -82,8 +82,9 @@ print(x)           // fine
 | `variables cannot have type void`, `cannot store a void value` | |
 | `'auto' declarations need an initializer` | `auto x;` |
 | `cannot infer a type from null`, `cannot infer a type for '<name>'` | `auto x = null;` |
-| `'weak' is only allowed on struct fields` | |
-| `weak fields must hold a ref struct` | `weak int x;` or `weak` on a value struct |
+| `'weak' is only allowed on struct fields` (also `'unowned'`, `'strong'`) | |
+| `weak fields must hold a ref struct` (also `unowned`, `strong`) | `weak Point p;` where `Point` is a value struct |
+| `unowned fields are only allowed in ref structs` | `unowned` in a plain `struct` |
 | `unions cannot hold managed values like strings, lists or maps` | use a Moxy `enum` with payloads instead |
 | `ref unions are not supported` | |
 | `static locals of managed types need a literal or null initializer` | `static string s = make();` |
@@ -196,6 +197,7 @@ These protect the automatic memory management (see [memory.md](book/memory.md)):
 | `'<name>' needs its own block inside a switch` (+ help) | a `case` label can jump past the variable's initialization; write `case 1: { string s = ...; break; }` |
 | `unions cannot hold managed values like strings, lists or maps` | a union can't know which member to release; use an `enum` with payloads |
 | warning `'<function>' uses goto together with managed values or defer; goto skips automatic cleanup` | `goto` jumps don't release values or run `defer` |
+| warning `strong reference cycle: Child.owner -> Parent.kids -> Child` (+ help `make it weak: weak Parent owner;`) | `ref struct` types that can hold each other in a loop through strong fields; make the back-pointer `weak` or `unowned`, or mark the field `strong` to keep it. The rule is in [memory.md](book/memory.md#cycles) |
 
 ## Lint warnings
 
@@ -225,10 +227,19 @@ panic: index 10 out of range for list of length 3
 | `string index <i> out of range (length <n>)`, `string slice [<a>, <b>) out of range (length <n>)` | |
 | `unwrap of Err: <message>` | `r.unwrap()` on an error |
 | `call of a null closure` | calling an unset `fn(...)` variable |
+| `read through a dead weak reference` | `n.parent.name` after the parent was freed |
+| `read through a dead unowned reference` | reading an `unowned` field after its object was freed (debug builds only) |
 | `await on a null future` | |
 | `values of type <type> cannot be sorted` | |
 | `out of memory` | allocation failed |
 | `<message>` | `panic("message")` |
+
+In debug builds a program whose `main` returns with `ref struct` objects still alive lists them on stderr, grouped by where they were made, and `moxy test` fails the test:
+
+```
+leak: 3 Node objects still alive, allocated at src/main.mxy:12
+  = help: objects that hold each other strongly are never freed; make the back-pointer weak or unowned (MOXY_LEAKS=0 turns this report off)
+```
 
 A failed assertion prints the condition (or your message) and exits with code 1:
 

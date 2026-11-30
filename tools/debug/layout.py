@@ -49,7 +49,7 @@ ENTRY_LIVE = 8            # int64 live flag inside each entry; the key and value
 #
 # Header (16 bytes): a uint64 count word, then a pointer to the type's static descriptor.
 #   count bits 0-30 strong, bit 31 shared, bits 32-62 weak, bit 63 immortal
-#   mxy_type: drop, fmt, name (const char *), size
+#   mxy_type: drop, fmt, name (const char *), size, track
 
 OBJ_HEADER_FIELD = "__hdr"
 OBJ_LAYOUT = {

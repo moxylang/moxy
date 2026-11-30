@@ -22,13 +22,22 @@
 #define MXY_TLS
 #endif
 
-/* the statement running now, reported if the program faults. Unoptimized
-   builds only: generated code calls MXY_HERE("file.mxy:line:col") per statement */
-static MXY_TLS const char *mxy_here __attribute__((unused));
+/* debug builds: unoptimized and without NDEBUG, unless MXY_DEBUG is given */
+#ifndef MXY_DEBUG
 #if defined(__OPTIMIZE__) || defined(NDEBUG)
-#define MXY_HERE(loc) ((void)0)
+#define MXY_DEBUG 0
 #else
+#define MXY_DEBUG 1
+#endif
+#endif
+
+/* the statement running now, reported if the program faults. Debug builds
+   only: generated code calls MXY_HERE("file.mxy:line:col") per statement */
+static MXY_TLS const char *mxy_here __attribute__((unused));
+#if MXY_DEBUG
 #define MXY_HERE(loc) (mxy_here = (loc))
+#else
+#define MXY_HERE(loc) ((void)0)
 #endif
 
 /* reference counts below zero mark immortal values (literals, statics) */

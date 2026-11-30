@@ -6,7 +6,8 @@ Moxy manages memory automatically. You never call `malloc` or `free` for Moxy va
 
 - `string`, `T[]` (lists) and `map[K, V]` are **values**. Assigning or passing one gives the other side its own copy, the way an `int` works. Copies are cheap because they share storage until one side writes (copy-on-write).
 - `ref struct` types are **shared objects**. Every variable that holds one points at the same object, and the object is freed when the last reference disappears.
-- `weak` fields point at a ref object without keeping it alive. Use them for back-pointers (parent, owner, delegate) so cycles can't keep objects alive forever.
+- `weak` fields point at a ref object without keeping it alive. Use them for back-pointers (parent, owner, delegate) so cycles can't keep objects alive forever. `unowned` fields do the same with no counting at all, for back-pointers whose object always outlives the holder.
+- The compiler warns about `ref struct` types that can form a strong cycle, and debug builds list the objects still alive when `main` returns.
 - Closures, futures and `Result<T>` are managed the same way.
 - `defer` runs a statement when the current scope ends (however it ends), for resources Moxy doesn't own, such as files, sockets and locks.
 - Plain C is untouched: pointers, `malloc`, arrays and structs of C types behave exactly as they do in C.
@@ -71,7 +72,7 @@ Moxy follows Swift's model: **automatic reference counting with value semantics 
 The trade-offs are honest ones:
 
 - Retain and release cost an atomic increment and decrement. The compiler already skips them for borrowed values (parameters that aren't modified, loop variables, temporaries consumed in place), and the remaining cost is small next to the allocation it protects.
-- A strong reference cycle between `ref struct` objects leaks unless one side is `weak`. There's no cycle collector yet (see [Future work](#future-work)).
+- A strong reference cycle between `ref struct` objects leaks unless one side is `weak` or `unowned`. There's no cycle collector; the compiler warns about the likely cycles and debug builds report what leaked ([Cycles](#cycles)).
 - Writing to a shared list copies it once. That's the price of value semantics, and you can avoid it by keeping one owner.
 
 ## The rules
@@ -111,6 +112,7 @@ The compiler tracks whether each expression *owns* a reference (+1) or *borrows*
 | string literal | borrowed (literals are immortal static objects) |
 | `await f` | owned (a copy of the future's result) |
 | reading a `weak` field | owned (a strong reference, or `null` if the object is gone) |
+| reading an `unowned` field | borrowed (debug builds first check the object is alive) |
 
 From that:
 
@@ -141,6 +143,75 @@ Strings are immutable. Operations that "change" a string return a new one. The o
 - A `weak T` field adds to the weak count only. Reading it yields a strong reference if the object is still alive, or `null` if it's gone. Memory is reclaimed once both counts reach zero.
 - Reading *through* a weak field (`n.parent.name`) when the object is gone panics with the location, rather than crashing.
 - `==` on ref objects compares identity.
+
+### Cycles
+
+Reference counting can't free objects that hold each other: a parent that owns its children and children that point strongly back at the parent keep each other's counts above zero forever. One million two-node cycles leak 130 MB without a word. Moxy has three tools for this.
+
+#### The cycle warning
+
+The compiler builds a graph of `ref struct` types. Each strong field that can hold another `ref struct`, directly or through a list, map, array, value struct, enum payload, `Result` or generic instance, is an edge. An edge is *to-many* when a collection sits on the way (`Node[] children`, `map[string, Node]`) and *to-one* otherwise (`Node next`, an enum payload).
+
+A type that can reach itself is not enough to warn: linked lists, binary trees and n-ary trees all can, and their values are almost never cyclic. The rule looks at each group of types that can reach each other (a strongly connected component):
+
+- **To-many and to-one edges in the same group: warn at every to-one field in it.** A collection owns children; a to-one strong field from a child back into the group is the back-pointer that closes the loop. This catches `Node[] children` with `Node parent`, and `Album { Track[] tracks }` with `Track { Album album }`.
+- **Two or more types that only point at each other one-to-one: warn at the field that closes the loop**, found by walking the fields from the type declared first; a type's links to itself are left alone. `Person { Flat home }` with `Flat { Person tenant }` warns at `tenant`.
+- **One type that only points at itself one way: no warning.** `Node next`, `Tree left, right`, `Tree[] kids`, `map[int, Table] next`.
+
+```
+warning: strong reference cycle: Track.album -> Album.tracks -> Track
+  --> src/main.mxy:6:40
+   |
+ 6 | ref struct Track { string title; Album album; }
+   |                                        ^^^^^
+  = help: make it weak: weak Album album; (or mark it strong to keep it)
+```
+
+The language server offers both fixes as code actions. Mark a field `strong` to keep it and silence the warning; `strong` means exactly what an unqualified field means.
+
+The rule uses only the shape of the types, never field names. What it gets wrong:
+
+- **False positives**: types that are trees of mixed node kinds, such as `Block { Expr[] body }` with `Expr { Block inner }`, look exactly like a parent pointer. So does a collection plus an unrelated to-one link to the same type (`Comment[] replies` with `Comment pinned`). Mark those fields `strong`.
+- **Misses**: a single type with two to-one links that form a cycle at run time (a doubly linked list with a strong `prev`), and graphs whose nodes list their incoming edges strongly. The leak report catches these when they happen.
+- A `weak` field inside a plain `struct` is currently strong (only `ref struct` fields honour it), so the check counts it as strong.
+
+On the repository's own tests, examples, benchmarks and debugger sample (15 `ref struct` types in 12 files, written before this check existed) the rule warns zero times. None of them has a real strong cycle either, so that measures noise, not recall; `tests/memory/cycles.mxy` and `tests/memory/nocycles.mxy` pin down which shapes warn.
+
+#### The leak report
+
+Debug builds (the default for `moxy run`, `moxy build` and `moxy test`; anything compiled without optimization or `NDEBUG`) keep a count of live objects per allocation site. When `main` returns, globals are released and every site with objects left is printed to stderr:
+
+```
+leak: 3 Node objects still alive, allocated at src/main.mxy:12
+leak: 1 Box<int> object still alive, allocated at src/main.mxy:21
+  = help: objects that hold each other strongly are never freed; make the back-pointer weak or unowned (MOXY_LEAKS=0 turns this report off)
+```
+
+- It costs a site pointer per object (8 bytes, after the fields) and an increment and decrement per object. On binary-trees, which does nothing but allocate 16-byte objects, a debug build runs about 35% slower (380 ms against 280 ms) and peaks 40% higher with it. Release builds track nothing and run as before.
+- It runs only when `main` returns. `exit()`, a panic or a fault skip it, since locals are still alive then.
+- `moxy test` fails a test whose program reports a leak.
+- `MOXY_LEAKS=0` turns it off. Static locals and objects reachable only from C are reported, since Moxy can't release them.
+- Objects made by debug code and freed by release code in a different C file are reported as leaks: release code skips the bookkeeping. A Moxy program is one C file, so this only affects mixing separately built libraries.
+
+#### `unowned`
+
+```c
+ref struct Account { string name; Card[] cards; }
+ref struct Card { int number; unowned Account owner; }
+```
+
+An `unowned` field is a plain pointer. Storing, reading and releasing it touch no counts in release builds, so it is cheaper than `weak`, which keeps a weak count and checks it on every read. Use it when the object always outlives the holder: an account owns its cards, so a card's owner is alive whenever the card is.
+
+If that assumption is wrong, debug builds catch it. In debug builds the field also holds a weak count, so when the object's last strong reference goes its fields are dropped but its memory stays as a tombstone until the unowned references are gone. Reading the field checks the strong count and panics with the location instead of reading freed memory:
+
+```
+panic: read through a dead unowned reference
+  at src/main.mxy:13:13
+```
+
+A generation check was the alternative: it needs a word in every object's header (the header is 16 bytes and full) or a side table, and the memory still can't be reused while a stale pointer might be read. The tombstone reuses the weak count the header already has and costs nothing in release builds. In release builds a dead `unowned` read is a use-after-free, as in C, so test in debug.
+
+`unowned` is only allowed in `ref struct`s.
 
 ### Closures
 
@@ -186,6 +257,5 @@ On macOS, `leaks --atExit -- ./program` gives the same answer as LeakSanitizer.
 ## Future work
 
 - **Fewer retain/release pairs.** Borrow analysis across calls, Perceus-style reuse of uniquely owned storage, and non-atomic counts for values that never cross a thread boundary.
-- **Optional cycle collection** for `ref struct` objects (as in Nim's ORC), for programs that would rather not think about `weak`.
-- **`unowned` references** for back-pointers that are known to outlive their holder, with no weak-count bookkeeping.
+- **Optional cycle collection** for `ref struct` objects (as in Nim's ORC), for programs that would rather not think about `weak`, if the cycle warning turns out not to be enough.
 - **Custom allocators and arenas** for C-heavy code that wants bulk freeing.

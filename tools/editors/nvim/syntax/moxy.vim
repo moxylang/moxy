@@ -6,7 +6,7 @@ endif
 syn case match
 
 syn keyword moxyKeyword if else for while do return match switch case default break continue goto defer await in using
-syn keyword moxyStorage static const extern volatile register inline restrict weak ref dyn signed unsigned typedef
+syn keyword moxyStorage static const extern volatile register inline restrict weak unowned strong ref dyn signed unsigned typedef
 syn keyword moxyStructure struct enum union interface namespace impl
 syn keyword moxyType void bool char short int long float double string auto size_t ssize_t
 syn keyword moxyType Result Future map fn

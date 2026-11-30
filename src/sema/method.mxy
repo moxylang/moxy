@@ -215,7 +215,7 @@ Type *check_member(Node **slot) {
             diag_error(n->loc, "%s has no field '%s'", s->name, n->name);
             return ty_unknown;
         }
-        if (f->flags & F_WEAK) n->flags |= F_WEAK;
+        n->flags |= f->flags & (F_WEAK | F_UNOWNED);
         n->lvalue = 1;
         return ft;
     }

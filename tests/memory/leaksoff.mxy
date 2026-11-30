@@ -1,0 +1,13 @@
+// MOXY_LEAKS=0 turns the debug leak report off
+#include <stdlib.h>
+
+ref struct Node { int id; Node next; }
+void *seen; // a raw pointer keeps the leak reachable for LeakSanitizer
+
+void main() {
+    setenv("MOXY_LEAKS", "0", 1);
+    Node a = Node{ .id = 1 };
+    a.next = a;
+    seen = (void *)a;
+    print("quiet");
+}

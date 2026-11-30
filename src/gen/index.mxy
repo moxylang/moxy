@@ -93,6 +93,7 @@ void track_stmt(Buf *b, int indent, Loc loc);
 char *c_string_lit(const char *raw);
 char *lit_ref(const char *raw);
 char *loc_lit(Loc loc);
+char *site_lit(Loc loc);
 char *sym_ref(Sym *s);
 
 /* own.mxy: ownership helpers */

@@ -210,6 +210,13 @@ JsonNode *edit_actions(const char *uri, const char *content, JsonNode *diagnosti
             char title[160];
             snprintf(title, sizeof title, "Change to '%s'", name);
             json_array_push(out, action(uri, title, d, text_edit(s, a, b, name)));
+        } else if (strncmp(help, "make it weak: ", 14) == 0) {
+            /* a strong reference cycle: qualify the field's declaration */
+            int start = a;
+            while (start > 0 && !strchr(";{}\n", s->text[start - 1])) start--;
+            while (start < a && (s->text[start] == ' ' || s->text[start] == '\t')) start++;
+            json_array_push(out, action(uri, "Make the field weak", d, text_edit(s, start, start, "weak ")));
+            json_array_push(out, action(uri, "Keep the field strong", d, text_edit(s, start, start, "strong ")));
         } else if (strncmp(help, "convert with string(value)", 26) == 0) {
             int e = b;
             while (e < s->len && (s->text[e] == ' ' || s->text[e] == '\t')) e++;

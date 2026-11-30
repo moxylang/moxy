@@ -1,0 +1,27 @@
+// debug builds list the ref objects still alive when main returns, grouped by
+// where they were made. Globals are released first, so what they hold isn't listed.
+#include <unistd.h>
+
+ref struct Node { int id; Node next; }
+ref struct Box<T> { T value; Box<T> other; }
+
+Node kept = null;
+void *seen[4]; // raw pointers keep the leaks reachable for LeakSanitizer
+
+Node pair(int id) {
+    Node a = Node{ .id = id };
+    Node b = Node{ .id = id + 1, .next = a };
+    a.next = b;
+    return a;
+}
+
+void main() {
+    dup2(1, 2); // the report goes to stderr; show it with the output
+    for i in 0..3 { seen[i] = (void *)pair(i); }
+    Box<int> x = Box<int>{ .value = 1 };
+    x.other = x;
+    seen[3] = (void *)x;
+    kept = Node{ .id = 99 };
+    Node gone = Node{ .id = 7 };
+    print("main returns");
+}

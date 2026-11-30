@@ -87,7 +87,7 @@ typedef enum {
     N_VAR,         /* name, tref, a = init | NULL, flags */
     N_TYPEDEF,     /* name, tref */
     N_STRUCT,      /* name (tag, may be NULL), list = N_FIELD | N_DIRECTIVE, flags F_UNION F_REF F_BODY */
-    N_FIELD,       /* name (may be NULL), tref, a = bit width, flags F_WEAK */
+    N_FIELD,       /* name (may be NULL), tref, a = bit width, flags F_WEAK, F_UNOWNED, F_STRONG */
     N_ENUM,        /* moxy enum: name, list = N_VARIANT */
     N_VARIANT,     /* name, params = payload fields */
     N_CENUM,       /* C enum: name (may be NULL), list = N_ENUMERATOR, flags F_BODY */
@@ -174,7 +174,12 @@ enum {
     F_ARROWPATTERN = 1 << 12,
     F_PARENS = 1 << 13,
     F_INSTANCE = 1 << 14, /* a copy of a generic declaration made for one set of type arguments */
+    F_UNOWNED = 1 << 15,  /* field: a plain pointer, checked in debug builds */
+    F_STRONG = 1 << 16,   /* field: strong on purpose, so the cycle check leaves it alone */
 };
+
+/* the field qualifiers weak, unowned and strong */
+#define F_REFQUAL (F_WEAK | F_UNOWNED | F_STRONG)
 
 struct Node {
     NodeKind kind;

@@ -12,12 +12,19 @@
      bit  63     MXY_OBJ_IMMORTAL: counts never change, the object is never freed
 
    Fields are dropped when the last strong reference goes; memory is freed when
-   the last weak one goes. */
+   the last weak one goes.
+
+   A type's `track` is set when the file that made its objects was a debug
+   build: each object then carries its allocation site (leak.h) after its
+   fields, and debug code that frees an object checks it. Release code never
+   looks (the check costs 10% on binary-trees), so a debug object freed by
+   release code in another translation unit is reported as a leak. */
 typedef struct mxy_type {
     void (*drop)(void *self);
     void (*fmt)(mxy_buf *b, const void *self);
     const char *name;
     size_t size;
+    int track;
 } mxy_type;
 
 typedef struct mxy_obj {
@@ -32,8 +39,20 @@ typedef struct mxy_obj {
 #define MXY_OBJ_WEAK_MASK (0x7fffffffull << 32)
 #define MXY_OBJ_IMMORTAL (1ull << 63)
 
-MXY_FN void *mxy_obj_new(const mxy_type *t) {
-    mxy_obj *o = (mxy_obj *)mxy_zalloc(t->size);
+/* a tracked object keeps its allocation site just past its fields */
+MXY_INLINE size_t mxy_obj_site_at(const mxy_type *t) { return (t->size + sizeof(void *) - 1) & ~(sizeof(void *) - 1); }
+MXY_INLINE mxy_site **mxy_obj_site(const mxy_type *t, void *o) { return (mxy_site **)((char *)o + mxy_obj_site_at(t)); }
+
+MXY_FN void *mxy_obj_new(const mxy_type *t, mxy_site *site) {
+    mxy_obj *o;
+    if (t->track) {
+        o = (mxy_obj *)mxy_zalloc(mxy_obj_site_at(t) + sizeof(mxy_site *));
+        *mxy_obj_site(t, o) = site;
+        mxy_site_born(site, t->name);
+    } else {
+        (void)site;
+        o = (mxy_obj *)mxy_zalloc(t->size);
+    }
     o->count = MXY_OBJ_STRONG | MXY_OBJ_WEAK;
     o->type = t;
     return o;
@@ -65,6 +84,9 @@ MXY_FN void mxy_obj_weak_release(void *p) {
    reach the object any more, so it is freed without another atomic. */
 MXY_FN void mxy_obj_finish(void *p) {
     mxy_obj *o = (mxy_obj *)p;
+#if MXY_DEBUG
+    if (o->type->track) mxy_site_died(*mxy_obj_site(o->type, o));
+#endif
     if (o->type->drop) o->type->drop(o);
     if (__atomic_load_n(&o->count, __ATOMIC_ACQUIRE) == MXY_OBJ_WEAK) free(o);
     else mxy_obj_weak_release(o);
@@ -94,6 +116,36 @@ MXY_FN void *mxy_obj_weak_get(void *p, const char *loc) {
     void *o = mxy_obj_weak_load(p);
     if (!o) mxy_panic(loc, "read through a %s weak reference", p ? "dead" : "null");
     return o;
+}
+
+/* unowned fields. Release builds store a plain pointer and count nothing. Debug
+   builds also hold a weak count, so an object whose last strong reference goes
+   stays behind as a tombstone (fields dropped, memory kept) and a read through
+   the field can tell it is gone instead of reading freed memory */
+MXY_INLINE void *mxy_obj_unowned_retain(void *p) {
+#if MXY_DEBUG
+    mxy_obj_weak_retain(p);
+#endif
+    return p;
+}
+
+MXY_INLINE void mxy_obj_unowned_release(void *p) {
+#if MXY_DEBUG
+    mxy_obj_weak_release(p);
+#else
+    (void)p;
+#endif
+}
+
+MXY_INLINE void *mxy_obj_unowned_get(void *p, const char *loc) {
+#if MXY_DEBUG
+    mxy_obj *o = (mxy_obj *)p;
+    if (o && !(__atomic_load_n(&o->count, __ATOMIC_ACQUIRE) & (MXY_OBJ_STRONG_MASK | MXY_OBJ_IMMORTAL)))
+        mxy_panic(loc, "read through a dead unowned reference");
+#else
+    (void)loc;
+#endif
+    return p;
 }
 
 MXY_FN void mxy_copy_obj(void *dst, const void *src) { *(void **)dst = mxy_obj_retain(*(void *const *)src); }

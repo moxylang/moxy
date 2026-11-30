@@ -154,8 +154,8 @@ int parse_specifiers(Specs *out) {
         }
         case T_IDENT:
             if (base || named || sign || shorts || longs) break;
-            if (strcmp(t->text, "weak") == 0 && peek_at(1)->kind == T_IDENT && !weak) {
-                weak = 1;
+            if (ref_qualifier(t) && peek_at(1)->kind == T_IDENT && !weak) {
+                weak = ref_qualifier(t);
                 next();
                 continue;
             }
@@ -206,7 +206,7 @@ int parse_specifiers(Specs *out) {
     tr->quals |= quals;
     while (quals_of(peek()->kind)) tr->quals |= quals_of(next()->kind);
     tr = list_suffix(tr);
-    if (weak) out->storage |= F_WEAK;
+    out->storage |= weak;
     out->base = tr;
     return 1;
 }
@@ -338,7 +338,7 @@ Node *parse_struct_body(Node *s) {
             char *name = NULL;
             f->tref = parse_declarator(sp.base, &name, NULL, &f->loc);
             f->name = name;
-            f->flags |= sp.storage & F_WEAK;
+            f->flags |= sp.storage & F_REFQUAL;
             if (accept(P_COLON)) f->a = parse_ternary();
             vec_push(s->list, f);
             if (!accept(P_COMMA)) break;

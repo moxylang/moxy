@@ -1,0 +1,5 @@
+main returns
+leak: 3 Node objects still alive, allocated at tests/memory/leaks.mxy:12
+leak: 3 Node objects still alive, allocated at tests/memory/leaks.mxy:13
+leak: 1 Box<int> object still alive, allocated at tests/memory/leaks.mxy:21
+  = help: objects that hold each other strongly are never freed; make the back-pointer weak or unowned (MOXY_LEAKS=0 turns this report off)
