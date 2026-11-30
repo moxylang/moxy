@@ -1,0 +1,68 @@
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+
+/* `moxy run` in debug mode uses tcc when one is installed: it compiles the generated C
+   in about 10 ms and runs it in memory, with no link step. tcc is found on PATH or
+   named by MOXY_TCC; MOXY_TCC=0 turns it off. Programs that start threads stay with cc
+   (tcc -run has no thread-local storage), as do builds with extra C sources, custom
+   flags or an explicit compiler. tcc's diagnostics are not shown: a file it can't
+   compile (including calls to undeclared functions) goes to cc, which reports the
+   errors, and `moxy build` shows cc's warnings. Never for --target, which builds with
+   zig cc or the configured cross compiler, and never on Windows. */
+
+#ifdef _WIN32
+int tcc_run(const CcOpts *o, const char *cpath, int argc, char **argv) {
+    (void)o;
+    (void)cpath;
+    (void)argc;
+    (void)argv;
+    return -1;
+}
+#else
+
+static char *tcc_find(void) {
+    const char *env = getenv("MOXY_TCC");
+    if (env && strcmp(env, "0") == 0) return NULL;
+    return find_program(env && *env ? env : "tcc");
+}
+
+static int tcc_applies(const CcOpts *o) {
+    if (o->release || o->sanitize || o->threads || o->target || o->sources.len != 1) return 0;
+    if ((o->cflags && *o->cflags) || (o->ldflags && *o->ldflags) || (o->cc && *o->cc)) return 0;
+    const char *env[] = {"CC", "CFLAGS", "LDFLAGS"};
+    for (int i = 0; i < 3; i++) {
+        const char *v = getenv(env[i]);
+        if (v && *v) return 0;
+    }
+    return fast_enabled();
+}
+
+/* compiles `cpath` to an object at o->output and runs it; -1 to fall back to cc */
+int tcc_run(const CcOpts *o, const char *cpath, int argc, char **argv) {
+    if (!tcc_applies(o)) return -1;
+    char *tcc = tcc_find();
+    if (!tcc) return -1;
+    Cmd c = {{0}, {0}};
+    vec_push(c.argv, tcc);
+    vec_push(c.argv, "-include");
+    vec_push(c.argv, "stdatomic.h");
+    vec_push(c.argv, "-Werror=implicit-function-declaration");
+    for (int i = 0; i < o->includes.len; i++) vec_push(c.argv, xfmt("-I%s", o->includes.items[i]));
+    vec_push(c.argv, "-c");
+    vec_push(c.argv, "-o");
+    vec_push(c.argv, (char *)o->output);
+    vec_push(c.argv, (char *)cpath);
+    int rc = spawn_wait(&c, sys_null());
+    stage_time("tcc");
+    if (rc != 0) return -1;
+    char **args = xcalloc((size_t)argc + 4, sizeof(char *));
+    args[0] = "-lm";
+    args[1] = "-xb";
+    args[2] = "-run";
+    args[3] = (char *)o->output;
+    for (int i = 0; i < argc; i++) args[i + 4] = argv[i];
+    return run_binary(tcc, argc + 4, args);
+}
+#endif

@@ -7,6 +7,12 @@
    when signal n ended it (and sets *sig), or -1 when it could not start. */
 int sys_spawn(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig);
 
+/* POSIX only (Windows builds run compilers through sys_shell): runs argv[0], found on
+   PATH, with argv (NULL-terminated) and no shell, and waits. `env` (NULL-terminated, or
+   NULL) adds or replaces "NAME=value" variables; stderr goes to `err_path` when it is
+   given. Returns the exit status, or 127 when the program could not start. */
+int sys_spawnp(char **argv, char **env, const char *err_path);
+
 /* runs a command line through the platform shell; returns its exit status */
 int sys_shell(const char *cmd);
 

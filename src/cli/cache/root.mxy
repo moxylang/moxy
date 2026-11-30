@@ -1,0 +1,16 @@
+#include "index.mxy"
+
+#include <stdlib.h>
+
+/* the per-user cache shared by every build (the precompiled runtime, the xcrun lookup):
+   $MOXY_CACHE, else $XDG_CACHE_HOME/moxy, else ~/.cache/moxy; NULL when none is usable */
+char *cache_root(void) {
+    const char *env = getenv("MOXY_CACHE");
+    const char *home = sys_home();
+    char *dir = NULL;
+    if (env && *env) dir = xstrdup(env);
+    else if ((env = getenv("XDG_CACHE_HOME")) && *env) dir = path_join(env, "moxy");
+    else if (home) dir = xfmt("%s/.cache/moxy", home);
+    if (!dir || dir_make(dir) != 0) return NULL;
+    return dir;
+}

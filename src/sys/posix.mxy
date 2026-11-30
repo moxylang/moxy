@@ -1,6 +1,8 @@
 #ifndef _WIN32
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,6 +53,46 @@ int sys_spawn(const char *path, char **args, const char *out_path, const char *e
         return 128 + WTERMSIG(status);
     }
     return 1;
+}
+
+extern char **environ;
+
+/* this process's environment with `env` laid over it */
+static char **sys_environ(char **env) {
+    int n = 0, extra = 0;
+    while (environ[n]) n++;
+    while (env[extra]) extra++;
+    char **out = xcalloc((size_t)(n + extra + 1), sizeof(char *));
+    int len = 0;
+    for (char **e = environ; *e; e++) {
+        size_t k = strcspn(*e, "=");
+        int replaced = 0;
+        for (int i = 0; i < extra && !replaced; i++) replaced = strncmp(env[i], *e, k + 1) == 0;
+        if (!replaced) out[len++] = *e;
+    }
+    for (int i = 0; i < extra; i++) out[len++] = env[i];
+    return out;
+}
+
+int sys_spawnp(char **argv, char **env, const char *err_path) {
+    char **envp = env && *env ? sys_environ(env) : environ;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    if (err_path) posix_spawn_file_actions_addopen(&fa, 2, err_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    fflush(stdout);
+    fflush(stderr);
+    pid_t pid;
+    int err = posix_spawnp(&pid, argv[0], &fa, NULL, argv, envp);
+    posix_spawn_file_actions_destroy(&fa);
+    if (envp != environ) free(envp);
+    if (err) {
+        if (!err_path) fprintf(stderr, "moxy: cannot run %s: %s\n", argv[0], strerror(err));
+        return 127;
+    }
+    int status;
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR) return 1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
 int sys_shell(const char *cmd) {

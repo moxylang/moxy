@@ -1,0 +1,133 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+
+/* MOXY_FAST=0 turns off the fast debug path: no precompiled runtime, no tcc,
+   and the compiler command runs through the shell as written */
+int fast_enabled(void) {
+    const char *env = getenv("MOXY_FAST");
+    return !env || strcmp(env, "0") != 0;
+}
+
+static double stage_last;
+
+/* MOXY_TIME=1 prints how long each build stage took, to stderr; stage_time(NULL)
+   starts the clock */
+void stage_time(const char *what) {
+    double now = sys_now_ms();
+    if (what && stage_last > 0 && getenv("MOXY_TIME")) fprintf(stderr, "moxy: %-10s %6.1f ms\n", what, now - stage_last);
+    stage_last = now;
+}
+
+/* Debug builds skip what a plain `cc ... file.c` pays for on every build: a shell to
+   parse the command, the xcrun shim on macOS, re-parsing the runtime (precompiled,
+   see pch.mxy), and for throwaway binaries (`moxy run`, `moxy test`) the debug info
+   and the dsymutil step it triggers on macOS. Release builds don't come here, and
+   neither do cross builds (--target, or a compiler for Windows): they keep the command
+   cc_run builds, through the shell, with the compiler it picks. Windows hosts keep it
+   too; spawning without a shell is POSIX only (sys_spawnp). */
+
+#ifdef _WIN32
+int cc_fast(const CcOpts *o, const char *cc) {
+    (void)o;
+    (void)cc;
+    return -1;
+}
+#else
+
+/* compiler, sysroot and compile flags: everything that shapes the precompiled header */
+static int fast_base(const CcOpts *o, const char *cc, Cmd *base) {
+    StrList *args = &base->argv;
+    StrList words = {0};
+    if (split_words(cc, &words) != 0 || !words.len) return -1;
+    char *sdk = NULL;
+    vec_push(*args, words.len == 1 ? xcrun_resolve(words.items[0], &sdk) : words.items[0]);
+    for (int i = 1; i < words.len; i++) vec_push(*args, words.items[i]);
+    vec_push(*args, "-std=c11");
+    vec_push(*args, "-O0");
+    if (!o->scratch || o->sanitize) vec_push(*args, "-g");
+    if (o->sanitize) {
+        vec_push(*args, "-fsanitize=address,undefined");
+        vec_push(*args, "-fno-omit-frame-pointer");
+    }
+    if (split_words(getenv("CFLAGS"), args) != 0) return -1;
+    if (split_words(o->cflags, args) != 0) return -1;
+    xcrun_env(sdk, args, &base->env);
+    return 0;
+}
+
+static int fast_link_flags(const CcOpts *o, StrList *argv) {
+    if (split_words(o->ldflags, argv) != 0) return -1;
+    if (split_words(getenv("LDFLAGS"), argv) != 0) return -1;
+    if (o->threads) vec_push(*argv, "-lpthread");
+    vec_push(*argv, "-lm");
+    return 0;
+}
+
+/* the full command; `hdr` and `body` replace the one source with the precompiled form */
+static int fast_cmd(const CcOpts *o, const Cmd *base, const char *hdr, const char *body, Cmd *c) {
+    cmd_copy(base, c);
+    StrList *argv = &c->argv;
+    for (int i = 0; i < o->includes.len; i++) vec_push(*argv, xfmt("-I%s", o->includes.items[i]));
+    if (o->depfile) {
+        vec_push(*argv, "-MMD");
+        vec_push(*argv, "-MF");
+        vec_push(*argv, (char *)o->depfile);
+    }
+    if (o->object_only) vec_push(*argv, "-c");
+    vec_push(*argv, "-o");
+    vec_push(*argv, (char *)o->output);
+    if (hdr) {
+        vec_push(*argv, "-include");
+        vec_push(*argv, (char *)hdr);
+        vec_push(*argv, (char *)body);
+    } else {
+        for (int i = 0; i < o->sources.len; i++) vec_push(*argv, o->sources.items[i]);
+    }
+    return o->object_only ? 0 : fast_link_flags(o, argv);
+}
+
+/* sources[0] without its prefix, written next to it as name.body.c */
+static char *fast_body(const CcOpts *o) {
+    const char *src = o->sources.items[0];
+    size_t n = strlen(src);
+    if (n < 2 || strcmp(src + n - 2, ".c") != 0) return NULL;
+    char *body = xfmt("%.*s.body.c", (int)(n - 2), src);
+    return file_write(body, o->ctext + o->prefix) == 0 ? body : NULL;
+}
+
+/* compiles with the precompiled runtime when it applies; a failure retries the whole
+   file, and if that succeeds the precompiled header was stale and is dropped */
+static int fast_compile(const CcOpts *o, const Cmd *base) {
+    char *hdr = NULL, *body = NULL;
+    if (o->ctext && o->prefix && o->sources.len == 1) {
+        hdr = pch_header(base, o->ctext, o->prefix);
+        stage_time("pch");
+        body = hdr ? fast_body(o) : NULL;
+    }
+    if (body) {
+        Cmd c = {{0}, {0}};
+        if (fast_cmd(o, base, hdr, body, &c) != 0) return -1;
+        if (spawn_checked(&c, xfmt("%s.log", body)) == 0) return 0;
+    }
+    Cmd c = {{0}, {0}};
+    if (fast_cmd(o, base, NULL, NULL, &c) != 0) return -1;
+    int rc = spawn_wait(&c, NULL);
+    if (rc == 0 && body) pch_forget(hdr);
+    return rc;
+}
+
+/* returns the compiler's exit status, or -1 when cc_run should run the command itself */
+int cc_fast(const CcOpts *o, const char *cc) {
+    if (o->release || o->target || !fast_enabled()) return -1;
+    Cmd base = {{0}, {0}};
+    if (fast_base(o, cc, &base) != 0) return -1;
+    StrList probe = {0};
+    if (!o->object_only && fast_link_flags(o, &probe) != 0) return -1;
+    int rc = fast_compile(o, &base);
+    stage_time("cc");
+    return rc;
+}
+#endif

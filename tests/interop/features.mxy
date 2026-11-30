@@ -1,0 +1,16 @@
+// a feature-test macro goes above the runtime, so it changes the precompiled prefix
+// that debug builds share; this program must still see what the macro turns on
+#define _XOPEN_SOURCE 700
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int main() {
+    char *copy = strdup("features");
+    printf("%s %d\n", copy, (int)strlen(copy));
+    free(copy);
+#ifdef _XOPEN_SOURCE
+    print(_XOPEN_SOURCE)
+#endif
+    return 0;
+}

@@ -14,6 +14,8 @@ typedef struct {
 } Manifest;
 
 /* hash.mxy */
+uint64_t hash_bytes(uint64_t h, const char *s, size_t n);
+uint64_t hash_str(uint64_t h, const char *s);
 char *cache_hash_text(const char *s);
 char *cache_hash_file(const char *path); /* NULL when the file cannot be read */
 char *cache_key(char **parts, int n);
@@ -28,10 +30,14 @@ int manifest_write(const char *path, const char *key, const char *meta, const St
 void cache_deps(const char *dfile, StrList *out);
 void cache_dirs(const StrList *files, StrList *out);
 
+/* root.mxy */
+char *cache_root(void);
+
 /* step.mxy */
 int cc_cached(const CcOpts *base, const char *manifest, int *ran);
 
 #include "hash.mxy"
 #include "manifest.mxy"
 #include "deps.mxy"
+#include "root.mxy"
 #include "step.mxy"

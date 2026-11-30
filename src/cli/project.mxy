@@ -5,6 +5,7 @@
 #include <goose.h>
 
 #include "index.mxy"
+#include "gen/index.mxy"
 #include "load/index.mxy"
 
 char *gen_header(const char *libname);
@@ -207,13 +208,15 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
     int threads = rec.threads, is_lib = rec.is_lib;
     StrList inputs = rec.files;
     int emitted = !rec.fresh;
+    char *c = NULL; /* the generated C when it was made this time, for the precompiled runtime */
     if (!rec.fresh) {
         if (target) info("Compiling", "%s v%s (%s, %s)", cfg->name, cfg->version, mode, target);
         else info("Compiling", "%s v%s (%s)", cfg->name, cfg->version, mode);
+        stage_time(NULL);
         CompileOpts co = {1, 0, cpath};
         int has_main = 0;
         unlink(emit_manifest);
-        char *c = compile_to_c(entry, &co, &threads, &has_main);
+        c = compile_to_c(entry, &co, &threads, &has_main);
         if (!c) return NULL;
         char *old = file_read(cpath);
         if (!old || strcmp(old, c) != 0) file_write(cpath, c);
@@ -240,6 +243,8 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
     cc.ldflags = conf.ldflags;
     cc.release = release;
     cc.threads = threads;
+    cc.ctext = c;
+    cc.prefix = codegen_prefix_len();
     vec_push(cc.sources, cpath);
     split_extra_sources(cfg, pkg_dir, config_file, &cc);
 
@@ -262,6 +267,7 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
         CcOpts one = cc;
         one.sources.items = &cc.sources.items[i];
         one.sources.len = 1;
+        if (i) one.ctext = NULL;
         char *stem = xstrdup(path_base(cc.sources.items[i]));
         stem[strlen(stem) - 2] = '\0';
         char *obj = xfmt("%s/%s.o", obj_dir, stem);

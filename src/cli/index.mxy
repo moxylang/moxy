@@ -1,3 +1,5 @@
+#include <stdint.h>
+
 #include "base/index.mxy"
 #include "sys/index.mxy"
 
@@ -33,6 +35,9 @@ typedef struct {
     int object_only;
     int sanitize;
     const char *depfile; /* write a make rule listing every file the compile read */
+    int scratch;       /* a throwaway binary (run, test): no debug info unless sanitizing */
+    const char *ctext; /* the generated C in sources[0], and the length of its */
+    size_t prefix;     /* runtime prefix, for the precompiled runtime (codegen_prefix_len) */
 } CcOpts;
 
 int cc_run(const CcOpts *o);
@@ -47,6 +52,33 @@ int target_runs_here(const char *triple);
 int target_check_runnable(const char *triple);
 char *target_host(void);
 char *target_exe(const char *path, const char *triple);
+
+/* fast.mxy, pch.mxy, xcrun.mxy, spawn.mxy: fast debug builds (POSIX hosts; on Windows
+   cc_fast and tcc_run decline and the rest is compiled out) */
+
+/* a command to run without a shell: its arguments and the variables it adds to the
+   environment ("NAME=value") */
+typedef struct {
+    StrList argv;
+    StrList env;
+} Cmd;
+
+int cc_fast(const CcOpts *o, const char *cc);
+char *pch_header(const Cmd *base, const char *prefix, size_t n);
+void pch_forget(const char *hdr);
+char *xcrun_resolve(const char *cc, char **sdk);
+void xcrun_env(const char *sdk, const StrList *args, StrList *env);
+int split_words(const char *s, StrList *out);
+char *find_program(const char *name);
+int is_program(const char *path);
+void cmd_copy(const Cmd *from, Cmd *to);
+int spawn_wait(Cmd *c, const char *errors);
+int spawn_checked(Cmd *c, const char *log);
+int fast_enabled(void);
+void stage_time(const char *what);
+
+/* tcc.mxy: `moxy run` through tcc when one is installed */
+int tcc_run(const CcOpts *o, const char *cpath, int argc, char **argv);
 
 /* file.mxy: single-file commands */
 int cmd_emit(int argc, char **argv);
@@ -73,11 +105,16 @@ int project_main(int argc, char **argv);
 #include "compile.mxy"
 #include "cache/index.mxy"
 #include "doc/index.mxy"
+#include "fast.mxy"
 #include "file.mxy"
 #include "fix/index.mxy"
 #include "fmtcmd.mxy"
 #include "lintcmd.mxy"
+#include "pch.mxy"
 #include "pkg/index.mxy"
 #include "project.mxy"
+#include "spawn.mxy"
 #include "target.mxy"
+#include "tcc.mxy"
 #include "test.mxy"
+#include "xcrun.mxy"

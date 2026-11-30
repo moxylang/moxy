@@ -1,0 +1,79 @@
+#ifndef _WIN32
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "index.mxy"
+
+/* splits compiler flags on spaces; -1 when they need a shell to mean what they say
+   (quotes, variables, substitutions, globs), so the caller can fall back to one */
+int split_words(const char *s, StrList *out) {
+    if (!s) return 0;
+    if (strpbrk(s, "'\"\\$`*?[]{}()<>|;&~#!")) return -1;
+    const char *p = s;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == '\n') p++;
+        const char *start = p;
+        while (*p && *p != ' ' && *p != '\t' && *p != '\n') p++;
+        if (p > start) vec_push(*out, xstrndup(start, (size_t)(p - start)));
+    }
+    return 0;
+}
+
+/* a regular file with an execute bit set */
+int is_program(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0111);
+}
+
+/* an executable named `name` on PATH, or `name` itself when it has a slash */
+char *find_program(const char *name) {
+    if (strchr(name, '/')) return is_program(name) ? xstrdup(name) : NULL;
+    const char *path = getenv("PATH");
+    if (!path) return NULL;
+    const char *p = path;
+    while (1) {
+        const char *end = strchr(p, ':');
+        size_t n = end ? (size_t)(end - p) : strlen(p);
+        char *cand = n ? xfmt("%.*s/%s", (int)n, p, name) : xstrdup(name);
+        if (is_program(cand)) return cand;
+        free(cand);
+        if (!end) return NULL;
+        p = end + 1;
+    }
+}
+
+void cmd_copy(const Cmd *from, Cmd *to) {
+    for (int i = 0; i < from->argv.len; i++) vec_push(to->argv, from->argv.items[i]);
+    for (int i = 0; i < from->env.len; i++) vec_push(to->env, from->env.items[i]);
+}
+
+static void print_cmd(const Cmd *c) {
+    for (int i = 0; i < c->env.len; i++) fprintf(stderr, "%s ", c->env.items[i]);
+    for (int i = 0; i < c->argv.len; i++) fprintf(stderr, i ? " %s" : "%s", c->argv.items[i]);
+    fputc('\n', stderr);
+}
+
+/* runs c without a shell and waits; `errors` names a file for its stderr (NULL keeps ours) */
+int spawn_wait(Cmd *c, const char *errors) {
+    if (getenv("MOXY_VERBOSE")) print_cmd(c);
+    vec_push(c->argv, NULL);
+    c->argv.len--;
+    vec_push(c->env, NULL);
+    c->env.len--;
+    return sys_spawnp(c->argv.items, c->env.items, errors);
+}
+
+/* runs c with its stderr held in `log`, shown only if it succeeds (its warnings), so a
+   failed attempt can be retried another way without printing anything */
+int spawn_checked(Cmd *c, const char *log) {
+    int rc = spawn_wait(c, log);
+    char *text = rc == 0 ? file_read(log) : NULL;
+    if (text && *text) fputs(text, stderr);
+    free(text);
+    unlink(log);
+    return rc;
+}
+#endif

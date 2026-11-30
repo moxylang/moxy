@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "index.mxy"
+#include "gen/index.mxy"
 #include "load/index.mxy"
 
 int project_flags_for(const char *dir, char **cflags, char **ldflags, StrList *includes, StrList *sources);
@@ -250,6 +251,9 @@ static Outcome run_one(const char *path, int sanitize, int release, const char *
         cc.threads = threads;
         cc.sanitize = sanitize;
         cc.release = release;
+        cc.scratch = 1;
+        cc.ctext = c;
+        cc.prefix = codegen_prefix_len();
         vec_push(cc.sources, cpath);
         int ran = 0;
         int built = test_cache ? cc_cached(&cc, xfmt("%s.cc", emit_manifest), &ran) : cc_run(&cc);

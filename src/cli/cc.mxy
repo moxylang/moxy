@@ -31,10 +31,17 @@ static int cc_windows(const CcOpts *o, const char *cc) {
 }
 
 int cc_run(const CcOpts *o) {
-    Buf cmd = {0};
     int zig = 0;
     char *cc = cc_pick(o, &zig);
     int windows = cc_windows(o, cc);
+    if (!windows) {
+        int fast = cc_fast(o, cc);
+        if (fast >= 0) {
+            free(cc);
+            return fast;
+        }
+    }
+    Buf cmd = {0};
     buf_fmt(&cmd, "%s -std=c11", cc);
     buf_put(&cmd, o->release ? " -O2 -DNDEBUG" : " -g -O0");
     if (o->sanitize) buf_put(&cmd, " -fsanitize=address,undefined -fno-omit-frame-pointer");

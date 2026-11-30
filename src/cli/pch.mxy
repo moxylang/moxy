@@ -1,0 +1,64 @@
+#ifndef _WIN32
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "cache/index.mxy"
+#include "embed/index.mxy"
+#include "index.mxy"
+
+/* The generated C starts with feature macros and the runtime, about 1,500 lines that
+   are the same for most programs. Debug builds compile that prefix once into a
+   precompiled header under the cache, keyed by moxy's version, the compiler command
+   and the prefix itself, and compile only the rest of the file against it. The header
+   is named prefix.h.gch, which both clang and gcc pick up for `-include prefix.h`. */
+
+static uint64_t pch_key(const Cmd *base, const char *prefix, size_t n) {
+    uint64_t h = hash_str(14695981039346656037ULL, MOXY_VERSION_STR);
+    for (int i = 0; i < base->argv.len; i++) h = hash_str(h, base->argv.items[i]);
+    for (int i = 0; i < base->env.len; i++) h = hash_str(h, base->env.items[i]);
+    return hash_bytes(h, prefix, n);
+}
+
+/* writes `path` only if it does not exist yet: the precompiled header records its
+   modification time, so it must never be rewritten under a header built from it */
+static int pch_write_once(const char *path, const char *text) {
+    if (file_exists(path)) return 0;
+    char *tmp = xfmt("%s.%d", path, (int)getpid());
+    int ok = file_write(tmp, text) == 0 && (link(tmp, path) == 0 || file_exists(path));
+    unlink(tmp);
+    return ok ? 0 : -1;
+}
+
+/* the header to pass with -include, building its precompiled form if needed; NULL
+   when the compiler can't build one */
+char *pch_header(const Cmd *base, const char *prefix, size_t n) {
+    char *root = cache_root();
+    if (!root) return NULL;
+    char *dir = xfmt("%s/pch/%016llx", root, (unsigned long long)pch_key(base, prefix, n));
+    char *hdr = path_join(dir, "prefix.h");
+    char *pch = path_join(dir, "prefix.h.gch");
+    if (file_exists(pch)) return hdr;
+    if (dir_make(dir) != 0) return NULL;
+    if (pch_write_once(hdr, xstrndup(prefix, n)) != 0) return NULL;
+    char *tmp = xfmt("%s.%d", pch, (int)getpid());
+    Cmd c = {{0}, {0}};
+    cmd_copy(base, &c);
+    vec_push(c.argv, "-x");
+    vec_push(c.argv, "c-header");
+    vec_push(c.argv, hdr);
+    vec_push(c.argv, "-o");
+    vec_push(c.argv, tmp);
+    int rc = spawn_wait(&c, sys_null());
+    if (rc == 0 && rename(tmp, pch) == 0) return hdr;
+    unlink(tmp);
+    return NULL;
+}
+
+/* forgets a precompiled header that a compile rejected (a compiler or SDK update) */
+void pch_forget(const char *hdr) {
+    char *pch = xfmt("%s.gch", hdr);
+    unlink(pch);
+}
+#endif

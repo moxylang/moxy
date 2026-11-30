@@ -5,7 +5,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
-static uint64_t fnv(uint64_t h, const char *p, size_t n) {
+/* 64-bit FNV-1a; chain calls to hash several inputs */
+uint64_t hash_bytes(uint64_t h, const char *p, size_t n) {
     for (size_t i = 0; i < n; i++) {
         h ^= (unsigned char)p[i];
         h *= 1099511628211ULL;
@@ -13,9 +14,15 @@ static uint64_t fnv(uint64_t h, const char *p, size_t n) {
     return h;
 }
 
+/* a string and its terminator, so ("ab","c") and ("a","bc") differ */
+uint64_t hash_str(uint64_t h, const char *s) {
+    h = hash_bytes(h, s, strlen(s));
+    return hash_bytes(h, "", 1);
+}
+
 static char *hex(uint64_t h) { return xfmt("%016llx", (unsigned long long)h); }
 
-char *cache_hash_text(const char *s) { return hex(fnv(14695981039346656037ULL, s, strlen(s))); }
+char *cache_hash_text(const char *s) { return hex(hash_bytes(14695981039346656037ULL, s, strlen(s))); }
 
 char *cache_hash_file(const char *path) {
     FILE *f = fopen(path, "rb");
@@ -23,7 +30,7 @@ char *cache_hash_file(const char *path) {
     char buf[65536];
     uint64_t h = 14695981039346656037ULL;
     size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) h = fnv(h, buf, n);
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) h = hash_bytes(h, buf, n);
     fclose(f);
     return hex(h);
 }
@@ -33,8 +40,8 @@ char *cache_key(char **parts, int n) {
     uint64_t h = 14695981039346656037ULL;
     for (int i = 0; i < n; i++) {
         const char *s = parts[i] ? parts[i] : "";
-        h = fnv(h, s, strlen(s));
-        h = fnv(h, "\x1f", 1);
+        h = hash_bytes(h, s, strlen(s));
+        h = hash_bytes(h, "\x1f", 1);
     }
     return hex(h);
 }
