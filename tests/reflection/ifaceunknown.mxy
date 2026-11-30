@@ -1,0 +1,19 @@
+struct Point { int x; int y; }
+
+void show<T>(T v) {
+    static if (T: Printable) { print("printable"); }
+}
+
+void into<T>(T v) {
+    static if (T: Into) { print("into"); }
+}
+
+void typed<T>(T v) {
+    static if (T: Point) { print("point"); }
+}
+
+void main() {
+    show(Point{ .x = 1, .y = 2 });
+    into(1);
+    typed(2);
+}

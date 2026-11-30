@@ -1,7 +1,33 @@
-struct Point { int x; int y; }
+// static if (T: Iface) asks the same question a bound does
+interface Shape { double area(); }
 
-void show<T>(T v) {
-    static if (T: Hash) { print("hashable"); }
+struct Point { int x; int y; }
+struct Square { double side; }
+struct Version { int major; string tag; }
+ref struct Node { string name; }
+
+impl Shape for Square { double area() { return self.side * self.side; } }
+impl Ord for Version { int cmp(Version o) { return self.major - o.major; } }
+impl Into<string> for Point { string into() { return "(\(self.x), \(self.y))"; } }
+
+void describe<T>(string label, T v) {
+    string out = label + ":";
+    static if (T: Shape) { out += " Shape(\(v.area()))"; }
+    static if (T: Eq) { out += " Eq"; }
+    static if (T: Ord) { out += " Ord"; }
+    static if (T: Hash) { out += " Hash"; }
+    static if (T: Format) { out += " Format"; }
+    static if (T: Into<string>) { string s = v.into(); out += " Into<string>=" + s; }
+    static if (!(T: Shape) && !(T: Ord)) { out += " (neither Shape nor Ord)"; }
+    print(out);
 }
 
-void main() { show(Point{ .x = 1, .y = 2 }); }
+void main() {
+    describe("int", 3);
+    describe("string", "a");
+    describe("Point", Point{ .x = 1, .y = 2 });
+    describe("Square", Square{ .side = 2 });
+    describe("Version", Version{ .major = 1, .tag = "x" });
+    describe("Node", Node{ .name = "n" });
+    static if (Square: Shape && !(Point: Shape)) { print("named types work too"); }
+}

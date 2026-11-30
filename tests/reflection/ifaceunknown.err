@@ -1,0 +1,3 @@
+unknown interface 'Printable'
+interface Into takes 1 type argument, as in Into<string>
+'Point' is a type, not an interface

@@ -1,0 +1,7 @@
+int: Eq Ord Hash Format
+string: Eq Ord Hash Format
+Point: Eq Hash Format Into<string>=(1, 2) (neither Shape nor Ord)
+Square: Shape(4.0) Eq Hash Format
+Version: Eq Ord Hash Format
+Node: Eq Hash Format (neither Shape nor Ord)
+named types work too

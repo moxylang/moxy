@@ -544,7 +544,11 @@ T scaled<T>(T v, int k) {
 static if (cond) statement [else statement]
 ```
 
-The condition is evaluated at compile time. It may use integer constants, `f.index`, `c.index` and `.len`, arithmetic and comparisons on them, type comparisons (`f.type == int`, `T == string`, `T != char *`), and `&&`, `||` and `!`. Anything that is only known at run time, including `sizeof`, is an error. `T: Iface` (does `T` implement an interface) is part of the syntax, but reports an error until interfaces exist.
+The condition is evaluated at compile time. It may use integer constants, `f.index`, `c.index` and `.len`, arithmetic and comparisons on them, type comparisons (`f.type == int`, `T == string`, `T != char *`), and `&&`, `||` and `!`. Anything that is only known at run time, including `sizeof`, is an error. `T: Iface` asks whether `T` implements an interface, by the same rules as a bound: an `impl`, a built-in implementation, or structural `Eq`, `Hash` and `Format` (see [Standard interfaces](#standard-interfaces)). A generic interface takes its arguments (`T: Into<string>`), and the type can be a named one (`Square: Shape`). An unknown name, or a type where an interface belongs, is an error at the generic.
+
+```c
+static if (T: Format) { out += "\(v)"; } else { out += "?"; }
+```
 
 Only the branch taken is type-checked. The other one is parsed but may use operations the type doesn't support, which is what lets a single body handle fields of different types:
 

@@ -347,11 +347,12 @@ static_if   = "static" "if" "(" static_cond ")" statement [ "else" statement ] ;
 static_cond = expr ;
               (* inside the condition a primary may also be a type, and
                  "(" only groups (there are no casts):
-                   static_operand = type_name [ ":" IDENT { "::" IDENT } ]
+                   static_operand = type_name [ ":" IDENT { "::" IDENT } [ type_args ] ]
                  A type is read when the operand is f.type, string, a type
                  keyword, or a type name not followed by "." or "(", so
                  T.fields.len still parses as an expression. "T: Iface"
-                 asks whether T implements an interface. *)
+                 asks whether T implements an interface, as a bound
+                 would: T: Ord, T: Into<string>. *)
 
 (* Reflection properties are ordinary member accesses on a type or a
    static for variable, resolved by sema: T.name T.fields T.variants,

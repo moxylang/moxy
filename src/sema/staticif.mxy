@@ -9,13 +9,15 @@
 
 enum { CE_ERROR, CE_OPEN, CE_OK };
 
-/* T: Iface. Interfaces are not in the language yet; this is where they plug in.
-   1 or 0, or -1 after reporting an error. */
+/* T: Iface, decided by the same rules as a bound (bound.mxy): an impl, a built-in
+   implementation, or structural Eq, Hash and Format. 1 or 0, or -1 after reporting an
+   error. */
 int type_implements(Type *t, TypeRef *iface, Loc loc) {
-    (void)t;
-    (void)iface;
-    diag_error(loc, "'T: Interface' conditions need interfaces, which are not available yet");
-    return -1;
+    (void)loc;
+    TypeList args = {0};
+    Iface *i = iface_ref(iface, &args, 0);
+    if (!i) return -1;
+    return satisfies(t, i, &args) ? 1 : 0;
 }
 
 static int fold(Node *e, long *out);
@@ -44,6 +46,8 @@ static int fold_types(Node *e, long *out) {
     Type *a = NULL, *b = NULL;
     int ra = cond_type(e->a, &a);
     if (e->op == P_COLON) {
+        /* a misspelled interface is reported at the generic, not at each instance */
+        if (ra == CE_OPEN) return iface_ref(e->b->tref, NULL, 0) ? CE_OPEN : CE_ERROR;
         if (ra != CE_OK) return ra;
         int r = type_implements(a, e->b->tref, e->loc);
         if (r < 0) return CE_ERROR;

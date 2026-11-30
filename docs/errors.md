@@ -165,7 +165,7 @@ print(x)           // fine
 | `every type parameter of this impl must appear in its target` | `impl<T, U> Box<T>` |
 | `methods can't have their own type parameters yet` | |
 | `interface methods can't be static`, `interface <I> declares '<name>' twice`, `'<name>' is a standard interface; pick another name` | |
-| `unknown interface '<name>'`, `'<name>' is a type, not an interface` | in a bound or an impl |
+| `unknown interface '<name>'`, `'<name>' is a type, not an interface` | in a bound, an impl or a `static if (T: Iface)` condition |
 | `<x>.<m>() is ambiguous: <type> has <n> methods of that name` | `Into<string>` and `Into<int>` both apply; give the result a type |
 | `interface <I> can't be used with dyn: method '<m>' takes Self` (or returns Self), `dyn <I>: generic interfaces can't be used with dyn yet` | |
 | `a dyn <I> always holds a value; it can't be null` | |

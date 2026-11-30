@@ -116,6 +116,7 @@ Node *parse_cond_operand(void) {
     n->b = mk(N_TYPEARG, peek()->loc);
     n->b->tref = tref_new(TR_NAME, peek()->loc);
     n->b->tref->name = parse_path(expect(T_IDENT, "an interface name"));
+    if (at(P_LT) && angle_ahead(0)) parse_targs(&n->b->tref->targs);
     return n;
 }
 
