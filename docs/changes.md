@@ -8,9 +8,15 @@
 - Type arguments can be written (`Pair<int, string>{...}`, `first<long>(xs)`, `Option<int>::None`, `id<int>` as a function value) or inferred from arguments, struct field values, enum payloads and the expected type. When arguments disagree on a number type, the wider one wins.
 - Each set of type arguments compiles to its own readable C struct, enum or function (`Pair__int__string`, `first__long`), made once per program.
 - A generic body is checked once, where it is written. An unbounded type parameter supports copying, passing, storing, printing and interpolation. Bounds such as `<T: Ord>` are parsed and recorded; they are checked once interfaces exist.
+- Fixed-width integer names `i8` … `u64`, `isize`, `usize`, `f32`, `f64`, as contextual aliases: C code using them as names keeps compiling.
+- Debug builds panic with a location on signed integer overflow and integer division by zero; release builds keep C behavior. `wrapping_*` and `saturating_*` methods on every integer type.
+- Lists and maps of `<stdint.h>` integer types print, compare, hash and sort.
 
 ### Memory and runtime
 
+- The compiler warns about `ref struct` types that can form a strong reference cycle, naming the path and suggesting `weak`; `strong` on a field silences it.
+- Debug builds report `ref struct` objects still alive at exit, grouped by allocation site (`MOXY_LEAKS=0` turns it off).
+- `unowned` fields: a back-pointer with no weak-count bookkeeping; debug builds panic if it's read after its object is gone.
 - Dropping very deep structures no longer crashes: a million-node `ref struct` linked list, or deeply nested lists, maps and closures, is freed without growing the stack.
 - Null and invalid memory accesses are reported like a panic with exit code 101 (`panic: null or invalid memory access`), with `at file.mxy:line:col` in debug builds. Stack overflows print `panic: stack overflow`.
 - Reading through a `weak` field whose object is gone panics with its location instead of crashing.
@@ -19,6 +25,9 @@
 
 ### Tooling
 
+- `moxy doc`: HTML or Markdown API docs from `///` and `/** */` comments.
+- Incremental project builds: `moxy build`, `run` and `test` skip work when nothing changed.
+- `moxy search`, `moxy add <name>` and `moxy publish` against a git package index.
 - Language server: go to definition, find references, rename, formatting, inlay type hints for `auto`, and quick fixes for mechanical `help:` suggestions.
 - `moxy check --types` prints the inferred type of every `auto` local.
 - VS Code extension and Neovim plugin in `tools/editors/`.

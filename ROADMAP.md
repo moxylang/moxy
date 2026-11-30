@@ -50,8 +50,8 @@ Generics and methods come first because the standard library, the memory work an
 ### Data
 
 - [ ] Slices: `a[1..3]` gives a view that doesn't own or copy. Works on lists, strings and C arrays.
-- [ ] Fixed-width integer names (`i8`…`i64`, `u8`…`u64`, `usize`) as aliases for `<stdint.h>` types.
-- [ ] Checked integer overflow in debug builds, wrapping in release, with explicit `wrapping_add` etc.
+- [x] Fixed-width integer names (`i8`…`i64`, `u8`…`u64`, `usize`) as aliases for `<stdint.h>` types.
+- [x] Checked integer overflow in debug builds, wrapping in release, with explicit `wrapping_add` etc. `checked_*` waits for optionals; it is a compile error with a hint until then.
 
 ## Phase 2: memory model
 
@@ -82,9 +82,9 @@ Full design, measurements and rationale: [docs/design/memory.md](docs/design/mem
 
 ### M4: cycles and diagnostics
 
-- [ ] Static cycle check: warn when a `ref struct` type can reach itself through strong fields only, with a fix-it suggesting `weak`. One million two-node cycles leak 130 MB silently today.
-- [ ] Debug-build leak report at exit: every live `ref struct` with its allocation site.
-- [ ] `unowned` references for back-pointers that are known to outlive their holder, checked in debug builds.
+- [x] Static cycle check: warn when a `ref struct` type can reach itself through strong fields only, with a fix-it suggesting `weak`. One million two-node cycles leak 130 MB silently today. A field marked `strong` silences it; 0 warnings across the repo's own 15 `ref struct` types.
+- [x] Debug-build leak report at exit: every live `ref struct` with its allocation site. Costs about 35% time and 40% memory on binary-trees in debug builds; release is unchanged.
+- [x] `unowned` references for back-pointers that are known to outlive their holder, checked in debug builds.
 - [ ] Optional cycle collector (`--cycles`, trial deletion on `ref struct` only) if real programs still need it after the static check. Not before.
 
 ### Checkpoint
@@ -126,16 +126,16 @@ Built on generics, interfaces and slices. Each module has tests and runs under t
 
 - [x] Language server: go-to-definition, references, rename, formatting, inlay types, code actions for the compiler's fix-its.
 - [x] Extensions for VS Code and Neovim, alongside Zed.
-- [~] Debugger pretty-printers for strings, lists, maps and enums (lldb and gdb), on top of the existing `#line` mapping. LLDB works; GDB untested (no gdb here); enum values inside maps print a wrong tag.
-- [ ] `moxy doc`: generated API docs from comments.
-- [ ] Incremental builds: cache generated C per file and rebuild only what changed.
+- [~] Debugger pretty-printers for strings, lists, maps and enums (lldb and gdb), on top of the existing `#line` mapping. LLDB works and is tested; GDB is written but untested (no gdb here).
+- [x] `moxy doc`: generated API docs from comments.
+- [x] Incremental builds: cache generated C per file and rebuild only what changed. Per project, not per file, since a program is one C translation unit: emit is skipped when inputs are unchanged, and cc when the C is identical.
 - [ ] Fast debug builds. A hello-world `moxy run` takes 212 ms, of which 4 ms is Moxy compiling to C and about 90 ms is `cc` re-parsing the embedded runtime; about 120 ms is unexplained. Find and remove the unexplained part, precompile the runtime once per compiler version instead of per build, and evaluate tcc for debug `moxy run`. Target: hello-world `moxy run` under 60 ms.
 
 ## Phase 7: ecosystem and project
 
 - [~] A browser playground: the compiler built to WebAssembly, the generated C shown beside the output. Compiles to C in the browser (386 KB wasm); running programs in the browser is not done.
 - [x] A docs site with the tutorial, reference and memory chapter. The Pages workflow has not run yet; Pages must be set to "GitHub Actions" in repo settings.
-- [ ] A package index on top of the existing git dependencies, with `moxy search` and `moxy publish`.
+- [~] A package index on top of the existing git dependencies, with `moxy search` and `moxy publish`. `moxy search`, `moxy add <name>` and `moxy publish` work against any git index (tested with a local one); the hosted index repository (github.com/moxylang/index) doesn't exist yet.
 - [~] Move the repository to an organization, add a contribution guide, and label starter issues. CONTRIBUTING.md and docs/starter.md exist; the move and the issue labels need the maintainer.
 - [x] A language change process: short written proposals for anything that changes syntax or semantics.
 - [x] 1.0 criteria written down: a compatibility promise for syntax, the C output ABI and `moxy.yaml`.
