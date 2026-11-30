@@ -1,7 +1,8 @@
-// Drop runs once per released value, before its fields are released
+// Drop runs once per ref struct object, when its last reference goes, before its
+// fields are released
 int drops = 0;
 
-struct Handle { int fd; }
+ref struct Handle { int fd; }
 
 impl Drop for Handle {
     void drop() {
@@ -16,11 +17,13 @@ impl Drop for Conn {
     void drop() { print("conn", self.name, "closing", self.h.fd); }
 }
 
-enum Res { File(Handle h), Mem(string tag), Nothing }
+enum Source { File(Handle h), Mem(string tag), Nothing }
+
+ref struct Res { Source src; }
 
 impl Drop for Res {
     void drop() {
-        match *self {
+        match self.src {
             File(h) => print("res file", h.fd),
             Mem(t) => print("res mem", t),
             Nothing => print("res nothing"),
@@ -28,7 +31,7 @@ impl Drop for Res {
     }
 }
 
-struct Guard<T> { T value; string label; }
+ref struct Guard<T> { T value; string label; }
 
 impl<T> Drop for Guard<T> {
     void drop() { print("guard", self.label, self.value); }
@@ -36,10 +39,9 @@ impl<T> Drop for Guard<T> {
 
 Handle open(int fd) { return Handle{ .fd = fd }; }
 
-// reads its parameter: no copy
 int peek(Handle h) { return h.fd; }
 
-// changes its parameter: works on a copy, dropped at the end
+// changes the object it was given: no copy, no drop
 int bump(Handle h) {
     h.fd += 100;
     return h.fd;
@@ -47,7 +49,7 @@ int bump(Handle h) {
 
 void scope() {
     Handle a = open(1);
-    Handle b = a; // a copy: dropped on its own
+    Handle b = a; // the same object
     print("in scope", a.fd, b.fd);
 }
 
@@ -62,12 +64,15 @@ void main() {
     Handle[] hs = [open(10), open(11)];
     hs.pop();
     print("after pop");
+    Handle[] copy = hs; // shares the objects
     hs = [];
     print("cleared");
+    copy = [];
+    print("copy cleared");
     {
-        Res r = Res::File(open(20));
-        Res m = Res::Mem("buf");
-        Res z = Res::Nothing;
+        Res r = Res{ .src = Source::File(open(20)) };
+        Res m = Res{ .src = Source::Mem("buf") };
+        Res z = Res{ .src = Source::Nothing };
     }
     {
         Guard<int> g = Guard<int>{ .value = 5, .label = "int" };
@@ -82,4 +87,5 @@ void main() {
     Handle k = open(40);
     print(peek(k), drops);
     print(bump(k), drops);
+    print(k.fd);
 }

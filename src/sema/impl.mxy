@@ -108,17 +108,20 @@ static int target_ok(Impl *im) {
         }
         free(self.items);
     }
+    /* a value is copied by assignment, by lists and maps and by parameters a function
+       changes, and how many copies there are is up to the compiler; only an object that
+       is released once can promise one drop() */
+    if (im->iface && im->iface->std == STD_DROP && !(u->kind == TY_STRUCT && u->is_ref && u->decl)) {
+        diag_error(n->loc, "Drop is only for ref struct: value types are copied, so drop() would run once per copy; "
+                           "use a ref struct for resources that must be released once");
+        return 0;
+    }
     if (im->iface && im->iface->std != IF_USER && im->iface->std != IF_INTO) {
         int user = (u->kind == TY_STRUCT && u->decl && !u->is_union) || (u->kind == TY_ENUM && u->decl);
         if (!user) {
             char *s = type_str(im->target);
-            if (im->iface->std == STD_DROP) diag_error(n->loc, "Drop can only be implemented for structs and enums, not %s", s);
-            else diag_error(n->loc, "%s already implements %s; built-in types can't replace it", s, im->iface->name);
+            diag_error(n->loc, "%s already implements %s; built-in types can't replace it", s, im->iface->name);
             free(s);
-            return 0;
-        }
-        if (im->iface->std == STD_DROP && u->kind == TY_ENUM && u->simple) {
-            diag_error(n->loc, "Drop needs an enum whose variants carry values; %s is a plain C enum", u->name);
             return 0;
         }
     }

@@ -41,7 +41,7 @@ impl Format for Tagged {
 }
 
 int drops = 0;
-struct Probe { int id; }
+ref struct Probe { int id; }
 impl Drop for Probe {
     void drop() { drops++; }
 }

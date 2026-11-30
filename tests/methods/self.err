@@ -2,7 +2,7 @@
 a static method has no self
 cannot assign to 'self'
 int already implements Eq; built-in types can't replace it
-Drop can only be implemented for structs and enums, not int
+Drop is only for ref struct: value types are copied, so drop() would run once per copy; use a ref struct for resources that must be released once
 'make' is a static method; call it as P::make()
 drop() runs by itself when the last reference goes; it can't be called
 P has no field or method 'nothing'

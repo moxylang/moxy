@@ -21,7 +21,7 @@ impl Drop for int {
 
 interface Shape { double area(); }
 
-struct S { int y; }
+ref struct S { int y; }
 
 impl Drop for S {
     void drop() {}

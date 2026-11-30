@@ -158,7 +158,8 @@ print(x)           // fine
 | `'<name>' is not a method of interface <Iface>` | an impl of an interface has an extra method |
 | `method '<name>' is defined twice`, `<type> already has a method '<name>'` | one name per type across all its impls |
 | `<type> already implements <Iface>` | two impls of the same interface (and arguments) |
-| `<type> already implements <Iface>; built-in types can't replace it`, `Drop can only be implemented for structs and enums, not <type>` | standard interfaces are for Moxy structs and enums |
+| `<type> already implements <Iface>; built-in types can't replace it` | standard interfaces are for Moxy structs and enums |
+| `Drop is only for ref struct: value types are copied, so drop() would run once per copy; use a ref struct for resources that must be released once` | `impl Drop for` a struct, an enum or a built-in type |
 | `'self' is implicit in methods; remove this parameter`, `a static method has no self`, `cannot assign to 'self'` | |
 | `'<name>' is a static method; call it as <T>::<name>()`, `'<name>' takes self; call it on a value, as in x.<name>()` | |
 | `drop() runs by itself when the last reference goes; it can't be called` | |

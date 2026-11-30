@@ -1,0 +1,1 @@
+Drop is only for ref struct: value types are copied, so drop() would run once per copy; use a ref struct for resources that must be released once

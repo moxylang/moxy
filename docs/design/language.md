@@ -65,7 +65,7 @@ print(s.area());
 - Inside a method, `self` is the receiver. For a value type it is a pointer (`Point *self`), written with `.` (Moxy already allows `.` through pointers to its own types). For a `ref struct` it is the reference. `static` methods have no `self` and are called `Point::origin()`.
 - `p.len()` compiles to `Point_len(&p)`. Built-in methods on strings, lists and maps take priority only where no user method of that name exists on that type.
 - Interfaces are compile-time by default: a bounded generic calls the concrete function directly. `dyn Iface` is the only dynamic dispatch: a fat value of (pointer to boxed copy, pointer to static vtable), reference counted like a closure.
-- Standard interfaces the compiler knows: `Eq` (`bool eq(T other)`), `Ord` (`int cmp(T other)`), `Hash` (`uint64_t hash()`), `Format` (`void format(Buf *b)`, used by `print` and interpolation), `Into<U>` (`U into()`, used by `?`), `Drop` (`void drop()`, runs before fields are released). Built-in types implement the first four; user types get structural `Eq`, `Hash` and `Format` automatically when every field has them, and can override.
+- Standard interfaces the compiler knows: `Eq` (`bool eq(T other)`), `Ord` (`int cmp(T other)`), `Hash` (`uint64_t hash()`), `Format` (`void format(Buf *b)`, used by `print` and interpolation), `Into<U>` (`U into()`, used by `?`), `Drop` (`void drop()`, `ref struct` only, runs before fields are released). Built-in types implement the first four; user types get structural `Eq`, `Hash` and `Format` automatically when every field has them, and can override.
 
 ## Optionals
 

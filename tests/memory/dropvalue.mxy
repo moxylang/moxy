@@ -1,0 +1,13 @@
+struct Handle { int fd; }
+
+impl Drop for Handle {
+    void drop() { print("close", self.fd); }
+}
+
+enum Res { File(int fd), Nothing }
+
+impl Drop for Res {
+    void drop() {}
+}
+
+void main() {}

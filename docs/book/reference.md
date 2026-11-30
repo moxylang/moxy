@@ -419,7 +419,7 @@ double total<T: Shape>(T[] xs) {
 | `Hash` | `uint64_t hash()` | map keys |
 | `Format` | `void format(Buf *b)` | `print`, interpolation, `string(x)`, nested values |
 | `Into<U>` | `U into()` | explicit conversions |
-| `Drop` | `void drop()` | runs when a value is released, before its fields |
+| `Drop` | `void drop()` | runs when a `ref struct` object is released, before its fields |
 
 Built-in types implement `Eq`, `Hash` and `Format` (numbers, `string`, pointers, lists of `Eq` elements, `Result`s, and `Eq` for maps), and numbers, `string` and pointers implement `Ord`. Structs and enums implement `Eq`, `Hash` and `Format` structurally when every field or payload does, with no impl needed. A `ref struct` compares and hashes by identity. The standard methods can be called directly: `(3).cmp(5)`, `"a".hash()`, `p.eq(q)`.
 
@@ -442,9 +442,9 @@ impl Format for Version {
 }
 ```
 
-`Buf` is the output buffer inside `format()`; `b.put(x)` appends any value as `print` would. `Eq`, `Ord`, `Hash`, `Format` and `Drop` can be implemented only for Moxy structs, `ref struct`s and enums; built-in types keep their own. `==` on a `ref struct` that implements `Eq` is true for the same object or for two objects whose `eq()` says so, and comparing with `null` compares the reference.
+`Buf` is the output buffer inside `format()`; `b.put(x)` appends any value as `print` would. `Eq`, `Ord`, `Hash` and `Format` can be implemented only for Moxy structs, `ref struct`s and enums, and `Drop` only for `ref struct`s; built-in types keep their own. `==` on a `ref struct` that implements `Eq` is true for the same object or for two objects whose `eq()` says so, and comparing with `null` compares the reference.
 
-**Drop.** `drop()` runs when a value is released, before its managed fields are, and can't be called directly. A `ref struct` is released once, when its last reference goes. A value type (struct or enum) is released once for every copy: assigning it, storing it in a list or map, or passing it to a function that changes its parameter makes a copy, and each copy runs `drop()` when it goes. A resource that must be closed exactly once belongs in a `ref struct`. Inside `drop()`, `match *self` reads the value in place; copying `*self` into a variable makes another value that will be dropped too.
+**Drop.** `drop()` runs when a `ref struct` object is released, once, when its last reference goes, before its managed fields are released. It can't be called directly. Implementing `Drop` for a value type (a struct or an enum) is an error: values are copied by assignment, by lists and maps, and by parameters a function changes, and how many copies exist is up to the compiler, so a `drop()` there would run an unpredictable number of times. A resource that must be released once belongs in a `ref struct`, which can hold value types, including enums, in its fields.
 
 ### dyn
 

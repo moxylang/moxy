@@ -1,14 +1,14 @@
 in scope 1 1
 close 1
-close 1
-drops 2
+drops 1
 shared db
 conn db closing 7
 close 7
 close 11
 after pop
-close 10
 cleared
+close 10
+copy cleared
 res nothing
 res mem buf
 res file 20
@@ -18,8 +18,8 @@ guard int 5
 close 30
 replaced
 close 31
-removed 8
-40 8
+removed 7
+40 7
+140 7
+140
 close 140
-140 9
-close 40
