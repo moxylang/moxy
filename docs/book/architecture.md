@@ -61,6 +61,7 @@ Sema resolves every name and computes a type for every expression.
 | `conv.mxy` | assignability; inserts `N_CONV` nodes for implicit conversions (C string to `string`, function to closure, capture-free lambda to C function pointer) |
 | `stmt.mxy`, `match.mxy`, `lambda.mxy` | statements, exhaustiveness checking, lambda return inference, lint checks |
 | `generic.mxy`, `infer.mxy` | generics: declarations, the instance cache, type-argument inference (see below) |
+| `cycle.mxy` | the strong reference cycle warning: a graph of `ref struct` types and their strong fields, split into strongly connected components (see [memory.md](memory.md#cycles)) |
 
 Generics are monomorphized in sema. A generic declaration itself is never checked; `ast/copy.mxy` copies it. One copy is checked against the type parameters as opaque `TY_PARAM` types, so errors in a generic body are reported once, at the body. Each distinct argument list gets another copy, resolved under a scope that binds the parameter names to the arguments, and named `Pair__int__string` or `first__long`; from then on it is an ordinary struct, enum or (static) function in `prog`, so code generation knows nothing about generics. Each generic keeps a cache of its instances keyed by the arguments, so every instantiation in the program happens once.
 
@@ -107,12 +108,13 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 
 | File | Contents |
 |---|---|
-| `core.h` | atomic reference counts, panics, the release worklist (`mxy_drop_deep`), the current statement for fault reports (`MXY_HERE`), `mxy_buf`, value witnesses |
+| `core.h` | atomic reference counts, panics, the release worklist (`mxy_drop_deep`), `MXY_DEBUG` and the current statement for fault reports (`MXY_HERE`), `mxy_buf`, value witnesses |
 | `str.h` | strings: header `{rc, len}` before the bytes; literals have rc −1 (immortal) |
 | `fmt.h` | printing and value witnesses for builtin types; `MXY_FMT_ANY` uses `_Generic` for C values of unknown type |
 | `list.h` | copy-on-write lists, bounds checks, sort, slices |
 | `map.h` | insertion-ordered hash maps (an entry array plus an open-addressing index) |
-| `obj.h` | ref objects: a 16-byte header (count word, pointer to a static `mxy_type` descriptor) |
+| `leak.h` | the debug-build leak report: live counts per allocation site (`MXY_SITE`), printed by `mxy_leaks` when `main` returns |
+| `obj.h` | ref objects: a 16-byte header (count word, pointer to a static `mxy_type` descriptor); `weak` and `unowned` fields |
 | `fn.h` | closures |
 | `future.h` | thread-per-call futures |
 | `process.h` | `args()`, assertions, file reading |
@@ -126,7 +128,7 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 |---|---|
 | `project.mxy` | the goose callbacks: `on_build` compiles the entry file (`src/main.mxy`, or `src/lib.mxy` for libraries) with include paths from configured includes and dependencies, adds extra C sources and dependency C sources, and links or archives; also `on_run`, `on_test`, `on_install`, the `new` template, and the `build:` keys `cc`, `cflags`, `ldflags` |
 | `compile.mxy` (also) | `source_dirs` lists the directory of every loaded `.mxy` file; builds pass them as `-I` so C headers next to sources resolve |
-| `test.mxy` | finds tests, compiles each in-process, runs it, and compares against `.out`, `.code` or `.err` files |
+| `test.mxy` | finds tests, compiles each in-process, runs it, and compares against `.out`, `.code`, `.err` or `.warn` files; a program that reports leaked objects fails |
 | `compile.mxy` | the pipeline in one call; errors jump back with `longjmp` instead of exiting, so one bad file doesn't stop a test run |
 
 ## Formatter and linter

@@ -79,7 +79,7 @@ static void local_var(Node *n) {
     }
     Type *u = type_unqual(t);
     if (u->kind == TY_VOID) diag_error(n->loc, "variables cannot have type void");
-    if (n->flags & F_WEAK) diag_error(n->loc, "'weak' is only allowed on struct fields");
+    if (n->flags & F_REFQUAL) diag_error(n->loc, "'%s' is only allowed on struct fields", refqual_name(n->flags));
     if ((n->flags & F_STATIC) && type_is_managed(t) && n->a && n->a->kind != N_STR && n->a->kind != N_NULL)
         diag_error(n->loc, "static locals of managed types need a literal or null initializer");
     if (type_is_managed(t) || (u->kind == TY_ARRAY && type_is_managed(u->base))) cur_fn->has_cleanup = 1;

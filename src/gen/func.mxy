@@ -335,26 +335,47 @@ void gen_prototypes(void) {
     strmap_free(&done);
 }
 
+/* debug builds release the globals before the leak report, so objects they hold
+   aren't reported; returns the function's name, or NULL when there are none */
+static const char *gen_drop_globals(Buf *b) {
+    Buf body = {0};
+    for (int i = 0; i < prog.globals.len; i++) {
+        Node *v = prog.globals.items[i];
+        Sym *s = v->sym;
+        if (!s || s->decl != v || str_starts(s->cname, "mxy_") || (v->flags & (F_EXTERN | F_THREADLOCAL))) continue;
+        Type *t = s->type;
+        if (!managed(t) || type_unqual(t)->kind == TY_ARRAY) continue;
+        if (v->cond) buf_fmt(&body, "#if %s\n", v->cond);
+        release_into(&body, 1, t, s->cname);
+        buf_fmt(&body, "    memset(&%s, 0, sizeof(%s));\n", s->cname, s->cname);
+        if (v->cond) buf_put(&body, "#endif\n");
+    }
+    if (!body.len) return NULL;
+    buf_fmt(b, "static void __mxy_drop_globals(void) {\n%s}\n", buf_str(&body));
+    buf_free(&body);
+    return "__mxy_drop_globals";
+}
+
 void gen_main_wrapper(void) {
     Node *m = prog.main;
     if (!m) return;
     Type *ft = type_unqual(m->sym->type);
     int returns_int = type_unqual(ft->base)->kind != TY_VOID;
     Buf *b = &glue;
+    const char *drop = gen_drop_globals(b);
     buf_put(b, "int main(int argc, char **argv) {\n    mxy_catch_faults();\n    mxy_argc = argc;\n    mxy_argv = argv;\n");
+    const char *code = returns_int ? "int code = " : "";
     if (ft->params.len == 2) {
-        buf_fmt(b, "    %s__mxy_main(argc, argv);\n", returns_int ? "return " : "");
+        buf_fmt(b, "    %s__mxy_main(argc, argv);\n", code);
     } else if (ft->params.len == 1) {
         buf_put(b, "    mxy_list *args = mxy_args();\n");
-        buf_fmt(b, "    int code = %s__mxy_main(args);\n", returns_int ? "" : "0;\n    ");
-        buf_put(b, "    mxy_list_release(args);\n    return code;\n");
-        buf_put(b, "}\n");
-        return;
+        buf_fmt(b, "    %s__mxy_main(args);\n", code);
+        buf_put(b, "    mxy_list_release(args);\n");
     } else {
-        buf_fmt(b, "    %s__mxy_main();\n", returns_int ? "return " : "");
+        buf_fmt(b, "    %s__mxy_main();\n", code);
     }
-    if (!returns_int) buf_put(b, "    return 0;\n");
-    buf_put(b, "}\n");
+    buf_fmt(b, "    mxy_leaks(%s);\n", drop ? drop : "NULL");
+    buf_put(b, returns_int ? "    return code;\n}\n" : "    return 0;\n}\n");
 }
 
 void func_reset(void) {

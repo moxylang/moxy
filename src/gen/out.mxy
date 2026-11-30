@@ -73,6 +73,14 @@ char *loc_lit(Loc loc) {
     return buf_take(&b);
 }
 
+/* "file.mxy:line" for the leak report's allocation sites */
+char *site_lit(Loc loc) {
+    char *full = loc_lit(loc);
+    char *colon = strrchr(full, ':');
+    if (colon) strcpy(colon, "\"");
+    return full;
+}
+
 /* records the statement about to run, so a fault can name it (MXY_HERE) */
 void track_stmt(Buf *b, int indent, Loc loc) {
     if (!gopts->line_directives || loc.line <= 0) return;

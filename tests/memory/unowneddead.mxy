@@ -1,0 +1,15 @@
+// reading an unowned field whose object is gone panics with a location (debug builds)
+#include <unistd.h>
+
+ref struct Owner { string name; }
+ref struct Pet { unowned Owner owner; }
+
+void main() {
+    dup2(1, 2);
+    Owner o = Owner{ .name = "ann" };
+    Pet p = Pet{ .owner = o };
+    print(p.owner.name);
+    o = null;
+    print(p.owner.name);
+    print("unreachable");
+}

@@ -1,0 +1,20 @@
+// shapes the cycle check leaves alone (the empty .warn file means no warnings)
+ref struct Chain { int v; Chain next; }
+ref struct Pair { Pair left; Pair right; }
+ref struct Tree { string name; Tree[] kids; weak Tree parent; }
+ref struct Table { map[string, Table] next; }
+ref struct Doc { Section[] sections; }
+ref struct Section { Para[] paras; unowned Doc doc; }
+ref struct Para { string text; }
+ref struct Kept { Kept[] kids; strong Kept parent; }
+ref struct Gen<T> { T value; Gen<T>[] kids; weak Gen<T> parent; }
+
+void main() {
+    Tree t = Tree{ .name = "root" };
+    t.kids.push(Tree{ .name = "leaf", .parent = t });
+    Doc d = Doc{};
+    d.sections.push(Section{ .doc = d });
+    Gen<string> g = Gen<string>{ .value = "x" };
+    print(t.kids[0].parent.name);
+    print(d.sections.len);
+}

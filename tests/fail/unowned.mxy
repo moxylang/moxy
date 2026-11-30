@@ -1,0 +1,7 @@
+ref struct Node { int v; }
+struct Plain { unowned Node n; }
+ref struct Bad { unowned Plain p; strong Plain q; }
+void main() {
+    unowned Node local = null;
+    strong Node other = null;
+}

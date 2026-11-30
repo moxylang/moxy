@@ -176,6 +176,12 @@ static void pass_declare(Node *root) {
     }
 }
 
+const char *refqual_name(int flags) {
+    if (flags & F_UNOWNED) return "unowned";
+    if (flags & F_STRONG) return "strong";
+    return "weak";
+}
+
 void complete_struct(Node *decl) {
     Type *t = decl->type;
     for (int i = 0; i < decl->list.len; i++) {
@@ -190,9 +196,10 @@ void complete_struct(Node *decl) {
         if (u->kind == TY_STRUCT && u->decl && !u->is_ref && u != t && !u->decl->name && f->name == NULL) {
             u->decl->flags |= F_INLINE;
         }
-        if (f->flags & F_WEAK) {
-            if (u->kind != TY_STRUCT || !u->is_ref)
-                diag_error(f->loc, "weak fields must hold a ref struct");
+        if (f->flags & F_REFQUAL) {
+            const char *q = refqual_name(f->flags);
+            if (u->kind != TY_STRUCT || !u->is_ref) diag_error(f->loc, "%s fields must hold a ref struct", q);
+            else if ((f->flags & F_UNOWNED) && !t->is_ref) diag_error(f->loc, "unowned fields are only allowed in ref structs");
         }
         if (u == t && !t->is_ref) diag_error(f->loc, "struct '%s' cannot contain itself", t->name);
     }
@@ -293,7 +300,7 @@ static void check_global(Node *v) {
             v->type = s->type;
         }
     }
-    if (v->flags & F_WEAK) diag_error(v->loc, "'weak' is only allowed on struct fields");
+    if (v->flags & F_REFQUAL) diag_error(v->loc, "'%s' is only allowed on struct fields", refqual_name(v->flags));
     if (type_unqual(s->type)->kind == TY_VOID) diag_error(v->loc, "variables cannot have type void");
     cur_scope = saved;
     cur_fn = saved_fn;
@@ -368,5 +375,6 @@ int sema_check(Node *root, int lint) {
     int checked = check_bodies(0);
     for (int i = 0; i < prog.asserts.len; i++) check_expr(&prog.asserts.items[i]->a, NULL);
     check_bodies(checked);
+    if (diag_errors() == before) check_cycles();
     return diag_errors() - before;
 }

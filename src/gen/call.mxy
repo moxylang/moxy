@@ -389,5 +389,10 @@ CExpr gen_member(Node *n, Ctx *c) {
         Type *ft = type_unqual(n->type);
         return own(xfmt("((%s *)mxy_obj_weak_load(%s))", ft->cname, access));
     }
+    /* an unowned field is a plain pointer; debug builds check its object is alive */
+    if (n->flags & F_UNOWNED) {
+        Type *ft = type_unqual(n->type);
+        return bor(xfmt("((%s *)mxy_obj_unowned_get(%s, %s))", ft->cname, access, loc_lit(n->loc)));
+    }
     return bor(access);
 }

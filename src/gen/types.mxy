@@ -222,7 +222,9 @@ static void emit_moxy_enum_head(Node *decl) {
 static void emit_ref_helpers(Type *u) {
     Node *decl = u->decl;
     const char *T = u->cname;
-    Buf *b = &out.helpers;
+    /* written aside: a field's helpers (an enum holding this type) are emitted while these are */
+    Buf own = {0};
+    Buf *b = &own;
     buf_fmt(&out.hproto, "static void __mxy_dropf_%s(void *p);\nstatic void __mxy_fmtf_%s(mxy_buf *b, const void *p);\n", T, T);
     buf_fmt(b, "static void __mxy_dropf_%s(void *p) {\n    %s *o = (%s *)p;\n    (void)o;\n", T, T, T);
     for (int i = 0; i < decl->list.len; i++) {
@@ -230,6 +232,7 @@ static void emit_ref_helpers(Type *u) {
         if (f->kind != N_FIELD || !f->name || !managed(f->type)) continue;
         char *e = xfmt("o->%s", f->name);
         if (f->flags & F_WEAK) raw_line(b, 1, "mxy_obj_weak_release(%s);", e);
+        else if (f->flags & F_UNOWNED) raw_line(b, 1, "mxy_obj_unowned_release(%s);", e);
         else release_into(b, 1, f->type, e);
         free(e);
     }
@@ -258,8 +261,10 @@ static void emit_ref_helpers(Type *u) {
         }
     }
     buf_fmt(b, "    mxy_buf_puts(b, \"%s}\");\n}\n", first ? "" : " ");
-    buf_fmt(b, "static const mxy_type __mxy_type_%s = {__mxy_dropf_%s, __mxy_fmtf_%s, \"%s\", sizeof(%s)};\n", T, T, T,
+    buf_fmt(b, "static const mxy_type __mxy_type_%s = {__mxy_dropf_%s, __mxy_fmtf_%s, \"%s\", sizeof(%s), MXY_DEBUG};\n", T, T, T,
             u->name, T);
+    buf_put(&out.helpers, buf_str(&own));
+    buf_free(&own);
 }
 
 static void emit_typedef(Node *td) {

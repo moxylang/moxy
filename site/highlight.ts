@@ -9,7 +9,7 @@ const cKeywords = new Set(
 );
 
 const mxyKeywords = new Set(
-  `match in defer namespace using ref weak async await fn map impl interface dyn self where`.split(/\s+/),
+  `match in defer namespace using ref weak unowned strong async await fn map impl interface dyn self where`.split(/\s+/),
 );
 
 const types = new Set(

@@ -25,7 +25,7 @@ Memory management has its own chapter: [memory.md](memory.md).
 
 **Reserved words**: every C11 keyword, plus `bool`, `true` and `false` (keywords in C23 too). `string` and `null` are the string type and the null pointer, but they can also name a variable, parameter, field or function, as they can in C.
 
-**Contextual words**: `match`, `in`, `defer`, `await`, `namespace`, `using`, `ref`, `weak`, `fn`, `map`, `Result`, `Future`, `Ok` and `Err` have meaning only in their own syntax. They remain valid identifiers elsewhere, so C code that uses `map`, `in` or `match` as variable names keeps compiling.
+**Contextual words**: `match`, `in`, `defer`, `await`, `namespace`, `using`, `ref`, `weak`, `unowned`, `strong`, `fn`, `map`, `Result`, `Future`, `Ok` and `Err` have meaning only in their own syntax. They remain valid identifiers elsewhere, so C code that uses `map`, `in` or `match` as variable names keeps compiling.
 
 **Literals**
 
@@ -139,6 +139,19 @@ same.name = "renamed";     // root.name is "renamed" too
 ```
 
 Use `.` to access fields (Moxy dereferences automatically). `==` compares identity. A ref variable can be `null`.
+
+Fields that hold a `ref struct` take one of three qualifiers:
+
+| Field | Keeps the object alive | Reading it after the object is gone |
+|---|---|---|
+| `Node next;` (strong, the default) | yes | can't happen |
+| `weak Node parent;` | no | the field reads `null`; reading *through* it (`n.parent.name`) panics |
+| `unowned Node owner;` | no | debug builds panic with the location; release builds read freed memory |
+| `strong Node next;` | yes | can't happen; the same as no qualifier, but the cycle check leaves the field alone |
+
+`unowned` is for a back-pointer whose object is known to outlive the holder, such as a card that points at the account holding it. It is only allowed in a `ref struct`.
+
+The compiler warns when `ref struct` types can hold each other in a loop of strong fields (`strong reference cycle: Child.owner -> Parent.kids -> Child`), and debug builds list the objects still alive when `main` returns. Both are described in [the memory chapter](memory.md#cycles).
 
 ### Enums
 
@@ -416,7 +429,7 @@ int v = r.unwrap();                 // panics with the error message on Err
 
 `Ok(...)` and `Err(...)` need a known `Result` type from their context: a return, an assignment, an argument, or a typed declaration.
 
-A **panic** stops the program with a message and exit code 101. It happens on `panic("message")`, an out-of-range index, a missing map key, `unwrap()` of an `Err`, calling a null closure, or reading through a `weak` field whose object is gone. A failed **assert** exits with code 1.
+A **panic** stops the program with a message and exit code 101. It happens on `panic("message")`, an out-of-range index, a missing map key, `unwrap()` of an `Err`, calling a null closure, reading through a `weak` field whose object is gone, or (in debug builds) reading an `unowned` field whose object is gone. A failed **assert** exits with code 1.
 
 A null or invalid memory access (a null `ref struct`, a bad C pointer) and a stack overflow are reported the same way, with exit code 101:
 

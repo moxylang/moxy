@@ -34,7 +34,7 @@ keyword = "auto" | "break" | "case" | "char" | "const" | "continue"
 (* Contextual words. These lex as IDENT and only act as keywords in the
    positions named by the rules below, so they remain usable as variable
    and function names:
-     match in await defer namespace using ref weak fn map Result Future
+     match in await defer namespace using ref weak unowned strong fn map Result Future
      Ok Err, "type" after '@', and "_" / "default" / "else" in patterns. *)
 
 IDENT     = ( letter | "_" | "$" ) { letter | digit | "_" | "$" } ;
@@ -158,7 +158,12 @@ spec_item  = storage | qualifier
            | "signed" | "unsigned" | "bool" | "_Bool" | "string"
            | tag_spec
            | type_ref
-           | "weak" ;      (* only directly before a type name IDENT; fields only *)
+           | field_qual ;
+
+field_qual = "weak" | "unowned" | "strong" ;
+             (* only directly before a type name IDENT, on struct fields;
+                unowned and strong stay ordinary names when a typedef
+                already took them *)
 
 storage    = "static" | "extern" | "inline" | "_Noreturn" | "_Thread_local"
            | "register" | "typedef" | "auto" ;

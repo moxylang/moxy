@@ -238,6 +238,15 @@ Type *generic_self(Generic *g) {
     return g->self;
 }
 
+/* every generic struct over its own parameters, so a cycle in a generic's
+   definition is reported even when no instance exists */
+void generic_selves(TypeList *out) {
+    for (int i = 0; i < generics.len; i++) {
+        Generic *g = generics.items[i];
+        if (g->decl->kind != N_FUNC && g->self && !g->failed) vec_push(*out, g->self);
+    }
+}
+
 /* the function's signature over its own parameters */
 Type *generic_signature(Generic *g) {
     if (!g->pattern) {

@@ -344,6 +344,16 @@ try {
     eq(applyEdits(typo, tacts[0].edit.changes[tdoc.uri]).split("\n")[2], "    print(counter);", "the name is replaced");
   }
 
+  const ring = "ref struct Dir {\n    Dir[] subdirs;\n    Dir up;\n}\nvoid main() {}\n";
+  const rdoc = await open(join(dir, "ring.mxy"), ring);
+  const cycle = rdoc.diags.find((d: any) => /strong reference cycle/.test(d.message));
+  ok(!!cycle && cycle.severity === 2, "a warning for a strong reference cycle", rdoc.diags);
+  if (cycle) {
+    const racts = (await request("textDocument/codeAction", { textDocument: { uri: rdoc.uri }, range: cycle.range, context: { diagnostics: [cycle] } })).result;
+    eq(racts.map((a: any) => a.title), ["Make the field weak", "Keep the field strong"], "code actions for a cycle");
+    eq(applyEdits(ring, racts[0].edit.changes[rdoc.uri]).split("\n")[2], "    weak Dir up;", "the field becomes weak");
+  }
+
   const none = (await request("textDocument/codeAction", { textDocument: { uri: clean.uri }, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, context: { diagnostics: [] } })).result;
   eq(none, [], "no code actions without diagnostics");
 

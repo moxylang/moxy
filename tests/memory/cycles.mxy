@@ -1,0 +1,42 @@
+// the static cycle check: which ref struct shapes warn, and which don't
+
+// collections plus a to-one field back into the same types: warns
+ref struct Dir { string name; Dir[] subdirs; Dir up; }
+ref struct Album { Track[] tracks; }
+ref struct Track { string title; Album album; }
+enum Link { To(Item item), Nowhere }
+ref struct Item { Item[] parts; Link owner; }
+ref struct Group<T> { T value; Group<T>[] members; Group<T> leader; }
+ref struct Index { map[string, Entry] entries; }
+ref struct Entry { Index index; }
+
+// two types that only point at each other one-to-one: warns at the closing field
+ref struct Person { string name; Flat home; Person next; }
+ref struct Flat { int number; Person tenant; }
+
+// recursion one way only: no warning
+ref struct Chain { int v; Chain next; }
+ref struct Pair { Pair left; Pair right; }
+ref struct Tree { Tree[] kids; }
+ref struct Table { map[int, Table] next; }
+
+// broken or kept on purpose: no warning
+ref struct Weak { Weak[] kids; weak Weak parent; }
+ref struct Unowned { Unowned[] kids; unowned Unowned parent; }
+ref struct Kept { Kept[] kids; strong Kept parent; }
+
+void main() {
+    Dir root = Dir{ .name = "/" };
+    Dir etc = Dir{ .name = "etc", .up = root };
+    root.subdirs.push(etc);
+    print(root.subdirs[0].up.name);
+    etc.up = null; // break the cycle by hand, or both leak
+
+    Person p = Person{ .name = "ann" };
+    p.home = Flat{ .number = 4, .tenant = p };
+    print(p.home.tenant.name);
+    p.home.tenant = null;
+
+    Group<int> g = Group<int>{ .value = 1 };
+    print(g.value);
+}
