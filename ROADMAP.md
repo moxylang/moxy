@@ -20,7 +20,8 @@ Bugs that make a first impression worse than any missing feature. All of these w
 - [x] Make reading through a dead `weak` field a panic with a location, not a segfault. (Phase 1's optionals replace this with a compile-time check.)
 - [x] Append in place when a string is uniquely owned. `s = s + "x"` in a loop is quadratic: 100,000 appends take 175 ms.
 - [x] Document that `git submodule update --init libs/goose` is required before `make`, or fail with that command in the message (it already does; mention it in the README build steps).
-- [ ] Failed `assert` messages show the asserted expression and its operand values (`assertion failed: x + 1 == 4 (left: 3, right: 4)`) with the location. Today it prints the whole source line.
+- [x] Failed `assert` messages show the asserted expression and its operand values (`assertion failed: x + 1 == 4 (left: 3, right: 4)`) with the location. Today it prints the whole source line.
+- [ ] Self-compile back under 100 ms. `moxy emit src/main.mxy` takes 124 ms after methods, interfaces and reflection landed (the source grew from 16.8k to about 21k lines); per-line speed is unchanged, so this needs real profiling.
 
 ## Phase 1: a language people can build libraries in
 
@@ -36,9 +37,9 @@ Generics and methods come first because the standard library, the memory work an
 
 ### Methods and interfaces
 
-- [ ] Methods on structs, enums and `ref struct`s, compiled to plain C functions (`Point_len(Point *self)`).
-- [ ] Interfaces resolved at compile time (`interface Hash { uint64_t hash(); }`), used as generic bounds.
-- [ ] Optional dynamic dispatch (`dyn Hash`) as an explicit vtable, only when asked for.
+- [x] Methods on structs, enums and `ref struct`s, compiled to plain C functions (`Point_len(Point *self)`).
+- [x] Interfaces resolved at compile time (`interface Hash { uint64_t hash(); }`), used as generic bounds.
+- [x] Optional dynamic dispatch (`dyn Hash`) as an explicit vtable, only when asked for.
 
 ### Null and errors
 
@@ -95,16 +96,16 @@ Every M step keeps the self-compile budget (under 100 ms), checked in CI. After 
 
 - [ ] Port a well-known C program (or a module of one) to Moxy. Publish line counts, removed cleanup code, and speed before and after.
 - [ ] Benchmarks page: the same programs in C, Moxy, Rust and Zig, with sources and the machine they ran on.
-- [ ] `moxy build --target <triple>` using `zig cc` as the C compiler when installed, for cross-compilation without a toolchain per target.
-- [ ] Windows: MinGW and `zig cc` first, MSVC after. Add a Windows CI job.
+- [x] `moxy build --target <triple>` using `zig cc` as the C compiler when installed, for cross-compilation without a toolchain per target.
+- [~] Windows: MinGW and `zig cc` first, MSVC after. Add a Windows CI job. Everything compiles for x86_64-windows-gnu (mingw and zig cc) and `make windows` builds moxy.exe, but nothing has run on Windows yet; the windows-latest CI job will be the first run. MSVC is not supported.
 - [x] Incremental adoption guide: adding Moxy to an existing Make, CMake or Meson project, file by file. Make and CMake tested; Meson untested.
-- [ ] `moxy fix`: since a `.c` file renamed to `.mxy` already compiles, offer mechanical modernizations on top: `char *` buffers to `string`, malloc/realloc arrays to `T[]`, tag-plus-union to `enum` with `match`, `goto cleanup` to `defer`. Preview as a diff, apply with `--write`, never change behavior silently.
+- [x] `moxy fix`: since a `.c` file renamed to `.mxy` already compiles, offer mechanical modernizations on top: `char *` buffers to `string`, malloc/realloc arrays to `T[]`, tag-plus-union to `enum` with `match`, `goto cleanup` to `defer`. Preview as a diff, apply with `--write`, never change behavior silently. On its test corpus 42 of 63 candidate sites were rewritten, the rest reported as suggestions; tagged unions are suggestion-only.
 
 ## Phase 4: standard library
 
 Built on generics, interfaces and slices. Each module has tests and runs under the sanitizers.
 
-- [ ] Compile-time reflection: `static for f in T.fields { ... }`, `static if`, `value.[f]`, unrolled per type like generics (docs/design/language.md). Needed by `std/json` derive-style mapping and argument parsing, and lets libraries do what the compiler hard-codes for `Eq`, `Hash` and `Format`.
+- [x] Compile-time reflection: `static for f in T.fields { ... }`, `static if`, `value.[f]`, unrolled per type like generics (docs/design/language.md). Needed by `std/json` derive-style mapping and argument parsing, and lets libraries do what the compiler hard-codes for `Eq`, `Hash` and `Format`.
 - [ ] `std/fs`: directories, paths, metadata, walking.
 - [ ] `std/process`: spawn, pipes, exit codes, environment.
 - [ ] `std/net`: TCP, UDP, DNS.
@@ -129,7 +130,7 @@ Built on generics, interfaces and slices. Each module has tests and runs under t
 - [~] Debugger pretty-printers for strings, lists, maps and enums (lldb and gdb), on top of the existing `#line` mapping. LLDB works and is tested; GDB is written but untested (no gdb here).
 - [x] `moxy doc`: generated API docs from comments.
 - [x] Incremental builds: cache generated C per file and rebuild only what changed. Per project, not per file, since a program is one C translation unit: emit is skipped when inputs are unchanged, and cc when the C is identical.
-- [ ] Fast debug builds. A hello-world `moxy run` takes 212 ms, of which 4 ms is Moxy compiling to C and about 90 ms is `cc` re-parsing the embedded runtime; about 120 ms is unexplained. Find and remove the unexplained part, precompile the runtime once per compiler version instead of per build, and evaluate tcc for debug `moxy run`. Target: hello-world `moxy run` under 60 ms.
+- [~] Fast debug builds. A hello-world `moxy run` takes 212 ms, of which 4 ms is Moxy compiling to C and about 90 ms is `cc` re-parsing the embedded runtime; about 120 ms is unexplained. Find and remove the unexplained part, precompile the runtime once per compiler version instead of per build, and evaluate tcc for debug `moxy run`. Target: hello-world `moxy run` under 60 ms. Hello-world `moxy run`: 20 ms with tcc on PATH (optional, auto-detected), 150 ms with cc only (was ~200). About 85 ms of the cc path is macOS checking a newly linked binary on first launch, which moxy can't avoid. The runtime is a cached precompiled header.
 
 ## Phase 7: ecosystem and project
 

@@ -12,6 +12,15 @@
 - Debug builds panic with a location on signed integer overflow and integer division by zero; release builds keep C behavior. `wrapping_*` and `saturating_*` methods on every integer type.
 - Lists and maps of `<stdint.h>` integer types print, compare, hash and sort.
 
+- Methods: `impl T { ... }` on structs, `ref struct`s, enums, generic instances, built-in types and C types, with `static` methods and `Self`; each compiles to a plain C function (`Point_len(&p)`).
+- Interfaces with default bodies and type parameters; generic impls with bounds (`impl<T: Eq> Pair<T, T>`). Generic bounds are checked at every instantiation.
+- Standard interfaces `Eq`, `Ord`, `Hash`, `Format`, `Into<U>` and `Drop`, wired into `==`, `<`, `sort()`, map keys, `print`, interpolation and release. Structs and enums get `Eq`, `Hash` and `Format` structurally. `Drop` is only allowed on `ref struct`.
+- `dyn Iface`: explicit dynamic dispatch through a reference-counted box and a static vtable.
+- Compile-time reflection: `static for f in T.fields`, `T.variants`, `static if`, `v.[f]`, unrolled per type with nothing at run time.
+- Integer literals above `INT_MAX` without a suffix are `long long` (so they keep their value where `long` is 32 bits).
+- A failed `assert` prints the asserted expression and, for a comparison, both sides' values: `assertion failed: x + 1 == 4 (left: 3, right: 4)`. `assert(cond, msg)` adds a message line.
+- Floats print in shortest round-trip form without an exponent below 1e16 (`10.0`, not `1e+01`).
+
 ### Memory and runtime
 
 - The compiler warns about `ref struct` types that can form a strong reference cycle, naming the path and suggesting `weak`; `strong` on a field silences it.
@@ -25,6 +34,10 @@
 
 ### Tooling
 
+- `moxy fix`: previews mechanical modernizations of C in `.mxy` files as a diff (goto cleanup to `defer`, realloc-grown arrays to `T[]`, `strcpy`/`sprintf` buffers to `string`, simple `printf` to `print`), applying them with `--write` only when the program provably behaves the same.
+- `--target <triple>` for `build`, `run` and `test`, and `build.target` in moxy.yaml, using `zig cc` when no compiler is configured. Windows support in the runtime (MinGW-w64 and zig cc); `make windows` cross-builds `moxy.exe`. Not yet run on Windows.
+- Faster debug builds: no shell, a cached precompiled runtime header, and tcc for `moxy run` when it's installed.
+- `moxy test` supports `.stderr` files listing lines the program's stderr must contain.
 - `moxy doc`: HTML or Markdown API docs from `///` and `/** */` comments.
 - Incremental project builds: `moxy build`, `run` and `test` skip work when nothing changed.
 - `moxy search`, `moxy add <name>` and `moxy publish` against a git package index.
