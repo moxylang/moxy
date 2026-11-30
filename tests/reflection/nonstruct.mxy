@@ -1,0 +1,12 @@
+enum Color { Red, Green }
+
+void names<T>() {
+    static for f in T.fields { print(f.name); }
+}
+
+void main() {
+    int[] xs = [1, 2, 3];
+    static for x in xs { print(x); }
+    static for f in Color.fields { print(f.name); }
+    names<int>();
+}

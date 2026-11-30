@@ -1,0 +1,12 @@
+Shape 3
+  0 Circle 1
+    0 radius 4
+  1 Rect 2
+    0 w 4
+    1 h 4
+  2 None 0
+Color 3
+  0 Red 0
+  1 Green 0
+  2 Blue 0
+Red|Green|Blue

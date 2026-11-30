@@ -1,0 +1,133 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* Compile-time reflection syntax: `static for`, `static if`, `v.[f]` and `f.type`. The
+   variables of the enclosing static for loops are tracked so `f.type` parses as a type. */
+
+typedef struct {
+    char **items;
+    int len;
+    int cap;
+} ReflectNames;
+
+static ReflectNames reflect_names;
+static int static_cond; /* inside a static if condition, where types are operands */
+
+static int reflect_visible(const char *name) {
+    for (int i = reflect_names.len - 1; i >= 0; i--)
+        if (strcmp(reflect_names.items[i], name) == 0) return 1;
+    return 0;
+}
+
+/* f.type, with f a static for variable */
+int reflect_type_at(int ahead) {
+    Token *t = peek_at(ahead);
+    return t->kind == T_IDENT && peek_at(ahead + 1)->kind == P_DOT && word_at(ahead + 2, "type") &&
+           reflect_visible(t->text);
+}
+
+TypeRef *parse_reflect_type(void) {
+    Token *v = next();
+    next();
+    next();
+    TypeRef *t = tref_new(TR_REFLECT, v->loc);
+    t->name = xstrdup(v->text);
+    return t;
+}
+
+int static_ahead(void) {
+    TokKind k = peek_at(1)->kind;
+    return at(K_STATIC) && (k == K_FOR || k == K_IF);
+}
+
+static Node *parse_static_for(Token *kw) {
+    Token *v = expect(T_IDENT, "a loop variable");
+    if (!at_word("in")) fail(peek()->loc, "expected 'in' in static for");
+    next();
+    Node *n = mk(N_STATICFOR, kw->loc);
+    n->name = xstrdup(v->text);
+    int saved = P.no_struct_lit;
+    P.no_struct_lit = 1;
+    n->a = parse_unary();
+    P.no_struct_lit = saved;
+    vec_push(reflect_names, n->name);
+    n->d = parse_stmt();
+    reflect_names.len--;
+    return n;
+}
+
+static Node *parse_static_if(Token *kw) {
+    Node *n = mk(N_STATICIF, kw->loc);
+    expect(P_LPAREN, "'(' after static if");
+    int saved = P.no_struct_lit;
+    P.no_struct_lit = 0;
+    static_cond++;
+    n->a = parse_expr();
+    static_cond--;
+    P.no_struct_lit = saved;
+    expect(P_RPAREN, "')'");
+    n->b = parse_stmt();
+    if (accept(K_ELSE)) n->c = parse_stmt();
+    return n;
+}
+
+Node *parse_static(void) {
+    Token *kw = next();
+    if (accept(K_FOR)) return parse_static_for(kw);
+    next();
+    return parse_static_if(kw);
+}
+
+/* in a static if condition: a written type is an operand, `(` only groups */
+static int cond_type_ahead(void) {
+    if (reflect_type_at(0) || at(K_STRING)) return 1;
+    if (!is_type_start_at(0)) return 0;
+    if (!at(T_IDENT)) return 1;
+    int i = 0;
+    while (peek_at(i + 1)->kind == P_COLONCOLON && peek_at(i + 2)->kind == T_IDENT) i += 2;
+    TokKind after = peek_at(i + 1)->kind;
+    return after != P_DOT && after != P_LPAREN;
+}
+
+static Node *cond_type_node(void) {
+    Node *n = mk(N_TYPEARG, peek()->loc);
+    n->tref = parse_type_name();
+    return n;
+}
+
+/* NULL outside a static if condition */
+Node *parse_cond_operand(void) {
+    if (!static_cond) return NULL;
+    if (at(P_LPAREN)) {
+        next();
+        Node *inner = parse_expr();
+        expect(P_RPAREN, "')'");
+        inner->flags |= F_PARENS;
+        return inner;
+    }
+    if (!cond_type_ahead()) return NULL;
+    Node *t = cond_type_node();
+    if (!at(P_COLON)) return t;
+    Token *colon = next();
+    Node *n = mk(N_BINARY, colon->loc);
+    n->op = P_COLON;
+    n->a = t;
+    n->b = mk(N_TYPEARG, peek()->loc);
+    n->b->tref = tref_new(TR_NAME, peek()->loc);
+    n->b->tref->name = parse_path(expect(T_IDENT, "an interface name"));
+    return n;
+}
+
+/* v.[f] or p->[f], at the '.' or '->' */
+Node *parse_field_select(Node *value) {
+    Token *op = next();
+    next();
+    Token *v = expect(T_IDENT, "a static for variable");
+    expect(P_RBRACKET, "']'");
+    Node *n = mk(N_FIELDOF, op->loc);
+    n->op = op->kind;
+    n->a = value;
+    n->name = xstrdup(v->text);
+    return n;
+}

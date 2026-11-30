@@ -353,6 +353,12 @@ void check_stmt(Node *n) {
     case N_STATIC_ASSERT:
         check_expr(&n->a, NULL);
         break;
+    case N_STATICFOR:
+        check_static_for(n);
+        break;
+    case N_STATICIF:
+        check_static_if(n);
+        break;
     default:
         break;
     }

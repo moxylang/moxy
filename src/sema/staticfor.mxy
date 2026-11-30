@@ -1,0 +1,60 @@
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* static for f in T.fields { body }: the body is copied and checked once per field, with
+   f bound to that field, and the loop becomes a block of the copies. Over a type
+   parameter, in a generic checked against its own parameters, nothing is known yet:
+   the body waits for the instances. */
+
+static Node *unrolled(Node *loop, Node *body, Rval *list, int i) {
+    Node *copy = node_copy(body);
+    scope_push(SC_BLOCK);
+    Sym *s = sym_new(S_REFLECT, loop->name, loop->loc);
+    s->used = 1;
+    scope_declare(cur_scope, s);
+    reflect_bind(s, item_at(list, i));
+    check_stmt(copy);
+    reflect_unbind();
+    scope_pop();
+    if (copy->kind == N_BLOCK) return copy;
+    Node *b = node_new(N_BLOCK, copy->loc);
+    vec_push(b->list, copy);
+    return b;
+}
+
+static Rval loop_source(Node *src) {
+    if (reflect_base(src)) {
+        Rval list = reflect_eval(src);
+        if (list.kind == RV_ITEMS || list.kind == RV_ERROR) return list;
+    }
+    diag_error(src->loc, "static for runs over T.fields, T.variants or a variant's .fields");
+    diag_hint("use a plain for loop to walk values at run time");
+    Rval r = {0};
+    r.kind = RV_ERROR;
+    return r;
+}
+
+void check_static_for(Node *n) {
+    Rval list = loop_source(n->a);
+    Node *body = n->d;
+    n->a = NULL;
+    n->d = NULL;
+    if (list.kind == RV_ERROR || list.open) {
+        if (list.open) mark_names_used(body);
+        n->kind = N_EMPTY;
+        return;
+    }
+    NodeList out = {0};
+    int count = items_count(&list);
+    for (int i = 0; i < count; i++) {
+        int before = diag_errors();
+        vec_push(out, unrolled(n, body, &list, i));
+        if (diag_errors() == before) continue;
+        /* the other copies would repeat the same errors */
+        Rval item = item_at(&list, i);
+        diag_note(n->loc, "in static for, with %s = %s", n->name, item_name(&item));
+        break;
+    }
+    n->kind = N_BLOCK;
+    n->list = out;
+}

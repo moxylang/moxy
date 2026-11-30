@@ -289,6 +289,9 @@ Node *parse_stmt(void) {
         expect(P_SEMI, "';'");
         return n;
     }
+    case K_STATIC:
+        if (static_ahead()) return parse_static();
+        break;
     case K_STATIC_ASSERT: {
         next();
         Node *n = mk(N_STATIC_ASSERT, t->loc);

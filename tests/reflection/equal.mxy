@@ -1,0 +1,37 @@
+// field-wise equality written once for any struct, including generic instances
+
+struct Point {
+    int x;
+    int y;
+}
+
+struct Pair<A, B> {
+    A first;
+    B second;
+}
+
+bool equal<T>(T a, T b) {
+    static for f in T.fields {
+        if (a.[f] != b.[f]) return false;
+    }
+    return true;
+}
+
+int count<T>() {
+    int n = 0;
+    static for f in T.fields { n += 1; }
+    return n;
+}
+
+void main() {
+    Point a = Point{ .x = 1, .y = 2 };
+    Point b = Point{ .x = 1, .y = 2 };
+    Point c = Point{ .x = 1, .y = 3 };
+    print(equal(a, b), equal(a, c));
+
+    Pair<int, string> p = Pair<int, string>{ .first = 1, .second = "one" };
+    Pair<int, string> q = Pair<int, string>{ .first = 1, .second = "one" };
+    Pair<int, string> r = Pair<int, string>{ .first = 1, .second = "uno" };
+    print(equal(p, q), equal(p, r));
+    print(count<Point>(), Pair<int, string>.name);
+}

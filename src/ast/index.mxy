@@ -50,6 +50,7 @@ typedef enum {
     TR_FUTURE,  /* inner */
     TR_CLOSURE, /* inner = return, params */
     TR_TAG,     /* struct/union/enum tag: tag = K_STRUCT..., name, def */
+    TR_REFLECT, /* f.type inside static for: name = the loop variable */
 } TypeRefKind;
 
 struct TypeRef {
@@ -152,7 +153,12 @@ typedef enum {
     N_RANGE,       /* a, b, flags F_INCLUSIVE */
     N_STRUCTLIT,   /* tref, b = N_INITLIST */
 
-    N_TYPEARG,     /* tref: a type passed to a C macro such as va_arg(ap, int) */
+    N_TYPEARG,     /* tref: a type passed to a C macro such as va_arg(ap, int), or a type in a static if */
+
+    /* compile-time reflection; sema replaces these before code generation */
+    N_STATICFOR,   /* name = variable, a = source (T.fields, T.variants, c.fields), d = body */
+    N_STATICIF,    /* a cond, b then, c else */
+    N_FIELDOF,     /* v.[f]: a = value, name = the static for variable, op = P_DOT | P_ARROW */
 
     /* inserted by sema */
     N_CONV,        /* a, type = target; conversion */

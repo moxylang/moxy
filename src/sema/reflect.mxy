@@ -1,0 +1,250 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Compile-time reflection. A static for variable is bound to one field or variant at a
+   time; T.name, f.name, f.index and .len fold to literals, f.type to the field's type and
+   v.[f] to a plain member access, so code generation never sees any of it. */
+
+typedef struct {
+    Sym *sym;
+    Rval item;
+} ReflectBind;
+
+typedef struct {
+    ReflectBind *items;
+    int len;
+    int cap;
+} ReflectBinds;
+
+static ReflectBinds reflect_binds;
+
+void reflect_bind(Sym *s, Rval item) {
+    ReflectBind b = {s, item};
+    vec_push(reflect_binds, b);
+}
+
+void reflect_unbind(void) { reflect_binds.len--; }
+
+static ReflectBind *bind_of(Sym *s) {
+    if (!s || s->kind != S_REFLECT) return NULL;
+    for (int i = reflect_binds.len - 1; i >= 0; i--)
+        if (reflect_binds.items[i].sym == s) return &reflect_binds.items[i];
+    return NULL;
+}
+
+static Rval rv_new(RvKind kind, int open) {
+    Rval r = {0};
+    r.kind = kind;
+    r.open = open;
+    r.variant = -1;
+    return r;
+}
+
+static Rval rv_int(long n, int open) {
+    Rval r = rv_new(RV_INT, open);
+    r.num = n;
+    return r;
+}
+
+static Rval rv_str(char *s, int open) {
+    Rval r = rv_new(RV_STR, open);
+    r.str = s;
+    return r;
+}
+
+static Rval rv_type(Type *t) {
+    Rval r = rv_new(RV_TYPE, type_has_param(t));
+    r.type = t;
+    return r;
+}
+
+/* T, f, f.type, T.fields.len ...: an expression reflection reads */
+int reflect_base(Node *e) {
+    if (e->kind == N_MEMBER) return reflect_base(e->a);
+    if (e->kind != N_IDENT) return 0;
+    Sym *s = lookup_quiet(e->name);
+    return s && (s->kind == S_REFLECT || s->kind == S_TYPE);
+}
+
+static Rval ident_value(Node *e) {
+    Sym *s = lookup_quiet(e->name);
+    ReflectBind *b = bind_of(s);
+    if (b) return b->item;
+    TypeRef *tr = e->tref;
+    if (!tr) {
+        tr = tref_new(TR_NAME, e->loc);
+        tr->name = e->name;
+    }
+    int before = diag_errors();
+    Type *t = resolve_type(tr);
+    if (type_unqual(t)->kind != TY_UNKNOWN) return rv_type(t);
+    if (diag_errors() == before) diag_error(e->loc, "'%s' is not a type reflection can read", e->name);
+    return rv_new(RV_ERROR, 0);
+}
+
+static void list_kind_error(Node *e, Type *t, int variants) {
+    Type *u = type_unqual(t);
+    char *ts = type_str(t);
+    if (!variants && u->kind == TY_ENUM) diag_error(e->loc, "%s is an enum; walk %s.variants instead", ts, ts);
+    else if (variants && u->kind == TY_STRUCT && !u->is_union) diag_error(e->loc, "%s is a struct; walk %s.fields instead", ts, ts);
+    else if (u->kind == TY_STRUCT && u->is_union) diag_error(e->loc, "%s is a union; .fields covers structs and ref structs", ts);
+    else if (u->kind == TY_STRUCT) diag_error(e->loc, "%s has no definition Moxy can see", ts);
+    else if (variants) diag_error(e->loc, "%s is not a Moxy enum; .variants needs one", ts);
+    else diag_error(e->loc, "%s has no fields; .fields needs a struct or ref struct", ts);
+    free(ts);
+}
+
+static Rval type_prop(Rval base, Node *e) {
+    Type *u = type_unqual(base.type);
+    if (str_eq(e->name, "name")) return rv_str(base.open ? NULL : type_str(base.type), base.open);
+    int variants = str_eq(e->name, "variants");
+    if (variants || str_eq(e->name, "fields")) {
+        Rval r = rv_new(RV_ITEMS, base.open);
+        r.type = base.type;
+        r.variants = variants;
+        if (base.open) return r;
+        if (!variants && u->kind == TY_STRUCT && !u->is_union && u->decl && (u->decl->flags & F_BODY)) return r;
+        if (variants && u->kind == TY_ENUM && u->decl) return r;
+        list_kind_error(e, base.type, variants);
+        return rv_new(RV_ERROR, 0);
+    }
+    diag_error(e->loc, "a type has no compile-time property '%s'", e->name);
+    diag_hint("types have name, fields (structs and ref structs) and variants (enums)");
+    return rv_new(RV_ERROR, 0);
+}
+
+static Rval list_prop(Rval list, Node *e) {
+    if (str_eq(e->name, "len")) return rv_int(list.open ? 0 : items_count(&list), list.open);
+    diag_error(e->loc, "a compile-time list has no property '%s'", e->name);
+    diag_hint("walk it with static for, or take its .len");
+    return rv_new(RV_ERROR, 0);
+}
+
+static Rval item_prop(Rval item, Node *e) {
+    if (str_eq(e->name, "name")) return rv_str(xstrdup(item_name(&item)), 0);
+    if (str_eq(e->name, "index")) return rv_int(item.index, 0);
+    if (!item.is_variant && str_eq(e->name, "type")) return rv_type(item_type(&item));
+    if (item.is_variant && str_eq(e->name, "fields")) {
+        Rval r = rv_new(RV_ITEMS, 0);
+        r.type = item.type;
+        r.variant = item.variant;
+        return r;
+    }
+    if (item.is_variant) {
+        diag_error(e->loc, "a variant has no compile-time property '%s'", e->name);
+        diag_hint("variants have name, index and fields");
+    } else {
+        diag_error(e->loc, "a field has no compile-time property '%s'", e->name);
+        diag_hint("fields have name, index and type; read the value with v.[f]");
+    }
+    return rv_new(RV_ERROR, 0);
+}
+
+Rval reflect_eval(Node *e) {
+    if (e->kind == N_IDENT) return ident_value(e);
+    if (e->kind == N_TYPEARG) return rv_type(resolve_type(e->tref));
+    if (e->kind != N_MEMBER) {
+        diag_error(e->loc, "expected a compile-time value such as T.fields or f.name");
+        return rv_new(RV_ERROR, 0);
+    }
+    Rval base = reflect_eval(e->a);
+    switch (base.kind) {
+    case RV_ERROR: return base;
+    case RV_TYPE: return type_prop(base, e);
+    case RV_ITEMS: return list_prop(base, e);
+    case RV_ITEM: return item_prop(base, e);
+    default:
+        diag_error(e->loc, "a compile-time constant has no property '%s'", e->name);
+        return rv_new(RV_ERROR, 0);
+    }
+}
+
+/* N_MEMBER: 0 when it isn't reflection; 1 with its type in *out; 2 after folding it into a
+   literal, to be checked again */
+int reflect_member(Node **slot, Type **out) {
+    Node *n = *slot;
+    if (!reflect_base(n->a)) return 0;
+    Rval v = reflect_eval(n);
+    *out = ty_unknown;
+    switch (v.kind) {
+    case RV_INT:
+        if (v.open) {
+            *out = ty_int;
+            return 1;
+        }
+        n->kind = N_INT;
+        n->text = xfmt("%ld", v.num);
+        n->a = NULL;
+        n->name = NULL;
+        return 2;
+    case RV_STR:
+        if (v.open) {
+            *out = ty_string;
+            return 1;
+        }
+        n->kind = N_STR;
+        n->text = v.str;
+        n->a = NULL;
+        n->name = NULL;
+        return 2;
+    case RV_TYPE:
+        diag_error(n->loc, "'.%s' is a type, not a value", n->name);
+        diag_hint("use it where a type goes: f.type tmp = v.[f];");
+        return 1;
+    case RV_ITEMS:
+        diag_error(n->loc, "'.%s' is a compile-time list, not a value", n->name);
+        diag_hint("walk it with static for, or take its .len");
+        return 1;
+    default:
+        return 1;
+    }
+}
+
+/* v.[f] becomes v.name; 0 after an error, leaving a member of unknown type */
+int field_select(Node *n) {
+    ReflectBind *b = bind_of(lookup_quiet(n->name));
+    int ok = b && b->item.variant < 0;
+    if (!b) {
+        diag_error(n->loc, "'%s' is not the variable of an enclosing static for", n->name);
+        diag_hint("v.[f] reads the field f names, inside static for f in T.fields { ... }");
+    } else if (!ok) {
+        diag_error(n->loc, "'%s' is %s; v.[f] needs a struct field", n->name,
+                   b->item.is_variant ? "a variant" : "a variant's field");
+        diag_hint("read a variant's payload with match");
+    }
+    n->kind = N_MEMBER;
+    if (ok) n->name = xstrdup(item_name(&b->item));
+    else check_expr(&n->a, NULL);
+    return ok;
+}
+
+/* f.type */
+Type *reflect_type(TypeRef *tr) {
+    ReflectBind *b = bind_of(lookup_quiet(tr->name));
+    if (!b) {
+        diag_error(tr->loc, "'%s.type' needs '%s' to be the variable of an enclosing static for", tr->name, tr->name);
+        return ty_unknown;
+    }
+    if (b->item.is_variant) {
+        diag_error(tr->loc, "'%s' is a variant; variants have no type", tr->name);
+        diag_hint("walk its payload with static for x in %s.fields", tr->name);
+        return ty_unknown;
+    }
+    return item_type(&b->item);
+}
+
+/* code only an instance checks: keep the generic's own locals from reading as unused */
+void mark_names_used(Node *n) {
+    if (!n) return;
+    if (n->kind == N_IDENT) {
+        Sym *s = lookup_quiet(n->name);
+        if (s) s->used = 1;
+    }
+    mark_names_used(n->a);
+    mark_names_used(n->b);
+    mark_names_used(n->c);
+    mark_names_used(n->d);
+    for (int i = 0; i < n->list.len; i++) mark_names_used(n->list.items[i]);
+}

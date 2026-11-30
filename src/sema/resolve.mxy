@@ -346,6 +346,9 @@ Type *resolve_type(TypeRef *tr) {
     case TR_TAG:
         t = resolve_tag(tr);
         break;
+    case TR_REFLECT:
+        t = reflect_type(tr);
+        break;
     default:
         t = ty_unknown;
     }

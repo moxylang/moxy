@@ -1,0 +1,34 @@
+// listing an enum's variants and their payload fields at compile time
+
+enum Shape {
+    Circle(float radius),
+    Rect(int w, int h),
+    None
+}
+
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+void describe<T>() {
+    print(T.name, T.variants.len);
+    static for c in T.variants {
+        print(" ", c.index, c.name, c.fields.len);
+        static for f in c.fields {
+            print("   ", f.index, f.name, sizeof(f.type));
+        }
+    }
+}
+
+void main() {
+    describe<Shape>();
+    describe<Color>();
+    string names = "";
+    static for c in Color.variants {
+        static if (c.index > 0) { names += "|"; }
+        names += c.name;
+    }
+    print(names);
+}

@@ -75,6 +75,14 @@ Node *parse_local_decls(void);
 /* top.mxy */
 Node *parse_decl_group(int top);
 
+/* reflect.mxy */
+int reflect_type_at(int ahead);
+TypeRef *parse_reflect_type(void);
+int static_ahead(void);
+Node *parse_static(void);
+Node *parse_cond_operand(void);
+Node *parse_field_select(Node *value);
+
 /* generic.mxy */
 int is_generic_type(const char *name);
 int is_generic_fn(const char *name);
@@ -93,6 +101,7 @@ void generics_prescan(void);
 
 #include "expr.mxy"
 #include "generic.mxy"
+#include "reflect.mxy"
 #include "state.mxy"
 #include "stmt.mxy"
 #include "top.mxy"

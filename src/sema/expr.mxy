@@ -59,6 +59,10 @@ static Type *check_ident(Node *n, Type *expected) {
         case S_NS:
             diag_error(n->loc, "'%s' is a namespace, not a value", n->name);
             return ty_unknown;
+        case S_REFLECT:
+            diag_error(n->loc, "'%s' is a static for variable, known only at compile time", n->name);
+            diag_hint("use %s.name, %s.index, %s.type, or value.[%s] for the field itself", n->name, n->name, n->name, n->name);
+            return ty_unknown;
         }
     }
     if (str_eq(n->name, "string")) {
@@ -438,6 +442,8 @@ static Type *check_interp(Node *n) {
             continue;
         }
         Type *t = check_expr(&n->list.items[i], NULL);
+        /* a reflection name such as f.name folds into a literal piece */
+        if (n->list.items[i]->kind == N_STR) n->list.items[i]->op = 2;
         if (type_unqual(t)->kind == TY_VOID) diag_error(part->loc, "cannot interpolate a void value");
     }
     return ty_string;
@@ -492,7 +498,13 @@ static Type *check_inner(Node **slot, Type *expected) {
         return check_expr(&n->b, expected);
     case N_CALL: return check_call(slot, expected);
     case N_INDEX: return check_index(n);
-    case N_MEMBER: return check_member(slot);
+    case N_MEMBER: {
+        Type *folded = NULL;
+        int r = reflect_member(slot, &folded);
+        if (r == 2) return check_inner(slot, expected);
+        return r ? folded : check_member(slot);
+    }
+    case N_FIELDOF: return field_select(n) ? check_member(slot) : ty_unknown;
     case N_CAST: return check_cast(n);
     case N_SIZEOF:
         if (n->tref) resolve_type(n->tref);

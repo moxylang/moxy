@@ -6,6 +6,7 @@ Moxy is C11 plus a small set of additions: managed strings, lists and maps, tagg
 - [Types](#types)
 - [Declarations](#declarations)
 - [Generics](#generics)
+- [Compile-time reflection](#compile-time-reflection)
 - [Expressions](#expressions)
 - [Statements](#statements)
 - [Pattern matching](#pattern-matching)
@@ -271,6 +272,94 @@ A name in a generic declaration that looks like a type parameter (`U`, `K2`) but
 ### What it compiles to
 
 Each distinct set of type arguments gets its own C struct, enum or function, named after the generic and its arguments: `Pair<int, string>` is `struct Pair__int__string`, `first<long>` is `first__long`, and `Option<char *>` is `Option__pchar` (pointers spell `p`, `const` spells `c`, lists `list_`, namespaces prefix as usual: `geo__Vec__double`). Instances are made once per program, however many files use them, and only for the arguments actually used. Instance functions are `static`. Generic declarations can't be repeated under different `#if` conditions yet.
+
+## Compile-time reflection
+
+`static for` walks a type's fields or an enum's variants while the program is compiled, and `static if` picks code by a condition known at compile time. Together they let one generic function work over every field of whatever struct it is given:
+
+```c
+string to_json<T>(T v) {
+    string out = "{";
+    static for f in T.fields {
+        static if (f.index > 0) { out += ","; }
+        out += "\"\(f.name)\":";
+        static if (f.type == int) {
+            out += "\(v.[f])";
+        } else static if (f.type == string) {
+            out += "\"\(v.[f])\"";
+        } else {
+            out += to_json(v.[f]);
+        }
+    }
+    return out + "}";
+}
+```
+
+Nothing exists at run time: there are no type objects or field tables, only the code each copy of the loop body produces.
+
+### What a type exposes
+
+| Expression | Meaning |
+|---|---|
+| `T.name` | the type's display name as a string literal: `Point`, `Pair<int, string>` |
+| `T.fields` | the fields of a struct or `ref struct`, in declaration order |
+| `T.variants` | the variants of a Moxy enum, in declaration order |
+| `c.fields` | the payload fields of variant `c` |
+| `xs.len` | the number of items in any of these lists, an integer constant |
+| `f.name`, `c.name` | the field's or variant's name, a string literal |
+| `f.index`, `c.index` | its position, an integer constant starting at 0 |
+| `f.type` | the field's type, usable anywhere a type goes |
+
+`T` is a type parameter or a named type (`Point.fields`, `Pair<int, string>.fields`). `.fields` on an enum, a union, a type with no visible definition or a builtin type is an error, as is `.variants` on anything but a Moxy enum. Asking for any other property (`Point.size`, `f.offset`) is an error that lists the ones that exist. A type keyword can't be written before the dot (`int.fields` doesn't parse); reach it through a type parameter instead.
+
+### static for
+
+```c
+static for f in T.fields { ... }
+static for c in Shape.variants { static for f in c.fields { ... } }
+```
+
+The body is copied once per item, each copy in its own block, with the loop variable standing for that item. In a generic function this happens per instantiation, like the rest of the body. The source must be `T.fields`, `T.variants` or a variant's `.fields`; a run-time value such as a list is an error that points at a plain `for`. `static for` works anywhere a statement does, including inside lambdas.
+
+When a copy of the body has an error, Moxy reports it once with a note naming the item (`note: in static for, with f = x`) and skips the remaining copies.
+
+### Reading and writing fields: `v.[f]`
+
+`v.[f]` is the field of `v` that `f` names, and `p->[f]` the same through a pointer. It is an lvalue, so it can be assigned, incremented or have its address taken:
+
+```c
+void reset<T>(T *p) {
+    static for f in T.fields { p->[f] = (f.type)0; }
+}
+
+T scaled<T>(T v, int k) {
+    T out = v;
+    static for f in T.fields {
+        f.type tmp = v.[f];
+        out.[f] = tmp * (f.type)k;
+    }
+    return out;
+}
+```
+
+`f` must be the variable of an enclosing `static for` over fields; using any other name is an error. A variant's payload has no lvalue form: read it with `match`.
+
+### static if
+
+```c
+static if (cond) statement [else statement]
+```
+
+The condition is evaluated at compile time. It may use integer constants, `f.index`, `c.index` and `.len`, arithmetic and comparisons on them, type comparisons (`f.type == int`, `T == string`, `T != char *`), and `&&`, `||` and `!`. Anything that is only known at run time, including `sizeof`, is an error. `T: Iface` (does `T` implement an interface) is part of the syntax, but reports an error until interfaces exist.
+
+Only the branch taken is type-checked. The other one is parsed but may use operations the type doesn't support, which is what lets a single body handle fields of different types:
+
+```c
+static if (f.type == int) { sum += v.[f]; }
+else { sum += v.[f].len; }      // never checked for int fields
+```
+
+`else static if` chains the way `else if` does.
 
 ## Expressions
 
