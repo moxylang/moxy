@@ -55,6 +55,8 @@ int cmd_fmt(int argc, char **argv);
 int cmd_lint(int argc, char **argv);
 void collect_mxy(const char *dir, StrList *out);
 
+/* pkg/: package index (search, add by name, publish) */
+
 /* project.mxy */
 int project_main(int argc, char **argv);
 
@@ -65,5 +67,6 @@ int project_main(int argc, char **argv);
 #include "file.mxy"
 #include "fmtcmd.mxy"
 #include "lintcmd.mxy"
+#include "pkg/index.mxy"
 #include "project.mxy"
 #include "test.mxy"

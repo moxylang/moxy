@@ -18,7 +18,8 @@ static void usage(void) {
     printf("projects (moxy.yaml):\n");
     printf("  moxy new <name> | init             create a project\n");
     printf("  moxy build | run | test [--release] [-p member]\n");
-    printf("  moxy add <git-url> [--name n] [--version v] | remove <name> | update\n");
+    printf("  moxy add <name|git-url> [--name n] [--version v] | remove <name> | update\n");
+    printf("  moxy search [words] | publish [--index-dir dir] [--keywords a,b]\n");
     printf("  moxy clean | install [--prefix dir] | task <name>\n");
 }
 
@@ -72,6 +73,12 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "build") == 0 && has_mxy_arg(argc, argv)) return cmd_build_file(argc - 2, argv + 2);
     if (strcmp(cmd, "test") == 0 && (has_mxy_arg(argc, argv) || !file_exists("moxy.yaml")))
         return cmd_test_files(argc - 2, argv + 2);
+    if (strcmp(cmd, "search") == 0) return cmd_search(argc - 2, argv + 2);
+    if (strcmp(cmd, "publish") == 0) return cmd_publish(argc - 2, argv + 2);
+    if (strcmp(cmd, "add") == 0) {
+        int added = cmd_pkg_add(argc, argv);
+        if (added >= 0) return added;
+    }
     int rc = with_member(argc, argv);
     if (rc >= 0) return rc;
     return project_main(argc, argv);

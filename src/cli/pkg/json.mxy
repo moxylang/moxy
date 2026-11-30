@@ -1,0 +1,169 @@
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+
+static const char *ws(const char *p) {
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    return p;
+}
+
+static const char *skip_string(const char *p) {
+    p++;
+    while (*p && *p != '"') p += *p == '\\' && p[1] ? 2 : 1;
+    return *p ? p + 1 : p;
+}
+
+/* past one value of any kind */
+static const char *skip_value(const char *p) {
+    p = ws(p);
+    if (*p == '"') return skip_string(p);
+    if (*p == '{' || *p == '[') {
+        int depth = 0;
+        while (*p) {
+            if (*p == '"') {
+                p = skip_string(p);
+                continue;
+            }
+            if (*p == '{' || *p == '[') depth++;
+            else if (*p == '}' || *p == ']') depth--;
+            p++;
+            if (depth == 0) break;
+        }
+        return p;
+    }
+    while (*p && *p != ',' && *p != '}' && *p != ']') p++;
+    return p;
+}
+
+static void put_utf8(Buf *b, unsigned c) {
+    if (c < 0x80) buf_putc(b, (char)c);
+    else if (c < 0x800) {
+        buf_putc(b, (char)(0xC0 | (c >> 6)));
+        buf_putc(b, (char)(0x80 | (c & 0x3F)));
+    } else {
+        buf_putc(b, (char)(0xE0 | (c >> 12)));
+        buf_putc(b, (char)(0x80 | ((c >> 6) & 0x3F)));
+        buf_putc(b, (char)(0x80 | (c & 0x3F)));
+    }
+}
+
+/* the string literal at p, unescaped; NULL if p is not a string */
+static char *read_string(const char *p) {
+    p = ws(p);
+    if (*p != '"') return NULL;
+    Buf b = {0};
+    p++;
+    while (*p && *p != '"') {
+        if (*p != '\\') {
+            buf_putc(&b, *p++);
+            continue;
+        }
+        p++;
+        switch (*p) {
+        case 'n': buf_putc(&b, '\n'); break;
+        case 't': buf_putc(&b, '\t'); break;
+        case 'r': buf_putc(&b, '\r'); break;
+        case 'b': buf_putc(&b, '\b'); break;
+        case 'f': buf_putc(&b, '\f'); break;
+        case 'u': {
+            char hex[5] = {0};
+            strncpy(hex, p + 1, 4);
+            put_utf8(&b, (unsigned)strtoul(hex, NULL, 16));
+            p += strlen(hex);
+            break;
+        }
+        case 0: continue;
+        default: buf_putc(&b, *p);
+        }
+        p++;
+    }
+    return buf_take(&b);
+}
+
+/* the value of a member of the top-level object */
+static const char *find_member(const char *text, const char *key) {
+    const char *p = ws(text);
+    if (*p != '{') return NULL;
+    p = ws(p + 1);
+    while (*p == '"') {
+        char *k = read_string(p);
+        p = ws(skip_string(p));
+        if (*p != ':') return NULL;
+        p = ws(p + 1);
+        int hit = strcmp(k, key) == 0;
+        free(k);
+        if (hit) return p;
+        p = ws(skip_value(p));
+        if (*p == ',') p = ws(p + 1);
+    }
+    return NULL;
+}
+
+char *json_quote(const char *s) {
+    Buf b = {0};
+    buf_putc(&b, '"');
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if (*p == '"') buf_put(&b, "\\\"");
+        else if (*p == '\\') buf_put(&b, "\\\\");
+        else if (*p == '\n') buf_put(&b, "\\n");
+        else if (*p == '\t') buf_put(&b, "\\t");
+        else if (*p == '\r') buf_put(&b, "\\r");
+        else if (*p < 0x20) buf_fmt(&b, "\\u%04x", *p);
+        else buf_putc(&b, (char)*p);
+    }
+    buf_putc(&b, '"');
+    return buf_take(&b);
+}
+
+char *json_get_str(const char *text, const char *key) {
+    const char *v = find_member(text, key);
+    return v ? read_string(v) : NULL;
+}
+
+/* array of strings; returns the count */
+int json_get_strs(const char *text, const char *key, char ***out) {
+    *out = NULL;
+    const char *p = find_member(text, key);
+    if (!p || *p != '[') return 0;
+    int n = 0;
+    p = ws(p + 1);
+    while (*p && *p != ']') {
+        char *s = read_string(p);
+        if (s) {
+            *out = xrealloc(*out, sizeof(char *) * (size_t)(n + 1));
+            (*out)[n++] = s;
+        }
+        p = ws(skip_value(p));
+        if (*p == ',') p = ws(p + 1);
+    }
+    return n;
+}
+
+/* object of string values; returns the count */
+int json_get_map(const char *text, const char *key, char ***keys, char ***vals) {
+    *keys = NULL;
+    *vals = NULL;
+    const char *p = find_member(text, key);
+    if (!p || *p != '{') return 0;
+    int n = 0;
+    p = ws(p + 1);
+    while (*p == '"') {
+        char *k = read_string(p);
+        p = ws(skip_string(p));
+        if (*p != ':') break;
+        p = ws(p + 1);
+        char *v = read_string(p);
+        if (v) {
+            *keys = xrealloc(*keys, sizeof(char *) * (size_t)(n + 1));
+            *vals = xrealloc(*vals, sizeof(char *) * (size_t)(n + 1));
+            (*keys)[n] = k;
+            (*vals)[n++] = v;
+        }
+        p = ws(skip_value(p));
+        if (*p == ',') p = ws(p + 1);
+    }
+    return n;
+}

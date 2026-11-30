@@ -608,6 +608,25 @@ void log(string s) { }
 #endif
 ```
 
+## Packages
+
+A dependency is a git repository named in `moxy.yaml` (`moxy add <git-url>`). The package index maps short names to those repositories so you can write `moxy add geom` instead. It is a git repository with one JSON file per package, described in `docs/design/packages.md`. The index is only used by `moxy search`, `moxy add <name>` and `moxy publish`; a build never contacts it.
+
+```
+moxy search [words]                     list packages whose name, description or keywords contain every word
+moxy add <name> [--version tag]         add from the index (latest version unless --version is given)
+moxy add <git-url> [--name n] [--version v]   add straight from a repository, as before
+moxy publish [--index-dir dir] [--keywords a,b] [--tag tag]
+```
+
+An argument to `moxy add` with no `/`, `:` or `@` is a name. The entry written to `moxy.yaml` is an ordinary `git:` dependency with the tag as its `version`, and `moxy add` reports an error if the commit pinned in `moxy.lock` is not the one the index lists for that tag.
+
+The index is read from, in order, the `MOXY_INDEX` environment variable, `index:` under `build:` in `moxy.yaml`, and `https://github.com/moxylang/index`. A copy is cached under `~/.cache/moxy/` (`$XDG_CACHE_HOME/moxy/`), updated on each command, and used with a warning when the update fails.
+
+`moxy publish` checks that `moxy.yaml` has a lowercase `name`, a `version`, a `description` and an explicit `license`, that the tree is clean, and that a tag `v<version>` (or `<version>`, or `--tag`) exists. It prints the index entry, or with `--index-dir` writes `packages/<name>.json` into a local checkout of the index, merging with versions already listed. It never pushes or opens a pull request; open one against the index yourself. A tag already listed with a different commit is refused.
+
+The hosted index (`github.com/moxylang/index`) has not been created yet. Until it exists, point `MOXY_INDEX` at any git repository laid out as above.
+
 ## Working with C
 
 - **Unknown names are C.** An identifier Moxy can't find is assumed to come from a C header. If it's close to a Moxy name, Moxy warns ("did you mean"). If it doesn't exist at all, the C compiler reports it at your `.mxy` line, through `#line` directives in the generated C.

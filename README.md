@@ -263,6 +263,9 @@ dependencies:
 | Command | What it does |
 |---|---|
 | `moxy add <git-url> [--name n] [--version v]` | fetch a dependency into `packages/`, pinned in `moxy.lock` |
+| `moxy add <name> [--version tag]` | the same, resolving the name through the package index |
+| `moxy search [words]` | search the package index by name, description and keywords |
+| `moxy publish [--index-dir dir]` | check the project and write its index entry (you open the pull request) |
 | `moxy remove <name>`, `moxy update` | remove or refresh dependencies |
 | `moxy build [--release]` | build `src/main.mxy` (bin) or `src/lib.mxy` (lib) |
 | `moxy run [--release] [-- args]` | build and run |
@@ -270,6 +273,8 @@ dependencies:
 | `moxy clean`, `moxy install [--prefix dir]`, `moxy task <name>` | housekeeping |
 
 A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). Libraries build to `build/<mode>/lib<name>.a`, along with a C header (`<name>.h`) so plain C programs can call them too.
+
+**Package index.** The index is a git repository of JSON entries (`packages/<name>.json`) pointing at each package's own repository and tags; see [docs/design/packages.md](docs/design/packages.md). Set another one with `MOXY_INDEX` or `index:` under `build:` in `moxy.yaml`. The default, `github.com/moxylang/index`, has not been created yet, so for now `moxy search` and `moxy add <name>` need `MOXY_INDEX` to point at an index you host.
 
 **Workspaces.** A root `moxy.yaml` with `workspace: members: [...]` builds every member in dependency order. `moxy build -p member` builds one member.
 

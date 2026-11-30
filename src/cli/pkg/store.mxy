@@ -1,0 +1,117 @@
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+
+static int numeric_part(const char **p) {
+    int n = 0;
+    while (isdigit((unsigned char)**p)) n = n * 10 + (*(*p)++ - '0');
+    return n;
+}
+
+/* dotted version order; a leading v is ignored and a -suffix sorts below the plain release */
+int pkg_version_cmp(const char *a, const char *b) {
+    if (*a == 'v' || *a == 'V') a++;
+    if (*b == 'v' || *b == 'V') b++;
+    while (*a || *b) {
+        int x = numeric_part(&a);
+        int y = numeric_part(&b);
+        if (x != y) return x < y ? -1 : 1;
+        if (*a == '.') a++;
+        if (*b == '.') b++;
+        if (*a == '-' || *b == '-') {
+            if (*a != '-') return 1;
+            if (*b != '-') return -1;
+            return strcmp(a, b);
+        }
+        if (*a && !isdigit((unsigned char)*a) && *a != '.') return strcmp(a, b);
+        if (*b && !isdigit((unsigned char)*b) && *b != '.') return strcmp(a, b);
+    }
+    return 0;
+}
+
+/* index of the highest version, or -1 */
+int pkg_latest(const PkgEntry *e) {
+    int best = -1;
+    for (int i = 0; i < e->ntags; i++)
+        if (best < 0 || pkg_version_cmp(e->tags[i], e->tags[best]) > 0) best = i;
+    return best;
+}
+
+int pkg_find_tag(const PkgEntry *e, const char *tag) {
+    for (int i = 0; i < e->ntags; i++)
+        if (strcmp(e->tags[i], tag) == 0) return i;
+    return -1;
+}
+
+int pkg_load_text(const char *text, PkgEntry *e) {
+    memset(e, 0, sizeof(*e));
+    e->name = json_get_str(text, "name");
+    if (!e->name) return -1;
+    e->description = json_get_str(text, "description");
+    e->repository = json_get_str(text, "repository");
+    e->license = json_get_str(text, "license");
+    if (!e->description) e->description = xstrdup("");
+    if (!e->license) e->license = xstrdup("");
+    e->nkeywords = json_get_strs(text, "keywords", &e->keywords);
+    e->ntags = json_get_map(text, "versions", &e->tags, &e->commits);
+    return 0;
+}
+
+int pkg_load_name(const char *dir, const char *name, PkgEntry *e) {
+    char *file = xfmt("%s/packages/%s.json", dir, name);
+    char *text = file_exists(file) ? file_read(file) : NULL;
+    if (!text) return -1;
+    return pkg_load_text(text, e);
+}
+
+char *pkg_index_url(void) {
+    const char *env = getenv("MOXY_INDEX");
+    if (env && *env) return xstrdup(env);
+    PkgMeta m = {0};
+    if (file_exists("moxy.yaml") && project_meta(&m) == 0 && m.index && *m.index) return m.index;
+    return xstrdup(PKG_DEFAULT_INDEX);
+}
+
+static char *cache_dir(const char *url) {
+    const char *root = getenv("XDG_CACHE_HOME");
+    const char *home = getenv("HOME");
+    char *base = root && *root ? xfmt("%s/moxy", root) : xfmt("%s/.cache/moxy", home && *home ? home : ".");
+    if (strcmp(url, PKG_DEFAULT_INDEX) == 0) return xfmt("%s/index", base);
+    unsigned long h = 5381;
+    for (const char *p = url; *p; p++) h = h * 33 + (unsigned char)*p;
+    return xfmt("%s/index%08lx", base, h & 0xffffffffUL);
+}
+
+/* clones or updates the cached index; returns its directory, or NULL when there is neither a network nor a cache */
+char *pkg_index_sync(void) {
+    char *url = pkg_index_url();
+    char *dir = cache_dir(url);
+    char *qdir = shell_quote(dir);
+    char *qurl = shell_quote(url);
+    char *git = xfmt("%s/.git", dir);
+    if (dir_exists(git)) {
+        char *cmd = xfmt("git -C %s fetch --quiet --depth 1 %s HEAD 2>/dev/null && git -C %s reset --hard --quiet FETCH_HEAD",
+                         qdir, qurl, qdir);
+        if (sh_run(cmd) == 0) return dir;
+        fprintf(stderr, "warning: could not update the package index from %s; using the cached copy\n", url);
+        return dir;
+    }
+    char *parent = path_dir(dir);
+    char *mk = xfmt("mkdir -p %s", shell_quote(parent));
+    sh_run(mk);
+    fprintf(stderr, "Fetching the package index from %s\n", url);
+    char *cmd = xfmt("git clone --quiet --depth 1 %s %s", qurl, qdir);
+    if (sh_run(cmd) != 0) {
+        fprintf(stderr, "error: could not fetch the package index from %s\n", url);
+        fprintf(stderr, "       set MOXY_INDEX or `index:` under build: in moxy.yaml to use another index\n");
+        return NULL;
+    }
+    return dir;
+}
+
+const char *pkg_default_index(void) {
+    return "https://github.com/moxylang/index";
+}

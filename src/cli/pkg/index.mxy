@@ -1,0 +1,63 @@
+#include "base/index.mxy"
+
+/* package index: names resolved through a git repository of JSON entries */
+
+#define PKG_DEFAULT_INDEX pkg_default_index()
+const char *pkg_default_index(void);
+
+/* the parts of moxy.yaml the package commands need; filled by project.mxy */
+typedef struct {
+    char *name;
+    char *version;
+    char *description;
+    char *license;
+    char *index;
+    int has_license;
+} PkgMeta;
+
+/* one index entry */
+typedef struct {
+    char *name;
+    char *description;
+    char *repository;
+    char *license;
+    char **keywords;
+    int nkeywords;
+    char **tags;
+    char **commits;
+    int ntags;
+} PkgEntry;
+
+/* json.mxy */
+char *json_quote(const char *s);
+char *json_get_str(const char *text, const char *key);
+int json_get_strs(const char *text, const char *key, char ***out);
+int json_get_map(const char *text, const char *key, char ***keys, char ***vals);
+
+/* sh.mxy */
+char *sh_capture(const char *cmd);
+int sh_run(const char *cmd);
+
+/* store.mxy */
+int pkg_version_cmp(const char *a, const char *b);
+int pkg_latest(const PkgEntry *e);
+int pkg_find_tag(const PkgEntry *e, const char *tag);
+char *pkg_index_url(void);
+char *pkg_index_sync(void);
+int pkg_load_text(const char *text, PkgEntry *e);
+int pkg_load_name(const char *dir, const char *name, PkgEntry *e);
+
+/* project.mxy */
+int project_meta(PkgMeta *m);
+
+/* search.mxy, add.mxy, publish.mxy */
+int cmd_search(int argc, char **argv);
+int cmd_pkg_add(int argc, char **argv);
+int cmd_publish(int argc, char **argv);
+
+#include "add.mxy"
+#include "json.mxy"
+#include "publish.mxy"
+#include "search.mxy"
+#include "sh.mxy"
+#include "store.mxy"

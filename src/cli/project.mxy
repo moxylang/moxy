@@ -15,17 +15,24 @@ typedef struct {
     char cc[64];
     char cflags[1024];
     char ldflags[1024];
+    char index[512];
 } MoxyConf;
 
 static GooseFramework fw;
 
+/* goose reloads the shared settings for every dependency's moxy.yaml it reads, which would
+   overwrite the project's when the config is saved; keep what the first load saw */
+static MoxyConf pinned;
+static int loads;
+
 static void conf_defaults(Config *cfg, void *custom, void *ud) {
-    (void)cfg;
     (void)ud;
     MoxyConf *m = custom;
     memset(m, 0, sizeof(*m));
     strcpy(m->cc, "cc");
     strcpy(m->cflags, "-Wall");
+    if (!cfg) return;
+    if (++loads == 1) pinned = *m;
 }
 
 static int conf_parse(const char *section, const char *key, const char *val, void *custom, void *ud) {
@@ -35,15 +42,18 @@ static int conf_parse(const char *section, const char *key, const char *val, voi
     if (strcmp(key, "cc") == 0) snprintf(m->cc, sizeof(m->cc), "%s", val);
     else if (strcmp(key, "cflags") == 0) snprintf(m->cflags, sizeof(m->cflags), "%s", val);
     else if (strcmp(key, "ldflags") == 0) snprintf(m->ldflags, sizeof(m->ldflags), "%s", val);
+    else if (strcmp(key, "index") == 0) snprintf(m->index, sizeof(m->index), "%s", val);
+    if (loads == 1) pinned = *m;
     return 0;
 }
 
 static int conf_write(FILE *f, const void *custom, void *ud) {
     (void)ud;
-    const MoxyConf *m = custom;
+    const MoxyConf *m = loads > 0 ? &pinned : custom;
     fprintf(f, "  cc: \"%s\"\n", m->cc);
     fprintf(f, "  cflags: \"%s\"\n", m->cflags);
     if (m->ldflags[0]) fprintf(f, "  ldflags: \"%s\"\n", m->ldflags);
+    if (m->index[0]) fprintf(f, "  index: \"%s\"\n", m->index);
     return 0;
 }
 
@@ -355,6 +365,22 @@ int project_flags_for(const char *dir, char **cflags, char **ldflags, StrList *i
         if (str_ends(cfg.sources[i], ".c")) vec_push(*sources, path_join(dir, cfg.sources[i]));
     for (int i = 0; i < cfg.include_count; i++) vec_push(*includes, path_join(dir, cfg.includes[i]));
     return 1;
+}
+
+/* what the package commands read from moxy.yaml */
+int project_meta(PkgMeta *out) {
+    setup();
+    Config cfg;
+    if (config_load(MOXY_CONFIG, &cfg, &fw) != 0) return 1;
+    out->name = xstrdup(cfg.name);
+    out->version = xstrdup(cfg.version);
+    out->description = xstrdup(cfg.description);
+    out->license = xstrdup(cfg.license);
+    out->index = xstrdup(((MoxyConf *)fw.custom_data)->index);
+    /* goose fills in MIT when the file has no license, so look at the file itself */
+    char *text = file_read(MOXY_CONFIG);
+    out->has_license = text && (strstr(text, "\nlicense:") || strstr(text, " license:") || strstr(text, "\tlicense:"));
+    return 0;
 }
 
 static int extra_fmt(int argc, char **argv, GooseFramework *f) {
