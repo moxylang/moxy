@@ -1,0 +1,200 @@
+// std/hash.mxy — hash functions, hash combining and a Hasher
+//
+// Two string hashes, for two jobs:
+//   hash_wyhash   fast, for tables and checksums over trusted keys (wyhash final v4)
+//   hash_siphash  SipHash-1-3, keyed: pick a random key per table (rand_os_u64 in std/rand)
+//                 for keys an attacker can choose
+// hash_fnv1a is the small, unkeyed classic; it is slower on long input and
+// weak against crafted keys.
+//
+// The byte hashes take a `string` (all `s.len` bytes) or a `u8[]`. `hash_of`, `hash_into` and `Hasher` work with any type
+// that implements the Hash interface.
+#include <stdint.h>
+#include <string.h>
+
+// ---- mixing ----
+
+static inline uint64_t mxy_h_rotl(uint64_t x, int b) { return (x << b) | (x >> (64 - b)); }
+
+// splitmix64's finalizer: a bijection that spreads every input bit over the output
+u64 hash_mix(u64 x) {
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    return x ^ (x >> 31);
+}
+
+// folds `h` into `seed`; order matters: combine(combine(s, a), b) != combine(combine(s, b), a)
+u64 hash_combine(u64 seed, u64 h) {
+    return hash_mix(seed ^ (h + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2)));
+}
+
+// ---- FNV-1a, 64 bit ----
+
+u64 hash_fnv1a_update(u64 h, const char *p, long n) {
+    for (long i = 0; i < n; i++) {
+        h = (h ^ (u64)(u8)p[i]) * 0x100000001b3ULL;
+    }
+    return h;
+}
+
+u64 hash_fnv1a(string s) { return hash_fnv1a_update(0xcbf29ce484222325ULL, s, s.len); }
+
+u64 hash_fnv1a_bytes(u8[] b) {
+    u64 h = 0xcbf29ce484222325ULL;
+    for i in 0..b.len { h = (h ^ (u64)b[i]) * 0x100000001b3ULL; }
+    return h;
+}
+
+// ---- wyhash (final version 4) ----
+
+static inline uint64_t mxy_wy_mum(uint64_t a, uint64_t b) {
+    __uint128_t r = (__uint128_t)a * b;
+    return (uint64_t)r ^ (uint64_t)(r >> 64);
+}
+
+static inline uint64_t mxy_wy_r8(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+static inline uint64_t mxy_wy_r4(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static inline uint64_t mxy_wy_r3(const uint8_t *p, size_t k) {
+    return ((uint64_t)p[0] << 16) | ((uint64_t)p[k >> 1] << 8) | p[k - 1];
+}
+
+u64 hash_wyhash_raw(const uint8_t *p, long len, u64 seed) {
+    const uint64_t s0 = 0x2d358dccaa6c78a5ULL, s1 = 0x8bb84b93962eacc9ULL;
+    const uint64_t s2 = 0x4b33a62ed433d4a3ULL, s3 = 0x4d5a2da51de1aa47ULL;
+    size_t n = (size_t)len;
+    uint64_t a, b;
+    seed ^= mxy_wy_mum(seed ^ s0, s1);
+    if (n <= 16) {
+        if (n >= 4) {
+            a = (mxy_wy_r4(p) << 32) | mxy_wy_r4(p + ((n >> 3) << 2));
+            b = (mxy_wy_r4(p + n - 4) << 32) | mxy_wy_r4(p + n - 4 - ((n >> 3) << 2));
+        } else if (n > 0) {
+            a = mxy_wy_r3(p, n);
+            b = 0;
+        } else {
+            a = b = 0;
+        }
+    } else {
+        size_t i = n;
+        if (i > 48) {
+            uint64_t see1 = seed, see2 = seed;
+            do {
+                seed = mxy_wy_mum(mxy_wy_r8(p) ^ s1, mxy_wy_r8(p + 8) ^ seed);
+                see1 = mxy_wy_mum(mxy_wy_r8(p + 16) ^ s2, mxy_wy_r8(p + 24) ^ see1);
+                see2 = mxy_wy_mum(mxy_wy_r8(p + 32) ^ s3, mxy_wy_r8(p + 40) ^ see2);
+                p += 48;
+                i -= 48;
+            } while (i > 48);
+            seed ^= see1 ^ see2;
+        }
+        while (i > 16) {
+            seed = mxy_wy_mum(mxy_wy_r8(p) ^ s1, mxy_wy_r8(p + 8) ^ seed);
+            i -= 16;
+            p += 16;
+        }
+        a = mxy_wy_r8(p + i - 16);
+        b = mxy_wy_r8(p + i - 8);
+    }
+    a ^= s1;
+    b ^= seed;
+    __uint128_t r = (__uint128_t)a * b;
+    a = (uint64_t)r;
+    b = (uint64_t)(r >> 64);
+    return mxy_wy_mum(a ^ s0 ^ (uint64_t)n, b ^ s1);
+}
+
+u64 hash_wyhash(string s, u64 seed) { return hash_wyhash_raw((const uint8_t *)(const char *)s, s.len, seed); }
+
+u64 hash_wyhash_bytes(u8[] b, u64 seed) {
+    if (b.len == 0) { return hash_wyhash_raw((const uint8_t *)"", 0, seed); }
+    return hash_wyhash_raw(&b[0], b.len, seed);
+}
+
+// ---- SipHash-1-3, 64 bit, keyed ----
+
+#define MXY_SIP_ROUND(v0, v1, v2, v3) \
+    v0 += v1; v1 = mxy_h_rotl(v1, 13); v1 ^= v0; v0 = mxy_h_rotl(v0, 32); \
+    v2 += v3; v3 = mxy_h_rotl(v3, 16); v3 ^= v2; \
+    v0 += v3; v3 = mxy_h_rotl(v3, 21); v3 ^= v0; \
+    v2 += v1; v1 = mxy_h_rotl(v1, 17); v1 ^= v2; v2 = mxy_h_rotl(v2, 32)
+
+u64 hash_siphash_raw(const uint8_t *p, long len, u64 k0, u64 k1) {
+    uint64_t v0 = k0 ^ 0x736f6d6570736575ULL, v1 = k1 ^ 0x646f72616e646f6dULL;
+    uint64_t v2 = k0 ^ 0x6c7967656e657261ULL, v3 = k1 ^ 0x7465646279746573ULL;
+    size_t n = (size_t)len;
+    const uint8_t *end = p + (n - (n % 8));
+    for (; p != end; p += 8) {
+        uint64_t m = mxy_wy_r8(p);
+        v3 ^= m;
+        MXY_SIP_ROUND(v0, v1, v2, v3);
+        v0 ^= m;
+    }
+    uint64_t b = (uint64_t)n << 56;
+    for (size_t i = 0; i < (n % 8); i++) { b |= (uint64_t)p[i] << (8 * i); }
+    v3 ^= b;
+    MXY_SIP_ROUND(v0, v1, v2, v3);
+    v0 ^= b;
+    v2 ^= 0xff;
+    MXY_SIP_ROUND(v0, v1, v2, v3);
+    MXY_SIP_ROUND(v0, v1, v2, v3);
+    MXY_SIP_ROUND(v0, v1, v2, v3);
+    return v0 ^ v1 ^ v2 ^ v3;
+}
+
+u64 hash_siphash(string s, u64 k0, u64 k1) { return hash_siphash_raw((const uint8_t *)(const char *)s, s.len, k0, k1); }
+
+u64 hash_siphash_bytes(u8[] b, u64 k0, u64 k1) {
+    if (b.len == 0) { return hash_siphash_raw((const uint8_t *)"", 0, k0, k1); }
+    return hash_siphash_raw(&b[0], b.len, k0, k1);
+}
+
+// ---- Hash interface ----
+
+// the hash of any value that implements Hash
+u64 hash_of<T: Hash>(T v) { return v.hash(); }
+
+// a hash over a whole list, order-sensitive
+u64 hash_all<T: Hash>(T[] xs) {
+    u64 h = 0x9e3779b97f4a7c15ULL;
+    for x in xs { h = hash_combine(h, x.hash()); }
+    return hash_mix(h ^ (u64)xs.len);
+}
+
+// ---- Hasher ----
+
+// A streaming hasher: feed it values, then ask for `finish()`. Not keyed and
+// not for hostile input; it is the tool for writing `impl Hash` for a struct:
+//
+//     impl Hash for Point {
+//         uint64_t hash() {
+//             Hasher h = Hasher::new();
+//             h.write_i64(self.x);
+//             h.write_i64(self.y);
+//             return h.finish();
+//         }
+//     }
+struct Hasher { u64 state; u64 count; }
+
+impl Hasher {
+    static Hasher new() { return Hasher{ .state = 0x243f6a8885a308d3ULL, .count = 0 }; }
+    static Hasher seeded(u64 seed) { return Hasher{ .state = hash_mix(seed ^ 0x243f6a8885a308d3ULL), .count = 0 }; }
+
+    void write_u64(u64 x) {
+        self.state = hash_combine(self.state, x);
+        self.count += 1;
+    }
+    void write_i64(long long x) { self.write_u64((u64)x); }
+    void write_bool(bool b) { self.write_u64(b ? 1 : 0); }
+    void write_f64(double d) {
+        u64 bits = 0;
+        if (d == 0) { d = 0; }
+        memcpy(&bits, &d, 8);
+        self.write_u64(bits);
+    }
+    void write_str(string s) { self.write_u64(hash_wyhash(s, self.state)); }
+    void write_bytes(u8[] b) { self.write_u64(hash_wyhash_bytes(b, self.state)); }
+    u64 finish() { return hash_mix(self.state ^ (self.count * 0x9e3779b97f4a7c15ULL)); }
+}
+
+// feeds any Hash value into a hasher
+void hash_into<T: Hash>(Hasher *h, T v) { h.write_u64(v.hash()); }

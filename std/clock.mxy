@@ -1,0 +1,63 @@
+// std/clock.mxy — the raw clocks and sleeping (part of std/time; include std/time.mxy)
+#include <time.h>
+
+#ifdef _WIN32
+extern double mxy_win_monotonic_ms();
+extern long long mxy_win_monotonic_ns();
+extern void mxy_win_sleep_ms(long ms);
+#endif
+
+// milliseconds since the Unix epoch (long long: Windows has a 32-bit long)
+long long now_ms() {
+    struct timespec ts;
+#ifdef _WIN32
+    timespec_get(&ts, TIME_UTC);
+#else
+    clock_gettime(CLOCK_REALTIME, &ts);
+#endif
+    return (long long)ts.tv_sec * 1000 + (long long)(ts.tv_nsec / 1000000);
+}
+
+// a monotonic clock for measuring durations, in milliseconds
+double monotonic_ms() {
+#ifdef _WIN32
+    return mxy_win_monotonic_ms();
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
+#endif
+}
+
+void sleep_ms(long ms) {
+#ifdef _WIN32
+    mxy_win_sleep_ms(ms);
+#else
+    struct timespec ts;
+    ts.tv_sec = ms / 1000;
+    ts.tv_nsec = (ms % 1000) * 1000000;
+    nanosleep(&ts, null);
+#endif
+}
+
+// nanoseconds on the monotonic clock; only differences between two readings mean anything
+long long monotonic_ns() {
+#ifdef _WIN32
+    return mxy_win_monotonic_ns();
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000000000LL + (long long)ts.tv_nsec;
+#endif
+}
+
+// nanoseconds since the Unix epoch, from the wall clock (good until the year 2262)
+long long now_ns() {
+    struct timespec ts;
+#ifdef _WIN32
+    timespec_get(&ts, TIME_UTC);
+#else
+    clock_gettime(CLOCK_REALTIME, &ts);
+#endif
+    return (long long)ts.tv_sec * 1000000000LL + (long long)ts.tv_nsec;
+}

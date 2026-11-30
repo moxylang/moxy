@@ -1,0 +1,239 @@
+// std/rand.mxy — a seedable PRNG, unbiased ranges, shuffling and OS entropy
+//
+// Rng is xoshiro256** (fast, 256 bits of state, passes BigCrush) seeded through
+// splitmix64. It is NOT cryptographically secure; use rand_os_bytes / rand_os_u64
+// for keys and tokens. A seed gives the same sequence on every platform.
+//
+//     Rng r = Rng::seeded(42);
+//     long long die = r.range(1, 7);          // 1..6, no modulo bias
+//     double x = r.next_f64();                // [0, 1)
+//     rand_shuffle(&r, &deck);                // in place
+//     Result<Card> c = rand_choice(&r, deck); // Err on an empty list
+//
+// Rng::from_entropy() seeds from the operating system. The plain functions
+// (rand_int, rand_float, ...) use one thread-local generator, seeded from the
+// OS on first use, or set with rand_seed.
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <time.h>
+#ifdef _WIN32
+extern int mxy_win_entropy(void *buf, unsigned long n);
+#elif defined(__linux__)
+#include <sys/random.h>
+#include <stdio.h>
+#else
+#include <stdio.h>
+#endif
+
+// ---- operating-system entropy ----
+
+// fills `n` bytes from the OS (getrandom on Linux, arc4random_buf on macOS and the
+// BSDs, RtlGenRandom on Windows); falls back to /dev/urandom. false only if all fail
+bool rand_os_fill(void *buf, long n) {
+#ifdef _WIN32
+    return mxy_win_entropy(buf, (unsigned long)n) != 0;
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    arc4random_buf(buf, (size_t)n);
+    return true;
+#else
+    unsigned char *p = (unsigned char *)buf;
+    long got = 0;
+#ifdef __linux__
+    while (got < n) {
+        long r = (long)getrandom(p + got, (size_t)(n - got), 0);
+        if (r <= 0) break;
+        got += r;
+    }
+    if (got == n) return true;
+#endif
+    FILE *f = fopen("/dev/urandom", "rb");
+    if (!f) return false;
+    got = (long)fread(p, 1, (size_t)n, f);
+    fclose(f);
+    return got == n;
+#endif
+}
+
+// a random 64-bit value from the OS
+u64 rand_os_u64() {
+    u64 x = 0;
+    if (!rand_os_fill(&x, 8)) {
+        // the OS refused: spread the clock and an address instead of returning 0
+        x = (u64)(uintptr_t)&x ^ ((u64)clock() << 20) ^ (u64)time(null);
+    }
+    return x;
+}
+
+// n random bytes from the OS, for keys and tokens
+Result<u8[]> rand_os_bytes(int n) {
+    u8[] out = [];
+    if (n <= 0) { return Ok(out); }
+    u8 buf[256];
+    int left = n;
+    while (left > 0) {
+        int k = left < 256 ? left : 256;
+        if (!rand_os_fill(buf, k)) { return Err("no operating-system entropy available"); }
+        for (int i = 0; i < k; i++) { out.push(buf[i]); }
+        left -= k;
+    }
+    return Ok(out);
+}
+
+// ---- Rng: xoshiro256** ----
+
+struct Rng { u64 s0; u64 s1; u64 s2; u64 s3; }
+
+static inline u64 mxy_rng_rotl(u64 x, int k) { return (x << k) | (x >> (64 - k)); }
+
+// splitmix64 step: advances `*x` and returns the next value
+static inline u64 mxy_rng_splitmix(u64 *x) {
+    *x += 0x9e3779b97f4a7c15ULL;
+    u64 z = *x;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+impl Rng {
+    // the same seed gives the same sequence everywhere
+    static Rng seeded(u64 seed) {
+        u64 x = seed;
+        Rng r = Rng{ .s0 = mxy_rng_splitmix(&x), .s1 = mxy_rng_splitmix(&x), .s2 = mxy_rng_splitmix(&x), .s3 = mxy_rng_splitmix(&x) };
+        return r;
+    }
+
+    static Rng from_entropy() { return Rng::seeded(rand_os_u64()); }
+
+    u64 next_u64() {
+        u64 result = mxy_rng_rotl(self.s1 * 5, 7) * 9;
+        u64 t = self.s1 << 17;
+        self.s2 ^= self.s0;
+        self.s3 ^= self.s1;
+        self.s1 ^= self.s2;
+        self.s0 ^= self.s3;
+        self.s2 ^= t;
+        self.s3 = mxy_rng_rotl(self.s3, 45);
+        return result;
+    }
+
+    u32 next_u32() { return (u32)(self.next_u64() >> 32); }
+
+    // uniform in [0, n); 0 when n is 0. Rejection sampling: no modulo bias
+    u64 below(u64 n) {
+        if (n == 0) { return 0; }
+        u64 threshold = (0 - n) % n;
+        while (true) {
+            u64 x = self.next_u64();
+            if (x >= threshold) { return x % n; }
+        }
+        return 0;
+    }
+
+    // uniform in [lo, hi); lo when the range is empty
+    long long range(long long lo, long long hi) {
+        if (hi <= lo) { return lo; }
+        u64 span = (u64)hi - (u64)lo;
+        return (long long)((u64)lo + self.below(span));
+    }
+
+    // uniform in [lo, hi]
+    long long range_incl(long long lo, long long hi) {
+        if (hi <= lo) { return lo; }
+        u64 span = (u64)hi - (u64)lo;
+        if (span == 0xffffffffffffffffULL) { return (long long)self.next_u64(); }
+        return (long long)((u64)lo + self.below(span + 1));
+    }
+
+    // uniform in [0, 1), 53 random bits
+    double next_f64() { return (double)(self.next_u64() >> 11) * 1.1102230246251565e-16; }
+
+    // uniform in [lo, hi)
+    double f64_range(double lo, double hi) { return lo + (hi - lo) * self.next_f64(); }
+
+    // true with probability p
+    bool chance(double p) { return self.next_f64() < p; }
+
+    bool coin() { return (self.next_u64() >> 63) != 0; }
+
+    // normally distributed (Box-Muller)
+    double normal(double mean, double stddev) {
+        double u = self.next_f64();
+        while (u <= 0) { u = self.next_f64(); }
+        double v = self.next_f64();
+        return mean + stddev * sqrt(-2.0 * log(u)) * cos(6.283185307179586 * v);
+    }
+
+    // equivalent to 2^128 calls of next_u64: for independent streams from one seed
+    void jump() {
+        static const u64 J[4] = {0x180ec6d33cfd0abaULL, 0xd5a61266f0c9392cULL, 0xa9582618e03fc9aaULL, 0x39abdc4529b1661cULL};
+        u64 a = 0, b = 0, c = 0, d = 0;
+        for (int i = 0; i < 4; i++) {
+            for (int bit = 0; bit < 64; bit++) {
+                if (J[i] & (1ULL << bit)) { a ^= self.s0; b ^= self.s1; c ^= self.s2; d ^= self.s3; }
+                self.next_u64();
+            }
+        }
+        self.s0 = a; self.s1 = b; self.s2 = c; self.s3 = d;
+    }
+}
+
+// ---- lists ----
+
+// Fisher-Yates, in place
+void rand_shuffle<T>(Rng *r, T[] *xs) {
+    long n = (*xs).len;
+    for (long i = n - 1; i > 0; i--) {
+        long j = (long)r.below((u64)(i + 1));
+        T tmp = (*xs)[i];
+        (*xs)[i] = (*xs)[j];
+        (*xs)[j] = tmp;
+    }
+}
+
+// a random element, or Err on an empty list
+Result<T> rand_choice<T>(Rng *r, T[] xs) {
+    if (xs.len == 0) { return Err("rand_choice: empty list"); }
+    return Ok(xs[(long)r.below((u64)xs.len)]);
+}
+
+// k distinct elements in random order (all of them, shuffled, when k >= len)
+T[] rand_sample<T>(Rng *r, T[] xs, int k) {
+    T[] pool = xs;
+    long n = pool.len;
+    long take = k < n ? k : n;
+    if (take < 0) { take = 0; }
+    for (long i = 0; i < take; i++) {
+        long j = i + (long)r.below((u64)(n - i));
+        T tmp = pool[i];
+        pool[i] = pool[j];
+        pool[j] = tmp;
+    }
+    return pool.slice(0, take);
+}
+
+// ---- the default generator ----
+
+_Thread_local Rng rand_state;
+_Thread_local bool rand_ready;
+
+Rng *rand_default() {
+    if (!rand_ready) {
+        rand_state = Rng::from_entropy();
+        rand_ready = true;
+    }
+    return &rand_state;
+}
+
+// seeds this thread's default generator, for reproducible runs
+void rand_seed(u64 seed) {
+    rand_state = Rng::seeded(seed);
+    rand_ready = true;
+}
+
+u64 rand_u64() { return rand_default().next_u64(); }
+// uniform in [lo, hi)
+long long rand_int(long long lo, long long hi) { return rand_default().range(lo, hi); }
+double rand_float() { return rand_default().next_f64(); }
+bool rand_coin() { return rand_default().coin(); }

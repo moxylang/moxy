@@ -1,0 +1,125 @@
+// std/duration.mxy — Duration and Instant (part of std/time)
+//
+//     Instant t = Instant::now();
+//     work();
+//     print("took", t.elapsed());              // took 12.5ms
+//     Duration d = Duration::minutes(90);
+//     print(d, d.as_secs(), d.add(Duration::secs(30)) > d);
+//
+// A Duration is a signed count of nanoseconds in an i64, about +-292 years.
+// add, sub and mul saturate instead of overflowing. An Instant is a reading of
+// the monotonic clock: it never goes backwards, and means nothing except next
+// to another Instant from the same run.
+#include "std/clock.mxy"
+#include "std/fmt.mxy"
+
+struct Duration { long long ns; }
+
+impl Duration {
+    static Duration zero() { return Duration{ .ns = 0 }; }
+    static Duration nanos(long long n) { return Duration{ .ns = n }; }
+    static Duration micros(long long n) { return Duration{ .ns = n.saturating_mul(1000) }; }
+    static Duration millis(long long n) { return Duration{ .ns = n.saturating_mul(1000000) }; }
+    static Duration secs(long long n) { return Duration{ .ns = n.saturating_mul(1000000000) }; }
+    static Duration minutes(long long n) { return Duration{ .ns = n.saturating_mul(60000000000LL) }; }
+    static Duration hours(long long n) { return Duration{ .ns = n.saturating_mul(3600000000000LL) }; }
+    static Duration days(long long n) { return Duration{ .ns = n.saturating_mul(86400000000000LL) }; }
+    static Duration secs_f(double s) {
+        double ns = s * 1e9;
+        if (ns >= 9.2e18) { return Duration{ .ns = 9223372036854775807LL }; }
+        if (ns <= -9.2e18) { return Duration{ .ns = -9223372036854775807LL }; }
+        return Duration{ .ns = (long long)ns };
+    }
+
+    // truncated toward zero
+    long long as_nanos() { return self.ns; }
+    long long as_micros() { return self.ns / 1000; }
+    long long as_millis() { return self.ns / 1000000; }
+    long long as_secs() { return self.ns / 1000000000; }
+    long long as_minutes() { return self.ns / 60000000000LL; }
+    long long as_hours() { return self.ns / 3600000000000LL; }
+    double as_secs_f() { return (double)self.ns / 1e9; }
+    double as_millis_f() { return (double)self.ns / 1e6; }
+
+    // the part below one second, with the sign of the whole
+    int subsec_nanos() { return (int)(self.ns % 1000000000); }
+
+    bool is_zero() { return self.ns == 0; }
+    bool is_negative() { return self.ns < 0; }
+
+    Duration add(Duration o) { return Duration{ .ns = self.ns.saturating_add(o.ns) }; }
+    Duration sub(Duration o) { return Duration{ .ns = self.ns.saturating_sub(o.ns) }; }
+    Duration mul(long long k) { return Duration{ .ns = self.ns.saturating_mul(k) }; }
+    // k must not be 0
+    Duration div(long long k) { return Duration{ .ns = self.ns / k }; }
+    Duration neg() { return Duration{ .ns = self.ns == (-9223372036854775807LL - 1) ? 9223372036854775807LL : -self.ns }; }
+    Duration abs() { return self.ns < 0 ? self.neg() : *self; }
+}
+
+impl Ord for Duration {
+    int cmp(Duration o) { return self.ns < o.ns ? -1 : (self.ns > o.ns ? 1 : 0); }
+}
+
+// "1h2m3.5s", "250ms", "1.5us", "12ns", "0s"; a leading "-" when negative
+string time_fraction(u64 whole, u64 frac, int digits) {
+    // whole.frac with `digits` fractional digits, trailing zeros dropped
+    string f = fmt_radix_zero(frac, 10, digits);
+    while (f.len > 0 && f[f.len - 1] == '0') { f = f.slice(0, f.len - 1); }
+    string w = fmt_radix(whole, 10, false);
+    return f.len > 0 ? w + "." + f : w;
+}
+
+string duration_string(Duration d) {
+    if (d.ns == 0) { return "0s"; }
+    bool neg = d.ns < 0;
+    u64 u = neg ? (u64)0 - (u64)d.ns : (u64)d.ns;
+    string out = "";
+    if (u < 1000) {
+        out = "\(u)ns";
+    } else if (u < 1000000) {
+        out = time_fraction(u / 1000, u % 1000, 3) + "us";
+    } else if (u < 1000000000) {
+        out = time_fraction(u / 1000000, u % 1000000, 6) + "ms";
+    } else {
+        u64 secs = u / 1000000000;
+        u64 nanos = u % 1000000000;
+        u64 h = secs / 3600;
+        u64 m = (secs % 3600) / 60;
+        u64 s = secs % 60;
+        if (h > 0) { out = out + fmt_radix(h, 10, false) + "h"; }
+        if (h > 0 || m > 0) { out = out + fmt_radix(m, 10, false) + "m"; }
+        out = out + time_fraction(s, nanos, 9) + "s";
+    }
+    return neg ? "-" + out : out;
+}
+
+impl Format for Duration {
+    void format(Buf *b) { b.put(duration_string(*self)); }
+}
+
+// ---- Instant ----
+
+struct Instant { long long ns; }
+
+impl Instant {
+    static Instant now() { return Instant{ .ns = monotonic_ns() }; }
+
+    // how long since this instant was taken
+    Duration elapsed() { return Duration{ .ns = monotonic_ns() - self.ns }; }
+    // self - earlier; negative when `earlier` is later
+    Duration since(Instant earlier) { return Duration{ .ns = self.ns - earlier.ns }; }
+    Instant add(Duration d) { return Instant{ .ns = self.ns.saturating_add(d.ns) }; }
+    Instant sub(Duration d) { return Instant{ .ns = self.ns.saturating_sub(d.ns) }; }
+}
+
+impl Ord for Instant {
+    int cmp(Instant o) { return self.ns < o.ns ? -1 : (self.ns > o.ns ? 1 : 0); }
+}
+
+// sleeps for at least `d` (rounded up to whole milliseconds); returns at once for zero or less
+void time_sleep(Duration d) {
+    if (d.ns <= 0) { return; }
+    long long ms = (d.ns + 999999) / 1000000;
+    if (ms > 2000000000LL) { ms = 2000000000LL; }
+    sleep_ms((long)ms);
+}

@@ -1,0 +1,228 @@
+// std/date.mxy — Date and Time of day (part of std/time)
+//
+//     Date d = Date::new(2026, 11, 30).unwrap();
+//     print(d, d.weekday(), d.add_days(1), d.add_months(3));   // 2026-11-30 1 2026-12-01 2027-02-28
+//     Time t = Time::new(9, 5, 0).unwrap();
+//     print(t);                                                // 09:05:00
+//
+// The calendar is the proleptic Gregorian one, for any year an `int` holds.
+// Weekdays follow ISO 8601: 1 is Monday and 7 is Sunday. A Date has no time
+// zone; DateTime (std/datetime.mxy) adds one.
+#include "std/clock.mxy"
+#include "std/fmt.mxy"
+
+// ---- calendar arithmetic ----
+
+long long time_floor_div(long long a, long long b) {
+    long long q = a / b;
+    return (a % b != 0 && ((a < 0) != (b < 0))) ? q - 1 : q;
+}
+
+long long time_floor_mod(long long a, long long b) { return a - time_floor_div(a, b) * b; }
+
+bool time_is_leap(int y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
+
+// days in month m (1 to 12) of year y; 0 for a bad month
+int time_days_in_month(int y, int m) {
+    if (m < 1 || m > 12) { return 0; }
+    if (m == 2) { return time_is_leap(y) ? 29 : 28; }
+    return (m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31;
+}
+
+// days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's algorithm)
+long long time_days_from_civil(long long y, int m, int d) {
+    if (m <= 2) { y -= 1; }
+    long long era = time_floor_div(y, 400);
+    long long yoe = y - era * 400;
+    long long doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+    long long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+const char *time_weekday_names[] = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
+const char *time_month_names[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
+
+// ---- Date ----
+
+struct Date { int year; int month; int day; }
+
+impl Date {
+    // Err when the month or day does not exist
+    static Result<Date> new(int year, int month, int day) {
+        if (month < 1 || month > 12) { return Err("invalid month: \(month)"); }
+        if (day < 1 || day > time_days_in_month(year, month)) {
+            return Err("invalid day \(day) for \(fmt_zero(year, 4))-\(fmt_zero(month, 2))");
+        }
+        return Ok(Date{ .year = year, .month = month, .day = day });
+    }
+
+    // days since 1970-01-01 (negative before it)
+    static Date from_days(long long z) {
+        z += 719468;
+        long long era = time_floor_div(z, 146097);
+        long long doe = z - era * 146097;
+        long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        long long y = yoe + era * 400;
+        long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        long long mp = (5 * doy + 2) / 153;
+        int d = (int)(doy - (153 * mp + 2) / 5 + 1);
+        int m = (int)(mp < 10 ? mp + 3 : mp - 9);
+        if (m <= 2) { y += 1; }
+        return Date{ .year = (int)y, .month = m, .day = d };
+    }
+
+    long long days() { return time_days_from_civil(self.year, self.month, self.day); }
+
+    // 1 is Monday, 7 is Sunday
+    int weekday() { return (int)time_floor_mod(self.days() + 3, 7) + 1; }
+    string weekday_name() { return string(time_weekday_names[self.weekday() - 1]); }
+    string month_name() { return string(time_month_names[self.month - 1]); }
+    // 1 to 366
+    int day_of_year() { return (int)(self.days() - time_days_from_civil(self.year, 1, 1)) + 1; }
+    bool is_leap() { return time_is_leap(self.year); }
+
+    Date add_days(long long n) { return Date::from_days(self.days() + n); }
+
+    // the same day of a later month, or the last day of it when there is no such day
+    Date add_months(int n) {
+        long long total = (long long)self.year * 12 + (self.month - 1) + n;
+        int y = (int)time_floor_div(total, 12);
+        int m = (int)time_floor_mod(total, 12) + 1;
+        int dim = time_days_in_month(y, m);
+        return Date{ .year = y, .month = m, .day = self.day < dim ? self.day : dim };
+    }
+    Date add_years(int n) { return self.add_months(n * 12); }
+
+    // whole days from self to o (negative when o is earlier)
+    long long days_until(Date o) { return o.days() - self.days(); }
+
+    // 2026-11-30
+    string iso() { return "\(fmt_zero(self.year, 4))-\(fmt_zero(self.month, 2))-\(fmt_zero(self.day, 2))"; }
+
+    // parses "YYYY-MM-DD" (a year may have a sign and more than four digits)
+    static Result<Date> parse(string s) {
+        long pos = 0;
+        int sign = 1;
+        if (s.len > 0 && (s[0] == '-' || s[0] == '+')) {
+            sign = s[0] == '-' ? -1 : 1;
+            pos = 1;
+        }
+        long start = pos;
+        while (pos < s.len && s[pos] >= '0' && s[pos] <= '9') { pos++; }
+        if (pos - start < 4 || pos - start > 9) { return Err("invalid date: \(s)"); }
+        int year = sign * time_digits(s, start, (int)(pos - start));
+        if (pos + 6 != s.len || s[pos] != '-' || s[pos + 3] != '-') { return Err("invalid date: \(s)"); }
+        int month = time_digits(s, pos + 1, 2);
+        int day = time_digits(s, pos + 4, 2);
+        if (month < 0 || day < 0) { return Err("invalid date: \(s)"); }
+        return Date::new(year, month, day);
+    }
+}
+
+// `n` digits of `s` from `pos` as a number, or -1 when they are not all digits
+int time_digits(string s, long pos, int n) {
+    if (pos < 0 || pos + n > s.len) { return -1; }
+    int v = 0;
+    for (int i = 0; i < n; i++) {
+        char c = s[pos + i];
+        if (c < '0' || c > '9') { return -1; }
+        v = v * 10 + (c - '0');
+    }
+    return v;
+}
+
+impl Ord for Date {
+    int cmp(Date o) {
+        if (self.year != o.year) { return self.year < o.year ? -1 : 1; }
+        if (self.month != o.month) { return self.month < o.month ? -1 : 1; }
+        if (self.day != o.day) { return self.day < o.day ? -1 : 1; }
+        return 0;
+    }
+}
+
+impl Format for Date {
+    void format(Buf *b) { b.put(self.iso()); }
+}
+
+// ---- Time ----
+
+// a time of day: hour 0-23, minute and second 0-59, nano 0-999999999
+struct Time { int hour; int minute; int second; int nano; }
+
+impl Time {
+    static Time midnight() { return Time{ .hour = 0, .minute = 0, .second = 0, .nano = 0 }; }
+
+    static Result<Time> new(int hour, int minute, int second) { return Time::with_nano(hour, minute, second, 0); }
+
+    static Result<Time> with_nano(int hour, int minute, int second, int nano) {
+        if (hour < 0 || hour > 23) { return Err("invalid hour: \(hour)"); }
+        if (minute < 0 || minute > 59) { return Err("invalid minute: \(minute)"); }
+        if (second < 0 || second > 59) { return Err("invalid second: \(second)"); }
+        if (nano < 0 || nano > 999999999) { return Err("invalid nanosecond: \(nano)"); }
+        return Ok(Time{ .hour = hour, .minute = minute, .second = second, .nano = nano });
+    }
+
+    // secs in [0, 86400)
+    static Time from_secs(int secs, int nano) {
+        return Time{ .hour = secs / 3600, .minute = (secs % 3600) / 60, .second = secs % 60, .nano = nano };
+    }
+
+    int secs_of_day() { return self.hour * 3600 + self.minute * 60 + self.second; }
+
+    // 09:05:00, with a fraction of 3, 6 or 9 digits only when there is one
+    string iso() {
+        string out = "\(fmt_zero(self.hour, 2)):\(fmt_zero(self.minute, 2)):\(fmt_zero(self.second, 2))";
+        if (self.nano != 0) { out = out + "." + time_nano_digits(self.nano); }
+        return out;
+    }
+
+    // parses "hh:mm", "hh:mm:ss" or "hh:mm:ss.fraction" (up to 9 fraction digits)
+    static Result<Time> parse(string s) {
+        if (s.len < 5 || s[2] != ':') { return Err("invalid time: \(s)"); }
+        int h = time_digits(s, 0, 2);
+        int m = time_digits(s, 3, 2);
+        int sec = 0;
+        int nano = 0;
+        long pos = 5;
+        if (pos < s.len) {
+            if (s[pos] != ':') { return Err("invalid time: \(s)"); }
+            sec = time_digits(s, pos + 1, 2);
+            pos += 3;
+            if (pos < s.len) {
+                if ((s[pos] != '.' && s[pos] != ',') || pos + 1 >= s.len) { return Err("invalid time: \(s)"); }
+                pos++;
+                int digits = 0;
+                while (pos < s.len && s[pos] >= '0' && s[pos] <= '9') {
+                    if (digits < 9) { nano = nano * 10 + (s[pos] - '0'); digits++; }
+                    pos++;
+                }
+                while (digits < 9) { nano = nano * 10; digits++; }
+                if (pos != s.len) { return Err("invalid time: \(s)"); }
+            }
+        }
+        if (h < 0 || m < 0 || sec < 0) { return Err("invalid time: \(s)"); }
+        return Time::with_nano(h, m, sec, nano);
+    }
+}
+
+// a fraction as the shortest of 3, 6 or 9 digits
+string time_nano_digits(int nano) {
+    string f = fmt_zero(nano, 9);
+    if (nano % 1000000 == 0) { return f.slice(0, 3); }
+    if (nano % 1000 == 0) { return f.slice(0, 6); }
+    return f;
+}
+
+impl Ord for Time {
+    int cmp(Time o) {
+        int a = self.secs_of_day();
+        int b = o.secs_of_day();
+        if (a != b) { return a < b ? -1 : 1; }
+        if (self.nano != o.nano) { return self.nano < o.nano ? -1 : 1; }
+        return 0;
+    }
+}
+
+impl Format for Time {
+    void format(Buf *b) { b.put(self.iso()); }
+}

@@ -29,6 +29,7 @@ MXY_WINIMPORT int __stdcall SetThreadStackGuarantee(unsigned long *bytes);
 MXY_WINIMPORT int __stdcall QueryPerformanceCounter(union _LARGE_INTEGER *count);
 MXY_WINIMPORT int __stdcall QueryPerformanceFrequency(union _LARGE_INTEGER *freq);
 MXY_WINIMPORT void __stdcall Sleep(unsigned long ms);
+MXY_WINIMPORT unsigned char __stdcall SystemFunction036(void *buffer, unsigned long size);
 
 #define MXY_WIN_INFINITE 0xffffffffUL
 
@@ -40,5 +41,18 @@ MXY_FN double mxy_win_monotonic_ms(void) {
     return freq ? (double)now * 1000.0 / (double)freq : 0.0;
 }
 
+/* nanoseconds from the performance counter, split so the multiply cannot overflow */
+MXY_FN long long mxy_win_monotonic_ns(void) {
+    long long freq = 0, now = 0;
+    QueryPerformanceFrequency((union _LARGE_INTEGER *)&freq);
+    QueryPerformanceCounter((union _LARGE_INTEGER *)&now);
+    if (!freq) return 0;
+    return (now / freq) * 1000000000LL + (now % freq) * 1000000000LL / freq;
+}
+
 MXY_FN void mxy_win_sleep_ms(long ms) { Sleep(ms > 0 ? (unsigned long)ms : 0); }
+
+/* operating-system randomness for std/rand: RtlGenRandom (SystemFunction036), which
+   needs only advapi32, on the default link line of mingw and zig, unlike BCryptGenRandom */
+MXY_FN int mxy_win_entropy(void *buf, unsigned long n) { return SystemFunction036(buf, n) != 0; }
 #endif

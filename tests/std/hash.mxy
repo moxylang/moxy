@@ -1,0 +1,94 @@
+// std/hash: FNV-1a and SipHash-1-3 against reference vectors, wyhash pinned, Hasher and Hash
+#include "std/hash.mxy"
+
+struct Point { int x; int y; }
+
+impl Hash for Point {
+    uint64_t hash() {
+        Hasher h = Hasher::new();
+        h.write_i64(self.x);
+        h.write_i64(self.y);
+        return h.finish();
+    }
+}
+
+void main() {
+    // FNV-1a 64: the published vectors
+    assert(hash_fnv1a("") == 0xcbf29ce484222325ULL);
+    assert(hash_fnv1a("a") == 0xaf63dc4c8601ec8cULL);
+    assert(hash_fnv1a("foobar") == 0x85944171f73967e8ULL);
+    u8[] bytes = [102, 111, 111, 98, 97, 114];
+    assert(hash_fnv1a_bytes(bytes) == hash_fnv1a("foobar"));
+
+    // SipHash-1-3 with key 0706050403020100 0f0e0d0c0b0a0908 over the bytes 0..n-1,
+    // checked against the siphasher crate
+    u64 k0 = 0x0706050403020100ULL;
+    u64 k1 = 0x0f0e0d0c0b0a0908ULL;
+    int lens[12] = {0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 40};
+    u64 want[12] = {12370263754033579228ULL, 14552427766023178899ULL, 15245385783003124032ULL,
+        3931806377309739662ULL, 2712449776846519780ULL, 15213397504630561110ULL,
+        14722228812742953830ULL, 11309216583640668172ULL, 2553784116283822524ULL,
+        9301476309570401805ULL, 5572283034219051455ULL, 13966284985387455793ULL};
+    for (int i = 0; i < 12; i++) {
+        u8[] v = [];
+        for (int j = 0; j < lens[i]; j++) { v.push((u8)j); }
+        assert(hash_siphash_bytes(v, k0, k1) == want[i], "siphash length \(lens[i])");
+    }
+    assert(hash_siphash("hello", 1, 2) == 16592753269394468167ULL);
+    assert(hash_siphash("", 0, 0) == 15130871412783076140ULL);
+    assert(hash_siphash("hello", 1, 2) != hash_siphash("hello", 1, 3));
+
+    // wyhash: string and byte forms agree, the seed matters, every length class works,
+    // and the values are pinned so a change shows up
+    assert(hash_wyhash("abc", 0) == hash_wyhash("abc", 0));
+    assert(hash_wyhash("abc", 0) != hash_wyhash("abc", 1));
+    assert(hash_wyhash("abc", 0) != hash_wyhash("abd", 0));
+    u8[] abc = [97, 98, 99];
+    assert(hash_wyhash_bytes(abc, 7) == hash_wyhash("abc", 7));
+    u8[] none = [];
+    assert(hash_wyhash_bytes(none, 7) == hash_wyhash("", 7));
+    string text = "0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789";
+    for (int n = 0; n <= text.len; n++) {
+        for (int m = n + 1; m <= text.len; m += 7) {
+            assert(hash_wyhash(text.slice(0, n), 0) != hash_wyhash(text.slice(0, m), 0));
+        }
+    }
+    assert(hash_wyhash("", 0) == 0x93228a4de0eec5a2ULL);
+    assert(hash_wyhash("abc", 2) == 0xa97f2f7b1d9b3314ULL);
+    assert(hash_wyhash(text, 0) == hash_wyhash(text, 0));
+
+    // combine is order sensitive and mix spreads bits
+    assert(hash_combine(hash_combine(1, 2), 3) != hash_combine(hash_combine(1, 3), 2));
+    assert(hash_mix(0) == 0);
+    assert(hash_mix(1) != hash_mix(2));
+
+    // Hasher and the Hash interface
+    Point p = Point{ .x = 1, .y = 2 };
+    Point q = Point{ .x = 2, .y = 1 };
+    assert(hash_of(p) == p.hash());
+    assert(hash_of(p) != hash_of(q));
+    map[Point, string] names = {};
+    names[p] = "p";
+    names[q] = "q";
+    assert(names[Point{ .x = 1, .y = 2 }] == "p");
+    assert(hash_of("x") == "x".hash());
+    assert(hash_all([1, 2, 3]) != hash_all([3, 2, 1]));
+    assert(hash_all([1, 2, 3]) == hash_all([1, 2, 3]));
+    Hasher h = Hasher::new();
+    hash_into(&h, p);
+    hash_into(&h, "tail");
+    Hasher g = Hasher::new();
+    hash_into(&g, p);
+    hash_into(&g, "tail");
+    assert(h.finish() == g.finish());
+    Hasher s = Hasher::seeded(5);
+    hash_into(&s, p);
+    hash_into(&s, "tail");
+    assert(s.finish() != h.finish());
+    Hasher z = Hasher::new();
+    z.write_f64(0.0);
+    Hasher nz = Hasher::new();
+    nz.write_f64(-0.0);
+    assert(z.finish() == nz.finish());
+    print("ok");
+}

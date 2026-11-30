@@ -1,0 +1,262 @@
+// std/datetime.mxy — DateTime: an instant with a UTC offset (part of std/time)
+//
+//     DateTime t = DateTime::from_unix(1700000000);          // UTC
+//     print(t);                                               // 2023-11-14T22:13:20Z
+//     print(t.to_local(), t.with_offset(time_offset(5, 30)));
+//     DateTime u = DateTime::parse("2026-11-30T09:05:00+01:00").unwrap();
+//     print(u.unix(), u.to_utc(), u.add(Duration::hours(24)));
+//     print(u.strftime("%a %d %b %Y %H:%M"));                 // Mon 30 Nov 2026 09:05
+//
+// A DateTime holds a wall-clock Date and Time and `offset`, the seconds east of
+// UTC that wall clock is on (0 for UTC). Two values for the same instant in
+// different offsets compare equal with cmp() but not with ==, which is
+// structural.
+#include <time.h>
+#include <string.h>
+#include "std/clock.mxy"
+#include "std/duration.mxy"
+#include "std/date.mxy"
+
+struct DateTime { Date date; Time time; int offset; }
+
+// seconds east of UTC of the machine's time zone at the instant `unix_secs`
+// (daylight saving included); 0 when the zone database can't answer, which on
+// Windows includes instants before 1970
+int time_local_offset(long long unix_secs) {
+    time_t t = (time_t)unix_secs;
+    struct tm tmv;
+    memset(&tmv, 0, sizeof(tmv));
+#ifdef _WIN32
+    if (localtime_s(&tmv, &t) != 0) { return 0; }
+#else
+    if (localtime_r(&t, &tmv) == null) { return 0; }
+#endif
+    long long wall = time_days_from_civil(tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday) * 86400
+        + tmv.tm_hour * 3600 + tmv.tm_min * 60 + tmv.tm_sec;
+    return (int)(wall - unix_secs);
+}
+
+// an offset in seconds from hours and minutes; for a zone west of UTC both are
+// negative or the hours are and the minutes are zero: time_offset(-3, 0)
+int time_offset(int hours, int minutes) { return hours * 3600 + (hours < 0 ? -minutes : minutes) * 60; }
+
+// "+01:00", "-05:30", "Z" for 0 (and ":ss" when the offset has seconds)
+string time_offset_string(int offset, bool zulu) {
+    if (offset == 0 && zulu) { return "Z"; }
+    int a = offset < 0 ? -offset : offset;
+    string out = (offset < 0 ? "-" : "+") + fmt_zero(a / 3600, 2) + ":" + fmt_zero((a % 3600) / 60, 2);
+    if (a % 60 != 0) { out = out + ":" + fmt_zero(a % 60, 2); }
+    return out;
+}
+
+impl DateTime {
+    // the wall clock of a date and time, in UTC
+    static DateTime of(Date d, Time t) { return DateTime{ .date = d, .time = t, .offset = 0 }; }
+
+    // the wall clock of a date and time, on a zone `offset` seconds east of UTC
+    static DateTime of_offset(Date d, Time t, int offset) { return DateTime{ .date = d, .time = t, .offset = offset }; }
+
+    // in UTC; Err when a field is out of range
+    static Result<DateTime> new(int year, int month, int day, int hour, int minute, int second) {
+        Result<Date> d = Date::new(year, month, day);
+        if (d.is_err()) { return Err(d.error()); }
+        Result<Time> t = Time::new(hour, minute, second);
+        if (t.is_err()) { return Err(t.error()); }
+        return Ok(DateTime::of(d.unwrap(), t.unwrap()));
+    }
+
+    // a wall clock in the machine's time zone; a time that happens twice or not at all
+    // (daylight saving changes) is resolved the way the C library resolves it
+    static DateTime from_local(Date d, Time t) {
+        long long wall = d.days() * 86400 + t.secs_of_day();
+        int off1 = time_local_offset(wall);
+        int off2 = time_local_offset(wall - off1);
+        return DateTime{ .date = d, .time = t, .offset = off2 };
+    }
+
+    // the instant `secs` seconds and `nano` nanoseconds after the epoch, on the zone `offset`
+    static DateTime from_parts(long long secs, int nano, int offset) {
+        long long wall = secs + offset;
+        long long days = time_floor_div(wall, 86400);
+        int sod = (int)(wall - days * 86400);
+        return DateTime{ .date = Date::from_days(days), .time = Time::from_secs(sod, nano), .offset = offset };
+    }
+
+    static DateTime from_unix(long long secs) { return DateTime::from_parts(secs, 0, 0); }
+
+    static DateTime from_unix_ms(long long ms) {
+        long long s = time_floor_div(ms, 1000);
+        return DateTime::from_parts(s, (int)(ms - s * 1000) * 1000000, 0);
+    }
+
+    static DateTime from_unix_ns(long long ns) {
+        long long s = time_floor_div(ns, 1000000000);
+        return DateTime::from_parts(s, (int)(ns - s * 1000000000), 0);
+    }
+
+    static DateTime now_utc() { return DateTime::from_unix_ns(now_ns()); }
+
+    static DateTime now_local() { return DateTime::now_utc().to_local(); }
+
+    // seconds since the epoch
+    long long unix() { return self.date.days() * 86400 + self.time.secs_of_day() - self.offset; }
+    long long unix_ms() { return self.unix() * 1000 + self.time.nano / 1000000; }
+    // nanoseconds since the epoch; only for years 1678 to 2262
+    long long unix_ns() { return self.unix() * 1000000000 + self.time.nano; }
+
+    // the same instant on another zone
+    DateTime with_offset(int offset) { return DateTime::from_parts(self.unix(), self.time.nano, offset); }
+    DateTime to_utc() { return self.with_offset(0); }
+    DateTime to_local() { return self.with_offset(time_local_offset(self.unix())); }
+
+    // the instant `d` later, on the same zone
+    DateTime add(Duration d) {
+        long long ds = d.ns / 1000000000;
+        long long n = self.time.nano + d.ns % 1000000000;
+        if (n >= 1000000000) { n -= 1000000000; ds += 1; }
+        if (n < 0) { n += 1000000000; ds -= 1; }
+        return DateTime::from_parts(self.unix() + ds, (int)n, self.offset);
+    }
+    DateTime sub(Duration d) { return self.add(d.neg()); }
+
+    // self - o as a duration (saturating beyond about 292 years)
+    Duration diff(DateTime o) {
+        long long secs = self.unix() - o.unix();
+        return Duration{ .ns = secs.saturating_mul(1000000000).saturating_add((long long)(self.time.nano - o.time.nano)) };
+    }
+
+    // calendar steps keep the wall-clock time and the zone
+    DateTime add_days(long long n) { return DateTime{ .date = self.date.add_days(n), .time = self.time, .offset = self.offset }; }
+    DateTime add_months(int n) { return DateTime{ .date = self.date.add_months(n), .time = self.time, .offset = self.offset }; }
+    DateTime add_years(int n) { return DateTime{ .date = self.date.add_years(n), .time = self.time, .offset = self.offset }; }
+
+    int weekday() { return self.date.weekday(); }
+
+    // 2026-11-30T09:05:00+01:00, or ...Z for UTC, with a 3, 6 or 9 digit fraction when there is one
+    string iso() { return self.date.iso() + "T" + self.time.iso() + time_offset_string(self.offset, true); }
+
+    // like iso() with a space instead of the T and no zone: 2026-11-30 09:05:00
+    string wall() { return self.date.iso() + " " + self.time.iso(); }
+
+    string strftime(string pattern) { return time_strftime(*self, pattern); }
+
+    // Reads ISO 8601: "2026-11-30", "2026-11-30T09:05", "2026-11-30 09:05:00.25",
+    // "2026-11-30T09:05:00Z", "...+01:00", "...-0530", "...+01". A missing zone is read as UTC.
+    static Result<DateTime> parse(string s) {
+        long sep = -1;
+        for (long i = 1; i < s.len; i++) {
+            if (s[i] == 'T' || s[i] == 't' || s[i] == ' ') { sep = i; break; }
+        }
+        Result<Date> dr = Date::parse(sep < 0 ? s : s.slice(0, sep));
+        if (dr.is_err()) { return Err(dr.error()); }
+        Date d = dr.unwrap();
+        if (sep < 0) { return Ok(DateTime::of(d, Time::midnight())); }
+        string rest = s.slice(sep + 1, s.len);
+        long zone = -1;
+        for (long i = 1; i < rest.len; i++) {
+            if (rest[i] == 'Z' || rest[i] == 'z' || rest[i] == '+' || rest[i] == '-') { zone = i; break; }
+        }
+        string clock = zone < 0 ? rest : rest.slice(0, zone);
+        Result<Time> tr = Time::parse(clock);
+        if (tr.is_err()) { return Err(tr.error()); }
+        int offset = 0;
+        if (zone >= 0) {
+            Result<int> o = time_parse_offset(rest.slice(zone, rest.len));
+            if (o.is_err()) { return Err(o.error()); }
+            offset = o.unwrap();
+        }
+        return Ok(DateTime::of_offset(d, tr.unwrap(), offset));
+    }
+}
+
+// "Z", "+hh", "+hhmm", "+hh:mm" or "+hh:mm:ss" as seconds east of UTC
+Result<int> time_parse_offset(string z) {
+    if (z == "Z" || z == "z") { return Ok(0); }
+    if (z.len < 3 || (z[0] != '+' && z[0] != '-')) { return Err("invalid UTC offset: \(z)"); }
+    int sign = z[0] == '-' ? -1 : 1;
+    int h = time_digits(z, 1, 2);
+    int m = 0;
+    int s = 0;
+    if (z.len == 5) {
+        m = time_digits(z, 3, 2);
+    } else if (z.len == 6 && z[3] == ':') {
+        m = time_digits(z, 4, 2);
+    } else if (z.len == 9 && z[3] == ':' && z[6] == ':') {
+        m = time_digits(z, 4, 2);
+        s = time_digits(z, 7, 2);
+    } else if (z.len != 3) {
+        return Err("invalid UTC offset: \(z)");
+    }
+    if (h < 0 || h > 23 || m < 0 || m > 59 || s < 0 || s > 59) { return Err("invalid UTC offset: \(z)"); }
+    return Ok(sign * (h * 3600 + m * 60 + s));
+}
+
+// orders by instant: the same instant on two zones compares equal
+impl Ord for DateTime {
+    int cmp(DateTime o) {
+        long long a = self.unix();
+        long long b = o.unix();
+        if (a != b) { return a < b ? -1 : 1; }
+        if (self.time.nano != o.time.nano) { return self.time.nano < o.time.nano ? -1 : 1; }
+        return 0;
+    }
+}
+
+impl Format for DateTime {
+    void format(Buf *b) { b.put(self.iso()); }
+}
+
+// strftime: %Y year, %y two-digit year, %m month, %d day, %e day padded with a space,
+// %H hour, %I 12-hour, %p AM/PM, %M minute, %S second, %f milliseconds (3 digits),
+// %N nanoseconds (9 digits), %a %A weekday name, %b %B month name, %j day of year,
+// %u ISO weekday, %z offset as +hhmm, %:z as +hh:mm, %Z as "Z" or +hh:mm, %s unix seconds,
+// %F is %Y-%m-%d, %T is %H:%M:%S, %% is a percent sign. Anything else is copied.
+string time_strftime(DateTime dt, string pat) {
+    string out = "";
+    long i = 0;
+    while (i < pat.len) {
+        char c = pat[i];
+        if (c != '%' || i + 1 >= pat.len) {
+            out = out + string(c);
+            i++;
+            continue;
+        }
+        char f = pat[i + 1];
+        i += 2;
+        if (f == ':' && i < pat.len && pat[i] == 'z') {
+            out = out + time_offset_string(dt.offset, false);
+            i++;
+            continue;
+        }
+        int h12 = dt.time.hour % 12 == 0 ? 12 : dt.time.hour % 12;
+        if (f == 'Y') { out = out + fmt_zero(dt.date.year, 4); }
+        else if (f == 'y') { out = out + fmt_zero((int)time_floor_mod(dt.date.year, 100), 2); }
+        else if (f == 'm') { out = out + fmt_zero(dt.date.month, 2); }
+        else if (f == 'd') { out = out + fmt_zero(dt.date.day, 2); }
+        else if (f == 'e') { out = out + fmt_align("\(dt.date.day)", 2, ' ', Align::Right); }
+        else if (f == 'H') { out = out + fmt_zero(dt.time.hour, 2); }
+        else if (f == 'I') { out = out + fmt_zero(h12, 2); }
+        else if (f == 'p') { out = out + (dt.time.hour < 12 ? "AM" : "PM"); }
+        else if (f == 'M') { out = out + fmt_zero(dt.time.minute, 2); }
+        else if (f == 'S') { out = out + fmt_zero(dt.time.second, 2); }
+        else if (f == 'f') { out = out + fmt_zero(dt.time.nano / 1000000, 3); }
+        else if (f == 'N') { out = out + fmt_zero(dt.time.nano, 9); }
+        else if (f == 'a') { out = out + dt.date.weekday_name().slice(0, 3); }
+        else if (f == 'A') { out = out + dt.date.weekday_name(); }
+        else if (f == 'b') { out = out + dt.date.month_name().slice(0, 3); }
+        else if (f == 'B') { out = out + dt.date.month_name(); }
+        else if (f == 'j') { out = out + fmt_zero(dt.date.day_of_year(), 3); }
+        else if (f == 'u') { out = out + "\(dt.date.weekday())"; }
+        else if (f == 'z') {
+            int a = dt.offset < 0 ? -dt.offset : dt.offset;
+            out = out + (dt.offset < 0 ? "-" : "+") + fmt_zero(a / 3600, 2) + fmt_zero((a % 3600) / 60, 2);
+        }
+        else if (f == 'Z') { out = out + time_offset_string(dt.offset, true); }
+        else if (f == 's') { out = out + "\(dt.unix())"; }
+        else if (f == 'F') { out = out + dt.date.iso(); }
+        else if (f == 'T') { out = out + fmt_zero(dt.time.hour, 2) + ":" + fmt_zero(dt.time.minute, 2) + ":" + fmt_zero(dt.time.second, 2); }
+        else if (f == '%') { out = out + "%"; }
+        else { out = out + "%" + string(f); }
+    }
+    return out;
+}

@@ -1,0 +1,283 @@
+// std/fmt.mxy — formatting numbers and aligning text
+//
+// Plain functions (fmt_fixed, fmt_thousands, fmt_hex, fmt_align, ...), the same
+// as methods on numbers and strings, and small wrapper types that implement
+// Format so they work inside interpolation:
+//
+//     fmt_fixed(3.14159, 2)             // "3.14"
+//     fmt_thousands(1234567, ",")       // "1,234,567"
+//     fmt_hex(255)                      // "ff"
+//     (255).hex()                       // "ff"
+//     "ab".pad_start(5, '.')            // "...ab"
+//     print("total: \(fmt_aligned(fixed(x, 2), 10, Align::Right))")
+//
+// Width counts characters (UTF-8 code points), not bytes. Floats go through the C
+// library's printf, so rounding is printf's (round half to even on the binary value).
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+
+enum Align { Left, Right, Center }
+
+// ---- width and alignment ----
+
+// the number of characters in a UTF-8 string
+int fmt_width(string s) {
+    int n = 0;
+    for (long i = 0; i < s.len; i++) {
+        if ((s[i] & 0xC0) != 0x80) { n++; }
+    }
+    return n;
+}
+
+string fmt_repeat(char fill, int n) {
+    if (n <= 0) { return ""; }
+    return string(fill).repeat(n);
+}
+
+// pads `s` with `fill` to `width` characters; never truncates. Center puts the
+// extra fill on the right
+string fmt_align(string s, int width, char fill, Align how) {
+    int gap = width - fmt_width(s);
+    if (gap <= 0) { return s; }
+    match how {
+        Left => return s + fmt_repeat(fill, gap),
+        Right => return fmt_repeat(fill, gap) + s,
+        Center => return fmt_repeat(fill, gap / 2) + s + fmt_repeat(fill, gap - gap / 2),
+    }
+    return s;
+}
+
+string fmt_left(string s, int width) { return fmt_align(s, width, ' ', Align::Left); }
+string fmt_right(string s, int width) { return fmt_align(s, width, ' ', Align::Right); }
+string fmt_center(string s, int width) { return fmt_align(s, width, ' ', Align::Center); }
+
+// cuts `s` to at most `width` characters, ending in "..." when it was cut
+string fmt_truncate(string s, int width) {
+    if (fmt_width(s) <= width) { return s; }
+    int keep = width > 3 ? width - 3 : width;
+    int seen = 0;
+    long i = 0;
+    while (i < s.len) {
+        if ((s[i] & 0xC0) != 0x80) {
+            if (seen == keep) { break; }
+            seen++;
+        }
+        i++;
+    }
+    return s.slice(0, i) + (width > 3 ? "..." : "");
+}
+
+// ---- integers ----
+
+// digits of `n` in `base` (2 to 36), no sign, no prefix
+string fmt_radix(u64 n, int base, bool upper) {
+    if (base < 2 || base > 36) { return ""; }
+    char buf[72];
+    int i = 71;
+    buf[i] = 0;
+    if (n == 0) { buf[--i] = '0'; }
+    while (n > 0) {
+        int d = (int)(n % (u64)base);
+        char c = d < 10 ? (char)('0' + d) : (char)((upper ? 'A' : 'a') + d - 10);
+        buf[--i] = c;
+        n /= (u64)base;
+    }
+    return string(&buf[i]);
+}
+
+// like fmt_radix for a signed value: "-ff"
+string fmt_radix_signed(long long n, int base, bool upper) {
+    if (n < 0) { return "-" + fmt_radix((u64)0 - (u64)n, base, upper); }
+    return fmt_radix((u64)n, base, upper);
+}
+
+string fmt_hex(u64 n) { return fmt_radix(n, 16, false); }
+string fmt_bin(u64 n) { return fmt_radix(n, 2, false); }
+string fmt_oct(u64 n) { return fmt_radix(n, 8, false); }
+
+// "0xff", "0b101", "0o17" (or no prefix for other bases)
+string fmt_prefixed(u64 n, int base) {
+    string digits = fmt_radix(n, base, false);
+    if (base == 16) { return "0x" + digits; }
+    if (base == 2) { return "0b" + digits; }
+    if (base == 8) { return "0o" + digits; }
+    return digits;
+}
+
+// zero-fills the digits to `width` (the sign is not counted): fmt_zero(-5, 3) is "-005"
+string fmt_zero(long long n, int width) {
+    string digits = fmt_radix(n < 0 ? (u64)0 - (u64)n : (u64)n, 10, false);
+    while (digits.len < width) { digits = "0" + digits; }
+    return n < 0 ? "-" + digits : digits;
+}
+
+// zero-fills the digits of `n` in `base` to `width`
+string fmt_radix_zero(u64 n, int base, int width) {
+    string digits = fmt_radix(n, base, false);
+    while (digits.len < width) { digits = "0" + digits; }
+    return digits;
+}
+
+// groups the digits of an unsigned integer string: "1234567" -> "1,234,567"
+string fmt_group(string digits, string sep, int size) {
+    if (size <= 0 || digits.len <= size) { return digits; }
+    string out = "";
+    long first = digits.len % size;
+    if (first > 0) { out = digits.slice(0, first); }
+    for (long i = first; i < digits.len; i += size) {
+        if (out.len > 0) { out = out + sep; }
+        out = out + digits.slice(i, i + size);
+    }
+    return out;
+}
+
+// 1234567 -> "1,234,567" with sep ","
+string fmt_thousands(long long n, string sep) {
+    string digits = fmt_radix(n < 0 ? (u64)0 - (u64)n : (u64)n, 10, false);
+    string g = fmt_group(digits, sep, 3);
+    return n < 0 ? "-" + g : g;
+}
+
+// ---- floats ----
+
+// `x` with exactly `prec` digits after the point
+string fmt_fixed(double x, int prec) {
+    if (prec < 0) { prec = 0; }
+    if (prec > 340) { prec = 340; }
+    int n = snprintf(null, 0, "%.*f", prec, x);
+    if (n < 0) { return ""; }
+    char *buf = malloc((size_t)n + 1);
+    snprintf(buf, (size_t)n + 1, "%.*f", prec, x);
+    string s = string(buf);
+    free(buf);
+    return s;
+}
+
+// scientific notation with `prec` digits after the point: "1.50e+03"
+string fmt_sci(double x, int prec) {
+    if (prec < 0) { prec = 0; }
+    if (prec > 340) { prec = 340; }
+    char buf[400];
+    snprintf(buf, sizeof(buf), "%.*e", prec, x);
+    return string(buf);
+}
+
+// fixed with grouped integer digits: fmt_thousands_f(1234567.891, 2, ",") is "1,234,567.89"
+string fmt_thousands_f(double x, int prec, string sep) {
+    string s = fmt_fixed(x, prec);
+    bool neg = s.len > 0 && s[0] == '-';
+    string body = neg ? s.slice(1, s.len) : s;
+    if (body.len == 0 || body[0] < '0' || body[0] > '9') { return s; }
+    long dot = body.find(".");
+    string whole = dot < 0 ? body : body.slice(0, dot);
+    string frac = dot < 0 ? "" : body.slice(dot, body.len);
+    string out = fmt_group(whole, sep, 3) + frac;
+    return neg ? "-" + out : out;
+}
+
+// 0.256 -> "25.6%"
+string fmt_percent(double ratio, int prec) { return fmt_fixed(ratio * 100.0, prec) + "%"; }
+
+// a byte count in binary units: "1.5 MiB"; whole bytes stay whole ("512 B")
+string fmt_bytes(long long n) {
+    if (n < 1024 && n > -1024) { return "\(n) B"; }
+    const char *units[] = {"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"};
+    double v = (double)n / 1024.0;
+    int u = 0;
+    while ((v >= 1024.0 || v <= -1024.0) && u < 5) { v /= 1024.0; u++; }
+    return fmt_fixed(v, 1) + " " + string(units[u]);
+}
+
+// the same in decimal units: "1.5 MB"
+string fmt_bytes_si(long long n) {
+    if (n < 1000 && n > -1000) { return "\(n) B"; }
+    const char *units[] = {"kB", "MB", "GB", "TB", "PB", "EB"};
+    double v = (double)n / 1000.0;
+    int u = 0;
+    while ((v >= 1000.0 || v <= -1000.0) && u < 5) { v /= 1000.0; u++; }
+    return fmt_fixed(v, 1) + " " + string(units[u]);
+}
+
+// ---- methods ----
+
+impl string {
+    string pad_start(int width, char fill) { return fmt_align(*self, width, fill, Align::Right); }
+    string pad_end(int width, char fill) { return fmt_align(*self, width, fill, Align::Left); }
+    string center(int width, char fill) { return fmt_align(*self, width, fill, Align::Center); }
+    string truncate(int width) { return fmt_truncate(*self, width); }
+    // the length in characters (code points), where `s.len` is bytes
+    int width() { return fmt_width(*self); }
+}
+
+impl int {
+    string hex() { return fmt_radix_signed(*self, 16, false); }
+    string bin() { return fmt_radix_signed(*self, 2, false); }
+    string oct() { return fmt_radix_signed(*self, 8, false); }
+    string radix(int base) { return fmt_radix_signed(*self, base, false); }
+    string zero_pad(int width) { return fmt_zero(*self, width); }
+    string thousands(string sep) { return fmt_thousands(*self, sep); }
+}
+
+impl long long {
+    string hex() { return fmt_radix_signed(*self, 16, false); }
+    string bin() { return fmt_radix_signed(*self, 2, false); }
+    string oct() { return fmt_radix_signed(*self, 8, false); }
+    string radix(int base) { return fmt_radix_signed(*self, base, false); }
+    string zero_pad(int width) { return fmt_zero(*self, width); }
+    string thousands(string sep) { return fmt_thousands(*self, sep); }
+}
+
+impl uint64_t {
+    string hex() { return fmt_radix(*self, 16, false); }
+    string bin() { return fmt_radix(*self, 2, false); }
+    string oct() { return fmt_radix(*self, 8, false); }
+    string radix(int base) { return fmt_radix(*self, base, false); }
+}
+
+impl double {
+    string fixed(int prec) { return fmt_fixed(*self, prec); }
+    string sci(int prec) { return fmt_sci(*self, prec); }
+    string thousands(int prec, string sep) { return fmt_thousands_f(*self, prec, sep); }
+    string percent(int prec) { return fmt_percent(*self, prec); }
+}
+
+// ---- Format integration ----
+
+// any Format value, padded to a width: print("\(fmt_aligned(v, 8, Align::Right))")
+struct Aligned<T: Format> { T value; int width; char fill; Align how; }
+
+impl<T: Format> Format for Aligned<T> {
+    void format(Buf *b) { b.put(fmt_align(string(self.value), self.width, self.fill, self.how)); }
+}
+
+Aligned<T> fmt_aligned<T: Format>(T v, int width, Align how) {
+    return Aligned<T>{ .value = v, .width = width, .fill = ' ', .how = how };
+}
+
+// a float with a fixed number of digits, usable in interpolation
+struct Fixed { double value; int prec; }
+
+impl Format for Fixed {
+    void format(Buf *b) { b.put(fmt_fixed(self.value, self.prec)); }
+}
+
+Fixed fixed(double v, int prec) { return Fixed{ .value = v, .prec = prec }; }
+
+// an integer in a base, with an optional 0x/0b/0o prefix and zero-fill width
+struct Radix { u64 value; int base; int width; bool prefix; }
+
+impl Format for Radix {
+    void format(Buf *b) {
+        string digits = fmt_radix_zero(self.value, self.base, self.width);
+        if (self.prefix) {
+            if (self.base == 16) { digits = "0x" + digits; }
+            if (self.base == 2) { digits = "0b" + digits; }
+            if (self.base == 8) { digits = "0o" + digits; }
+        }
+        b.put(digits);
+    }
+}
+
+Radix hexed(u64 v, int width, bool prefix) { return Radix{ .value = v, .base = 16, .width = width, .prefix = prefix }; }
+Radix binary(u64 v, int width, bool prefix) { return Radix{ .value = v, .base = 2, .width = width, .prefix = prefix }; }
