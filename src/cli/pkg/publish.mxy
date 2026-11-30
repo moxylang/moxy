@@ -1,0 +1,183 @@
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+
+static int valid_name(const char *s) {
+    if (!islower((unsigned char)*s)) return 0;
+    for (; *s; s++)
+        if (!islower((unsigned char)*s) && !isdigit((unsigned char)*s) && *s != '_' && *s != '-') return 0;
+    return 1;
+}
+
+/* git@host:path and ssh://git@host/path become https://host/path */
+static char *public_url(const char *u) {
+    if (str_starts(u, "git@")) {
+        char *colon = strchr(u, ':');
+        if (colon) return xfmt("https://%.*s/%s", (int)(colon - u - 4), u + 4, colon + 1);
+    }
+    if (str_starts(u, "ssh://git@")) return xfmt("https://%s", u + 10);
+    return xstrdup(u);
+}
+
+static int split_commas(const char *s, char ***out) {
+    char *copy = xstrdup(s);
+    int n = 0;
+    *out = NULL;
+    for (char *tok = strtok(copy, ","); tok; tok = strtok(NULL, ",")) {
+        while (*tok == ' ') tok++;
+        if (!*tok) continue;
+        *out = xrealloc(*out, sizeof(char *) * (size_t)(n + 1));
+        (*out)[n++] = xstrdup(tok);
+    }
+    return n;
+}
+
+static void sort_versions(PkgEntry *e) {
+    for (int i = 1; i < e->ntags; i++)
+        for (int j = i; j > 0 && pkg_version_cmp(e->tags[j - 1], e->tags[j]) > 0; j--) {
+            char *t = e->tags[j];
+            e->tags[j] = e->tags[j - 1];
+            e->tags[j - 1] = t;
+            char *c = e->commits[j];
+            e->commits[j] = e->commits[j - 1];
+            e->commits[j - 1] = c;
+        }
+}
+
+static char *render(const PkgEntry *e) {
+    Buf b = {0};
+    buf_fmt(&b, "{\n  \"name\": %s,\n", json_quote(e->name));
+    buf_fmt(&b, "  \"description\": %s,\n", json_quote(e->description));
+    buf_fmt(&b, "  \"repository\": %s,\n", json_quote(e->repository));
+    buf_fmt(&b, "  \"license\": %s,\n", json_quote(e->license));
+    buf_put(&b, "  \"keywords\": [");
+    for (int i = 0; i < e->nkeywords; i++) buf_fmt(&b, "%s%s", i ? ", " : "", json_quote(e->keywords[i]));
+    buf_put(&b, "],\n  \"versions\": {\n");
+    for (int i = 0; i < e->ntags; i++)
+        buf_fmt(&b, "    %s: %s%s\n", json_quote(e->tags[i]), json_quote(e->commits[i]), i + 1 < e->ntags ? "," : "");
+    buf_put(&b, "  }\n}\n");
+    return buf_take(&b);
+}
+
+static int problem(int *errors, const char *msg) {
+    fprintf(stderr, "error: %s\n", msg);
+    (*errors)++;
+    return 0;
+}
+
+/* `moxy publish`: validate the project and write its index entry; never pushes */
+int cmd_publish(int argc, char **argv) {
+    const char *index_dir = NULL;
+    const char *keywords = NULL;
+    const char *tag_arg = NULL;
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--index-dir") == 0 && i + 1 < argc) index_dir = argv[++i];
+        else if (strcmp(argv[i], "--keywords") == 0 && i + 1 < argc) keywords = argv[++i];
+        else if (strcmp(argv[i], "--tag") == 0 && i + 1 < argc) tag_arg = argv[++i];
+        else {
+            printf("usage: moxy publish [--index-dir dir] [--keywords a,b] [--tag tag]\n");
+            printf("  prints the index entry for this project, or writes it to <dir>/packages/<name>.json\n");
+            printf("  it never pushes or opens a pull request\n");
+            return strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0 ? 0 : 1;
+        }
+    }
+    PkgMeta m = {0};
+    if (!file_exists("moxy.yaml") || project_meta(&m) != 0) {
+        fprintf(stderr, "error: no readable moxy.yaml in this directory\n");
+        return 1;
+    }
+    int errors = 0;
+    if (!m.name || !valid_name(m.name))
+        problem(&errors, "project.name must be lowercase letters, digits, '_' or '-', starting with a letter");
+    if (!m.version || !*m.version) problem(&errors, "project.version is missing");
+    if (!m.description || !*m.description) problem(&errors, "project.description is missing");
+    if (!m.has_license || !m.license || !*m.license) problem(&errors, "project.license is missing (set it explicitly)");
+
+    char *repo = NULL;
+    char *commit = NULL;
+    char *tag = NULL;
+    if (!sh_capture("git rev-parse --is-inside-work-tree 2>/dev/null")) {
+        problem(&errors, "this directory is not a git repository");
+    } else {
+        char *dirty = sh_capture("git status --porcelain");
+        if (dirty && *dirty) problem(&errors, "the working tree is not clean; commit or stash your changes");
+        char *origin = sh_capture("git remote get-url origin 2>/dev/null");
+        if (!origin || !*origin) problem(&errors, "no 'origin' remote; the index needs a repository URL");
+        else repo = public_url(origin);
+        if (m.version && *m.version) {
+            char *cands[3] = {(char *)tag_arg, xfmt("v%s", m.version), xstrdup(m.version)};
+            for (int i = 0; i < 3 && !commit; i++) {
+                if (!cands[i]) continue;
+                char *cmd = xfmt("git rev-parse --verify --quiet %s 2>/dev/null", shell_quote(xfmt("refs/tags/%s^{commit}", cands[i])));
+                commit = sh_capture(cmd);
+                if (commit && *commit) tag = cands[i];
+                else commit = NULL;
+                if (tag_arg) break;
+            }
+            if (!commit) problem(&errors, xfmt("no git tag for version %s (create it with `git tag v%s` and push it)", m.version, m.version));
+            else {
+                char *head = sh_capture("git rev-parse HEAD");
+                if (head && strcmp(head, commit) != 0)
+                    fprintf(stderr, "warning: HEAD is not at %s; the entry points at the tagged commit\n", tag);
+            }
+        }
+    }
+    if (errors) {
+        fprintf(stderr, "not publishable: %d problem%s\n", errors, errors == 1 ? "" : "s");
+        return 1;
+    }
+
+    PkgEntry e = {0};
+    PkgEntry old = {0};
+    int have_old = index_dir && pkg_load_name(index_dir, m.name, &old) == 0;
+    if (have_old) e = old;
+    e.name = m.name;
+    e.description = m.description;
+    e.repository = repo;
+    e.license = m.license;
+    if (keywords) e.nkeywords = split_commas(keywords, &e.keywords);
+    int at = pkg_find_tag(&e, tag);
+    if (at >= 0) {
+        if (strcmp(e.commits[at], commit) != 0) {
+            fprintf(stderr, "error: the index already lists %s %s at %s; a published tag cannot move (now %s)\n", m.name, tag,
+                    e.commits[at], commit);
+            return 1;
+        }
+    } else {
+        e.tags = xrealloc(e.tags, sizeof(char *) * (size_t)(e.ntags + 1));
+        e.commits = xrealloc(e.commits, sizeof(char *) * (size_t)(e.ntags + 1));
+        e.tags[e.ntags] = tag;
+        e.commits[e.ntags++] = commit;
+    }
+    sort_versions(&e);
+    char *json = render(&e);
+
+    if (!index_dir) {
+        printf("%s", json);
+        fprintf(stderr, "\nSave this as packages/%s.json in the index repository and open a pull request.\n", m.name);
+        fprintf(stderr, "Or run again with --index-dir <checkout> to write it there.\n");
+        return 0;
+    }
+    if (!dir_exists(index_dir)) {
+        fprintf(stderr, "error: --index-dir %s is not a directory\n", index_dir);
+        return 1;
+    }
+    char *pdir = xfmt("%s/packages", index_dir);
+    dir_make(pdir);
+    char *file = xfmt("%s/%s.json", pdir, m.name);
+    if (file_write(file, json) != 0) {
+        fprintf(stderr, "error: could not write %s\n", file);
+        return 1;
+    }
+    printf("Wrote %s\n\n", file);
+    printf("Next, from the index checkout (nothing has been pushed):\n");
+    printf("  cd %s\n", index_dir);
+    printf("  git checkout -b %s-%s\n", m.name, tag);
+    printf("  git add packages/%s.json\n", m.name);
+    printf("  git commit -m \"%s %s\"\n", m.name, tag);
+    printf("  git push origin %s-%s   # then open a pull request\n", m.name, tag);
+    return 0;
+}

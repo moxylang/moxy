@@ -1,0 +1,86 @@
+#include <ctype.h>
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+
+typedef struct {
+    PkgEntry e;
+    int rank;
+} Hit;
+
+static char *lower(const char *s) {
+    char *r = xstrdup(s);
+    for (char *p = r; *p; p++) *p = (char)tolower((unsigned char)*p);
+    return r;
+}
+
+static int hit_cmp(const void *a, const void *b) {
+    const Hit *x = a;
+    const Hit *y = b;
+    if (x->rank != y->rank) return x->rank - y->rank;
+    return strcmp(x->e.name, y->e.name);
+}
+
+/* 0 exact name, 1 name contains a word, 2 matched elsewhere, -1 no match */
+static int rank_of(const PkgEntry *e, char **words, int nwords) {
+    char *name = lower(e->name);
+    Buf hay = {0};
+    buf_fmt(&hay, "%s %s", name, e->description);
+    for (int i = 0; i < e->nkeywords; i++) buf_fmt(&hay, " %s", e->keywords[i]);
+    char *text = lower(buf_str(&hay));
+    int in_name = 0;
+    for (int i = 0; i < nwords; i++) {
+        if (!strstr(text, words[i])) return -1;
+        if (strstr(name, words[i])) in_name++;
+    }
+    if (nwords == 1 && strcmp(name, words[0]) == 0) return 0;
+    return in_name > 0 ? 1 : 2;
+}
+
+int cmd_search(int argc, char **argv) {
+    char **words = xcalloc((size_t)argc + 1, sizeof(char *));
+    int nwords = 0;
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+            printf("usage: moxy search [words...]\n");
+            return 0;
+        }
+        words[nwords++] = lower(argv[i]);
+    }
+    char *dir = pkg_index_sync();
+    if (!dir) return 1;
+    char *pdir = xfmt("%s/packages", dir);
+    DIR *d = opendir(pdir);
+    if (!d) {
+        fprintf(stderr, "error: the index has no packages/ directory\n");
+        return 1;
+    }
+    Hit *hits = NULL;
+    int nhits = 0;
+    struct dirent *ent;
+    while ((ent = readdir(d))) {
+        if (!str_ends(ent->d_name, ".json")) continue;
+        char *text = file_read(xfmt("%s/%s", pdir, ent->d_name));
+        PkgEntry e;
+        if (!text || pkg_load_text(text, &e) != 0) continue;
+        int rank = rank_of(&e, words, nwords);
+        if (rank < 0) continue;
+        hits = xrealloc(hits, sizeof(Hit) * (size_t)(nhits + 1));
+        hits[nhits].e = e;
+        hits[nhits++].rank = rank;
+    }
+    closedir(d);
+    if (nhits == 0) {
+        printf("no packages match\n");
+        return 0;
+    }
+    qsort(hits, (size_t)nhits, sizeof(Hit), hit_cmp);
+    for (int i = 0; i < nhits; i++) {
+        int latest = pkg_latest(&hits[i].e);
+        printf("%-20s %-10s %s\n", hits[i].e.name, latest >= 0 ? hits[i].e.tags[latest] : "-", hits[i].e.description);
+    }
+    return 0;
+}

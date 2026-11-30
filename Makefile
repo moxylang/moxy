@@ -107,6 +107,7 @@ sanitize:
 
 test: all
 	./$(BIN) test tests
+	sh tests/packages/run.sh $(BIN)
 	@for f in examples/*.mxy; do \
 	  grep -qE "(void|int) main" $$f || continue; \
 	  ./$(BIN) run $$f > /dev/null || exit 1; \
