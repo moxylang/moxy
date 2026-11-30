@@ -1,0 +1,40 @@
+// edit requests: formatting, inlay hints, code actions
+
+JsonNode *handle_formatting(JsonNode *id, JsonNode *params) {
+    JsonNode *td = json_object_get(params, "textDocument");
+    if (td == NULL) return make_response(id, json_null());
+    string uri = json_string_val(json_object_get(td, "uri"));
+    string content = doc_content(uri);
+    if (content == NULL) return make_response(id, json_null());
+    JsonNode *edits = edit_format(uri, content, moxy_bin);
+    if (edits == NULL) return make_error(id, -32803, edit_error());
+    return make_response(id, edits);
+}
+
+JsonNode *handle_inlay(JsonNode *id, JsonNode *params) {
+    JsonNode *td = json_object_get(params, "textDocument");
+    if (td == NULL) return make_response(id, json_array());
+    string uri = json_string_val(json_object_get(td, "uri"));
+    string content = doc_content(uri);
+    if (content == NULL) return make_response(id, json_array());
+    int first = 0;
+    int last = 1000000000;
+    JsonNode *range = json_object_get(params, "range");
+    if (range != NULL) {
+        first = json_int_val(json_object_get(json_object_get(range, "start"), "line"));
+        last = json_int_val(json_object_get(json_object_get(range, "end"), "line"));
+    }
+    return make_response(id, edit_inlay(uri, content, moxy_bin, first, last));
+}
+
+JsonNode *handle_code_action(JsonNode *id, JsonNode *params) {
+    JsonNode *td = json_object_get(params, "textDocument");
+    if (td == NULL) return make_response(id, json_array());
+    string uri = json_string_val(json_object_get(td, "uri"));
+    string content = doc_content(uri);
+    if (content == NULL) return make_response(id, json_array());
+    JsonNode *ctx = json_object_get(params, "context");
+    JsonNode *diags = NULL;
+    if (ctx != NULL) diags = json_object_get(ctx, "diagnostics");
+    return make_response(id, edit_actions(uri, content, diags));
+}

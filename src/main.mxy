@@ -10,7 +10,7 @@ static void usage(void) {
     printf("  moxy <file.mxy>                    print the generated C\n");
     printf("  moxy run [--release] <file.mxy> [args]   build and run one file\n");
     printf("  moxy build <file.mxy> [-o out]     build one file\n");
-    printf("  moxy check [files|dirs]            type-check without building\n");
+    printf("  moxy check [--types] [files|dirs]  type-check without building\n");
     printf("  moxy test [files|dirs] [--sanitize]   run tests (tests/ and *.test.mxy)\n");
     printf("  moxy fmt [files] [--check]         format source\n");
     printf("  moxy lint [files]                  report unused or shadowed variables\n\n");

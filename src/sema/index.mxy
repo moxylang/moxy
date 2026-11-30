@@ -104,7 +104,7 @@ typedef struct {
 extern Program prog;
 
 /* lint checks (sema_check's lint argument) */
-enum { LINT_ON = 1, LINT_UNUSED = 2, LINT_SHADOW = 4, LINT_EMPTY = 8 };
+enum { LINT_ON = 1, LINT_UNUSED = 2, LINT_SHADOW = 4, LINT_EMPTY = 8, LINT_TYPES = 16 };
 
 /* entry point: returns number of errors */
 int sema_check(Node *root, int lint);
