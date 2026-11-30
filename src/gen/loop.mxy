@@ -102,6 +102,9 @@ static void gen_for(Node *n, Buf *b, int indent) {
         CExpr e = gen_expr(n->c, &c);
         unchecked_depth -= bounded;
         step = e.s;
+        /* `i++, j--` with checked steps: the comma's right side is a statement
+           expression, and C compilers warn when its value is dropped */
+        if (n->c->kind == N_COMMA && strstr(step, "MXY_")) step = xfmt("(void)%s", step);
         step_complex = dirty(&c) || (e.owned && managed(n->c->type));
         ctx_free(&c);
     }
