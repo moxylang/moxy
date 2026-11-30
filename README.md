@@ -321,6 +321,17 @@ cp -r tools/editors/zed ~/.config/zed/extensions/moxy
 
 Other editors can use any C syntax mode for `.mxy` files and connect to `moxylsp` over stdio.
 
+### Playground
+
+`playground/` is a browser page that compiles Moxy to C as you type. The compiler's source-to-C pipeline (everything but the CLI and goose) is built to `wasm32-wasi` with `zig cc` and run by a small WASI host written in TypeScript. It shows the generated C and the compiler's diagnostics; it does not run programs yet, since that would need a C compiler in the browser.
+
+```sh
+make playground          # needs zig and bun; writes playground/dist
+make playground-test     # the wasm build must emit exactly what build/moxy emits
+```
+
+Serve `playground/dist` with any static file server.
+
 ## Documentation
 
 | | |

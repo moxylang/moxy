@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moxy Playground</title>
+<meta name="description" content="Write Moxy and see the C it compiles to, in your browser.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>moxy <span>playground</span></h1>
+  <label>example <select id="example"></select></label>
+  <label class="check"><input type="checkbox" id="lines"> #line directives</label>
+  <label class="check"><input type="checkbox" id="runtime"> show runtime</label>
+  <output id="status">loading the compiler…</output>
+</header>
+<main>
+  <section class="pane">
+    <h2>main.mxy</h2>
+    <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" disabled></textarea>
+  </section>
+  <section class="pane">
+    <h2>generated C <button id="copy" type="button">copy C</button></h2>
+    <pre id="diagnostics" hidden></pre>
+    <pre id="c"></pre>
+  </section>
+</main>
+<footer>
+  <p>
+    The compiler runs here as WebAssembly and only translates Moxy to C. Running the program
+    in the browser is not supported yet: copy the C and build it with any C11 compiler
+    (<code>cc main.c</code>), or install Moxy and use <code>moxy run main.mxy</code>.
+  </p>
+</footer>
+<script type="module" src="main.js"></script>
+</body>
+</html>
