@@ -1,0 +1,12 @@
+// unbounded recursion is reported as a stack overflow panic (exit 101), not a crash
+int depth(int n) {
+    if (n < 0) { return 0; }
+    int pad[64];
+    pad[n % 64] = n;
+    return depth(n + 1) + pad[n % 64];
+}
+
+void main() {
+    print("start");
+    print(depth(0));
+}

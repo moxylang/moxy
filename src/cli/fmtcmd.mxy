@@ -36,8 +36,8 @@ void collect_mxy(const char *dir, StrList *out) {
 
 static MoxyConfig config_near(const char *file) {
     char *dir = path_dir(file);
-    char cwd[4096];
-    char *found = mxyconf_find(getcwd(cwd, sizeof(cwd)) ? cwd : ".", dir);
+    char *cwd = path_cwd();
+    char *found = mxyconf_find(cwd ? cwd : ".", dir);
     MoxyConfig cfg = found ? mxyconf_load(found) : mxyconf_defaults();
     free(dir);
     free(found);

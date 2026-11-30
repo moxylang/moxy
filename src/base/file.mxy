@@ -4,6 +4,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 
 #ifndef PATH_MAX
 #define PATH_MAX 4096
@@ -38,39 +42,85 @@ int dir_exists(const char *path) {
     return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
+static int dir_make_one(const char *path) {
+#ifdef _WIN32
+    return _mkdir(path);
+#else
+    return mkdir(path, 0755);
+#endif
+}
+
 int dir_make(const char *path) {
     char *p = xstrdup(path);
     for (char *s = p + 1; *s; s++) {
         if (*s != '/') continue;
         *s = '\0';
-        mkdir(p, 0755);
+        dir_make_one(p);
         *s = '/';
     }
-    int rc = mkdir(p, 0755);
+    int rc = dir_make_one(p);
     free(p);
     return rc == 0 || dir_exists(path) ? 0 : -1;
 }
 
-char *path_dir(const char *path) {
+/* the last separator; Windows accepts '\\' as well as '/' */
+static const char *path_last_sep(const char *path) {
     const char *slash = strrchr(path, '/');
+#ifdef _WIN32
+    const char *back = strrchr(path, '\\');
+    if (back && (!slash || back > slash)) slash = back;
+#endif
+    return slash;
+}
+
+static int path_is_abs(const char *path) {
+#ifdef _WIN32
+    if (path[0] && path[1] == ':') return 1;
+    if (path[0] == '\\') return 1;
+#endif
+    return path[0] == '/';
+}
+
+char *path_dir(const char *path) {
+    const char *slash = path_last_sep(path);
     if (!slash) return xstrdup(".");
     if (slash == path) return xstrdup("/");
     return xstrndup(path, (size_t)(slash - path));
 }
 
 const char *path_base(const char *path) {
-    const char *slash = strrchr(path, '/');
+    const char *slash = path_last_sep(path);
     return slash ? slash + 1 : path;
 }
 
 char *path_join(const char *a, const char *b) {
-    if (!a || !*a || b[0] == '/') return xstrdup(b);
+    if (!a || !*a || path_is_abs(b)) return xstrdup(b);
     size_t n = strlen(a);
     return a[n - 1] == '/' ? xfmt("%s%s", a, b) : xfmt("%s/%s", a, b);
 }
 
+/* the working directory, with '/' separators on every platform */
+char *path_cwd(void) {
+    char buf[PATH_MAX];
+#ifdef _WIN32
+    if (!_getcwd(buf, sizeof(buf))) return NULL;
+    for (char *p = buf; *p; p++)
+        if (*p == '\\') *p = '/';
+    return xstrdup(buf);
+#else
+    return getcwd(buf, sizeof(buf)) ? xstrdup(buf) : NULL;
+#endif
+}
+
 char *path_real(const char *path) {
     char buf[PATH_MAX];
+#ifdef _WIN32
+    if (!_fullpath(buf, path, sizeof(buf))) return xstrdup(path);
+    for (char *p = buf; *p; p++)
+        if (*p == '\\') *p = '/';
+    return xstrdup(buf);
+#else
     if (realpath(path, buf)) return xstrdup(buf);
     return xstrdup(path);
+#endif
 }

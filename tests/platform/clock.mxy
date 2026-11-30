@@ -1,0 +1,13 @@
+// std/time on every platform: epoch milliseconds need 64 bits (Windows' long has 32)
+#include "std/time.mxy"
+
+void main() {
+    long long now = now_ms();
+    assert(now > 1600000000000);
+    double start = monotonic_ms();
+    sleep_ms(20);
+    double waited = monotonic_ms() - start;
+    assert(waited >= 15);
+    assert(waited < 5000);
+    print("ok");
+}

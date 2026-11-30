@@ -1,6 +1,10 @@
 /* moxy runtime: strings (immutable, reference counted, NUL terminated) */
 typedef const char *mxy_str;
 
+/* a string for printf's %s: null prints as nothing. A function rather than
+   `s ? s : ""`, which gcc's -Waddress flags when s is a literal */
+MXY_INLINE const char *mxy_cstr(mxy_str s) { return s ? s : ""; }
+
 typedef struct {
     int64_t rc;
     int64_t len;

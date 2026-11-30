@@ -15,6 +15,7 @@ Moxy is C11 plus a small set of additions: managed strings, lists and maps, tagg
 - [Concurrency](#concurrency)
 - [Modules](#modules)
 - [Working with C](#working-with-c)
+- [Targets and platforms](#targets-and-platforms)
 - [Standard library](#standard-library)
 
 Memory management has its own chapter: [memory.md](memory.md).
@@ -531,7 +532,7 @@ print(await a + await b);
 - Arguments are copied into the thread.
 - Reference counts are atomic, so managed values can be shared safely.
 - A future that's never awaited keeps running in the background, but the program doesn't wait for it before exiting.
-- Programs that use futures link with `-lpthread` automatically.
+- Programs that use futures link with `-lpthread` automatically. On Windows they use Win32 threads instead; MinGW gcc builds of them are linked with `-static` so the program doesn't need `libwinpthread-1.dll`.
 
 ## Modules
 
@@ -584,6 +585,38 @@ Moxy parses your C, so it reads only the C it understands. These extensions are 
 | `bool`, `true`, `false` as names | they're keywords, as in C23; rename the variable |
 | inline assembly with operands (`asm("..." : "=r"(x))`) | put it in a C file listed under `sources` in `moxy.yaml` |
 
+## Targets and platforms
+
+Moxy builds for the machine it runs on unless you name a target. `--target <triple>` on `moxy build`, `moxy run` and `moxy test`, or `target:` under `build:` in `moxy.yaml`, cross-compiles:
+
+```sh
+moxy build --target x86_64-linux-musl app.mxy     # a static Linux binary, from any host
+moxy build --target x86_64-windows-gnu app.mxy    # app.exe
+moxy build --target aarch64-linux-gnu             # a project: build/aarch64-linux-gnu/debug/<name>
+```
+
+```yaml
+build:
+  target: "x86_64-windows-gnu"
+```
+
+The command line wins over `moxy.yaml`. Triples are [zig's](https://ziglang.org/download/): `<arch>-<os>-<abi>`, such as `x86_64-linux-gnu`, `aarch64-macos`, `x86_64-windows-gnu` or `native`.
+
+**The C compiler.** `build.cc` in `moxy.yaml` comes first, then `$CC`. Either one is used as it is, so with a target it must already be a cross compiler for that target (`CC=x86_64-w64-mingw32-gcc moxy build --target x86_64-windows-gnu app.mxy`). With neither set, a target builds with `zig cc -target <triple>`, so zig is the only toolchain you need for every target. Without a target the compiler is `cc` (`gcc` on Windows). `cc: "cc"`, which older `moxy new` wrote into every `moxy.yaml`, counts as not set. Libraries are archived with `$AR`, `zig ar`, or the cross compiler's own `ar` (`x86_64-w64-mingw32-ar` for `x86_64-w64-mingw32-gcc`).
+
+**Output.** Programs for Windows targets end in `.exe` unless `-o` names the file. Project builds for a target go to `build/<triple>/<mode>/`, so they don't replace host builds.
+
+**Running.** `moxy run --target` refuses a target this machine can't run. `moxy test --target` compiles every test for the target and runs the ones this machine can (same CPU architecture and operating system, so `x86_64-linux-musl` runs on x86-64 Linux); the rest are reported as `built`. A test with an `.err` file is checked the same way on every target.
+
+### Windows
+
+Windows programs build with MinGW-w64 gcc or `zig cc` (`x86_64-windows-gnu`, `aarch64-windows-gnu`). MSVC is not supported yet: the generated C uses GNU builtins and attributes.
+
+- The runtime uses Win32 directly: threads and condition variables for futures, an unhandled-exception filter that reports access violations and stack overflows as panics (exit 101), and the performance counter for `monotonic_ms`. It declares the handful of Win32 functions it calls rather than including `<windows.h>`, so names like `min`, `max`, `near`, `far`, `DELETE` or `ERROR` stay free in your code. You can still `#include <windows.h>` yourself.
+- `long` is 32 bits on Windows, as in C there. Use `long long` (or `int64_t`) for values that need 64 bits.
+- Standard output is in text mode, as in C: `\n` is written as `\r\n`. `moxy test` ignores that difference when comparing `.out` files.
+- `std/os` `run()` runs the command with `cmd.exe /d /s /c`, so the command is a `cmd.exe` command line.
+
 ## Standard library
 
 Include with `#include "std/<module>.mxy"`.
@@ -593,7 +626,7 @@ Include with `#include "std/<module>.mxy"`.
 | `std/string.mxy` | `str_len`, `str_eq`, `str_contains`, `str_starts_with`, `str_ends_with`, `join`, `pad_left`, `pad_right`, `reverse`, `count` |
 | `std/math.mxy` | `abs_int`, `min_int`, `max_int`, `clamp_int`, `min_float`, `max_float`, `clamp_float`, `gcd`, `pow_int`, `sum_ints`, plus `<math.h>` |
 | `std/io.mxy` | `eprint`, `eprintln`, `readln`, `read_file`, `write_file`, `append_file`, `read_lines` |
-| `std/os.mxy` | `args`, `env`, `has_env`, `run` |
-| `std/time.mxy` | `now_ms`, `monotonic_ms`, `sleep_ms` |
+| `std/os.mxy` | `args`, `env`, `has_env`, `run` (through `sh`, or `cmd.exe` on Windows) |
+| `std/time.mxy` | `now_ms` (a `long long`), `monotonic_ms`, `sleep_ms` |
 | `std/test.mxy` | `assert_eq_int`, `assert_eq_float`, `assert_eq_str`, `assert_true`, `assert_false` |
 | `std/debug.mxy` | `todo`, `unreachable` |

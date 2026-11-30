@@ -1,0 +1,109 @@
+#include <stdio.h>
+#include <string.h>
+
+#include "index.mxy"
+
+/* a target to cross-compile for, or NULL for the host ("" and "native") */
+const char *target_norm(const char *triple) {
+    if (!triple || !*triple || strcmp(triple, "native") == 0) return NULL;
+    return triple;
+}
+
+/* `--target <triple>` or `--target=<triple>` at argv[*i]; advances *i past it */
+int target_arg(int argc, char **argv, int *i, const char **out) {
+    const char *s = argv[*i];
+    if (str_starts(s, "--target=")) {
+        *out = target_norm(s + 9);
+        return 1;
+    }
+    if (strcmp(s, "--target") != 0) return 0;
+    if (*i + 1 >= argc) {
+        fprintf(stderr, "moxy: --target needs a triple, for example x86_64-linux-musl\n");
+        exit(1);
+    }
+    *out = target_norm(argv[++*i]);
+    return 1;
+}
+
+static const char *host_arch(void) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+    return "aarch64";
+#elif defined(__x86_64__) || defined(_M_X64)
+    return "x86_64";
+#elif defined(__i386__) || defined(_M_IX86)
+    return "x86";
+#elif defined(__riscv) && __riscv_xlen == 64
+    return "riscv64";
+#else
+    return "unknown";
+#endif
+}
+
+static const char *host_os(void) {
+#if defined(_WIN32)
+    return "windows";
+#elif defined(__APPLE__)
+    return "macos";
+#elif defined(__linux__)
+    return "linux";
+#elif defined(__FreeBSD__)
+    return "freebsd";
+#else
+    return "unknown";
+#endif
+}
+
+static int has_part(const char *triple, const char *part) {
+    size_t n = strlen(part);
+    for (const char *p = triple; (p = strstr(p, part)); p += n) {
+        int starts = p == triple || p[-1] == '-';
+        int ends = p[n] == '\0' || p[n] == '-' || (p[n] >= '0' && p[n] <= '9');
+        if (starts && ends) return 1;
+    }
+    return 0;
+}
+
+static const char *triple_arch(const char *triple) {
+    if (str_starts(triple, "aarch64") || str_starts(triple, "arm64")) return "aarch64";
+    if (str_starts(triple, "x86_64") || str_starts(triple, "amd64")) return "x86_64";
+    if (str_starts(triple, "i386") || str_starts(triple, "i686") || str_starts(triple, "x86-")) return "x86";
+    if (str_starts(triple, "riscv64")) return "riscv64";
+    return "other";
+}
+
+static const char *triple_os(const char *triple) {
+    if (has_part(triple, "windows") || has_part(triple, "mingw32") || has_part(triple, "w64")) return "windows";
+    if (has_part(triple, "macos") || has_part(triple, "darwin") || has_part(triple, "macosx")) return "macos";
+    if (has_part(triple, "linux")) return "linux";
+    if (has_part(triple, "freebsd")) return "freebsd";
+    return "other";
+}
+
+int target_is_windows(const char *triple) {
+    if (!target_norm(triple)) return strcmp(host_os(), "windows") == 0;
+    return strcmp(triple_os(triple), "windows") == 0;
+}
+
+/* whether a binary built for `triple` can run on this machine */
+int target_runs_here(const char *triple) {
+    if (!target_norm(triple)) return 1;
+    return strcmp(triple_arch(triple), host_arch()) == 0 && strcmp(triple_os(triple), host_os()) == 0;
+}
+
+char *target_host(void) { return xfmt("%s-%s", host_arch(), host_os()); }
+
+/* a program file name for the target: Windows programs end in .exe */
+char *target_exe(const char *path, const char *triple) {
+    if (!target_is_windows(triple) || strchr(path_base(path), '.')) return xstrdup(path);
+    return xfmt("%s.exe", path);
+}
+
+/* refuses to run a cross-built program; returns 0 when it can run here */
+int target_check_runnable(const char *triple) {
+    if (target_runs_here(triple)) return 0;
+    char *host = target_host();
+    fprintf(stderr, "moxy: programs for %s cannot run on this %s machine; use `moxy build --target %s`\n",
+            triple, host, triple);
+    free(host);
+    return 1;
+}

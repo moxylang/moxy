@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef MXY_THREADS
+#if defined(MXY_THREADS) && !defined(_WIN32)
 #include <pthread.h>
 #endif
 

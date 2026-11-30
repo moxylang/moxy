@@ -30,11 +30,11 @@ static const char *generic_leaf(const char *path) {
 }
 
 int is_generic_type(const char *name) {
-    return (int)(long)strmap_get(&generic_names, generic_leaf(name)) == G_TYPE;
+    return (int)(intptr_t)strmap_get(&generic_names, generic_leaf(name)) == G_TYPE;
 }
 
 int is_generic_fn(const char *name) {
-    return (int)(long)strmap_get(&generic_names, generic_leaf(name)) == G_FUNC;
+    return (int)(intptr_t)strmap_get(&generic_names, generic_leaf(name)) == G_FUNC;
 }
 
 int tparam_visible(const char *name) {

@@ -57,3 +57,24 @@ MXY_FN bool mxy_write_file(mxy_str path, mxy_str data, const char *mode) {
     bool ok = fwrite(data ? data : "", 1, n, f) == n;
     return fclose(f) == 0 && ok;
 }
+
+/* std/os run(): a command through the platform shell; its exit status, or -1.
+   Windows starts cmd.exe /s /c "..." directly, which strips exactly the outer
+   quotes; system() there mangles commands that begin with a quoted path. */
+MXY_FN int mxy_run_command(const char *cmd) {
+#ifdef _WIN32
+    const char *shell = getenv("COMSPEC");
+    if (!shell || !*shell) shell = "cmd.exe";
+    mxy_buf line = {0};
+    mxy_buf_printf(&line, "\"%s\"", cmd ? cmd : "");
+    fflush(stdout);
+    fflush(stderr);
+    intptr_t rc = _spawnl(_P_WAIT, shell, "cmd.exe", "/d", "/s", "/c", line.data, (char *)NULL);
+    free(line.data);
+    return rc < 0 ? -1 : (int)rc;
+#else
+    int status = system(cmd);
+    if (status == -1) return -1;
+    return (status >> 8) & 255;
+#endif
+}

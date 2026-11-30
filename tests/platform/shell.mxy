@@ -1,0 +1,8 @@
+// std/os run() goes through sh, or cmd.exe on Windows; `exit n` means the same in both
+#include "std/os.mxy"
+
+void main() {
+    print(run("exit 0"));
+    print(run("exit 3"));
+    print(run("exit 42"));
+}

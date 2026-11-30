@@ -1,0 +1,157 @@
+#ifdef _WIN32
+/* the C runtime's process and file functions only: <windows.h> would define
+   macros (cdecl, LockFile, ...) that collide with names in moxy and goose */
+#include <dirent.h>
+#include <direct.h>
+#include <fcntl.h>
+#include <io.h>
+#include <process.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+
+#include "index.mxy"
+
+static void win_put_slashes(Buf *b, int n) {
+    for (int i = 0; i < n; i++) buf_putc(b, '\\');
+}
+
+/* one argument quoted the way the C runtime splits a command line; _spawnv
+   joins its arguments with spaces and quotes nothing itself */
+static char *win_arg(const char *s) {
+    Buf b = {0};
+    if (*s && !strpbrk(s, " \t\n\v\"")) {
+        buf_put(&b, s);
+        return buf_take(&b);
+    }
+    buf_putc(&b, '"');
+    const char *p = s;
+    while (1) {
+        int slashes = 0;
+        while (*p == '\\') {
+            slashes++;
+            p++;
+        }
+        if (!*p) {
+            win_put_slashes(&b, slashes * 2);
+            break;
+        }
+        if (*p == '"') win_put_slashes(&b, slashes * 2 + 1);
+        else win_put_slashes(&b, slashes);
+        buf_putc(&b, *p);
+        p++;
+    }
+    buf_putc(&b, '"');
+    return buf_take(&b);
+}
+
+int sys_spawn(const char *path, char **args, const char *out_path, int leak_check, int *sig) {
+    (void)leak_check;
+    (void)sig;
+    int n = 0;
+    while (args[n]) n++;
+    char **quoted = xcalloc((size_t)n + 1, sizeof(char *));
+    for (int i = 0; i < n; i++) quoted[i] = win_arg(args[i]);
+    fflush(stdout);
+    fflush(stderr);
+    /* the child takes its standard handles from descriptors 0, 1 and 2 */
+    int saved = -1;
+    if (out_path) {
+        int fd = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) {
+            saved = _dup(1);
+            _dup2(fd, 1);
+            _close(fd);
+        }
+    }
+    /* the exit code, or -1 when the program could not start */
+    int status = (int)_spawnv(_P_WAIT, path, (const char *const *)quoted);
+    if (saved >= 0) {
+        _dup2(saved, 1);
+        _close(saved);
+    }
+    for (int i = 0; i < n; i++) free(quoted[i]);
+    free(quoted);
+    return status;
+}
+
+/* cmd.exe /s /c "..." strips exactly the outer quotes, so quoted arguments
+   inside the command survive */
+int sys_shell(const char *cmd) {
+    const char *shell = getenv("COMSPEC");
+    if (!shell || !*shell) shell = "cmd.exe";
+    char *line = xfmt("\"%s\"", cmd);
+    fflush(stdout);
+    fflush(stderr);
+    int status = (int)_spawnl(_P_WAIT, shell, "cmd.exe", "/d", "/s", "/c", line, NULL);
+    free(line);
+    return status;
+}
+
+char *sys_quote(const char *s) {
+    Buf b = {0};
+    buf_putc(&b, '"');
+    for (const char *p = s; *p; p++) {
+        if (*p == '"') buf_putc(&b, '\\');
+        buf_putc(&b, *p);
+    }
+    buf_putc(&b, '"');
+    return buf_take(&b);
+}
+
+/* 9009: cmd.exe's "is not recognized"; 127 when a POSIX shell ran it */
+int sys_not_found(int status) { return status == 9009 || status == 127; }
+
+char *sys_temp_dir(void) {
+    const char *base = getenv("TEMP");
+    if (!base || !*base) base = getenv("TMP");
+    if (!base || !*base) base = ".";
+    static unsigned counter;
+    for (int i = 0; i < 1000; i++) {
+        char *p = xfmt("%s/moxy%d.%u.%u", base, _getpid(), (unsigned)time(NULL), counter++);
+        for (char *q = p; *q; q++)
+            if (*q == '\\') *q = '/';
+        if (_mkdir(p) == 0) return p;
+        free(p);
+    }
+    return NULL;
+}
+
+void sys_remove_tree(const char *path) {
+    DIR *d = opendir(path);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+            char *child = path_join(path, e->d_name);
+            if (dir_exists(child)) sys_remove_tree(child);
+            else _unlink(child);
+            free(child);
+        }
+        closedir(d);
+    }
+    _rmdir(path);
+}
+
+int sys_copy(const char *src, const char *dst_dir) {
+    char *dst = path_join(dst_dir, path_base(src));
+    FILE *in = fopen(src, "rb");
+    FILE *out = in ? fopen(dst, "wb") : NULL;
+    free(dst);
+    int ok = in && out;
+    char chunk[8192];
+    size_t n;
+    while (ok && (n = fread(chunk, 1, sizeof(chunk), in)) > 0) ok = fwrite(chunk, 1, n, out) == n;
+    if (in) fclose(in);
+    if (out && fclose(out) != 0) ok = 0;
+    return ok ? 0 : -1;
+}
+
+double sys_now_ms(void) {
+    struct timespec ts;
+    timespec_get(&ts, TIME_UTC);
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
+}
+#endif

@@ -4,7 +4,7 @@ set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/src/embed/data.mxy"
-RUNTIME="core str fmt list map obj fn future process fault"
+RUNTIME="core win str fmt list map obj fn future process fault"
 
 escape() {
     sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/    "/' -e 's/$/\\n"/' "$1"

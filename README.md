@@ -86,13 +86,17 @@ make test       # runs the test suite
 make verify     # checks that build/moxy rebuilds itself identically
 make bench      # benchmarks against C (see bench/README.md)
 make install    # installs to /usr/local/bin (PREFIX=... to change)
+make windows    # cross-builds build/windows/moxy.exe with MinGW-w64
 ```
+
+On Windows, build under [MSYS2](https://www.msys2.org) (UCRT64 or MINGW64 with gcc and make) the same way: `make CC=gcc HOSTCC=gcc`. Until `bootstrap/moxy.c` is regenerated from a Windows-aware compiler, add `SEED=moxy.c` with the `build/moxy.c` of a build on Linux or macOS.
 
 ## Quick start
 
 ```sh
 moxy run hello.mxy              # compile and run one file
 moxy build hello.mxy -o hello   # build a binary
+moxy build --target x86_64-windows-gnu hello.mxy   # cross-compile with zig cc (hello.exe)
 moxy hello.mxy                  # print the generated C
 moxy check src                  # type-check without building
 ```
@@ -244,7 +248,8 @@ project:
   type: "bin"                 # or "lib"
 
 build:
-  cc: "cc"
+  cc: "clang"                 # optional; default cc, or zig cc for a target
+  target: "x86_64-linux-musl" # optional; cross-compile (see the reference)
   cflags: "-Wall"
   ldflags: "-lsqlite3"
   includes:
@@ -264,9 +269,9 @@ dependencies:
 |---|---|
 | `moxy add <git-url> [--name n] [--version v]` | fetch a dependency into `packages/`, pinned in `moxy.lock` |
 | `moxy remove <name>`, `moxy update` | remove or refresh dependencies |
-| `moxy build [--release]` | build `src/main.mxy` (bin) or `src/lib.mxy` (lib) |
+| `moxy build [--release] [--target t]` | build `src/main.mxy` (bin) or `src/lib.mxy` (lib) |
 | `moxy run [--release] [-- args]` | build and run |
-| `moxy test` | run `tests/` |
+| `moxy test [--target t]` | run `tests/` (only built, not run, for a target this machine can't run) |
 | `moxy clean`, `moxy install [--prefix dir]`, `moxy task <name>` | housekeeping |
 
 A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). Libraries build to `build/<mode>/lib<name>.a`, along with a C header (`<name>.h`) so plain C programs can call them too.

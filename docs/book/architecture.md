@@ -108,15 +108,16 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 | File | Contents |
 |---|---|
 | `core.h` | atomic reference counts, panics, the release worklist (`mxy_drop_deep`), the current statement for fault reports (`MXY_HERE`), `mxy_buf`, value witnesses |
+| `win.h` | Windows only: declarations of the few Win32 functions the runtime calls, matching the SDK's so `<windows.h>` can still be included, without its macros |
 | `str.h` | strings: header `{rc, len}` before the bytes; literals have rc −1 (immortal) |
 | `fmt.h` | printing and value witnesses for builtin types; `MXY_FMT_ANY` uses `_Generic` for C values of unknown type |
 | `list.h` | copy-on-write lists, bounds checks, sort, slices |
 | `map.h` | insertion-ordered hash maps (an entry array plus an open-addressing index) |
 | `obj.h` | ref objects: a 16-byte header (count word, pointer to a static `mxy_type` descriptor) |
 | `fn.h` | closures |
-| `future.h` | thread-per-call futures |
-| `process.h` | `args()`, assertions, file reading |
-| `fault.h` | SIGSEGV/SIGBUS handlers, installed by `main`, that report faults as panics |
+| `future.h` | thread-per-call futures, over a small thread/lock/condition shim: pthreads, or Win32 threads, SRW locks and condition variables |
+| `process.h` | `args()`, assertions, file reading, `std/os` `run()` (`sh`, or `cmd.exe /d /s /c` on Windows) |
+| `fault.h` | SIGSEGV/SIGBUS handlers (an unhandled-exception filter on Windows), installed by `main`, that report faults as panics |
 
 ## Command line (`src/cli`, `src/main.mxy`)
 
@@ -124,10 +125,14 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 
 | File | Contents |
 |---|---|
-| `project.mxy` | the goose callbacks: `on_build` compiles the entry file (`src/main.mxy`, or `src/lib.mxy` for libraries) with include paths from configured includes and dependencies, adds extra C sources and dependency C sources, and links or archives; also `on_run`, `on_test`, `on_install`, the `new` template, and the `build:` keys `cc`, `cflags`, `ldflags` |
+| `project.mxy` | the goose callbacks: `on_build` compiles the entry file (`src/main.mxy`, or `src/lib.mxy` for libraries) with include paths from configured includes and dependencies, adds extra C sources and dependency C sources, and links or archives; also `on_run`, `on_test`, `on_install`, the `new` template, and the `build:` keys `cc`, `target`, `cflags`, `ldflags`. `--target` is taken out of the arguments before goose sees them |
+| `cc.mxy` | the C compiler command: `build.cc`, `$CC`, `zig cc -target <triple>`, or the platform's `cc`; the matching archiver |
+| `target.mxy` | `--target` parsing, the host triple, whether a target runs here, `.exe` names |
 | `compile.mxy` (also) | `source_dirs` lists the directory of every loaded `.mxy` file; builds pass them as `-I` so C headers next to sources resolve |
 | `test.mxy` | finds tests, compiles each in-process, runs it, and compares against `.out`, `.code` or `.err` files |
 | `compile.mxy` | the pipeline in one call; errors jump back with `longjmp` instead of exiting, so one bad file doesn't stop a test run |
+
+Process handling lives in `src/sys`: `posix.mxy` (fork/exec, `system`, `mkdtemp`) and `win.mxy` (the C runtime's `_spawnv`, `cmd.exe /d /s /c`, `_mkdir`) implement the same functions, each under its own `#ifdef`. `win.mxy` uses only C runtime headers, since `<windows.h>` defines macros (`cdecl`, `LockFile`) that collide with names in the compiler and goose. Paths inside the compiler always use `/`.
 
 ## Formatter and linter
 
@@ -148,6 +153,8 @@ The compiler is written in Moxy. Each directory under `src/` is a module: `index
 
 The bootstrap stages always build for the host, so `CC`, `CFLAGS` and `LDFLAGS` only affect `build/moxy`, and cross builds work as before. `make verify` checks that `build/moxy` regenerates exactly the C it was built from. `make seed` copies that C to `bootstrap/moxy.c`.
 
+`make windows` compiles that same `build/moxy.c` with MinGW-w64 (`WINCC`, default `x86_64-w64-mingw32-gcc`) into `build/windows/moxy.exe`. goose is built unchanged with `compat/win/goose.h` force-included, which maps its `mkdir(path, mode)`, `realpath` and `<sys/wait.h>` onto the C runtime. On Windows itself (MSYS2), `make` does the same for goose and names the programs `.exe`. `bootstrap/moxy.c` predates the Windows port, so until it is reseeded a Windows build needs `SEED=` pointing at C generated from the current `src/` on another machine (CI does this).
+
 `src/` may only use features that the compiler in `bootstrap/moxy.c` understands. To use a new language feature in the compiler itself, land the feature, run `make seed`, then use it. If a change breaks the compiler's ability to build itself, `bootstrap/moxy.c` is the known-good starting point.
 
 ## Testing the compiler
@@ -158,4 +165,4 @@ make verify                                        # build/moxy reproduces its o
 make sanitize && ./build/asan/moxy test --sanitize tests
 ```
 
-CI runs the suite on Linux and macOS, plus an ASan/UBSan build of the compiler running every test with sanitizers (and LeakSanitizer) enabled for the generated programs.
+CI runs the suite on Linux and macOS, plus an ASan/UBSan build of the compiler running every test with sanitizers (and LeakSanitizer) enabled for the generated programs. A Windows job builds and tests under MSYS2 (UCRT64 gcc), starting from C that a Linux job generates, and a cross job compiles every test for `x86_64-linux-musl` (run), `x86_64-windows-gnu` and `aarch64-linux-gnu` (built only) with `zig cc`.
