@@ -15,11 +15,11 @@ Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 
 Bugs that make a first impression worse than any missing feature. All of these were reproduced against 0.3.1.
 
-- [ ] Release long `ref struct` chains without recursion. Dropping a 1,000,000-node linked list overflows the stack (exit 139); 100,000 nodes is fine. Use a worklist in `mxy_obj_release`.
-- [ ] Report null dereferences with a location instead of `terminated by signal 11`. Install SIGSEGV/SIGBUS handlers that print the faulting `.mxy` line when available, and exit 101 like a panic.
-- [ ] Make reading through a dead `weak` field a panic with a location, not a segfault. (Phase 1's optionals replace this with a compile-time check.)
-- [ ] Append in place when a string is uniquely owned. `s = s + "x"` in a loop is quadratic: 100,000 appends take 175 ms.
-- [ ] Document that `git submodule update --init libs/goose` is required before `make`, or fail with that command in the message (it already does; mention it in the README build steps).
+- [x] Release long `ref struct` chains without recursion. Dropping a 1,000,000-node linked list overflows the stack (exit 139); 100,000 nodes is fine. Use a worklist in `mxy_obj_release`.
+- [x] Report null dereferences with a location instead of `terminated by signal 11`. Install SIGSEGV/SIGBUS handlers that print the faulting `.mxy` line when available, and exit 101 like a panic.
+- [x] Make reading through a dead `weak` field a panic with a location, not a segfault. (Phase 1's optionals replace this with a compile-time check.)
+- [x] Append in place when a string is uniquely owned. `s = s + "x"` in a loop is quadratic: 100,000 appends take 175 ms.
+- [x] Document that `git submodule update --init libs/goose` is required before `make`, or fail with that command in the message (it already does; mention it in the README build steps).
 
 ## Phase 1: a language people can build libraries in
 
@@ -27,10 +27,10 @@ Generics and methods come first because the standard library, the memory work an
 
 ### Generics
 
-- [ ] Generic structs and enums: `struct Pair<A, B>`, `enum Option<T>`.
-- [ ] Generic functions with inference at the call site: `T first<T>(T[] xs)`.
-- [ ] Monomorphize: one C function or struct per instantiation, with readable mangled names (`Pair__int__string`).
-- [ ] Deduplicate instantiations across files so compile time and binary size stay flat.
+- [x] Generic structs and enums: `struct Pair<A, B>`, `enum Option<T>`.
+- [x] Generic functions with inference at the call site: `T first<T>(T[] xs)`.
+- [x] Monomorphize: one C function or struct per instantiation, with readable mangled names (`Pair__int__string`).
+- [x] Deduplicate instantiations across files so compile time and binary size stay flat.
 - [ ] Rebuild `T[]`, `map[K, V]`, `Result` and `Future` on generics. Built-ins and user types follow the same rules, and element copy/drop/eq/hash become direct calls instead of witness-table indirection.
 
 ### Methods and interfaces
@@ -58,9 +58,9 @@ Full design, measurements and rationale: [docs/design/memory.md](docs/design/mem
 
 ### M1: cheaper objects (no language change)
 
-- [ ] Shrink the `ref struct` header from 40 to 16 bytes: one word for strong and weak counts, one pointer to a static type descriptor holding `drop`, `fmt` and the name. Binary-trees peak memory is 35 MB in Moxy vs 18.6 MB in C today.
-- [ ] Iterative release (Phase 0) for objects, lists and maps.
-- [ ] Bench suite in `bench/`: binary-trees, n-body, word count, JSON round trip, a linked-list churn, and the compiler compiling itself. Each with a C baseline. Run in CI and fail on a regression above 5%.
+- [x] Shrink the `ref struct` header from 40 to 16 bytes: one word for strong and weak counts, one pointer to a static type descriptor holding `drop`, `fmt` and the name. Binary-trees peak memory is 35 MB in Moxy vs 18.6 MB in C today. Done: 35.5 MB to 18.7 MB. Correction: the 18.6 MB "C" figure included a 16 MB arena by mistake. Plain C malloc peaks at 10.2 MB, so Moxy is 1.83x; a 16-byte header on 16-byte nodes puts the floor near 2x.
+- [x] Iterative release (Phase 0) for objects, lists and maps.
+- [x] Bench suite in `bench/`: binary-trees, n-body, word count, JSON round trip, a linked-list churn, and the compiler compiling itself. Each with a C baseline. Run in CI and fail on a regression above 5%. First results, ratio to C: binarytrees 1.31x, jsonroundtrip 1.91x, wordcount 2.96x, nbody 3.92x, listchurn 4.12x. The CI job has not run on GitHub yet.
 
 ### M2: count less, count cheaper
 
@@ -96,7 +96,7 @@ Every M step keeps the self-compile budget (under 100 ms), checked in CI. After 
 - [ ] Benchmarks page: the same programs in C, Moxy, Rust and Zig, with sources and the machine they ran on.
 - [ ] `moxy build --target <triple>` using `zig cc` as the C compiler when installed, for cross-compilation without a toolchain per target.
 - [ ] Windows: MinGW and `zig cc` first, MSVC after. Add a Windows CI job.
-- [ ] Incremental adoption guide: adding Moxy to an existing Make, CMake or Meson project, file by file.
+- [x] Incremental adoption guide: adding Moxy to an existing Make, CMake or Meson project, file by file. Make and CMake tested; Meson untested.
 
 ## Phase 4: standard library
 
@@ -121,17 +121,17 @@ Built on generics, interfaces and slices. Each module has tests and runs under t
 
 ## Phase 6: tooling
 
-- [ ] Language server: go-to-definition, references, rename, formatting, inlay types, code actions for the compiler's fix-its.
-- [ ] Extensions for VS Code and Neovim, alongside Zed.
-- [ ] Debugger pretty-printers for strings, lists, maps and enums (lldb and gdb), on top of the existing `#line` mapping.
+- [x] Language server: go-to-definition, references, rename, formatting, inlay types, code actions for the compiler's fix-its.
+- [x] Extensions for VS Code and Neovim, alongside Zed.
+- [~] Debugger pretty-printers for strings, lists, maps and enums (lldb and gdb), on top of the existing `#line` mapping. LLDB works; GDB untested (no gdb here); enum values inside maps print a wrong tag.
 - [ ] `moxy doc`: generated API docs from comments.
 - [ ] Incremental builds: cache generated C per file and rebuild only what changed.
 
 ## Phase 7: ecosystem and project
 
-- [ ] A browser playground: the compiler built to WebAssembly, the generated C shown beside the output.
-- [ ] A docs site with the tutorial, reference and memory chapter.
+- [~] A browser playground: the compiler built to WebAssembly, the generated C shown beside the output. Compiles to C in the browser (386 KB wasm); running programs in the browser is not done.
+- [x] A docs site with the tutorial, reference and memory chapter. The Pages workflow has not run yet; Pages must be set to "GitHub Actions" in repo settings.
 - [ ] A package index on top of the existing git dependencies, with `moxy search` and `moxy publish`.
-- [ ] Move the repository to an organization, add a contribution guide, and label starter issues.
-- [ ] A language change process: short written proposals for anything that changes syntax or semantics.
-- [ ] 1.0 criteria written down: a compatibility promise for syntax, the C output ABI and `moxy.yaml`.
+- [~] Move the repository to an organization, add a contribution guide, and label starter issues. CONTRIBUTING.md and docs/starter.md exist; the move and the issue labels need the maintainer.
+- [x] A language change process: short written proposals for anything that changes syntax or semantics.
+- [x] 1.0 criteria written down: a compatibility promise for syntax, the C output ABI and `moxy.yaml`.

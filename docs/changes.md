@@ -1,5 +1,35 @@
 # Changes
 
+## Unreleased
+
+### Language
+
+- Generics: structs, `ref struct`s, Moxy enums and functions take type parameters (`struct Pair<A, B>`, `enum Option<T>`, `T first<T>(T[] xs)`).
+- Type arguments can be written (`Pair<int, string>{...}`, `first<long>(xs)`, `Option<int>::None`, `id<int>` as a function value) or inferred from arguments, struct field values, enum payloads and the expected type. When arguments disagree on a number type, the wider one wins.
+- Each set of type arguments compiles to its own readable C struct, enum or function (`Pair__int__string`, `first__long`), made once per program.
+- A generic body is checked once, where it is written. An unbounded type parameter supports copying, passing, storing, printing and interpolation. Bounds such as `<T: Ord>` are parsed and recorded; they are checked once interfaces exist.
+
+### Memory and runtime
+
+- Dropping very deep structures no longer crashes: a million-node `ref struct` linked list, or deeply nested lists, maps and closures, is freed without growing the stack.
+- Null and invalid memory accesses are reported like a panic with exit code 101 (`panic: null or invalid memory access`), with `at file.mxy:line:col` in debug builds. Stack overflows print `panic: stack overflow`.
+- Reading through a `weak` field whose object is gone panics with its location instead of crashing.
+- `s = s + x` and `s += x` append in place when the string isn't shared: 100,000 single-character appends take about 1 ms instead of 225 ms.
+- `ref struct` objects use a 16-byte header instead of 40 (binary-trees peak memory: 35.5 MB to 18.7 MB).
+
+### Tooling
+
+- Language server: go to definition, find references, rename, formatting, inlay type hints for `auto`, and quick fixes for mechanical `help:` suggestions.
+- `moxy check --types` prints the inferred type of every `auto` local.
+- VS Code extension and Neovim plugin in `tools/editors/`.
+- LLDB formatters and GDB pretty-printers in `tools/debug` for strings, lists, maps, `Result`, enums and `ref struct` objects.
+- `bench/`: benchmarks with C baselines, `make bench`, and a regression check in CI.
+- Browser playground (`make playground`): the compiler built to WebAssembly, showing the generated C and diagnostics as you type.
+
+### Documentation
+
+- Adopting Moxy in an existing C project (docs/guide/adoption.md), CONTRIBUTING.md, a language change process (docs/proposals/), a stability policy (docs/stability.md), starter tasks (docs/starter.md), and a static docs site generator (site/) with a GitHub Pages workflow.
+
 ## 0.3.1
 
 ### Compiler
