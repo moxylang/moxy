@@ -89,6 +89,7 @@ char *fresh(const char *prefix);
 void line_at(Buf *b, int indent, Loc loc, const char *fmt, ...);
 void raw_line(Buf *b, int indent, const char *fmt, ...);
 void mark_loc(Buf *b, Loc loc);
+void track_stmt(Buf *b, int indent, Loc loc);
 char *c_string_lit(const char *raw);
 char *lit_ref(const char *raw);
 char *loc_lit(Loc loc);
@@ -131,6 +132,7 @@ void fmt_into(Ctx *c, const char *buf, Node *arg, int nested);
 /* call.mxy */
 CExpr gen_call(Node *n, Ctx *c);
 CExpr gen_member(Node *n, Ctx *c);
+char *gen_deref_base(Node *a, Ctx *c);
 CExpr gen_closure_call(const char *fexpr, Type *ft, NodeList *args, int first, Ctx *c, Loc loc);
 
 /* lvalue.mxy */

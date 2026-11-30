@@ -344,7 +344,16 @@ int v = r.unwrap();                 // panics with the error message on Err
 
 `Ok(...)` and `Err(...)` need a known `Result` type from their context: a return, an assignment, an argument, or a typed declaration.
 
-A **panic** stops the program with a message and exit code 101. It happens on `panic("message")`, an out-of-range index, a missing map key, `unwrap()` of an `Err`, or calling a null closure. A failed **assert** exits with code 1.
+A **panic** stops the program with a message and exit code 101. It happens on `panic("message")`, an out-of-range index, a missing map key, `unwrap()` of an `Err`, calling a null closure, or reading through a `weak` field whose object is gone. A failed **assert** exits with code 1.
+
+A null or invalid memory access (a null `ref struct`, a bad C pointer) and a stack overflow are reported the same way, with exit code 101:
+
+```
+panic: null or invalid memory access (address 0x10)
+  at main.mxy:7:5
+```
+
+The `at` line names the statement that was running. Debug builds record it as each statement starts; `--release` builds skip that bookkeeping, so they report the fault without a line.
 
 ## Built-ins and methods
 

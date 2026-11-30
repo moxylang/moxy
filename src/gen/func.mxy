@@ -341,7 +341,7 @@ void gen_main_wrapper(void) {
     Type *ft = type_unqual(m->sym->type);
     int returns_int = type_unqual(ft->base)->kind != TY_VOID;
     Buf *b = &glue;
-    buf_put(b, "int main(int argc, char **argv) {\n    mxy_argc = argc;\n    mxy_argv = argv;\n");
+    buf_put(b, "int main(int argc, char **argv) {\n    mxy_catch_faults();\n    mxy_argc = argc;\n    mxy_argv = argv;\n");
     if (ft->params.len == 2) {
         buf_fmt(b, "    %s__mxy_main(argc, argv);\n", returns_int ? "return " : "");
     } else if (ft->params.len == 1) {

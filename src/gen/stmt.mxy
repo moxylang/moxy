@@ -266,7 +266,26 @@ static void gen_switch(Node *n, Buf *b, int indent) {
     raw_line(b, indent, "}");
 }
 
+/* statements that run code of their own; labels, blocks and jumps do not */
+static int runs_code(Node *n) {
+    switch (n->kind) {
+    case N_DECLS:
+        for (int i = 0; i < n->list.len; i++) {
+            Node *v = n->list.items[i];
+            if (v->kind == N_VAR && v->a && !(v->flags & F_STATIC)) return 1;
+        }
+        return 0;
+    case N_RETURN:
+        return n->a != NULL;
+    case N_EXPR: case N_IF: case N_WHILE: case N_DO: case N_FOR: case N_FORIN: case N_SWITCH: case N_MATCH:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 void gen_stmt(Node *n, Buf *b, int indent) {
+    if (runs_code(n)) track_stmt(b, indent, n->loc);
     switch (n->kind) {
     case N_BLOCK:
         raw_line(b, indent, "{");

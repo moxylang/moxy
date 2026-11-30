@@ -1,0 +1,9 @@
+// reading through a null ref is reported like a panic (exit 101), not a bare signal
+ref struct N { int v; N next; }
+
+void main() {
+    N a = N{ .v = 1 };
+    print(a.v);
+    print(a.next.v);
+    print("unreachable");
+}

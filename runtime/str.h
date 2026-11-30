@@ -65,6 +65,56 @@ MXY_FN mxy_str mxy_str_concat(mxy_str a, mxy_str b) {
     return s;
 }
 
+/* usable size of a malloc block, or 0 where the platform can't say. Declared
+   here rather than through <malloc.h>, which breaks under strict feature macros */
+#if defined(__APPLE__)
+extern size_t malloc_size(const void *ptr);
+#define MXY_MALLOC_SIZE(p) malloc_size(p)
+#elif defined(__linux__)
+extern size_t malloc_usable_size(void *ptr);
+#define MXY_MALLOC_SIZE(p) malloc_usable_size(p)
+#else
+#define MXY_MALLOC_SIZE(p) ((size_t)0)
+#endif
+
+/* *sp = *sp + parts[0] + ... + parts[n - 1]. When *sp is the only reference to
+   a heap string, its buffer grows in place, geometrically, so `s = s + x` in a
+   loop is linear. Otherwise (shared, literal, null) it builds a new string as
+   concat would. A part may be *sp itself. */
+MXY_FN void mxy_str_appendv(mxy_str *sp, int64_t n, const mxy_str *parts) {
+    mxy_str a = *sp;
+    uintptr_t old = (uintptr_t)a;
+    int64_t la = mxy_str_len(a), total = la;
+    for (int64_t i = 0; i < n; i++) total += mxy_str_len(parts[i]);
+    int reuse = a && __atomic_load_n(&MXY_STRHDR(a)->rc, __ATOMIC_ACQUIRE) == 1;
+    char *s;
+    if (reuse) {
+        if (total == la) return;
+        mxy_strhdr *h = MXY_STRHDR(a);
+        size_t need = sizeof(mxy_strhdr) + (size_t)total + 1;
+        size_t have = MXY_MALLOC_SIZE(h);
+        if (have < need) h = (mxy_strhdr *)mxy_realloc(h, have ? need + need / 2 : need);
+        h->len = total;
+        s = (char *)(h + 1);
+    } else {
+        s = mxy_str_alloc(total);
+        if (la) memcpy(s, a, (size_t)la);
+    }
+    int64_t at = la;
+    for (int64_t i = 0; i < n; i++) {
+        /* a part that was *sp itself is now the front of s (and may have moved) */
+        int self = (uintptr_t)parts[i] == old;
+        int64_t lp = self ? la : mxy_str_len(parts[i]);
+        if (lp) memcpy(s + at, self ? s : parts[i], (size_t)lp);
+        at += lp;
+    }
+    s[total] = '\0';
+    if (!reuse) mxy_str_release(a);
+    *sp = s;
+}
+
+MXY_INLINE void mxy_str_append(mxy_str *sp, mxy_str b) { mxy_str_appendv(sp, 1, &b); }
+
 MXY_FN bool mxy_str_eq(mxy_str a, mxy_str b) {
     if (a == b) return true;
     if (!a || !b) return false;

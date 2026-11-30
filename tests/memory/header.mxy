@@ -1,0 +1,11 @@
+// every ref struct carries a 16-byte header: a count word and a type descriptor
+@type mxy_obj
+ref struct Pair { int a; int b; }
+
+void main() {
+    assert(sizeof(mxy_obj) == 16);
+    Pair p = Pair{ .a = 1, .b = 2 };
+    Pair q = p;
+    assert(q == p && q.b == 2);
+    print(p);
+}

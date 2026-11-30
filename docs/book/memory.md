@@ -128,16 +128,18 @@ Every list and map carries a reference count. A mutating operation (`push`, `ins
 - count of 1: the operation mutates in place;
 - count above 1: the operation copies the storage, releases the shared one, then mutates the copy.
 
-Strings are immutable. Operations that "change" a string return a new one.
+Strings are immutable. Operations that "change" a string return a new one. The one exception is invisible: `s = s + x` and `s += x` append into `s`'s own buffer when `s` holds the only reference to it, so building a string in a loop is linear rather than quadratic. If anything else shares the string, it is copied as usual.
 
 `NULL` is a valid empty list or map, so zero-initialized structs need no special setup.
 
 ### Ref structs and weak references
 
-`ref struct T { ... }` defines a heap object with a header holding a strong count and a weak count. `T{ .field = value }` allocates one with a strong count of 1.
+`ref struct T { ... }` defines a heap object with a 16-byte header: one 64-bit word holding the strong count (low 32 bits) and the weak count (high 32 bits), and a pointer to a static descriptor for `T` (its drop and print functions, name and size). `T{ .field = value }` allocates one with a strong count of 1.
 
 - Assigning or storing a `T` retains it. Releasing the last strong reference releases its fields and then frees the memory, unless weak references remain.
+- Releasing never recurses deeply: a million-node linked list is freed without growing the stack, and so are deeply nested lists and maps.
 - A `weak T` field adds to the weak count only. Reading it yields a strong reference if the object is still alive, or `null` if it's gone. Memory is reclaimed once both counts reach zero.
+- Reading *through* a weak field (`n.parent.name`) when the object is gone panics with the location, rather than crashing.
 - `==` on ref objects compares identity.
 
 ### Closures

@@ -11,10 +11,14 @@ MXY_INLINE mxy_fn *mxy_fn_retain(mxy_fn *f) {
     return f;
 }
 
-MXY_FN void mxy_fn_release(mxy_fn *f) {
-    if (!f || !mxy_rc_dec(&f->rc)) return;
+MXY_FN void mxy_fn_finish(void *p) {
+    mxy_fn *f = (mxy_fn *)p;
     if (f->drop) f->drop(f);
     free(f);
+}
+
+MXY_FN void mxy_fn_release(mxy_fn *f) {
+    if (f && mxy_rc_dec(&f->rc)) mxy_drop_deep(f, mxy_fn_finish);
 }
 
 MXY_FN MXY_NORETURN void mxy_fn_null(const char *loc) { mxy_panic(loc, "call of a null closure"); }
