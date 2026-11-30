@@ -54,7 +54,7 @@ Generics and methods come first because the standard library, the memory work an
 
 ## Phase 2: memory model
 
-Full design, measurements and rationale: [docs/design/memory.md](docs/design/memory.md). Short version: keep automatic reference counting as the default, make most of it disappear at compile time, and add compiler-checked regions for the code where allocation speed matters.
+Full design, measurements and rationale: [docs/design/memory.md](docs/design/memory.md). Short version: keep automatic reference counting as the default, make most of it disappear at compile time, and add compiler-checked gates (arena blocks) for the code where allocation speed matters.
 
 ### M1: cheaper objects (no language change)
 
@@ -70,14 +70,14 @@ Full design, measurements and rationale: [docs/design/memory.md](docs/design/mem
 - [ ] Reuse in place: when a uniquely owned value is released and a same-sized one is allocated in the same function, reuse the memory.
 - [ ] Borrow parameters across calls, extending the existing "callee retains only if it modifies" rule.
 
-### M3: regions
+### M3: gates
 
-- [ ] `region { ... }` blocks: every managed allocation inside comes from a bump arena, reference counting is switched off for those objects, and the whole arena is freed in one step at the closing brace. C's version of binary-trees runs in 34 ms with an arena against 171 ms with malloc.
-- [ ] Escape checking: a value leaving the region (returned, stored outside, captured by a future) is copied out automatically into the normal heap, or rejected at compile time when copying isn't possible (`ref struct` identity). The compiler states which one it did.
-- [ ] Region parameters for functions that allocate into the caller's region (`string[] tokens(string src) in region`).
+- [ ] `gate { ... }` blocks (named after, and shaped like, Objective-C's `@autoreleasepool`, but with arena semantics rather than deferred releases): every managed allocation inside comes from a bump arena, reference counting is switched off for those objects, and the whole arena is freed in one step at the closing brace. C's version of binary-trees runs in 34 ms with an arena against 171 ms with malloc.
+- [ ] Escape checking: a value leaving the gate (returned, stored outside, captured by a future) is copied out automatically into the normal heap, or rejected at compile time when copying isn't possible (`ref struct` identity). The compiler states which one it did.
+- [ ] Gate parameters for functions that allocate into the caller's gate (`string[] tokens(string src) in gate`).
 - [ ] Explicit arenas as values for C-style code that wants to hold one across calls.
-- [ ] Debug builds poison freed arenas and check every region pointer on load. The whole test suite runs this way, so a missed escape shows up as a panic, not a use-after-free.
-- [ ] Make copy-outs visible: `moxy lint` reports each one with its size class, and `--explain-regions` prints every escape decision.
+- [ ] Debug builds poison freed arenas and check every gate pointer on load. The whole test suite runs this way, so a missed escape shows up as a panic, not a use-after-free.
+- [ ] Make copy-outs visible: `moxy lint` reports each one with its size class, and `--explain-gates` prints every escape decision.
 
 ### M4: cycles and diagnostics
 
@@ -86,9 +86,9 @@ Full design, measurements and rationale: [docs/design/memory.md](docs/design/mem
 - [ ] `unowned` references for back-pointers that are known to outlive their holder, checked in debug builds.
 - [ ] Optional cycle collector (`--cycles`, trial deletion on `ref struct` only) if real programs still need it after the static check. Not before.
 
-### Gate
+### Checkpoint
 
-Every M step keeps the self-compile budget (under 100 ms), checked in CI. After M2, publish the bench suite. If allocation-heavy benchmarks are still more than 1.5x their C malloc baseline, revisit the design before starting M3.
+Every M step keeps the self-compile budget (under 100 ms), checked in CI. After M2, publish the bench suite. If allocation-heavy benchmarks are still more than 1.5x their C malloc baseline, revisit the design before starting M3 (gates).
 
 ## Phase 3: prove the pitch
 

@@ -42,7 +42,7 @@ All of these are fixable without changing what users write.
 | Ownership and borrowing (Rust) | best | worst | best | best | worst | no: rejects ordinary C patterns |
 | ARC as today (Swift) | fair | good | fair | fair | good | the base |
 | ARC + compile-time elision + reuse (Perceus, Lobster) | good | good | good | good | good | adopt |
-| Regions (Cyclone, Vale, Verona) | best for batch work | good | good if checked | best | fair | adopt, opt-in |
+| Regions, here called gates (Cyclone, Vale, Verona) | best for batch work | good | good if checked | best | fair | adopt, opt-in |
 | Generational references (Vale) | good | good | good | +8 bytes per object | good | no: costs a check on every dereference, nothing in it Moxy needs |
 
 ### Why not drop it and go manual
@@ -77,18 +77,22 @@ Moxy's values are already value-semantic and its ownership conventions (owned +1
 
 Each is a linear pass over a function, so compile time stays flat. Target: 90% of retain/release calls gone from the compiler's own generated C.
 
-### 4. Checked regions (the new part)
+### 4. Gates: checked regions (the new part)
 
 ```c
 string[] summary(string path) {
-    region {
+    gate {
         Doc d = parse(read_file(path).unwrap());   // thousands of allocations, all bump-allocated
         return d.headings.map((Heading h) => h.title);   // copied out to the heap on return
     }   // the whole arena is freed here in one step
 }
 ```
 
-Inside `region { }`:
+A gate is shaped like Objective-C's `@autoreleasepool { }`, a scoped block that bounds the life of what's made inside it, but the semantics differ on purpose. An autorelease pool still reference counts everything and only postpones some releases, which Objective-C needs because it can't always tell who owns a returned object. Moxy's compiler already tracks ownership, so postponing releases would add work. A gate removes it instead.
+
+`gate` is a contextual word: it means this only directly before `{`, so C code using `gate` as a name keeps compiling.
+
+Inside `gate { }`:
 
 - Every managed allocation comes from a bump arena owned by the block.
 - Objects in the arena have no reference counting: retain and release on them compile to nothing.
@@ -96,9 +100,9 @@ Inside `region { }`:
 
 What makes it safe is escape checking, done by the compiler:
 
-- A value that leaves the region (returned, assigned to something declared outside, stored into an outside collection, passed to a `Future`) is **deep-copied to the normal heap** at that point. Strings, lists, maps, structs and enums can always be copied, so this is automatic.
-- A `ref struct` has identity and can't be copied silently. Letting one escape is a compile error that names the line and suggests moving the allocation out of the region.
-- Raw C pointers into region memory are the user's responsibility, as with any C pointer.
+- A value that leaves the gate (returned, assigned to something declared outside, stored into an outside collection, passed to a `Future`) is **deep-copied to the normal heap** at that point. Strings, lists, maps, structs and enums can always be copied, so this is automatic.
+- A `ref struct` has identity and can't be copied silently. Letting one escape is a compile error that names the line and suggests moving the allocation out of the gate.
+- Raw C pointers into gate memory are the user's responsibility, as with any C pointer.
 
 Arenas exist in Zig, Odin and C, but unchecked: a pointer out of the arena dangles. Cyclone and Rust check region lifetimes, but by making you annotate them. Vale has designed regions but not shipped them. Regions that are checked, need no annotations, and handle escapes by copying values out automatically haven't been done in a C-family language. They fit Moxy because Moxy's values can always be copied, and that's what makes automatic escape handling possible.
 
@@ -113,19 +117,19 @@ No collector by default. Instead:
 - **`unowned`:** a back-pointer with no weak-count bookkeeping, checked in debug builds.
 - **Collector last:** an opt-in trial-deletion pass over `ref struct`s only (`--cycles`), built only if real programs still need it after the warning.
 
-## Order and gates
+## Order and checkpoints
 
 1. Lean objects and iterative release. No language change, fixes the crash and halves `ref struct` memory.
 2. Bench suite in CI with C baselines (`bench/`).
 3. Thread-shared bit and non-atomic counts.
 4. Ownership inference and reuse, after generics.
-5. Gate: allocation-heavy benchmarks within 1.5x of C malloc. If not, stop and rethink before regions.
-6. Regions and escape checking.
+5. Checkpoint: allocation-heavy benchmarks within 1.5x of C malloc. If not, stop and rethink before gates.
+6. Gates and escape checking.
 7. Cycle warning, leak report, `unowned`.
 
 ## Risks
 
-- **Escape checking misses a path.** A missed escape is a use-after-free. Mitigation: debug builds poison freed arenas and check every region pointer on load; the whole test suite runs with that on.
-- **Deep copies on escape are a hidden cost.** Mitigation: `moxy lint` reports every copy-out with its size class, and `--explain-regions` prints them.
+- **Escape checking misses a path.** A missed escape is a use-after-free. Mitigation: debug builds poison freed arenas and check every gate pointer on load; the whole test suite runs with that on.
+- **Deep copies on escape are a hidden cost.** Mitigation: `moxy lint` reports every copy-out with its size class, and `--explain-gates` prints them.
 - **The shared bit is set too eagerly.** Marking a large structure shared walks all of it. Mitigation: mark lazily, at the first retain from the other thread.
 - **Compile time.** All analyses are per function and linear. The self-compile budget (under 100 ms) is checked in CI.
