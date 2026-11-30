@@ -26,14 +26,23 @@ void buf_putc(Buf *b, char c) {
     buf_putn(b, &c, 1);
 }
 
+/* formats straight into the free space, and again only when that was too small */
 void buf_vfmt(Buf *b, const char *fmt, va_list ap) {
-    if (!fmt) return;
+    if (!fmt || buf_plain_vfmt(b, fmt, ap)) return;
+    size_t room = b->data ? b->cap - b->len : 0;
     va_list cp;
     va_copy(cp, ap);
     char probe[1];
-    int n = vsnprintf(probe, sizeof(probe), fmt, cp);
+    int n = vsnprintf(room ? b->data + b->len : probe, room ? room : sizeof(probe), fmt, cp);
     va_end(cp);
-    if (n <= 0) return;
+    if (n <= 0) {
+        if (room) b->data[b->len] = '\0';
+        return;
+    }
+    if ((size_t)n < room) {
+        b->len += (size_t)n;
+        return;
+    }
     reserve(b, (size_t)n);
     vsnprintf(b->data + b->len, (size_t)n + 1, fmt, ap);
     b->len += (size_t)n;

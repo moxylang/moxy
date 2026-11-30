@@ -37,13 +37,19 @@ char *xstrndup(const char *s, size_t n) {
     return p;
 }
 
+/* plain formats without vsnprintf; otherwise one pass for a short result, two for a long one */
 char *xvfmt(const char *fmt, va_list ap) {
     if (!fmt) return xstrdup("");
+    Buf plain = {0};
+    if (buf_plain_vfmt(&plain, fmt, ap)) return buf_take(&plain);
+    buf_free(&plain);
+    char small[256];
     va_list cp;
     va_copy(cp, ap);
-    char probe[1];
-    int n = vsnprintf(probe, sizeof(probe), fmt, cp);
+    int n = vsnprintf(small, sizeof(small), fmt, cp);
     va_end(cp);
+    if (n < 0) return xstrdup("");
+    if ((size_t)n < sizeof(small)) return xstrndup(small, (size_t)n);
     char *p = xmalloc((size_t)n + 1);
     vsnprintf(p, (size_t)n + 1, fmt, ap);
     return p;
