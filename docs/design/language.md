@@ -129,6 +129,29 @@ string s = "hello"[1..3];     // "el": strings are immutable, so a string slice 
 - Signed overflow is undefined in C, so Moxy may check it: debug builds panic with a location on signed `+ - * ` overflow and on division by zero; release builds keep C behavior. Unsigned arithmetic wraps, as in C, always.
 - `wrapping_add`, `checked_add` (returns `T?`) and `saturating_add` (and `sub`, `mul`) on every integer type.
 
+## Compile-time reflection
+
+```c
+string to_json<T>(T v) {
+    string out = "{";
+    static for f in T.fields {
+        static if (f.index > 0) { out += ","; }
+        out += "\"\(f.name)\":\(json(v.[f]))";
+    }
+    return out + "}";
+}
+
+static if (T: Hash) { ... }              // does T implement an interface
+static for c in Shape.variants { print(c.name, c.fields.len); }
+```
+
+- `static for` and `static if` are not valid C, so they can't change the meaning of existing code (the same spelling D uses).
+- `static for x in T.fields` unrolls the body once per field at compile time, per instantiation, like generics. `f.name` is a string literal, `f.type` can be used anywhere a type can (`f.type tmp = v.[f];`), `f.index` is an integer constant.
+- `v.[f]` reads or writes the field `f` names. It is an lvalue.
+- `T.fields` works on structs and `ref struct`s, `T.variants` on Moxy enums (each with `.name` and `.fields`), `T.name` gives the type's display name.
+- `static if (cond)` takes a compile-time condition: integer constants, `f.type == int`, `T: Iface`, `&&`, `||`, `!`. The branch not taken is parsed but not type-checked, so it may use operations the type doesn't support.
+- Nothing exists at run time: no type objects, no tables.
+
 ## Concurrency (Phase 5)
 
 ```c

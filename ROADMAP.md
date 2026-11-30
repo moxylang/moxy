@@ -20,6 +20,7 @@ Bugs that make a first impression worse than any missing feature. All of these w
 - [x] Make reading through a dead `weak` field a panic with a location, not a segfault. (Phase 1's optionals replace this with a compile-time check.)
 - [x] Append in place when a string is uniquely owned. `s = s + "x"` in a loop is quadratic: 100,000 appends take 175 ms.
 - [x] Document that `git submodule update --init libs/goose` is required before `make`, or fail with that command in the message (it already does; mention it in the README build steps).
+- [ ] Failed `assert` messages show the asserted expression and its operand values (`assertion failed: x + 1 == 4 (left: 3, right: 4)`) with the location. Today it prints the whole source line.
 
 ## Phase 1: a language people can build libraries in
 
@@ -97,11 +98,13 @@ Every M step keeps the self-compile budget (under 100 ms), checked in CI. After 
 - [ ] `moxy build --target <triple>` using `zig cc` as the C compiler when installed, for cross-compilation without a toolchain per target.
 - [ ] Windows: MinGW and `zig cc` first, MSVC after. Add a Windows CI job.
 - [x] Incremental adoption guide: adding Moxy to an existing Make, CMake or Meson project, file by file. Make and CMake tested; Meson untested.
+- [ ] `moxy fix`: since a `.c` file renamed to `.mxy` already compiles, offer mechanical modernizations on top: `char *` buffers to `string`, malloc/realloc arrays to `T[]`, tag-plus-union to `enum` with `match`, `goto cleanup` to `defer`. Preview as a diff, apply with `--write`, never change behavior silently.
 
 ## Phase 4: standard library
 
 Built on generics, interfaces and slices. Each module has tests and runs under the sanitizers.
 
+- [ ] Compile-time reflection: `static for f in T.fields { ... }`, `static if`, `value.[f]`, unrolled per type like generics (docs/design/language.md). Needed by `std/json` derive-style mapping and argument parsing, and lets libraries do what the compiler hard-codes for `Eq`, `Hash` and `Format`.
 - [ ] `std/fs`: directories, paths, metadata, walking.
 - [ ] `std/process`: spawn, pipes, exit codes, environment.
 - [ ] `std/net`: TCP, UDP, DNS.
@@ -126,6 +129,7 @@ Built on generics, interfaces and slices. Each module has tests and runs under t
 - [~] Debugger pretty-printers for strings, lists, maps and enums (lldb and gdb), on top of the existing `#line` mapping. LLDB works; GDB untested (no gdb here); enum values inside maps print a wrong tag.
 - [ ] `moxy doc`: generated API docs from comments.
 - [ ] Incremental builds: cache generated C per file and rebuild only what changed.
+- [ ] Fast debug builds. A hello-world `moxy run` takes 212 ms, of which 4 ms is Moxy compiling to C and about 90 ms is `cc` re-parsing the embedded runtime; about 120 ms is unexplained. Find and remove the unexplained part, precompile the runtime once per compiler version instead of per build, and evaluate tcc for debug `moxy run`. Target: hello-world `moxy run` under 60 ms.
 
 ## Phase 7: ecosystem and project
 
