@@ -1,0 +1,17 @@
+struct Pair<A, B> { A first; B second; }
+
+enum Option<T> { Some(T value), None }
+
+T make<T>() {
+    T x = {};
+    return x;
+}
+
+T both<T, U>(T a, T b, U u) { return a; }
+
+void main() {
+    auto a = make();
+    auto b = Option::None;
+    auto c = Pair{ .first = 1 };
+    auto d = both(1, "two", 3);
+}

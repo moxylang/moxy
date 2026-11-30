@@ -1,0 +1,114 @@
+// generic functions: inference from arguments and from the expected type, explicit
+// arguments, lambdas, generic calls inside generic bodies, recursion, values
+
+struct Pair<A, B> {
+    A first;
+    B second;
+}
+
+T first<T>(T[] xs) { return xs[0]; }
+
+T last<T>(T[] xs) { return xs[xs.len - 1]; }
+
+// a generic body calling another generic
+T middle<T>(T[] xs) {
+    if (xs.len < 3) return first(xs);
+    return xs[xs.len / 2];
+}
+
+Pair<B, A> swap<A, B>(Pair<A, B> p) { return Pair<B, A>{ .first = p.second, .second = p.first }; }
+
+U[] map_all<T, U>(T[] xs, fn(T) -> U f) {
+    U[] out = [];
+    for x in xs { out.push(f(x)); }
+    return out;
+}
+
+T fold<T, A>(A[] xs, T start, fn(T, A) -> T f) {
+    T acc = start;
+    for x in xs { acc = f(acc, x); }
+    return acc;
+}
+
+T[] repeat<T>(T x, int n) {
+    T[] out = [];
+    for i in 0..n { out.push(x); }
+    return out;
+}
+
+T make<T>(T seed) { return seed; }
+
+T second<T>(T a, T b) { return b; }
+
+T zero<T>() {
+    T x = {};
+    return x;
+}
+
+void set<T>(T *slot, T value) { *slot = value; }
+
+int depth<T>(T[] xs) {
+    if (xs.is_empty()) return 0;
+    return 1 + depth(xs.slice(1, xs.len));
+}
+
+map[K, V] pairs_to_map<K, V>(Pair<K, V>[] ps) {
+    map[K, V] m = {};
+    for p in ps { m[p.first] = p.second; }
+    return m;
+}
+
+T id<T>(T x) { return x; }
+
+string show<T>(T x) {
+    // printing and interpolation work for every type
+    return "<\(x)>";
+}
+
+T pick<T: Ord>(T a, T b) { return a > b ? a : b; }
+
+namespace geo {
+    struct Vec<T> { T x; T y; }
+    Vec<T> vec<T>(T x, T y) { return Vec<T>{ x, y }; }
+}
+
+void main() {
+    print(first([1, 2, 3]), last(["a", "b"]), middle([1.5, 2.5, 3.5, 4.5]));
+    print(first<long>([10, 20]));
+
+    Pair<string, int> s = swap(Pair{ .first = 1, .second = "x" });
+    print(s.first, s.second);
+
+    string[] labels = map_all([1, 2, 3], (int x) => "#\(x)");
+    print(labels);
+    int total = fold([1, 2, 3, 4], 0, (int acc, int x) => acc + x);
+    string joined = fold(["a", "b"], "", (string acc, string x) => acc + x);
+    print(total, joined);
+
+    print(repeat("ab", 3), repeat<double>(1, 2));
+
+    // the expected type fills in what the arguments don't
+    int z = zero();
+    string e = zero();
+    print(z, e.len);
+
+    int slot = 0;
+    set(&slot, 42);
+    print(slot);
+
+    print(depth([1, 2, 3, 4]));
+    print(pairs_to_map([Pair{ .first = "a", .second = 1 }, Pair{ .first = "b", .second = 2 }]));
+
+    // a named instance is an ordinary function value
+    fn(int) -> int f = id<int>;
+    print(f(9), map_all([1, 2], id<int>));
+
+    print(show(3), show("s"), show(Pair{ .first = 1, .second = true }));
+    print(make(2.5) + 1);
+    // numbers widen: T is double here, not int
+    print(second(1, 2.5), second('a', 66));
+    print(pick(3, 8), pick("pear", "apple"));
+
+    geo::Vec<int> v = geo::vec(3, 4);
+    print(v.x * v.x + v.y * v.y);
+}

@@ -189,6 +189,8 @@ Type *check_cond(Node **slot) {
     } else if (u->kind == TY_RESULT) {
         diag_error((*slot)->loc, "a Result cannot be used as a condition");
         diag_hint("use .is_ok() or match on it");
+    } else if (u->kind == TY_PARAM && !u->bound) {
+        diag_error((*slot)->loc, "a value of type parameter %s cannot be used as a condition", u->name);
     }
     return t;
 }

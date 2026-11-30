@@ -1,0 +1,8 @@
+struct Pair<A, B> { A first; B second; }
+
+T first<T>(T[] xs) { return xs[0]; }
+
+void main() {
+    Pair<int> p;
+    int x = first<int, int>([1]);
+}

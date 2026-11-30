@@ -388,6 +388,23 @@ static Node *parse_primary(void) {
         char *name = parse_path(t);
         Loc loc = t->loc;
         loc.span = (int)strlen(name);
+        TypeRef *targs = NULL;
+        if (at(P_LT) && (is_generic_type(name) || is_generic_fn(name)) && targs_ahead(0, is_generic_fn(name))) {
+            targs = tref_new(TR_NAME, loc);
+            targs->name = name;
+            parse_targs(&targs->targs);
+            if (at(P_LBRACE)) {
+                Node *n = mk(N_STRUCTLIT, loc);
+                n->tref = targs;
+                n->b = parse_initializer();
+                return n;
+            }
+            if (at(P_COLONCOLON) && peek_at(1)->kind == T_IDENT) {
+                next();
+                char *rest = parse_path(next());
+                name = xfmt("%s::%s", name, rest);
+            }
+        }
         if (at(P_LBRACE) && !P.no_struct_lit) {
             const char *last = strrchr(name, ':');
             last = last ? last + 1 : name;
@@ -401,6 +418,7 @@ static Node *parse_primary(void) {
         }
         Node *n = mk(N_IDENT, loc);
         n->name = name;
+        n->tref = targs;
         return n;
     }
     default:

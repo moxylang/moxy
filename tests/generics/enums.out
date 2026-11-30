@@ -1,0 +1,10 @@
+hello 1.5 7 true
+2 -1
+number 1
+text two
+Option<string>::Some("hello")
+Option<double>::None
+c is Option<long>::Some(7)
+fancy
+3
+true true

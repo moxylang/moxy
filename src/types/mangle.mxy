@@ -1,0 +1,108 @@
+#include <string.h>
+
+#include "index.mxy"
+
+Type *type_param(const char *name, int bound) {
+    Type *t = type_new(TY_PARAM);
+    t->name = xstrdup(name);
+    t->cname = xstrdup(name);
+    t->bound = bound;
+    return t;
+}
+
+int type_has_param(Type *t) {
+    t = type_unqual(t);
+    if (!t) return 0;
+    switch (t->kind) {
+    case TY_PARAM: return 1;
+    case TY_PTR: case TY_ARRAY: case TY_LIST: case TY_RESULT: case TY_FUTURE:
+        return type_has_param(t->base);
+    case TY_MAP:
+        return type_has_param(t->key) || type_has_param(t->base);
+    case TY_FUNC: case TY_CLOSURE:
+        if (type_has_param(t->base)) return 1;
+        for (int i = 0; i < t->params.len; i++)
+            if (type_has_param(t->params.items[i])) return 1;
+        return 0;
+    case TY_STRUCT: case TY_ENUM:
+        for (int i = 0; i < t->args.len; i++)
+            if (type_has_param(t->args.items[i])) return 1;
+        return 0;
+    default:
+        return 0;
+    }
+}
+
+static char *wrap(const char *prefix, Type *inner, int exact) {
+    char *a = type_mangle_arg(inner, exact);
+    char *r = xfmt("%s%s", prefix, a);
+    free(a);
+    return r;
+}
+
+/* "unsigned long" -> "ulong", "struct tm" -> "struct_tm" */
+static char *ident_of(const char *s) {
+    char *r = xstrdup(s);
+    for (char *p = r; *p; p++)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9'))) *p = '_';
+    return r;
+}
+
+char *type_mangle_arg(Type *t, int exact) {
+    if (!t) return xstrdup("unknown");
+    if (t->quals & Q_CONST) return wrap("c", type_unqual(t), exact);
+    Type *u = type_unqual(t);
+    char *a, *b, *r;
+    switch (u->kind) {
+    case TY_STRING: return xstrdup("string");
+    case TY_PTR: return wrap("p", u->base, exact);
+    case TY_LIST: return wrap("list_", u->base, exact);
+    case TY_RESULT: return wrap("Result_", u->base, exact);
+    case TY_FUTURE: return wrap("Future_", u->base, exact);
+    case TY_ARRAY: {
+        char *pre = xfmt("arr%ld_", u->len < 0 ? 0 : u->len);
+        r = wrap(pre, u->base, exact);
+        free(pre);
+        return r;
+    }
+    case TY_MAP:
+        a = type_mangle_arg(u->key, exact);
+        b = type_mangle_arg(u->base, exact);
+        r = xfmt("map_%s_%s", a, b);
+        free(a);
+        free(b);
+        return r;
+    case TY_CLOSURE: case TY_FUNC: {
+        Buf buf = {0};
+        buf_put(&buf, u->kind == TY_CLOSURE ? "fn" : "cfn");
+        for (int i = 0; i < u->params.len; i++) {
+            a = type_mangle_arg(u->params.items[i], exact);
+            buf_fmt(&buf, "_%s", a);
+            free(a);
+        }
+        a = type_mangle_arg(u->base, exact);
+        buf_fmt(&buf, "_to_%s", a);
+        free(a);
+        return buf_take(&buf);
+    }
+    case TY_PARAM:
+        return exact ? xfmt("%s#%d", u->name, u->id) : xstrdup(u->name);
+    case TY_STRUCT: case TY_ENUM: case TY_CENUM: case TY_NAMED:
+        if (exact && u->generic && type_has_param(u)) {
+            /* an instance over type parameters: its C name alone doesn't say which ones */
+            Buf buf = {0};
+            buf_put(&buf, u->cname);
+            for (int i = 0; i < u->args.len; i++) {
+                a = type_mangle_arg(u->args.items[i], exact);
+                buf_fmt(&buf, "#%s", a);
+                free(a);
+            }
+            return buf_take(&buf);
+        }
+        return ident_of(u->cname ? u->cname : "anon");
+    case TY_NULL: return xstrdup("null");
+    case TY_UNKNOWN: return xstrdup("unknown");
+    default:
+        return type_mangle(u);
+    }
+}

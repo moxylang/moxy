@@ -51,7 +51,8 @@ static void match_enum(Node *n, Type *t) {
                 if (strchr(arm->name, ':')) {
                     char *prefix = xstrndup(arm->name, strlen(arm->name) - strlen(vname) - 2);
                     Sym *es = lookup_quiet(prefix);
-                    if (!es || !es->type || !type_eq(es->type, t))
+                    int same = es && es->generic ? es->generic == u->generic : es && es->type && type_eq(es->type, t);
+                    if (!same)
                         diag_error(arm->loc, "pattern '%s' does not belong to %s", arm->name, u->name);
                     free(prefix);
                 }

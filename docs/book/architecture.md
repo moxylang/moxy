@@ -44,6 +44,7 @@ The parser is a recursive-descent parser for C11 declarations and statements plu
 | `expr.mxy` | precedence climbing, casts and compound literals, lambdas, interpolation (sub-lexed), pipes desugared to calls |
 | `stmt.mxy` | statements, `for`-in, `match` arms and patterns, `defer`, labels |
 | `top.mxy` | declarations, namespaces, `using`, and conditional directives |
+| `generic.mxy` | a prescan for generic names (`struct Name<`, `name<T>(`), type-parameter and type-argument lists, and the rule that `<` after any other name is less-than |
 
 Each top-level declaration records the preprocessor condition it sits under, for example `defined(DEBUG) && !(X)`, so code generation can reproduce `#if` blocks around everything it emits, even after reordering.
 
@@ -59,6 +60,9 @@ Sema resolves every name and computes a type for every expression.
 | `expr.mxy`, `init.mxy`, `call.mxy`, `method.mxy` | expressions, initializer lists, calls and enum constructors, builtin methods on `string`, lists, maps and `Result` |
 | `conv.mxy` | assignability; inserts `N_CONV` nodes for implicit conversions (C string to `string`, function to closure, capture-free lambda to C function pointer) |
 | `stmt.mxy`, `match.mxy`, `lambda.mxy` | statements, exhaustiveness checking, lambda return inference, lint checks |
+| `generic.mxy`, `infer.mxy` | generics: declarations, the instance cache, type-argument inference (see below) |
+
+Generics are monomorphized in sema. A generic declaration itself is never checked; `ast/copy.mxy` copies it. One copy is checked against the type parameters as opaque `TY_PARAM` types, so errors in a generic body are reported once, at the body. Each distinct argument list gets another copy, resolved under a scope that binds the parameter names to the arguments, and named `Pair__int__string` or `first__long`; from then on it is an ordinary struct, enum or (static) function in `prog`, so code generation knows nothing about generics. Each generic keeps a cache of its instances keyed by the arguments, so every instantiation in the program happens once.
 
 Identifiers that Moxy can't resolve are treated as C (`TY_UNKNOWN`): they pass through, and the C compiler checks them. Values of unknown type can't become lists, maps or other managed values.
 

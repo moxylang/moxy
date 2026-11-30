@@ -1,0 +1,2 @@
+'Pair' is generic; give its type arguments, as in Pair<A, B>
+'id' is generic; call it, or name one instance as id<T>

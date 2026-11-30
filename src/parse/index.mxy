@@ -75,7 +75,24 @@ Node *parse_local_decls(void);
 /* top.mxy */
 Node *parse_decl_group(int top);
 
+/* generic.mxy */
+int is_generic_type(const char *name);
+int is_generic_fn(const char *name);
+int tparam_visible(const char *name);
+int tparams_push(TypeParamList *list);
+void tparams_pop(int depth);
+int targs_ahead(int ahead, int fn);
+int tparams_def_ahead(int ahead);
+int angle_ahead(int ahead);
+void parse_targs(TypeRefList *out);
+void parse_tparams(TypeParamList *out);
+int generic_fn_begin(void);
+void generic_fn_tparams(void);
+TypeParamList generic_fn_take(void);
+void generics_prescan(void);
+
 #include "expr.mxy"
+#include "generic.mxy"
 #include "state.mxy"
 #include "stmt.mxy"
 #include "top.mxy"

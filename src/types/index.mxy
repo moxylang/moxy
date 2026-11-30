@@ -32,7 +32,10 @@ typedef enum {
     TY_NAMED,   /* opaque C type from a header: name */
     TY_UNKNOWN, /* value from C whose type Moxy can't see */
     TY_NULL,    /* type of null */
+    TY_PARAM,   /* a generic's type parameter while its body is checked: name, bound */
 } TypeKind;
+
+typedef struct Generic Generic;
 
 typedef struct {
     Type **items;
@@ -58,6 +61,9 @@ struct Type {
     int managed;  /* cached: -1 unknown */
     int id;
     Type *unqual;
+    Generic *generic; /* an instance of a generic struct or enum, or a TY_PARAM's owner */
+    TypeList args;    /* its type arguments */
+    int bound;        /* TY_PARAM: declared with a bound, so its uses are checked per instance */
 };
 
 extern Type *ty_void, *ty_bool, *ty_char, *ty_schar, *ty_uchar, *ty_short, *ty_ushort, *ty_int,
@@ -96,11 +102,17 @@ Type *type_common(Type *a, Type *b);
 char *type_str(Type *t);
 /* identifier-safe mangling ("list_int") */
 char *type_mangle(Type *t);
+/* readable mangling of a generic's type argument ("int", "pchar", "Pair__int__string");
+   with `exact`, type parameters carry their identity so distinct parameters never collide */
+char *type_mangle_arg(Type *t, int exact);
+Type *type_param(const char *name, int bound);
+int type_has_param(Type *t);
 /* C declaration of `name` with type t (name may be "") */
 char *type_cdecl(Type *t, const char *name);
 
 /* struct field lookup (searches anonymous members); NULL if missing */
 Node *type_field(Type *s, const char *name, Type **ftype, char **path);
 
+#include "mangle.mxy"
 #include "spell.mxy"
 #include "types.mxy"

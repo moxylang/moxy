@@ -153,7 +153,7 @@ char *type_str(Type *t) {
         free(a);
         return buf_take(&buf);
     }
-    case TY_STRUCT: case TY_ENUM: case TY_CENUM: case TY_NAMED:
+    case TY_STRUCT: case TY_ENUM: case TY_CENUM: case TY_NAMED: case TY_PARAM:
         return xstrdup(u->name ? u->name : "anonymous");
     case TY_NULL: return xstrdup("null");
     default: return xstrdup("unknown C value");

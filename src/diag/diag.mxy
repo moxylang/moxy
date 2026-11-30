@@ -29,7 +29,11 @@ const SrcFile *diag_file(int id) {
 int diag_file_count(void) { return files.len; }
 int diag_errors(void) { return nerrors; }
 int diag_warnings(void) { return nwarnings; }
-void diag_quiet_warnings(int on) { quiet_warnings = on; }
+int diag_quiet_warnings(int on) {
+    int was = quiet_warnings;
+    quiet_warnings = on;
+    return was;
+}
 
 void diag_reset(void) {
     nerrors = 0;

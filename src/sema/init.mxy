@@ -5,6 +5,9 @@
 
 Type *check_init(Node **slot, Type *t);
 
+/* set while finishing a generic struct literal whose field values inference already checked */
+int init_prechecked;
+
 static Type *field_path_type(Type *s, const char *path, Loc loc) {
     char *copy = xstrdup(path);
     char *seg = copy;
@@ -58,7 +61,7 @@ static void init_struct(Node *list, Type *t) {
         if (item->kind == N_DESIG && item->name) {
             Type *ft = field_path_type(t, item->name, item->loc);
             if (!ft) continue;
-            check_init(&item->b, ft);
+            if (!init_prechecked || !item->b->type) check_init(&item->b, ft);
             coerce(&item->b, ft, "field initializer");
             Node *f = type_field(t, item->name, NULL, NULL);
             if (f) {
@@ -77,7 +80,7 @@ static void init_struct(Node *list, Type *t) {
             diag_error(item->loc, "too many values for %s", u->name);
             break;
         }
-        check_init(&list->list.items[i], f->type);
+        if (!init_prechecked || !list->list.items[i]->type) check_init(&list->list.items[i], f->type);
         coerce(&list->list.items[i], f->type, "field initializer");
     }
 }

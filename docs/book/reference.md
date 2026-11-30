@@ -5,6 +5,7 @@ Moxy is C11 plus a small set of additions: managed strings, lists and maps, tagg
 - [Lexical structure](#lexical-structure)
 - [Types](#types)
 - [Declarations](#declarations)
+- [Generics](#generics)
 - [Expressions](#expressions)
 - [Statements](#statements)
 - [Pattern matching](#pattern-matching)
@@ -199,6 +200,77 @@ Point q = Point{ .x = 0.0, .y = 0.0 };
 ```
 
 In generated C, namespaced names become `geo__Point` and `geo__dist2`.
+
+## Generics
+
+Structs, `ref struct`s, Moxy enums and functions can take type parameters, written in `<...>` after the name:
+
+```c
+struct Pair<A, B> { A first; B second; }
+enum Option<T> { Some(T value), None }
+ref struct Tree<T> { T value; Tree<T> left; Tree<T> right; }
+
+T first<T>(T[] xs) { return xs[0]; }
+Pair<B, A> swap<A, B>(Pair<A, B> p) { return Pair<B, A>{ .first = p.second, .second = p.first }; }
+```
+
+Generic declarations go at the top level or directly inside a namespace, on their own (not inside a `typedef` or a function body). Unions can't be generic.
+
+### Type arguments
+
+Write the arguments after the name, or leave them out where Moxy can work them out:
+
+```c
+Pair<int, string> p = Pair<int, string>{ .first = 1, .second = "a" };
+auto q = Pair{ .first = 1, .second = "a" };   // from the field values
+Pair<long, string> r = { 2, "b" };            // from the declared type
+
+Option<int> none = Option::None;              // from the declared type
+auto some = Option::Some("x");                // from the payload
+auto other = Option<long>::None;              // written out
+
+int x = first([1, 2, 3]);                     // from the arguments
+long y = first<long>(longs);                  // written out
+int z = make();                               // from the expected type, for T make<T>()
+fn(int) -> int f = id<int>;                   // one instance as a function value
+```
+
+Inference looks at the arguments first, then at the type the result is assigned to, then at lambdas and other values that need a type from context (`(x) => ...`, `{...}`, `[]`, `null`, `Enum::Variant`). When two arguments give a type parameter different number types, the wider one wins (`int` and `double` give `double`); any other disagreement is an error. A type parameter nothing determines is an error that names it:
+
+```
+error: cannot infer type parameter T of make
+  = help: name the type at the call, as in make<int>(...)
+```
+
+Instances are ordinary types: `Pair<int, string>[]` is a list of them, they can be fields, map values and enum payloads, they print as `Pair<int, string> { first: 1, second: "a" }`, and `match` works on generic enums the same way as on others (`Some(v) =>` or `Option::Some(v) =>`).
+
+### Where `<` starts a type-argument list
+
+`<` after a name opens type arguments only when the program declares that name as a generic struct, enum or function (in any file it includes). Everywhere else it is C's less-than, so `a < b` keeps meaning what it means in C. In an expression the list must also be followed by `(`, `{` or `::` (or, after a generic function's name, by `;`, `,`, `)`, `]` or `}`), and a closing `>>` closes two lists. Writing type arguments after a name that isn't generic is an error: `'Point' is not generic; it takes no type arguments`.
+
+### Type parameters inside a generic
+
+A generic body is checked once, where it is written, with each type parameter standing for an unknown type. Without a bound, a type parameter's values can be copied, assigned, passed, returned, stored in lists, maps, structs and enums, printed and interpolated, and nothing else: `a + b`, `a == b`, `if (a)`, casts and field access are errors in the body, whatever the instances would be.
+
+```c
+T add<T>(T a, T b) { return a + b; }
+// error: '+' is not defined between T and T
+```
+
+A bound names interfaces after a colon: `<T: Ord>`, `<K: Hash + Eq>`. Interfaces don't exist yet, so bounds are recorded but not checked against anything. Until they are, a bounded parameter's uses are checked for each instance instead, and an error there points at the body with a note naming the instantiation:
+
+```c
+T bigger<T: Ord>(T a, T b) { return a > b ? a : b; }
+bigger(1, 2);       // fine
+bigger(p, p);       // error: '>' is not defined between P and P
+                    // note: in bigger<P>, instantiated here
+```
+
+A name in a generic declaration that looks like a type parameter (`U`, `K2`) but isn't declared is an error, `unknown type parameter 'U'`, instead of being taken for a C type.
+
+### What it compiles to
+
+Each distinct set of type arguments gets its own C struct, enum or function, named after the generic and its arguments: `Pair<int, string>` is `struct Pair__int__string`, `first<long>` is `first__long`, and `Option<char *>` is `Option__pchar` (pointers spell `p`, `const` spells `c`, lists `list_`, namespaces prefix as usual: `geo__Vec__double`). Instances are made once per program, however many files use them, and only for the arguments actually used. Instance functions are `static`. Generic declarations can't be repeated under different `#if` conditions yet.
 
 ## Expressions
 

@@ -53,7 +53,7 @@ static const Method *find_method(const Method *table, const char *name) {
 
 static int sortable(Type *t) {
     Type *u = type_unqual(t);
-    return type_is_arith(u) || u->kind == TY_STRING;
+    return type_is_arith(u) || u->kind == TY_STRING || type_is_unknownish(u);
 }
 
 static void arg(Node *call, int i, Type *t, const char *what) {

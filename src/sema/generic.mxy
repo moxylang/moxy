@@ -1,0 +1,410 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Generics are monomorphized. A generic declaration is never checked as written: its
+   body is checked once against its own type parameters (opaque TY_PARAM types), which is
+   where errors in it are reported, and each distinct set of type arguments gets a copy
+   resolved and checked with the parameters bound to real types. That copy is an ordinary
+   struct, enum or function to the rest of the compiler, named Pair__int__string. One cache
+   per generic, keyed by the arguments, makes every instantiation program-wide happen once. */
+
+typedef struct {
+    Generic **items;
+    int len;
+    int cap;
+} GenericList;
+
+typedef struct {
+    Node *fn;
+    Generic *g;
+    Loc site;
+    int depth;
+} Instance;
+
+typedef struct {
+    Instance *items;
+    int len;
+    int cap;
+} InstanceList;
+
+static GenericList generics;
+static InstanceList instances;
+static int inst_depth;    /* instantiation depth of the instance being checked */
+static int nesting;       /* struct instances completing inside each other */
+static int resolving_targs;
+enum { MAX_DEPTH = 48 };
+
+void generics_reset(void) {
+    generics.len = 0;
+    instances.len = 0;
+    inst_depth = 0;
+    nesting = 0;
+    resolving_targs = 0;
+}
+
+/* single capital letters and the like: names that are type parameters, not C typedefs */
+int param_like(const char *name) {
+    size_t n = strlen(name);
+    if (n == 0 || n > 2 || name[0] < 'A' || name[0] > 'Z') return 0;
+    return n == 1 || (name[1] >= 'A' && name[1] <= 'Z') || (name[1] >= '0' && name[1] <= '9');
+}
+
+int in_generic_scope(void) {
+    for (Scope *s = cur_scope; s; s = s->parent)
+        if (s->tparams) return 1;
+    return 0;
+}
+
+static Scope *binding_scope(Generic *g, TypeList *args) {
+    Scope *s = xcalloc(1, sizeof(Scope));
+    s->parent = ns_scope(g->decl->ns);
+    s->kind = SC_NS;
+    s->ns = xstrdup(g->decl->ns ? g->decl->ns : "");
+    s->tparams = 1;
+    for (int i = 0; i < g->decl->tparams.len; i++) {
+        TypeParam *tp = &g->decl->tparams.items[i];
+        Sym *p = sym_new(S_TYPE, tp->name, tp->loc);
+        p->type = args->items[i];
+        p->used = 1;
+        scope_declare(s, p);
+    }
+    return s;
+}
+
+static const char *kind_word(Node *n) {
+    return n->kind == N_FUNC ? "function" : n->kind == N_ENUM ? "enum" : "struct";
+}
+
+/* a top-level struct, enum or function with type parameters; returns 0 for anything else */
+int declare_generic(Node *n) {
+    if (!n->tparams.len) return 0;
+    Scope *s = ns_scope(n->ns);
+    Sym *existing = scope_get(s, n->name);
+    if (existing && existing->generic && n->kind == N_FUNC && existing->generic->decl->kind == N_FUNC) {
+        Generic *g = existing->generic;
+        if (!n->a) return 1;
+        if (!g->decl->a) {
+            g->decl = n;
+            existing->decl = n;
+            existing->loc = n->loc;
+            return 1;
+        }
+        diag_error(n->loc, "function '%s' is defined twice", n->name);
+        diag_note(existing->loc, "first definition is here");
+        return 1;
+    }
+    if (existing) {
+        Node *prev = existing->decl;
+        if (prev && (prev->cond || n->cond) && !str_eq(prev->cond, n->cond))
+            diag_error(n->loc, "'%s' is declared again under another #if condition; generic declarations can't vary by #if yet", n->name);
+        else
+            diag_error(n->loc, "'%s' is already declared", n->name);
+        if (existing->loc.line) diag_note(existing->loc, "first declaration is here");
+        return 1;
+    }
+    if (n->kind == N_STRUCT && (n->flags & F_UNION)) {
+        diag_error(n->loc, "generic unions are not supported");
+        return 1;
+    }
+    Generic *g = xcalloc(1, sizeof(Generic));
+    g->decl = n;
+    Sym *sym = sym_new(n->kind == N_FUNC ? S_FUNC : S_TYPE, n->name, n->loc);
+    sym->generic = g;
+    sym->global = 1;
+    sym->decl = n;
+    sym->cname = cname_for(n->ns, n->name);
+    g->sym = sym;
+    scope_declare(s, sym);
+    for (int i = 0; i < n->tparams.len; i++) {
+        TypeParam *tp = &n->tparams.items[i];
+        Type *p = type_param(tp->name, tp->bounds.len > 0);
+        p->generic = g;
+        vec_push(g->params, p);
+    }
+    g->scope = binding_scope(g, &g->params);
+    vec_push(generics, g);
+    return 1;
+}
+
+static char *display_name(Generic *g, TypeList *args) {
+    Buf b = {0};
+    buf_fmt(&b, "%s<", g->decl->name);
+    for (int i = 0; i < args->len; i++) {
+        char *a = type_str(args->items[i]);
+        buf_fmt(&b, "%s%s", i ? ", " : "", a);
+        free(a);
+    }
+    buf_put(&b, ">");
+    return buf_take(&b);
+}
+
+static char *mangled(Generic *g, TypeList *args, int exact) {
+    Buf b = {0};
+    if (!exact) buf_put(&b, g->sym->cname);
+    for (int i = 0; i < args->len; i++) {
+        char *a = type_mangle_arg(args->items[i], exact);
+        buf_fmt(&b, "__%s", a);
+        free(a);
+    }
+    return buf_take(&b);
+}
+
+/* structs defined while checking something over type parameters are never generated;
+   instances of generic structs made meanwhile are real and stay */
+static void drop_local_structs(int from) {
+    int keep = from;
+    for (int j = from; j < prog.structs.len; j++) {
+        Node *d = prog.structs.items[j];
+        if (d->type && d->type->generic) prog.structs.items[keep++] = d;
+    }
+    prog.structs.len = keep;
+}
+
+static int abstract_args(TypeList *args) {
+    for (int i = 0; i < args->len; i++)
+        if (type_has_param(args->items[i])) return 1;
+    return 0;
+}
+
+/* Pair<int, string>: the struct or enum for these arguments, made on first use */
+Type *generic_type(Generic *g, TypeList args, Loc loc) {
+    /* its declaration has errors, already reported once */
+    if (g->failed && !abstract_args(&args)) return ty_unknown;
+    char *key = mangled(g, &args, 1);
+    Type *t = strmap_get(&g->insts, key);
+    if (t) {
+        free(key);
+        return t;
+    }
+    if (nesting >= MAX_DEPTH) {
+        char *name = display_name(g, &args);
+        diag_error(loc, "instantiating %s never ends: each instance needs a larger one", name);
+        free(name);
+        free(key);
+        return ty_unknown;
+    }
+    Node *d = node_copy(g->decl);
+    d->flags |= F_INSTANCE;
+    t = type_new(g->decl->kind == N_ENUM ? TY_ENUM : TY_STRUCT);
+    t->generic = g;
+    t->args = args;
+    t->name = display_name(g, &args);
+    t->cname = mangled(g, &args, 0);
+    t->decl = d;
+    t->is_ref = (d->flags & F_REF) != 0;
+    d->type = t;
+    if (d->kind == N_ENUM) {
+        t->simple = 1;
+        for (int i = 0; i < d->list.len; i++)
+            if (d->list.items[i]->params.len) t->simple = 0;
+    }
+    strmap_put(&g->insts, key, t);
+    free(key);
+    Scope *saved = cur_scope;
+    FnCtx *saved_fn = cur_fn;
+    cur_scope = binding_scope(g, &args);
+    cur_fn = NULL;
+    nesting++;
+    int structs = prog.structs.len;
+    if (d->kind == N_ENUM) complete_enum(d);
+    else complete_struct(d);
+    /* structs defined inside its fields: complete them here, under the same arguments */
+    for (int j = structs; j < prog.structs.len; j++) {
+        Node *x = prog.structs.items[j];
+        if (x->flags & F_INSTANCE) continue;
+        x->flags |= F_INSTANCE;
+        complete_struct(x);
+    }
+    nesting--;
+    cur_scope = saved;
+    cur_fn = saved_fn;
+    if (abstract_args(&args)) {
+        drop_local_structs(structs);
+    } else {
+        if (d->kind == N_ENUM) vec_push(prog.enums, d);
+        else vec_push(prog.structs, d);
+    }
+    return t;
+}
+
+/* the struct or enum over its own parameters: what inference matches against */
+Type *generic_self(Generic *g) {
+    if (!g->self) {
+        g->self = generic_type(g, g->params, g->decl->loc);
+        g->sym->type = g->self;
+    }
+    return g->self;
+}
+
+/* the function's signature over its own parameters */
+Type *generic_signature(Generic *g) {
+    if (!g->pattern) {
+        Node *fn = node_copy(g->decl);
+        fn->sym = g->sym;
+        g->sym->members = g->scope;
+        g->pattern = fn;
+        resolve_signature(fn);
+    }
+    return type_unqual(g->sym->type);
+}
+
+/* first<long>: the function for these arguments; its body is checked with the others */
+Sym *generic_fn(Generic *g, TypeList args, Loc site) {
+    char *key = mangled(g, &args, 1);
+    Sym *s = strmap_get(&g->insts, key);
+    if (s) {
+        free(key);
+        return s;
+    }
+    Node *fn = node_copy(g->decl);
+    fn->flags |= F_INSTANCE | F_STATIC;
+    s = sym_new(S_FUNC, g->decl->name, g->decl->loc);
+    free(s->name);
+    s->name = display_name(g, &args);
+    s->cname = mangled(g, &args, 0);
+    s->global = 1;
+    s->has_body = 1;
+    s->decl = fn;
+    s->members = binding_scope(g, &args);
+    fn->sym = s;
+    strmap_put(&g->insts, key, s);
+    free(key);
+    resolve_signature(fn);
+    Instance in = {fn, g, site, inst_depth + 1};
+    vec_push(instances, in);
+    vec_push(prog.funcs, fn);
+    return s;
+}
+
+/* resolve every generic struct and enum over its own parameters */
+void generics_prepare(void) {
+    for (int i = 0; i < generics.len; i++) {
+        Generic *g = generics.items[i];
+        if (g->decl->kind == N_FUNC) continue;
+        int before = diag_errors();
+        generic_self(g);
+        if (diag_errors() > before) g->failed = 1;
+    }
+}
+
+/* check every generic function body once, against its own type parameters */
+void generics_check_patterns(void) {
+    for (int i = 0; i < generics.len; i++) {
+        Generic *g = generics.items[i];
+        if (g->decl->kind != N_FUNC) continue;
+        if (!g->decl->a) {
+            diag_error(g->decl->loc, "generic function '%s' has no body", g->decl->name);
+            g->failed = 1;
+            continue;
+        }
+        int before = diag_errors();
+        generic_signature(g);
+        int lambdas = prog.lambdas.len, cenums = prog.cenums.len, structs = prog.structs.len;
+        check_function(g->pattern);
+        if (diag_errors() > before) g->failed = 1;
+        /* lambdas and local types of the pattern are never generated; instances get their own */
+        prog.lambdas.len = lambdas;
+        prog.cenums.len = cenums;
+        drop_local_structs(structs);
+    }
+}
+
+static Instance *instance_of(Node *fn) {
+    for (int i = 0; i < instances.len; i++)
+        if (instances.items[i].fn == fn) return &instances.items[i];
+    return NULL;
+}
+
+/* check an instance's body; errors in it name the use that asked for it */
+int check_instance(Node *fn) {
+    if (!(fn->flags & F_INSTANCE)) return 0;
+    Instance *in = instance_of(fn);
+    if (!in) return 0;
+    if (in->g->failed) return 1;
+    if (in->depth > MAX_DEPTH) {
+        diag_error(in->site, "instantiating %s never ends: each instance needs a larger one", fn->sym->name);
+        in->g->failed = 1;
+        return 1;
+    }
+    Loc site = in->site;
+    int depth = in->depth;
+    char *name = fn->sym->name;
+    int before = diag_errors();
+    int saved_lint = lint_mode;
+    int saved_depth = inst_depth;
+    int quiet = diag_quiet_warnings(1);
+    lint_mode = 0;
+    inst_depth = depth;
+    check_function(fn);
+    inst_depth = saved_depth;
+    lint_mode = saved_lint;
+    diag_quiet_warnings(quiet);
+    if (diag_errors() > before) diag_note(site, "in %s, instantiated here", name);
+    return 1;
+}
+
+static int targs_arity(Generic *g, TypeRef *tr) {
+    int want = g->params.len, got = tr->targs.len;
+    if (want == got) return 1;
+    diag_error(tr->loc, "%s takes %d type argument%s, got %d", g->decl->name, want, want == 1 ? "" : "s", got);
+    diag_note(g->decl->loc, "%s %s is declared here", kind_word(g->decl), g->decl->name);
+    return 0;
+}
+
+/* resolve the written type arguments into binds; 0 after reporting an error */
+int explicit_targs(Generic *g, TypeRef *tr, Type **binds) {
+    if (!targs_arity(g, tr)) return 0;
+    int ok = 1;
+    for (int i = 0; i < tr->targs.len; i++) {
+        resolving_targs++;
+        Type *t = resolve_type(tr->targs.items[i]);
+        resolving_targs--;
+        Type *u = type_unqual(t);
+        if (u->kind == TY_VOID) {
+            diag_error(tr->targs.items[i]->loc, "void cannot be a type argument");
+            ok = 0;
+        } else if (u->kind == TY_UNKNOWN) {
+            ok = 0;
+        }
+        binds[i] = t;
+    }
+    return ok;
+}
+
+/* a written Name<args> in a type */
+Type *resolve_generic_ref(TypeRef *tr) {
+    Sym *s = lookup_quiet(tr->name);
+    if (!s || !s->generic || s->kind != S_TYPE) {
+        if (s && s->kind == S_TYPE) diag_error(tr->loc, "'%s' is not generic; it takes no type arguments", tr->name);
+        else diag_error(tr->loc, "unknown generic type '%s'", tr->name);
+        return ty_unknown;
+    }
+    Generic *g = s->generic;
+    s->used = 1;
+    Type **binds = xcalloc((size_t)g->params.len + 1, sizeof(Type *));
+    if (!explicit_targs(g, tr, binds)) {
+        free(binds);
+        return ty_unknown;
+    }
+    TypeList args = {0};
+    for (int i = 0; i < g->params.len; i++) vec_push(args, binds[i]);
+    free(binds);
+    return generic_type(g, args, tr->loc);
+}
+
+/* an unknown name where a type parameter was likely meant */
+int unknown_param_name(TypeRef *tr) {
+    if (!param_like(tr->name)) return 0;
+    if (in_generic_scope()) {
+        diag_error(tr->loc, "unknown type parameter '%s'", tr->name);
+        diag_hint("declare it in the '<...>' list after the name");
+        return 1;
+    }
+    if (resolving_targs) {
+        diag_error(tr->loc, "unknown type '%s'", tr->name);
+        return 1;
+    }
+    return 0;
+}

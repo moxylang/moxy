@@ -197,7 +197,7 @@ void types_prescan(void) {
 }
 
 int is_type_name(Token *t) {
-    return t->kind == T_IDENT && types_has(t->text);
+    return t->kind == T_IDENT && (types_has(t->text) || tparam_visible(t->text));
 }
 
 static int is_type_keyword(TokKind k) {

@@ -24,7 +24,8 @@ struct Sym {
     int has_body;
     int resolving;
     FnCtx *owner;
-    Scope *members;
+    Scope *members;  /* S_NS: the namespace; S_FUNC: the type-parameter scope of a generic or instance */
+    Generic *generic; /* a generic struct, enum or function */
 };
 
 enum { SC_GLOBAL, SC_NS, SC_FUNC, SC_BLOCK };
@@ -42,6 +43,19 @@ struct Scope {
     int kind;
     char *ns;        /* namespace path for SC_NS/SC_GLOBAL ("" for global) */
     ScopeList imports;
+    int tparams;     /* binds a generic's type parameter names */
+};
+
+/* a generic struct, enum or function, and its instances */
+struct Generic {
+    Node *decl;      /* as parsed; only copies of it are ever checked */
+    Sym *sym;
+    TypeList params; /* one TY_PARAM per type parameter */
+    Scope *scope;    /* binds the parameter names to params */
+    Type *self;      /* struct or enum over its own parameters */
+    Node *pattern;   /* function: the copy checked once, at its definition */
+    StrMap insts;    /* exact argument key -> Type * or Sym * */
+    int failed;      /* its definition has errors, so instances aren't checked again */
 };
 
 struct FnCtx {
@@ -155,11 +169,39 @@ Node *find_variant(Type *e, const char *name);
 void check_stmt(Node *n);
 void check_block_list(NodeList *list);
 void check_function(Node *fn);
+void complete_enum(Node *n);
+void resolve_signature(Node *fn);
+Type *check_init(Node **slot, Type *t);
+extern int init_prechecked;
+
+/* generic.mxy */
+void generics_reset(void);
+int declare_generic(Node *n);
+Type *generic_self(Generic *g);
+Type *generic_signature(Generic *g);
+Type *generic_type(Generic *g, TypeList args, Loc loc);
+Sym *generic_fn(Generic *g, TypeList args, Loc site);
+void generics_prepare(void);
+void generics_check_patterns(void);
+int unknown_param_name(TypeRef *tr);
+int check_instance(Node *fn);
+int in_generic_scope(void);
+int param_like(const char *name);
+Type *resolve_generic_ref(TypeRef *tr);
+int explicit_targs(Generic *g, TypeRef *tr, Type **binds);
+
+/* infer.mxy */
+Type *check_generic_call(Node *n, Sym *s, Type *expected);
+Type *generic_structlit(Node *n, Type *expected);
+Type *generic_variant(Node *n, Generic *g, const char *variant, Type *expected);
+Type *generic_fn_value(Node *n, Sym *s);
 
 #include "call.mxy"
 #include "conv.mxy"
 #include "decl.mxy"
 #include "expr.mxy"
+#include "generic.mxy"
+#include "infer.mxy"
 #include "init.mxy"
 #include "lambda.mxy"
 #include "match.mxy"

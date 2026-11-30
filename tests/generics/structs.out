@@ -1,0 +1,15 @@
+1 one
+2.5 two
+3 c
+5
+in true
+1 one
+6 six
+7 seven
+3
+Pair<int, string> { first: 1, second: "one" }
+p is Pair<int, string> { first: 1, second: "one" }, q.second is two
+Pair<int, Pair<string, bool>> { first: 5, second: Pair<string, bool> { first: "in", second: true } }
+2.0 y second box
+inner 3
+one changed

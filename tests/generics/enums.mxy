@@ -1,0 +1,70 @@
+// generic enums: constructors, inference, match, printing
+
+enum Option<T> {
+    Some(T value),
+    None
+}
+
+enum Either<L, R> {
+    Left(L value),
+    Right(R value)
+}
+
+enum Tagged<T> {
+    Plain,
+    Fancy
+}
+
+T or_else<T>(Option<T> o, T fallback) {
+    match o {
+        Some(v) => return v,
+        None => return fallback,
+    }
+}
+
+Option<int> find(int[] xs, int want) {
+    for i, x in xs {
+        if (x == want) return Option::Some(i);
+    }
+    return Option::None;
+}
+
+string describe(Either<int, string> e) {
+    match e {
+        Either::Left(n) => return "number \(n)",
+        Either::Right(s) => return "text \(s)",
+    }
+}
+
+void main() {
+    // the argument comes from the payload, the declared type, or is written out
+    auto a = Option::Some("hello");
+    Option<double> b = Option::None;
+    auto c = Option<long>::Some(7);
+    auto d = Option<bool>::None;
+    print(or_else(a, "none"), or_else(b, 1.5), or_else(c, 0), or_else(d, true));
+
+    print(or_else(find([4, 5, 6], 6), -1), or_else(find([4, 5, 6], 9), -1));
+
+    Either<int, string>[] es = [Either::Left(1), Either::Right("two")];
+    for e in es { print(describe(e)); }
+
+    print(a);
+    print(b);
+    print("c is \(c)");
+
+    Tagged<int> t = Tagged::Fancy;
+    match t {
+        Plain => print("plain"),
+        Fancy => print("fancy"),
+    }
+
+    // instances nest and compare
+    Option<Option<int>> nested = Option::Some(Option::Some(3));
+    match nested {
+        Some(inner) => print(or_else(inner, 0)),
+        None => print("none"),
+    }
+    Option<int> x = Option::Some(2), y = Option::Some(2);
+    print(x == y, x != Option::None);
+}

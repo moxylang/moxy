@@ -34,7 +34,7 @@ static int is_stringish(Type *t) {
     return t && (t->kind == TY_STRING || type_is_char_ptr(t));
 }
 
-static Type *check_ident(Node *n) {
+static Type *check_ident(Node *n, Type *expected) {
     Sym *s = lookup(n->name, n->loc);
     if (s) {
         n->sym = s;
@@ -47,6 +47,7 @@ static Type *check_ident(Node *n) {
             n->lvalue = 1;
             return s->type;
         case S_FUNC:
+            if (s->generic) return generic_fn_value(n, s);
             return s->type ? s->type : ty_unknown;
         case S_CONST:
             return s->type;
@@ -72,7 +73,7 @@ static Type *check_ident(Node *n) {
         Sym *e = lookup_quiet(prefix);
         free(prefix);
         if (e && e->kind == S_TYPE && e->type && type_unqual(e->type)->kind == TY_ENUM)
-            return variant_ctor(n, e, last + 2, NULL);
+            return variant_ctor(n, e, last + 2, expected);
         diag_error(n->loc, "unknown name '%s'", n->name);
         return ty_unknown;
     }
@@ -125,15 +126,32 @@ static Type *check_unary(Node *n) {
     }
 }
 
+/* Enum::Variant beside a value: x == Option::None */
+static int variant_path(Node *e) {
+    Node *id = e->kind == N_CALL ? e->a : e;
+    return id->kind == N_IDENT && strstr(id->name, "::") != NULL;
+}
+
 static Type *check_binary(Node *n) {
     Type *a = check_expr(&n->a, NULL);
-    Type *b = check_expr(&n->b, NULL);
+    int eq = n->op == P_EQ || n->op == P_NE;
+    Type *b = check_expr(&n->b, eq && variant_path(n->b) ? a : NULL);
     Type *ua = type_unqual(a), *ub = type_unqual(b);
     int op = n->op;
     if (op == P_ANDAND || op == P_OROR) {
         check_cond(&n->a);
         check_cond(&n->b);
         return ty_bool;
+    }
+    if ((ua->kind == TY_PARAM && !ua->bound) || (ub->kind == TY_PARAM && !ub->bound)) {
+        Type *p = ua->kind == TY_PARAM && !ua->bound ? ua : ub;
+        char *as = type_str(a), *bs = type_str(b);
+        diag_error(n->loc, "'%s' is not defined between %s and %s", tok_spell((TokKind)op), as, bs);
+        diag_hint("%s is a type parameter with no bound, so its values can only be copied, passed and stored",
+                  p->name);
+        free(as);
+        free(bs);
+        return op == P_EQ || op == P_NE || op == P_LT || op == P_GT || op == P_LE || op == P_GE ? ty_bool : ty_unknown;
     }
     if (ua->kind == TY_STRING || ub->kind == TY_STRING) {
         int other_null = ua->kind == TY_NULL || ub->kind == TY_NULL;
@@ -328,6 +346,15 @@ static Type *check_cast(Node *n) {
     Type *to = resolve_type(n->tref);
     Type *from = check_expr(&n->a, to);
     Type *ut = type_unqual(to), *uf = type_unqual(from);
+    if ((ut->kind == TY_PARAM && !ut->bound) || (uf->kind == TY_PARAM && !uf->bound)) {
+        if (type_eq(ut, uf)) return to;
+        char *a = type_str(from), *b = type_str(to);
+        diag_error(n->loc, "cannot cast %s to %s", a, b);
+        diag_hint("a type parameter with no bound has no conversions");
+        free(a);
+        free(b);
+        return to;
+    }
     if (ut->kind == TY_STRING) {
         if (uf->kind == TY_STRING || uf->kind == TY_NULL) return to;
         if (type_is_char_ptr(uf) || type_is_unknownish(uf)) {
@@ -438,9 +465,9 @@ static Type *check_inner(Node **slot, Type *expected) {
         if (!s || s->kind != S_VAR) return ty_null;
         n->kind = N_IDENT;
         n->name = xstrdup("null");
-        return check_ident(n);
+        return check_ident(n, expected);
     }
-    case N_IDENT: return check_ident(n);
+    case N_IDENT: return check_ident(n, expected);
     case N_UNARY: return check_unary(n);
     case N_POSTFIX:
         check_expr(&n->a, NULL);
@@ -485,13 +512,29 @@ static Type *check_inner(Node **slot, Type *expected) {
         return t;
     }
     case N_STRUCTLIT: {
-        Type *t = resolve_type(n->tref);
+        Type *t = generic_structlit(n, expected);
+        if (t) n->tref->resolved = t;
+        else t = resolve_type(n->tref);
         Type *u = type_unqual(t);
-        if (u->kind != TY_STRUCT || !u->decl) {
-            diag_error(n->loc, "'%s' is not a struct defined in Moxy", n->tref->name);
+        if (u->kind == TY_UNKNOWN) {
+            init_prechecked = 0;
             return ty_unknown;
         }
-        check_init(&n->b, t);
+        if (u->kind != TY_STRUCT || !u->decl) {
+            diag_error(n->loc, "'%s' is not a struct defined in Moxy", n->tref->name);
+            init_prechecked = 0;
+            return ty_unknown;
+        }
+        int pre = init_prechecked;
+        init_prechecked = 0;
+        if (pre && n->b->kind == N_INITLIST) {
+            /* nested lists start unchecked, so only the top level skips typed values */
+            init_prechecked = 1;
+            check_init(&n->b, t);
+            init_prechecked = 0;
+        } else {
+            check_init(&n->b, t);
+        }
         return t;
     }
     case N_INITLIST:

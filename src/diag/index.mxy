@@ -20,7 +20,8 @@ void diag_hint(const char *fmt, ...);
 int diag_errors(void);
 int diag_warnings(void);
 void diag_reset(void);
-void diag_quiet_warnings(int on);
+/* returns the previous setting */
+int diag_quiet_warnings(int on);
 /* where diag_bail jumps instead of exiting (NULL to exit) */
 void diag_set_recover(jmp_buf *jb);
 _Noreturn void diag_bail(void);
