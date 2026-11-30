@@ -1,0 +1,19 @@
+// impl, interface, dyn, self and Self stay ordinary names outside their syntax
+int impl = 1;
+int interface = 2;
+
+int dyn(int self) { return self * 10; }
+
+struct Self { int v; }
+
+typedef struct { int n; } Buf;
+
+int Self_total(Self s, Buf b) { return s.v + b.n; }
+
+void main() {
+    int self = 3;
+    int dyn2 = dyn(self);
+    Self s = Self{ 4 };
+    Buf b = Buf{ 5 };
+    print(impl + interface, dyn2, s.v, Self_total(s, b));
+}

@@ -109,6 +109,8 @@ CExpr gen_conv(Node *n, Ctx *c) {
     }
     case CV_LAMBDA_FNPTR:
         return bor(xfmt("__mxy_lambda%d", n->a->id));
+    case CV_TO_DYN:
+        return gen_to_dyn(n, c);
     default: {
         char *e = gen_borrow(n->a, c);
         char *t = ctype(n->type);
@@ -359,6 +361,8 @@ static CExpr gen_binary(Node *n, Ctx *c) {
         char *a = gen_borrow(n->a, c), *b = gen_borrow(n->b, c);
         return bor(xfmt("(mxy_str_cmp(%s, %s) %s 0)", a, b, cmp_op(n->op)));
     }
+    case B_OP_EQ: case B_OP_CMP:
+        return gen_op_method(n, c);
     case B_VAL_EQ: {
         char *a = gen_borrow(n->a, c), *b = gen_borrow(n->b, c);
         char *ta = hoist(c, a, n->a->type, 0), *tb = hoist(c, b, n->b->type, 0);

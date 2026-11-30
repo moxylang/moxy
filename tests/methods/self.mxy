@@ -1,0 +1,38 @@
+// self is implicit, exists only in methods that take it, and can't be reassigned
+struct P { int x; }
+
+impl P {
+    int bad(P self) { return 0; }
+    static int stat() { return self.x; }
+    void reset() { self = P{ 0 }; }
+    static P make() { return P{ 1 }; }
+    int get() { return self.x; }
+}
+
+impl int { int twice() { return *self * 2; } }
+
+impl Eq for int {
+    bool eq(int o) { return true; }
+}
+
+impl Drop for int {
+    void drop() {}
+}
+
+interface Shape { double area(); }
+
+struct S { int y; }
+
+impl Drop for S {
+    void drop() {}
+}
+
+void main() {
+    P p = P{ 1 };
+    p.make();
+    P::get();
+    S s = S{ 1 };
+    s.drop();
+    p.nothing();
+    P::nothing();
+}

@@ -26,7 +26,7 @@ typedef struct {
 typedef struct {
     char *name;
     Loc loc;
-    TypeRefList bounds; /* interface names; stored, not yet checked */
+    TypeRefList bounds; /* interfaces it must implement: Ord, Into<string> */
 } TypeParam;
 
 typedef struct {
@@ -50,6 +50,7 @@ typedef enum {
     TR_FUTURE,  /* inner */
     TR_CLOSURE, /* inner = return, params */
     TR_TAG,     /* struct/union/enum tag: tag = K_STRUCT..., name, def */
+    TR_DYN,     /* dyn Iface: name, targs */
 } TypeRefKind;
 
 struct TypeRef {
@@ -96,6 +97,8 @@ typedef enum {
     N_USING,       /* name = namespace path */
     N_DIRECTIVE,   /* text */
     N_STATIC_ASSERT, /* a = cond, b = message */
+    N_IMPL,        /* tref = target, a = N_TYPEARG (interface) | NULL, tparams, list = N_FUNC methods */
+    N_INTERFACE,   /* name, tparams, list = N_FUNC (a = default body | NULL) */
 
     /* statements */
     N_BLOCK,       /* list */
@@ -174,6 +177,9 @@ enum {
     F_ARROWPATTERN = 1 << 12,
     F_PARENS = 1 << 13,
     F_INSTANCE = 1 << 14, /* a copy of a generic declaration made for one set of type arguments */
+    F_METHOD = 1 << 15,   /* declared in an impl or interface block */
+    F_SELF = 1 << 16,     /* a method with a receiver: params[0] is the implicit `self` */
+    F_DEFAULT = 1 << 17,  /* an interface's default body, copied into an impl */
 };
 
 struct Node {

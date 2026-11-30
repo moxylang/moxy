@@ -1,0 +1,85 @@
+// Drop runs once per released value, before its fields are released
+int drops = 0;
+
+struct Handle { int fd; }
+
+impl Drop for Handle {
+    void drop() {
+        drops++;
+        print("close", self.fd);
+    }
+}
+
+ref struct Conn { string name; Handle h; }
+
+impl Drop for Conn {
+    void drop() { print("conn", self.name, "closing", self.h.fd); }
+}
+
+enum Res { File(Handle h), Mem(string tag), Nothing }
+
+impl Drop for Res {
+    void drop() {
+        match *self {
+            File(h) => print("res file", h.fd),
+            Mem(t) => print("res mem", t),
+            Nothing => print("res nothing"),
+        }
+    }
+}
+
+struct Guard<T> { T value; string label; }
+
+impl<T> Drop for Guard<T> {
+    void drop() { print("guard", self.label, self.value); }
+}
+
+Handle open(int fd) { return Handle{ .fd = fd }; }
+
+// reads its parameter: no copy
+int peek(Handle h) { return h.fd; }
+
+// changes its parameter: works on a copy, dropped at the end
+int bump(Handle h) {
+    h.fd += 100;
+    return h.fd;
+}
+
+void scope() {
+    Handle a = open(1);
+    Handle b = a; // a copy: dropped on its own
+    print("in scope", a.fd, b.fd);
+}
+
+void main() {
+    scope();
+    print("drops", drops);
+    {
+        Conn c = Conn{ .name = "db", .h = open(7) };
+        Conn same = c;
+        print("shared", same.name);
+    }
+    Handle[] hs = [open(10), open(11)];
+    hs.pop();
+    print("after pop");
+    hs = [];
+    print("cleared");
+    {
+        Res r = Res::File(open(20));
+        Res m = Res::Mem("buf");
+        Res z = Res::Nothing;
+    }
+    {
+        Guard<int> g = Guard<int>{ .value = 5, .label = "int" };
+        Guard<string> s = Guard<string>{ .value = "x", .label = "str" };
+    }
+    map[string, Handle] m = {};
+    m["a"] = open(30);
+    m["a"] = open(31);
+    print("replaced");
+    m.remove("a");
+    print("removed", drops);
+    Handle k = open(40);
+    print(peek(k), drops);
+    print(bump(k), drops);
+}

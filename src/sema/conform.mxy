@@ -1,0 +1,91 @@
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Does an impl of an interface conform to it: every required method present, nothing
+   extra, and each signature as the interface declares it with Self and the interface's
+   arguments put in. */
+
+static char *sig_str(Type *ft, const char *name) {
+    Type *u = type_unqual(ft);
+    Buf b = {0};
+    char *r = type_str(u->base);
+    buf_fmt(&b, "%s %s(", r, name);
+    free(r);
+    for (int i = 1; i < u->params.len; i++) {
+        char *p = type_str(u->params.items[i]);
+        buf_fmt(&b, "%s%s", i > 1 ? ", " : "", p);
+        free(p);
+    }
+    buf_put(&b, ")");
+    return buf_take(&b);
+}
+
+/* the method's actual signature against the interface's, Self and arguments put in */
+static void match_signature(Impl *im, Node *fn, Node *want) {
+    Generic *mg = fn->sym->generic;
+    Type *got = mg ? generic_signature(mg) : fn->sym->type;
+    Type *gu = type_unqual(got);
+    if (!gu || gu->kind != TY_FUNC) return;
+    Scope *saved = cur_scope;
+    cur_scope = mg ? mg->scope : im->scope;
+    Type *self = mg ? resolve_type(tref_copy(im->decl->tref)) : im->target;
+    TypeList iargs = {0};
+    if (mg && im->decl->a) {
+        for (int i = 0; i < im->decl->a->tref->targs.len; i++)
+            vec_push(iargs, resolve_type(tref_copy(im->decl->a->tref->targs.items[i])));
+    } else {
+        iargs = im->iargs;
+    }
+    cur_scope = iface_scope(im->iface, &iargs, ns_scope(im->iface->decl->ns), self);
+    TypeList params = {0};
+    vec_push(params, gu->params.len ? gu->params.items[0] : ty_void);
+    for (int i = 1; i < want->params.len; i++) vec_push(params, resolve_type(tref_copy(want->params.items[i].type)));
+    Type *ret = resolve_type(tref_copy(want->tref));
+    cur_scope = saved;
+    Type *expect = type_func(ret, params, 0);
+    int ok = gu->params.len == params.len && type_eq(gu->base, ret);
+    for (int i = 1; ok && i < params.len; i++)
+        if (!type_eq(gu->params.items[i], params.items[i])) ok = 0;
+    if (ok) return;
+    char *e = sig_str(expect, want->name), *g = sig_str(got, fn->name);
+    diag_error(fn->loc.line ? fn->loc : im->decl->loc, "method '%s' doesn't match interface %s: expected %s, found %s",
+               fn->name, im->iface->name, e, g);
+    if (want->loc.line) diag_note(want->loc, "declared here");
+    free(e);
+    free(g);
+}
+
+/* an incomplete impl: its default bodies would only repeat that a method is missing */
+static void quiet_defaults(Impl *im) {
+    for (int k = 0; k < im->methods.len; k++)
+        if (im->methods.items[k]->flags & F_DEFAULT) im->methods.items[k]->a = NULL;
+}
+
+/* one impl of an interface: every method present, none extra, signatures as declared */
+void impl_conform(Impl *im) {
+    if (im->failed || !im->iface) return;
+    Node *idecl = im->iface->decl;
+    char *title = NULL;
+    for (int k = 0; k < idecl->list.len; k++) {
+        Node *want = idecl->list.items[k];
+        Node *fn = impl_fn(im, want->name);
+        if (!fn) {
+            if (!title) title = impl_title(im);
+            if (!im->g) quiet_defaults(im);
+            diag_error(im->decl->loc, "%s is missing method '%s'", title, want->name);
+            if (want->loc.line) diag_note(want->loc, "declared here");
+            continue;
+        }
+        if (!(fn->flags & F_SELF)) {
+            diag_error(fn->loc, "'%s' must take self, as interface %s declares it", fn->name, im->iface->name);
+            continue;
+        }
+        match_signature(im, fn, want);
+    }
+    for (int k = 0; k < im->methods.len; k++) {
+        Node *fn = im->methods.items[k];
+        if (!iface_method(im->iface, fn->name))
+            diag_error(fn->loc, "'%s' is not a method of interface %s", fn->name, im->iface->name);
+    }
+    free(title);
+}

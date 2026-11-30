@@ -253,6 +253,7 @@ int is_type_start_at(int ahead) {
     if (is_type_keyword(t->kind)) return 1;
     if (moxy_type_at(ahead)) return 1;
     if (t->kind == T_IDENT && strcmp(t->text, "weak") == 0 && peek_at(ahead + 1)->kind == T_IDENT) return 1;
+    if (dyn_ahead(ahead)) return 1;
     if (t->kind != T_IDENT) return 0;
     /* namespaced type: a::b::T */
     int i = ahead;

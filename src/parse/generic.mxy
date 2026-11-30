@@ -79,6 +79,8 @@ static int angle_close(int open) {
     return -1;
 }
 
+int targs_close(int open) { return angle_close(open); }
+
 /* in an expression: `name<...>` followed by '(', '{' or '::'; a generic function's name
    may also stand alone as a value (`id<int>`) */
 int targs_ahead(int ahead, int fn) {
@@ -99,7 +101,7 @@ int tparams_def_ahead(int ahead) {
     int open = P.pos + ahead;
     if (P.toks[open].kind != P_LT) return 0;
     int close = angle_close(open);
-    return close > 0 && P.toks[close].kind == P_GT && P.toks[close + 1].kind == P_LBRACE;
+    return close > 0 && (P.toks[close].kind == P_GT || P.toks[close].kind == P_SHR) && P.toks[close + 1].kind == P_LBRACE;
 }
 
 /* <int, string>; a closing `>>` is split so the enclosing list sees its own '>' */
@@ -130,7 +132,14 @@ void parse_tparams(TypeParamList *out) {
             for (;;) {
                 Token *b = expect(T_IDENT, "an interface name");
                 TypeRef *r = tref_new(TR_NAME, b->loc);
-                r->name = xstrdup(b->text);
+                Buf path = {0};
+                buf_put(&path, b->text);
+                while (at(P_COLONCOLON) && peek_at(1)->kind == T_IDENT) {
+                    next();
+                    buf_fmt(&path, "::%s", next()->text);
+                }
+                r->name = buf_take(&path);
+                if (at(P_LT)) parse_targs(&r->targs);
                 vec_push(tp.bounds, r);
                 if (!accept(P_PLUS)) break;
             }
@@ -144,9 +153,12 @@ void parse_tparams(TypeParamList *out) {
 /* the names of a parameter list starting at the '<' at `open`, without consuming it */
 static void peek_tparam_names(int open, TypeParamList *out) {
     int close = angle_close(open);
+    int depth = 1;
     for (int i = open + 1; i < close; i++) {
         TokKind prev = P.toks[i - 1].kind;
-        if (P.toks[i].kind == T_IDENT && (prev == P_LT || prev == P_COMMA)) {
+        if (prev == P_LT && i - 1 > open) depth++;
+        if (prev == P_GT) depth--;
+        if (depth == 1 && P.toks[i].kind == T_IDENT && (prev == P_LT || prev == P_COMMA)) {
             TypeParam tp = {P.toks[i].text, P.toks[i].loc, {0}};
             vec_push(*out, tp);
         }
@@ -203,6 +215,16 @@ static int params_shape(int open) {
             for (;;) {
                 if (P.toks[i].kind != T_IDENT) return 0;
                 i++;
+                while (P.toks[i].kind == P_COLONCOLON && P.toks[i + 1].kind == T_IDENT) i += 2;
+                if (P.toks[i].kind == P_LT) {
+                    /* Into<string>; a `>>` closes the parameter list too */
+                    int close = angle_close(i);
+                    if (close < 0) {
+                        close = angle_close(open);
+                        return close > i && P.toks[close].kind == P_SHR ? close : 0;
+                    }
+                    i = close + 1;
+                }
                 if (P.toks[i].kind != P_PLUS) break;
                 i++;
             }

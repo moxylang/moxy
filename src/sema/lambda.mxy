@@ -87,6 +87,7 @@ void check_function(Node *fn) {
     cur_scope = sym->members ? sym->members : ns_scope(fn->ns);
     scope_push(SC_FUNC);
     declare_params(&fn->params, ctx);
+    if ((fn->flags & F_SELF) && fn->params.len && fn->params.items[0].sym) fn->params.items[0].sym->is_self = 1;
     check_block_list(&fn->a->list);
     if (ctx->has_goto && ctx->has_cleanup)
         diag_warn(fn->loc, "'%s' uses goto together with managed values or defer; goto skips automatic cleanup",

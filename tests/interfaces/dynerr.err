@@ -1,0 +1,10 @@
+P does not implement Shape
+a dyn Shape needs an impl Shape for P
+interface Same can't be used with dyn: method 'same' takes Self
+interface Maker can't be used with dyn: method 'make' returns Self
+dyn Conv: generic interfaces can't be used with dyn yet
+dyn Drop has no methods to call
+a dyn Shape always holds a value; it can't be null
+'==' is not defined between dyn Shape and dyn Shape
+dyn Shape has no method 'perimeter'
+int does not implement Shape

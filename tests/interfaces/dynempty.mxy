@@ -1,0 +1,16 @@
+// calling through a dyn that was never given a value panics with a location
+interface Shape { double area(); }
+struct Sq { double s; }
+impl Shape for Sq {
+    double area() { return self.s; }
+}
+
+void main() {
+    dyn Shape s;
+    print(s);
+    s = Sq{ 2 };
+    print(s.area());
+    dyn Shape t;
+    print(t.area());
+    print("unreachable");
+}

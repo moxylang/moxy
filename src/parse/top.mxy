@@ -206,6 +206,14 @@ static void parse_top_one(NodeList *out, const char *ns) {
         add_decl(out, parse_stmt(), ns, start);
         return;
     }
+    if (impl_ahead()) {
+        add_decl(out, parse_impl(), ns, start);
+        return;
+    }
+    if (interface_ahead()) {
+        add_decl(out, parse_interface(), ns, start);
+        return;
+    }
     int is_ref = 0;
     if (at_word("ref") && peek_at(1)->kind == K_STRUCT) {
         next();
@@ -244,6 +252,7 @@ Node *parse_program(TokenVec toks) {
     types_reset();
     types_prescan();
     generics_prescan();
+    ifaces_prescan();
     Node *prog = node_new(N_BLOCK, toks.items[0].loc);
     parse_top_list(&prog->list, "", 0);
     if (conds.len) fail(peek()->loc, "unterminated #if block");

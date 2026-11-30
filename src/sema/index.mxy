@@ -23,6 +23,9 @@ struct Sym {
     int is_async;
     int has_body;
     int resolving;
+    int is_self;     /* the implicit receiver of a method */
+    Generic *origin; /* an instance of a generic function: the generic, and its arguments */
+    TypeList oargs;
     FnCtx *owner;
     Scope *members;  /* S_NS: the namespace; S_FUNC: the type-parameter scope of a generic or instance */
     Generic *generic; /* a generic struct, enum or function */
@@ -56,7 +59,40 @@ struct Generic {
     Node *pattern;   /* function: the copy checked once, at its definition */
     StrMap insts;    /* exact argument key -> Type * or Sym * */
     int failed;      /* its definition has errors, so instances aren't checked again */
+    TypeRef *selfref; /* a method of a generic impl: what `Self` means in its scopes */
 };
+
+/* an interface: user-declared, or one of the standard ones the compiler knows */
+typedef struct Iface Iface;
+enum { IF_INTO = STD_COUNT, IF_USER };
+struct Iface {
+    char *name;      /* "Shape", "geo::Shape" */
+    char *cname;     /* "Shape", "geo__Shape" */
+    Node *decl;      /* N_INTERFACE */
+    int std;         /* STD_EQ .. STD_DROP, IF_INTO, or IF_USER */
+    Type *dyn;       /* dyn Name, made on first use */
+};
+
+/* an impl block, resolved */
+typedef struct Impl Impl;
+struct Impl {
+    Node *decl;      /* N_IMPL */
+    Iface *iface;    /* NULL for inherent methods */
+    TypeList iargs;  /* the interface's type arguments: Into<string> */
+    Type *target;    /* over the impl's own parameters when it is generic */
+    Generic *g;      /* a generic impl's parameters, for matching targets; NULL otherwise */
+    Scope *scope;    /* binds Self */
+    NodeList methods; /* N_FUNC, including defaults copied from the interface */
+    int failed;
+};
+
+/* one method found for a receiver type */
+typedef struct {
+    Impl *impl;
+    Node *fn;        /* the method as declared (or copied from a default) */
+    Sym *sym;        /* the function to call: an instance for generic impls */
+    Type *type;      /* its signature, self first */
+} MethodRef;
 
 struct FnCtx {
     Node *node;      /* N_FUNC or N_LAMBDA */
@@ -78,6 +114,7 @@ enum {
     CV_LAMBDA_FNPTR,    /* capture-free lambda used as a C function pointer */
     CV_TO_STRING,       /* string(x): format any value */
     CV_CAST,            /* plain C conversion */
+    CV_TO_DYN,          /* box a value with an interface's vtable */
 };
 
 /* builtin operations recorded on node->builtin */
@@ -97,6 +134,11 @@ enum {
     B_RES_IS_OK, B_RES_IS_ERR, B_RES_UNWRAP, B_RES_UNWRAP_OR, B_RES_ERROR,
     B_STR_CONCAT, B_STR_EQ, B_STR_CMP, B_VAL_EQ,
     B_WEAK_LOAD,
+    B_METHOD,       /* recv.m(args): callee->sym is the method; call->op = 1 passes &recv */
+    B_DYN_CALL,     /* through a dyn vtable: call->op is the slot */
+    B_STD_EQ, B_STD_CMP, B_STD_HASH, B_STD_FORMAT, /* standard methods of built-in and structural types */
+    B_BUF_PUT,      /* b.put(value) on a Buf */
+    B_OP_EQ, B_OP_CMP, /* == and < on user types, through eq() and cmp(): node->sym */
 };
 
 typedef struct {
@@ -111,6 +153,8 @@ typedef struct {
     NodeList lambdas;    /* N_LAMBDA, ids assigned */
     NodeList directives; /* top-level N_DIRECTIVE */
     NodeList asserts;    /* top-level N_STATIC_ASSERT */
+    NodeList impls;      /* N_IMPL */
+    NodeList ifaces;     /* N_INTERFACE */
     Node *main;
     int threads;
 } Program;
@@ -189,18 +233,84 @@ int in_generic_scope(void);
 int param_like(const char *name);
 Type *resolve_generic_ref(TypeRef *tr);
 int explicit_targs(Generic *g, TypeRef *tr, Type **binds);
+Generic *generic_new(Node *decl, Sym *sym, int track, TypeRef *selfref);
+
+/* iface.mxy */
+extern Type *ty_buf;
+void ifaces_reset(void);
+void declare_iface(Node *n);
+Iface *iface_lookup(const char *name);
+Iface *iface_ref(TypeRef *tr, TypeList *args, int quiet);
+Iface *std_iface(int which);
+Iface *iface_of_decl(Node *decl);
+Node *iface_method(Iface *i, const char *name);
+Scope *iface_scope(Iface *i, TypeList *args, Scope *parent, Type *self);
+Type *resolve_dyn(TypeRef *tr);
+Type *iface_sig(Iface *i, Node *m, TypeList *args, Type *self);
+Iface *iface_declaring(const char *method);
+
+/* bound.mxy */
+int satisfies(Type *t, Iface *i, TypeList *args);
+int check_bounds(Generic *g, TypeList *args, Loc site);
+int param_has(Type *p, Iface *i);
+int param_methods(Type *p, const char *name, Iface **found, TypeList *args);
+Impl *bound_impl(Type *recv, const char *method);
+void bounds_reset(void);
+void declare_bounds(Generic *g);
+void bounds_ready(void);
+
+/* impl.mxy */
+void impls_reset(void);
+void impls_declare(void);
+Node *impl_fn(Impl *im, const char *name);
+char *impl_title(Impl *im);
+void impls_validate(void);
+
+/* conform.mxy */
+void impl_conform(Impl *im);
+int impls_finish(void);
+void impl_attach(Type *t);
+int find_methods(Type *t, const char *name, MethodRef *out, int max, Loc site);
+int near_miss(Type *t, const char *name, Impl **out);
+int impl_of(Type *t, Iface *i, TypeList *iargs, Impl **out);
+Sym *std_method(Type *t, int which, Loc site);
+int in_static_method(void);
+int in_method(void);
+
+/* dispatch.mxy */
+Type *check_user_method(Node *call, Type *recv, Type *expected);
+Type *check_param_method(Node *call, Type *recv, Type *expected);
+Type *check_std_method(Node *call, Type *recv);
+Type *check_static_path(Node *n, Type *expected, int *handled);
+Type *check_op_method(Node *n, Type *a, Type *b);
+Type *self_through(Node **slot, Type *t);
+
+/* dyn.mxy */
+int dyn_convert(Node **slot, Type *to, const char *what);
+Type *check_dyn_call(Node *call, Type *recv, Type *expected);
+SymList *dyn_methods(Type *dyn, Type *concrete);
+void dyn_reset(void);
 
 /* infer.mxy */
+int generic_match(Generic *g, Type *pat, Type *act, TypeList *out);
+Type *generic_subst(Generic *g, TypeList *args, Type *t);
+
 Type *check_generic_call(Node *n, Sym *s, Type *expected);
 Type *generic_structlit(Node *n, Type *expected);
 Type *generic_variant(Node *n, Generic *g, const char *variant, Type *expected);
 Type *generic_fn_value(Node *n, Sym *s);
 
+#include "bound.mxy"
 #include "call.mxy"
+#include "conform.mxy"
 #include "conv.mxy"
 #include "decl.mxy"
+#include "dispatch.mxy"
+#include "dyn.mxy"
 #include "expr.mxy"
 #include "generic.mxy"
+#include "iface.mxy"
+#include "impl.mxy"
 #include "infer.mxy"
 #include "init.mxy"
 #include "lambda.mxy"

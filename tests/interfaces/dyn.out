@@ -1,0 +1,19 @@
+4.0 12.0 square: 4.0 circle
+20.5
+square: 4.0
+circle: 12.0
+poly: 3.0
+poly: 0.0
+tagged t
+circle
+9.0 circle poly: 10.0
+25.0
+#t Square { side: 2.0 }
+circle held
+12.0
+300.0
+1.0
+5 5
+6 6
+3 0
+drops 2

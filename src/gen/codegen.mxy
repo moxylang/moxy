@@ -42,6 +42,7 @@ char *codegen(const GenOptions *opts) {
     helpers_reset();
     types_reset_gen();
     func_reset();
+    dyn_gen_reset();
     gscopes.len = 0;
     cur_func = NULL;
     macros_init();

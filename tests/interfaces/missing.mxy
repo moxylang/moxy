@@ -1,0 +1,21 @@
+// an impl of an interface must provide every required method, with its signature
+interface Shape {
+    double area();
+    string name();
+    string describe() { return self.name(); }
+}
+
+struct Square { double side; }
+struct Circle { double r; }
+
+impl Shape for Square {
+    double area() { return self.side; }
+}
+
+impl Shape for Circle {
+    int area() { return 1; }
+    string name() { return "c"; }
+    string extra() { return "x"; }
+}
+
+void main() {}

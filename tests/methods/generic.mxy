@@ -1,0 +1,99 @@
+// impls of generic types: inherent methods, interfaces, bounds, Self
+struct Stack<T> { T[] items; }
+
+impl<T> Stack<T> {
+    static Self empty() { return Self{ .items = [] }; }
+    void push(T x) { self.items.push(x); }
+    T top() { return self.items[self.items.len - 1]; }
+    long size() { return self.items.len; }
+    Self with(T x) {
+        Self copy = *self;
+        copy.push(x);
+        return copy;
+    }
+}
+
+impl<T: Ord> Stack<T> {
+    T largest() {
+        T best = self.items[0];
+        for x in self.items { if (x > best) best = x; }
+        return best;
+    }
+}
+
+struct Pair<A, B> { A a; B b; }
+
+impl<A: Ord, B: Ord> Ord for Pair<A, B> {
+    int cmp(Pair<A, B> o) {
+        int c = self.a.cmp(o.a);
+        if (c != 0) return c;
+        return self.b.cmp(o.b);
+    }
+}
+
+impl<A, B> Format for Pair<A, B> {
+    void format(Buf *b) { b.put("(\(self.a), \(self.b))"); }
+}
+
+interface Describe { string describe(); }
+
+enum Maybe<T> { Just(T value), Nothing }
+
+impl<T> Describe for Maybe<T> {
+    string describe() {
+        match *self {
+            Just(v) => return "just \(v)",
+            Nothing => return "nothing",
+        }
+    }
+}
+
+impl Describe for int {
+    string describe() { return "int \(*self)"; }
+}
+
+string all<T: Describe>(T[] xs) {
+    string s = "";
+    for x in xs { s = s + x.describe() + "; "; }
+    return s;
+}
+
+T max_of<T: Ord>(T[] xs) {
+    T best = xs[0];
+    for x in xs { if (x > best) best = x; }
+    return best;
+}
+
+ref struct Node<T> { T value; Node<T> next; }
+
+impl<T> Node<T> {
+    long length() {
+        long n = 0;
+        Node<T> cur = self;
+        while (cur != null) {
+            n++;
+            cur = cur.next;
+        }
+        return n;
+    }
+}
+
+void main() {
+    Stack<int> s = Stack<int>::empty();
+    s.push(3);
+    s.push(9);
+    s.push(4);
+    print(s.top(), s.size(), s.largest());
+    Stack<string> w = Stack<string>::empty().with("b").with("a");
+    print(w.top(), w.size(), w.largest());
+    Pair<int, string>[] ps = [Pair<int, string>{ 2, "x" }, Pair<int, string>{ 1, "z" }, Pair<int, string>{ 1, "y" }];
+    ps.sort();
+    print(ps);
+    print(max_of(ps), ps[0] < ps[1]);
+    Maybe<int>[] ms = [Maybe::Just(1), Maybe<int>::Nothing];
+    print(all(ms), all([5, 6]));
+    dyn Describe d = Maybe::Just("str");
+    print(d.describe());
+    Node<int> n = Node<int>{ .value = 1, .next = Node<int>{ .value = 2 } };
+    print(n.length());
+}

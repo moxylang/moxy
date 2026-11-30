@@ -41,6 +41,7 @@ int coerce(Node **slot, Type *to, const char *what) {
     if (!to || !from) return 1;
     Type *t = type_unqual(to), *f = type_unqual(from);
     if (t->kind == TY_UNKNOWN || type_eq(t, f)) return 1;
+    if (t->kind == TY_DYN) return dyn_convert(slot, to, what);
     switch (t->kind) {
     case TY_STRING:
         if (f->kind == TY_NULL) return 1;
@@ -189,8 +190,10 @@ Type *check_cond(Node **slot) {
     } else if (u->kind == TY_RESULT) {
         diag_error((*slot)->loc, "a Result cannot be used as a condition");
         diag_hint("use .is_ok() or match on it");
-    } else if (u->kind == TY_PARAM && !u->bound) {
+    } else if (u->kind == TY_PARAM) {
         diag_error((*slot)->loc, "a value of type parameter %s cannot be used as a condition", u->name);
+    } else if (u->kind == TY_DYN) {
+        diag_error((*slot)->loc, "a %s value cannot be used as a condition", u->name);
     }
     return t;
 }

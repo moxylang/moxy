@@ -23,6 +23,7 @@ char *retain_of(Type *t, const char *e) {
     case TY_MAP: return xfmt("mxy_map_retain(%s)", e);
     case TY_CLOSURE: return xfmt("mxy_fn_retain(%s)", e);
     case TY_FUTURE: return xfmt("mxy_future_retain(%s)", e);
+    case TY_DYN: return xfmt("mxy_dyn_retain(%s)", e);
     case TY_STRUCT:
         if (u->is_ref) return xfmt("((%s *)mxy_obj_retain(%s))", u->cname, e);
         break;
@@ -43,6 +44,7 @@ char *release_expr(Type *t, const char *e) {
     case TY_MAP: return xfmt("mxy_map_release(%s)", e);
     case TY_CLOSURE: return xfmt("mxy_fn_release(%s)", e);
     case TY_FUTURE: return xfmt("mxy_future_release(%s)", e);
+    case TY_DYN: return xfmt("mxy_dyn_release(%s)", e);
     case TY_STRUCT:
         if (u->is_ref) return xfmt("mxy_obj_release(%s)", e);
         break;
@@ -151,6 +153,7 @@ static const char *prim_vw(TypeKind k) {
     case TY_MAP: return "&mxy_vw_map";
     case TY_CLOSURE: return "&mxy_vw_fn";
     case TY_FUTURE: return "&mxy_vw_future";
+    case TY_DYN: return "&mxy_vw_dyn";
     case TY_VOID: return "&mxy_vw_void";
     case TY_PTR: case TY_NULL: case TY_FUNC: return "&mxy_vw_ptr";
     default: return NULL;
@@ -161,7 +164,8 @@ char *vw_of(Type *t) {
     Type *u = type_unqual(t);
     const char *p = prim_vw(u->kind);
     if (p) return xstrdup(p);
-    if (u->kind == TY_STRUCT && u->is_ref) return xstrdup("&mxy_vw_obj");
+    if (u->kind == TY_STRUCT && u->is_ref && !u->std[STD_EQ] && !u->std[STD_HASH] && !u->std[STD_ORD])
+        return xstrdup("&mxy_vw_obj");
     char *h = struct_helpers(u);
     char *r = xfmt("&__mxy_vw_%s", h);
     free(h);

@@ -43,6 +43,14 @@ static int exhaustive_kind(Type *t) {
     return u->kind == TY_ENUM || u->kind == TY_RESULT || u->kind == TY_BOOL;
 }
 
+/* `match *self` in a method that never writes through self reads the receiver in place.
+   A copy would be released at the end, which inside drop() would drop it again. */
+static int self_in_place(Node *e) {
+    if (e->kind != N_UNARY || e->op != P_STAR) return 0;
+    Node *id = e->a;
+    return id->kind == N_IDENT && id->sym && id->sym->is_self && !id->sym->mutated;
+}
+
 void gen_match(Node *n, Buf *b, int indent) {
     Type *st = n->a->type;
     raw_line(b, indent, "{");
@@ -50,7 +58,8 @@ void gen_match(Node *n, Buf *b, int indent) {
     int in = indent + 1;
     Ctx c;
     ctx_init(&c, in);
-    char *v = managed(st) ? gen_consume(n->a, &c) : gen_value(n->a, &c);
+    int owned = managed(st) && !self_in_place(n->a);
+    char *v = owned ? gen_consume(n->a, &c) : gen_value(n->a, &c);
     char *m = fresh("m");
     if (c.pre.len) {
         const char *p = buf_str(&c.pre);
@@ -60,7 +69,7 @@ void gen_match(Node *n, Buf *b, int indent) {
     line_at(b, in, n->loc, "%s = %s;", cdecl(st, m), v);
     ctx_release(&c, b);
     ctx_free(&c);
-    if (managed(st)) add_cleanup_var(m, st, NULL);
+    if (owned) add_cleanup_var(m, st, NULL);
     int opened = 0;
     for (int i = 0; i < n->list.len; i++) {
         Node *arm = n->list.items[i];

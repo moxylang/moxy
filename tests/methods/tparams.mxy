@@ -1,0 +1,8 @@
+// methods can't take their own type parameters yet
+struct P { int x; }
+
+impl P {
+    T pick<T>(T a) { return a; }
+}
+
+void main() {}

@@ -62,6 +62,9 @@ static Type *resolve_name(TypeRef *tr) {
     Sym *tag = lookup_tag(tr->name);
     if (tag && tag->type && tag->type->decl) return tag->type;
     if (!s && unknown_param_name(tr)) return ty_unknown;
+    /* inside impls and interfaces, where Self is bound, Buf is format()'s buffer;
+       elsewhere it stays whatever C says it is */
+    if (!s && str_eq(tr->name, "Buf") && lookup_quiet("Self")) return ty_buf;
     return type_named(tr->name);
 }
 
@@ -345,6 +348,9 @@ Type *resolve_type(TypeRef *tr) {
     }
     case TR_TAG:
         t = resolve_tag(tr);
+        break;
+    case TR_DYN:
+        t = resolve_dyn(tr);
         break;
     default:
         t = ty_unknown;

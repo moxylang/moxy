@@ -1,0 +1,6 @@
+method 'get' is defined twice
+P already has a method 'twice'
+P already implements Named
+P already has a method 'name'
+interface Twice declares 'f' twice
+'Eq' is a standard interface; pick another name

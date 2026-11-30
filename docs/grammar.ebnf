@@ -35,7 +35,8 @@ keyword = "auto" | "break" | "case" | "char" | "const" | "continue"
    positions named by the rules below, so they remain usable as variable
    and function names:
      match in await defer namespace using ref weak fn map Result Future
-     Ok Err, "type" after '@', and "_" / "default" / "else" in patterns. *)
+     Ok Err impl interface dyn self Self, "type" after '@', and "_" /
+     "default" / "else" in patterns. *)
 
 IDENT     = ( letter | "_" | "$" ) { letter | digit | "_" | "$" } ;
 INT       = ( digits | "0x" hexdigits | "0b" bindigits ) { "u" | "U" | "l" | "L" } ;
@@ -63,6 +64,8 @@ top_item  = DIRECTIVE
           | using
           | static_assert
           | moxy_enum
+          | impl
+          | interface
           | [ "ref" ] decl_group ;      (* "ref" only directly before "struct" *)
 
 (* Directives:
@@ -91,7 +94,8 @@ static_assert = "_Static_assert" "(" assign_expr [ "," assign_expr ] ")" ";" ;
 
 (* "enum Name {" is a Moxy (tagged) enum when its body has a '(' at the
    top nesting level. Otherwise it is a Moxy enum when the body has no
-   '=' and the closing '}' is not followed by ';', an IDENT or '*'.
+   '=' and the closing '}' is not followed by ';', an IDENT or '*' (an
+   "impl" or "interface" that starts a block counts as no IDENT).
    Everything else is a C enum (c_enum_body). Moxy enums are recognized
    only at top level and directly inside namespaces.
 
@@ -122,7 +126,8 @@ variant_field = type_name [ IDENT ] ;   (* unnamed fields are called _0, _1, ...
    declaration is parsed, its parameter names are type names. *)
 
 type_params = "<" type_param { "," type_param } ">" ;
-type_param  = IDENT [ ":" IDENT { "+" IDENT } ] ;   (* bounds name interfaces *)
+type_param  = IDENT [ ":" bound { "+" bound } ] ;
+bound       = IDENT { "::" IDENT } [ type_args ] ;   (* an interface: Ord, Into<string> *)
 
 type_args   = "<" type_name { "," type_name } ">" ;
               (* a ">>" closing two lists is split. "<" after a name starts
@@ -131,6 +136,36 @@ type_args   = "<" type_name { "," type_name } ">" ;
                  by "(", "{" or "::", or, after a generic function's name,
                  by ";" "," ")" "]" or "}". After a known non-generic type
                  name a type-shaped "<...>" is an error. *)
+
+
+(* ---- 3b. Methods and interfaces ----------------------------------- *)
+
+(* Both blocks appear only at top level or directly inside a namespace.
+   "impl" starts one when it is followed by an IDENT, "<", a type keyword
+   or "struct", and no type is named impl. "interface" starts one when it
+   is followed by IDENT and "{" or "<". Inside either block, Self is a
+   type name: the implementing type.
+
+     impl Point { double len() { ... } static Point at(double x) { ... } }
+     impl Shape for Point { ... }
+     impl<T: Eq> Pair<T, T> { ... }
+     interface Into<U> { U into(); }                                     *)
+
+impl       = "impl" [ type_params ] [ iface_ref "for" ] type_name "{" { method } "}" ;
+iface_ref  = IDENT { "::" IDENT } [ type_args ] ;
+             (* read as the interface when "for" follows it *)
+interface  = "interface" IDENT [ type_params ] "{" { method } "}" ;
+method     = ";"
+           | [ "static" ] specifiers declarator ( block | ";" ) ;
+             (* a function; "self" is implicit unless "static". In an impl
+                every method has a block; in an interface a block is a
+                default body and ";" a required method. A method's own
+                type_params are an error. *)
+
+(* A dyn type: "dyn" followed by the name of an interface the program
+   declares (or a standard one), wherever a type can start, unless a
+   type is named dyn. *)
+dyn_type   = "dyn" IDENT { "::" IDENT } [ type_args ] ;
 
 
 (* ---- 4. Declarations ----------------------------------------------- *)
@@ -168,7 +203,7 @@ qualifier  = "const" | "volatile" | "restrict" ;
    mix it with the builtin type words. With only storage classes and
    qualifiers the type is int. *)
 
-type_ref   = type_path | moxy_type ;
+type_ref   = type_path | moxy_type | dyn_type ;
 
 type_path  = IDENT { "::" IDENT } [ type_args ] ;   (* type_args: generic types only *)
              (* a known type name: a struct/union/enum tag or typedef seen
@@ -392,7 +427,9 @@ primary     = INT | FLOAT | CHAR | STRING { STRING }
                  first<long>(xs), id<int>, Option<int>::None,
                  Pair<int, string>{ ... } *)
               (* type_path brace_init needs the last segment to be a known
-                 type name: Point{ .x = 1 }, geo::Point{ 1, 2 }.
+                 type name, or Self inside an impl: Point{ .x = 1 },
+                 geo::Point{ 1, 2 }, Self{ .items = [] }.
+                 Type::name(args) calls a static method: Point::at(1, 2).
                  Enum::Variant(args) is a call on the path. *)
 
 list_lit    = "[" [ initializer { "," initializer } [ "," ] ] "]" ;

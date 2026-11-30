@@ -139,11 +139,35 @@ print(x)           // fine
 | `cannot call <method>() on a temporary value` (+ help: store it in a variable first) | `make().push(1)`: mutating methods need a variable, field or element |
 | `<name> is not callable (type <type>)`, `field '<name>' is not a function` | |
 | `construct <T> with <T>{ ... } instead of calling it`, `'<T>' is a type, not a function` | `Point(1, 2)` |
-| `cannot sort a list of <type>` | `sort()` needs numbers or strings |
+| `cannot sort a list of <type>` | `sort()` needs an element type that implements `Ord`: numbers, strings, or a type with `impl Ord` |
 | `map needs a function that returns a value`, `filter needs a function that returns bool`, `<method> expects a function like (x) => ...`, `<method> expects a function taking <type>` | |
 | `await needs a Future, found <type>` | |
 | `assert takes a condition and an optional message`, `panic takes one message`, `string(...) takes one value` | |
 | `'<T>' is not a struct defined in Moxy` | `T{...}` literals need a Moxy struct |
+
+### Methods and interfaces
+
+| Message | Cause |
+|---|---|
+| `<type> does not implement <Iface>` (+ note: required by the bound `T: <Iface>` on `<generic>`) | a generic's argument doesn't meet a bound; the help suggests the impl or the bound to add |
+| `<T> has no method '<name>'` (+ help: add a bound that declares it) | a method on a type parameter that none of its bounds declares |
+| `'<op>' is not defined between <T> and <T>` | `==` needs `Eq`, `<` needs `Ord` on a type parameter; other operators don't apply |
+| `impl <Iface> for <type> is missing method '<name>'` | a required method isn't in the impl |
+| `method '<name>' doesn't match interface <Iface>: expected <sig>, found <sig>` | |
+| `'<name>' is not a method of interface <Iface>` | an impl of an interface has an extra method |
+| `method '<name>' is defined twice`, `<type> already has a method '<name>'` | one name per type across all its impls |
+| `<type> already implements <Iface>` | two impls of the same interface (and arguments) |
+| `<type> already implements <Iface>; built-in types can't replace it`, `Drop can only be implemented for structs and enums, not <type>` | standard interfaces are for Moxy structs and enums |
+| `'self' is implicit in methods; remove this parameter`, `a static method has no self`, `cannot assign to 'self'` | |
+| `'<name>' is a static method; call it as <T>::<name>()`, `'<name>' takes self; call it on a value, as in x.<name>()` | |
+| `drop() runs by itself when the last reference goes; it can't be called` | |
+| `every type parameter of this impl must appear in its target` | `impl<T, U> Box<T>` |
+| `methods can't have their own type parameters yet` | |
+| `interface methods can't be static`, `interface <I> declares '<name>' twice`, `'<name>' is a standard interface; pick another name` | |
+| `unknown interface '<name>'`, `'<name>' is a type, not an interface` | in a bound or an impl |
+| `<x>.<m>() is ambiguous: <type> has <n> methods of that name` | `Into<string>` and `Into<int>` both apply; give the result a type |
+| `interface <I> can't be used with dyn: method '<m>' takes Self` (or returns Self), `dyn <I>: generic interfaces can't be used with dyn yet` | |
+| `a dyn <I> always holds a value; it can't be null` | |
 
 ### Enums and Result
 
@@ -225,6 +249,7 @@ panic: index 10 out of range for list of length 3
 | `string index <i> out of range (length <n>)`, `string slice [<a>, <b>) out of range (length <n>)` | |
 | `unwrap of Err: <message>` | `r.unwrap()` on an error |
 | `call of a null closure` | calling an unset `fn(...)` variable |
+| `call through an empty dyn value` | calling a method on a `dyn` variable that was never given a value |
 | `await on a null future` | |
 | `values of type <type> cannot be sorted` | |
 | `out of memory` | allocation failed |

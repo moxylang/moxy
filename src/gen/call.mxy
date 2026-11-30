@@ -320,6 +320,10 @@ CExpr gen_call(Node *n, Ctx *c) {
     case B_ASSERT: return gen_assert(n, c);
     case B_PANIC: return gen_panic(n, c);
     case B_ENUM_CTOR: return gen_enum_ctor(n, c);
+    case B_METHOD: return gen_method_call(n, c);
+    case B_DYN_CALL: return gen_dyn_call(n, c);
+    case B_STD_EQ: case B_STD_CMP: case B_STD_HASH: case B_STD_FORMAT: return gen_std_call(n, c);
+    case B_BUF_PUT: return gen_buf_put(n, c);
     case B_FUNC: case B_ASYNC_CALL: {
         Sym *s = callee->sym;
         Type *ft = type_unqual(s->type);

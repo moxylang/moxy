@@ -90,9 +90,21 @@ int generic_fn_begin(void);
 void generic_fn_tparams(void);
 TypeParamList generic_fn_take(void);
 void generics_prescan(void);
+int targs_close(int open);
+
+/* impl.mxy */
+int is_iface_name(const char *name);
+void ifaces_prescan(void);
+int dyn_ahead(int ahead);
+TypeRef *parse_dyn(void);
+int impl_ahead(void);
+int interface_ahead(void);
+Node *parse_impl(void);
+Node *parse_interface(void);
 
 #include "expr.mxy"
 #include "generic.mxy"
+#include "impl.mxy"
 #include "state.mxy"
 #include "stmt.mxy"
 #include "top.mxy"

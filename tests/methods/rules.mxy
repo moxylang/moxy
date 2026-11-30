@@ -1,0 +1,23 @@
+// impl rules: targets, type parameters, bounds and sorting
+interface Shape {
+    static double unit();
+    double area();
+}
+
+struct Box<T> { T value; }
+struct P { int x; }
+
+impl<T, U> Box<T> {
+    T get() { return self.value; }
+}
+
+impl<T: Ord> Box<T> {
+    T biggest(T other) { return self.value > other ? self.value : other; }
+}
+
+void main() {
+    Box<P> b = Box<P>{ P{ 1 } };
+    b.biggest(P{ 2 });
+    P[] ps = [P{ 2 }, P{ 1 }];
+    ps.sort();
+}

@@ -48,19 +48,32 @@ static void retain_params(ParamList *params, Buf *b, int indent) {
     }
 }
 
-static void prototype(Node *fn) {
+static void prototype_to(Node *fn, Buf *b);
+
+static void prototype(Node *fn) { prototype_to(fn, &out.protos); }
+
+static StrMap early_protos;
+
+/* a function called from helpers, which come before the prototypes section */
+void need_proto(Sym *s) {
+    if (!s || !s->decl || strmap_get(&early_protos, s->cname)) return;
+    strmap_put(&early_protos, s->cname, (void *)1);
+    prototype_to(s->decl, &out.hproto);
+}
+
+static void prototype_to(Node *fn, Buf *b) {
     Sym *s = fn->sym;
     if (!s || str_starts(s->cname, "mxy_")) return;
     Type *ft = type_unqual(s->type);
     if (!ft || ft->kind != TY_FUNC) return;
     char *params = params_decl(&fn->params, &ft->params, ft->variadic, NULL);
     if (s->is_async) {
-        buf_fmt(&out.protos, "mxy_future *%s(%s);\n", s->cname, params);
-        buf_fmt(&out.protos, "static %s;\n", cdecl(ft->base, xfmt("__mxy_async_%s(%s)", s->cname, params)));
+        buf_fmt(b, "mxy_future *%s(%s);\n", s->cname, params);
+        buf_fmt(b, "static %s;\n", cdecl(ft->base, xfmt("__mxy_async_%s(%s)", s->cname, params)));
         return;
     }
     char *name = fn == prog.main ? xstrdup("__mxy_main") : xstrdup(s->cname);
-    buf_fmt(&out.protos, "%s%s;\n", storage(s->decl ? s->decl : fn), cdecl(ft->base, xfmt("%s(%s)", name, params)));
+    buf_fmt(b, "%s%s;\n", storage(s->decl ? s->decl : fn), cdecl(ft->base, xfmt("%s(%s)", name, params)));
 }
 
 static void gen_async_glue(Node *fn) {
@@ -360,4 +373,5 @@ void gen_main_wrapper(void) {
 void func_reset(void) {
     buf_free(&glue);
     strmap_free(&thunks);
+    strmap_free(&early_protos);
 }

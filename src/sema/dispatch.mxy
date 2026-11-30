@@ -1,0 +1,273 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Method calls: user methods from impl blocks, interface methods on bounded type
+   parameters, the standard methods every built-in type has (eq, cmp, hash, format),
+   static calls through Type::name, and operators that mean eq() or cmp(). */
+
+Type *check_init(Node **slot, Type *t);
+
+static void method_args(Node *call, Type *ft, int skip, const char *name) {
+    Type *u = type_unqual(ft);
+    int want = u->params.len - skip, got = call->list.len;
+    if (got != want) diag_error(call->loc, "%s() takes %d argument%s, got %d", name, want, want == 1 ? "" : "s", got);
+    for (int i = 0; i < got; i++) {
+        Type *pt = i + skip < u->params.len ? u->params.items[i + skip] : NULL;
+        check_init(&call->list.items[i], pt);
+        if (!pt) continue;
+        char *what = xfmt("argument %d of %s()", i + 1, name);
+        coerce(&call->list.items[i], pt, what);
+        free(what);
+    }
+}
+
+static void skip_args(Node *call) {
+    for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
+}
+
+/* the receiver is passed by address: the method may change it */
+static void receiver_by_address(Node *recv) {
+    Node *target = recv;
+    while (target->kind == N_CONV) target = target->a;
+    if (target->kind == N_IDENT && target->sym) target->sym->addr_taken = 1;
+    if (target->kind == N_INDEX && type_unqual(target->a->type)->kind == TY_LIST) target->lvalue = 2;
+    Sym *s = root_sym(target);
+    if (s && s->kind == S_VAR && !(s->owner && s->owner != cur_fn && cur_fn && cur_fn->is_lambda)) s->mutated = 1;
+}
+
+/* several impls give the name (Into<string> and Into<int>): the expected type picks */
+static MethodRef *pick(MethodRef *ms, int n, Type *expected, Node *at, const char *name, Type *recv) {
+    if (n == 1) return &ms[0];
+    MethodRef *found = NULL;
+    int count = 0;
+    for (int i = 0; expected && i < n; i++) {
+        if (type_eq(type_unqual(ms[i].type)->base, expected)) {
+            found = &ms[i];
+            count++;
+        }
+    }
+    if (count == 1) return found;
+    Impl *bound = bound_impl(recv, name);
+    for (int i = 0; bound && i < n; i++)
+        if (ms[i].impl == bound) return &ms[i];
+    char *t = type_str(recv);
+    diag_error(at->loc, "%s.%s() is ambiguous: %s has %d methods of that name", t, name, t, n);
+    diag_hint("give the result a type, as in string s = x.%s();", name);
+    free(t);
+    return NULL;
+}
+
+static int is_ref(Type *u) { return u->kind == TY_STRUCT && u->is_ref; }
+
+Type *check_user_method(Node *call, Type *t, Type *expected) {
+    Node *callee = call->a;
+    Type *u = type_unqual(t);
+    MethodRef ms[8];
+    int through_ptr = 0;
+    int n = find_methods(u, callee->name, ms, 8, call->loc);
+    if (!n && u->kind == TY_PTR) {
+        Type *b = type_unqual(u->base);
+        n = find_methods(b, callee->name, ms, 8, call->loc);
+        if (n) {
+            u = b;
+            through_ptr = 1;
+        }
+    }
+    if (!n) return NULL;
+    MethodRef *m = pick(ms, n, expected, call, callee->name, u);
+    if (!m) {
+        skip_args(call);
+        return ty_unknown;
+    }
+    Type *ft = type_unqual(m->type);
+    if (!ft || ft->kind != TY_FUNC) {
+        skip_args(call);
+        return ty_unknown;
+    }
+    if (!(m->fn->flags & F_SELF)) {
+        char *s = type_str(u);
+        diag_error(callee->loc, "'%s' is a static method; call it as %s::%s()", callee->name, s, callee->name);
+        free(s);
+        skip_args(call);
+        return ft->base;
+    }
+    if (m->impl->iface && m->impl->iface->std == STD_DROP) {
+        diag_error(callee->loc, "drop() runs by itself when the last reference goes; it can't be called");
+        skip_args(call);
+        return ty_void;
+    }
+    int by_addr = !through_ptr && !is_ref(u);
+    if (by_addr && is_lvalue(callee->a)) receiver_by_address(callee->a);
+    call->op = by_addr;
+    call->builtin = B_METHOD;
+    callee->sym = m->sym;
+    callee->type = m->type;
+    method_args(call, ft, 1, callee->name);
+    return ft->base;
+}
+
+static const char *bound_hint(const char *name) {
+    Iface *i = iface_declaring(name);
+    return i ? i->name : NULL;
+}
+
+/* x.cmp(y) where x: T: Ord; the method comes from one of T's bounds */
+Type *check_param_method(Node *call, Type *t, Type *expected) {
+    (void)expected;
+    Node *callee = call->a;
+    Type *u = type_unqual(t);
+    Iface *i = NULL;
+    TypeList args = {0};
+    if (!param_methods(u, callee->name, &i, &args)) {
+        diag_error(callee->loc, "%s has no method '%s'", u->name, callee->name);
+        const char *b = bound_hint(callee->name);
+        if (b) diag_hint("%s is a type parameter; add a bound that declares it: <%s: %s>", u->name, u->name, b);
+        else diag_hint("%s is a type parameter; it has only the methods of its bounds", u->name);
+        skip_args(call);
+        return ty_unknown;
+    }
+    Node *m = iface_method(i, callee->name);
+    Type *ft = iface_sig(i, m, &args, t);
+    method_args(call, ft, 1, callee->name);
+    callee->type = ft;
+    return type_unqual(ft)->base;
+}
+
+static const char *std_calls[] = {"eq", "cmp", "hash", "format"};
+
+/* eq, cmp, hash and format on types that have them without an impl */
+Type *check_std_method(Node *call, Type *t) {
+    Node *callee = call->a;
+    int which = -1;
+    for (int i = 0; i < 4; i++)
+        if (str_eq(callee->name, std_calls[i])) which = i;
+    if (which < 0) return NULL;
+    Type *u = type_unqual(t);
+    int deref = 0;
+    if (u->kind == TY_PTR) {
+        Type *b = type_unqual(u->base);
+        if ((b->kind == TY_STRUCT || b->kind == TY_ENUM) && b->decl) {
+            u = b;
+            deref = 1;
+        }
+    }
+    if (u->kind == TY_VOID || !satisfies(u, std_iface(which), NULL)) return NULL;
+    TypeList params = {0};
+    vec_push(params, u);
+    Type *ret = ty_void;
+    if (which == STD_EQ || which == STD_ORD) vec_push(params, u);
+    if (which == STD_FORMAT) vec_push(params, type_ptr(ty_buf));
+    if (which == STD_EQ) ret = ty_bool;
+    if (which == STD_ORD) ret = ty_int;
+    if (which == STD_HASH) ret = type_named("uint64_t");
+    Type *ft = type_func(ret, params, 0);
+    method_args(call, ft, 1, callee->name);
+    call->builtin = B_STD_EQ + which;
+    call->op = deref;
+    callee->type = ft;
+    return ret;
+}
+
+/* Point::origin(), Pair<int, int>::make(), Point::len as a value; *handled = 0 leaves
+   the name to enum variants and the usual errors */
+Type *check_static_path(Node *n, Type *expected, int *handled) {
+    *handled = 0;
+    Node *id = n->kind == N_CALL ? n->a : n;
+    const char *last = NULL;
+    for (const char *p = id->name; (p = strstr(p, "::")); p += 2) last = p;
+    if (!last) return NULL;
+    char *prefix = xstrndup(id->name, (size_t)(last - id->name));
+    const char *mname = last + 2;
+    Type *t = NULL;
+    if (id->tref && id->tref->targs.len) {
+        t = resolve_type(id->tref);
+    } else {
+        Sym *e = lookup_quiet(prefix);
+        if (!e || e->kind != S_TYPE) {
+            free(prefix);
+            return NULL;
+        }
+        if (e->generic) {
+            Type *self = generic_self(e->generic);
+            MethodRef probe[1];
+            if (find_methods(self, mname, probe, 1, id->loc) && !find_variant(self, mname)) {
+                diag_error(id->loc, "%s is generic; give its type arguments, as in %s<int>::%s()", prefix, prefix, mname);
+                if (n->kind == N_CALL) skip_args(n);
+                *handled = 1;
+                free(prefix);
+                return ty_unknown;
+            }
+            free(prefix);
+            return NULL;
+        }
+        TypeRef *tr = tref_new(TR_NAME, id->loc);
+        tr->name = prefix;
+        t = resolve_type(tr);
+    }
+    Type *u = type_unqual(t);
+    if (u->kind == TY_UNKNOWN || (u->kind == TY_ENUM && find_variant(u, mname))) return NULL;
+    MethodRef ms[8];
+    int k = find_methods(u, mname, ms, 8, id->loc);
+    if (!k) {
+        if (u->kind == TY_ENUM || u->kind == TY_CENUM) return NULL;
+        char *s = type_str(u);
+        diag_error(id->loc, "%s has no method '%s'", s, mname);
+        free(s);
+        if (n->kind == N_CALL) skip_args(n);
+        *handled = 1;
+        return ty_unknown;
+    }
+    *handled = 1;
+    MethodRef *m = pick(ms, k, expected, id, mname, u);
+    if (!m) {
+        if (n->kind == N_CALL) skip_args(n);
+        return ty_unknown;
+    }
+    if (n->kind == N_IDENT) {
+        n->sym = m->sym;
+        return m->type;
+    }
+    Type *ft = type_unqual(m->type);
+    if (m->fn->flags & F_SELF) {
+        diag_error(id->loc, "'%s' takes self; call it on a value, as in x.%s()", mname, mname);
+        skip_args(n);
+        return ft->base;
+    }
+    id->sym = m->sym;
+    id->type = m->type;
+    method_args(n, ft, 0, mname);
+    n->builtin = B_FUNC;
+    return ft->base;
+}
+
+/* a == b and a < b on user types with their own eq() and cmp() */
+Type *check_op_method(Node *n, Type *a, Type *b) {
+    Type *ua = type_unqual(a), *ub = type_unqual(b);
+    int op = n->op;
+    int eq = op == P_EQ || op == P_NE;
+    int rel = op == P_LT || op == P_GT || op == P_LE || op == P_GE;
+    if (!eq && !rel) return NULL;
+    if ((ua->kind != TY_STRUCT && ua->kind != TY_ENUM) || !ua->decl || !type_eq(ua, ub)) return NULL;
+    Sym *s = std_method(ua, eq ? STD_EQ : STD_ORD, n->loc);
+    if (!s) return NULL;
+    n->builtin = eq ? B_OP_EQ : B_OP_CMP;
+    n->sym = s;
+    return ty_bool;
+}
+
+/* self.len() inside impl string: self is a pointer, so built-in methods read through it */
+Type *self_through(Node **slot, Type *t) {
+    Node *n = *slot;
+    Type *u = type_unqual(t);
+    if (n->kind != N_IDENT || !n->sym || !n->sym->is_self || u->kind != TY_PTR) return t;
+    TypeKind k = type_unqual(u->base)->kind;
+    if (k != TY_STRING && k != TY_LIST && k != TY_MAP && k != TY_RESULT) return t;
+    Node *d = node_new(N_UNARY, n->loc);
+    d->op = P_STAR;
+    d->a = n;
+    d->type = u->base;
+    *slot = d;
+    return u->base;
+}

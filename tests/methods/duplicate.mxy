@@ -1,0 +1,39 @@
+// a method name means one thing per type
+interface Named { string name(); }
+interface Labeled { string name(); }
+
+struct P { int x; }
+
+impl P {
+    int get() { return self.x; }
+    int get() { return 0; }
+}
+
+impl P {
+    int twice() { return self.x * 2; }
+}
+
+impl P {
+    long twice() { return 0; }
+}
+
+impl Named for P {
+    string name() { return "p"; }
+}
+
+impl Named for P {
+    string name() { return "again"; }
+}
+
+impl Labeled for P {
+    string name() { return "label"; }
+}
+
+interface Twice {
+    int f();
+    int f();
+}
+
+interface Eq { bool eq(int x); }
+
+void main() {}

@@ -11,10 +11,11 @@ typedef struct {
     Type **binds; /* per type parameter, NULL until inferred */
     int failed;
     int written;  /* the arguments were given explicitly */
+    int quiet;    /* matching an impl's target: a mismatch is no match, not an error */
 } Infer;
 
 static Infer infer_new(Generic *g) {
-    Infer in = {g, xcalloc((size_t)g->params.len + 1, sizeof(Type *)), 0, 0};
+    Infer in = {g, xcalloc((size_t)g->params.len + 1, sizeof(Type *)), 0, 0, 0};
     return in;
 }
 
@@ -35,6 +36,8 @@ static void infer_unify(Infer *in, Type *pat, Type *act, Loc loc) {
         if (!cur) {
             in->binds[i] = act;
         } else if (type_eq(cur, act)) {
+        } else if (in->quiet) {
+            in->failed = 1;
         } else if (type_is_arith(cur) && type_is_arith(act)) {
             in->binds[i] = type_common(cur, act);
         } else {
@@ -45,6 +48,10 @@ static void infer_unify(Infer *in, Type *pat, Type *act, Loc loc) {
             free(b);
             in->failed = 1;
         }
+        return;
+    }
+    if (in->quiet && (!type_has_param(pat) || pat->kind != act->kind)) {
+        if (!type_eq(pat, act)) in->failed = 1;
         return;
     }
     switch (pat->kind) {
@@ -72,10 +79,38 @@ static void infer_unify(Infer *in, Type *pat, Type *act, Loc loc) {
         if (pat->generic && act->generic == pat->generic)
             for (int i = 0; i < pat->args.len && i < act->args.len; i++)
                 infer_unify(in, pat->args.items[i], act->args.items[i], loc);
+        else if (in->quiet)
+            in->failed = 1;
         return;
     default:
         return;
     }
+}
+
+/* bind g's parameters so that pat becomes act; 0 when it can't */
+int generic_match(Generic *g, Type *pat, Type *act, TypeList *out) {
+    Infer in = infer_new(g);
+    in.quiet = 1;
+    infer_unify(&in, pat, act, (Loc){0});
+    int ok = !in.failed;
+    for (int i = 0; ok && i < g->params.len; i++)
+        if (!in.binds[i]) ok = 0;
+    if (ok) {
+        TypeList l = {0};
+        for (int i = 0; i < g->params.len; i++) vec_push(l, in.binds[i]);
+        *out = l;
+    }
+    free(in.binds);
+    return ok;
+}
+
+/* t with g's parameters replaced by args */
+Type *generic_subst(Generic *g, TypeList *args, Type *t) {
+    Infer in = infer_new(g);
+    for (int i = 0; i < g->params.len && i < args->len; i++) in.binds[i] = args->items[i];
+    Type *r = subst(&in, t, 1, (Loc){0});
+    free(in.binds);
+    return r;
 }
 
 /* t with the inferred parameters put in; unbound ones become unknown when `loose` */
@@ -250,6 +285,8 @@ Type *check_generic_call(Node *n, Sym *s, Type *expected) {
     for (int i = np; i < nargs; i++)
         if (n->list.items[i]->kind == N_STR) n->list.items[i]->op = 1;
     n->builtin = B_FUNC;
+    TypeList got = bound_list(&in);
+    if (!check_bounds(g, &got, n->loc)) return ty_unknown;
     if (any_abstract(&in) || g->failed) {
         callee->sym = s;
         Type *ret = subst(&in, sig->base, 1, n->loc);
@@ -280,6 +317,8 @@ Type *generic_fn_value(Node *n, Sym *s) {
     generic_signature(g);
     Infer in = infer_new(g);
     if (!explicit_targs(g, n->tref, in.binds)) return ty_unknown;
+    TypeList got = bound_list(&in);
+    if (!check_bounds(g, &got, n->loc)) return ty_unknown;
     if (any_abstract(&in) || g->failed) return subst(&in, g->sym->type, 1, n->loc);
     Sym *inst = generic_fn(g, bound_list(&in), n->loc);
     n->sym = inst;

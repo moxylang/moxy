@@ -1,0 +1,136 @@
+// the standard interfaces: Eq, Ord, Hash, Format and Into wired into the language
+struct Version { int major; int minor; string tag; }
+
+// equality and hashing ignore the tag
+impl Eq for Version {
+    bool eq(Version o) { return self.major == o.major && self.minor == o.minor; }
+}
+
+impl Hash for Version {
+    uint64_t hash() { return (uint64_t)(self.major * 100 + self.minor); }
+}
+
+impl Ord for Version {
+    int cmp(Version o) {
+        if (self.major != o.major) return self.major - o.major;
+        return self.minor - o.minor;
+    }
+}
+
+impl Format for Version {
+    void format(Buf *b) {
+        b.put("v");
+        b.put(self.major);
+        b.put(".");
+        b.put(self.minor);
+    }
+}
+
+impl Into<string> for Version {
+    string into() { return "\(self.major).\(self.minor)"; }
+}
+
+impl Into<int> for Version {
+    int into() { return self.major * 100 + self.minor; }
+}
+
+Version v(int a, int b, string tag) { return Version{ .major = a, .minor = b, .tag = tag }; }
+
+ref struct Account { string id; int balance; }
+
+impl Eq for Account {
+    bool eq(Account o) { return self.id == o.id; }
+}
+
+impl Hash for Account {
+    uint64_t hash() { return self.id.hash(); }
+}
+
+impl Format for Account {
+    void format(Buf *b) { b.put("Account(\(self.id): \(self.balance))"); }
+}
+
+enum Suit { Clubs, Hearts }
+
+impl Format for Suit {
+    void format(Buf *b) {
+        match *self {
+            Clubs => b.put("C"),
+            Hearts => b.put("H"),
+        }
+    }
+}
+
+struct Release { Version v; string name; }
+enum Slot { Has(Version v), Empty }
+
+// structural: no impls, every field has Eq, Hash and Format
+struct Point { int x; int y; }
+enum Tok { Num(int n), Word(string w), End }
+
+T biggest<T: Ord>(T[] xs) {
+    T best = xs[0];
+    for x in xs { if (x > best) best = x; }
+    return best;
+}
+
+bool all_same<T: Eq>(T[] xs) {
+    for x in xs { if (x != xs[0]) return false; }
+    return true;
+}
+
+string label<T: Format>(T x) { return "[\(x)]"; }
+
+string say<T: Into<string>>(T x) {
+    string s = x.into();
+    return s;
+}
+
+uint64_t hash_of<T: Hash>(T x) { return x.hash(); }
+
+void main() {
+    Version a = v(1, 2, "beta"), b = v(1, 2, "rc"), c = v(2, 0, "");
+    print(a == b, a != c, a < c, c >= b, a.cmp(c) < 0, a.eq(b));
+    print(a, c);
+    print("interpolated: \(a) and \(c)");
+    print(string(a), [a, c]);
+    Version[] vs = [c, v(1, 9, ""), a];
+    vs.sort();
+    print(vs);
+    print(biggest(vs), all_same([a, b]), all_same([a, c]));
+    print(label(a), label(42), label("s"));
+    string s = a.into();
+    int n = a.into();
+    print(s, n, say(c));
+    map[Version, string] names = {};
+    names[a] = "first";
+    names[b] = "second";
+    names[c] = "third";
+    print(names.len, names[v(1, 2, "")]);
+    print(names, vs.index_of(v(2, 0, "x")), vs.contains(v(9, 9, "")));
+    print(Release{ .v = a, .name = "r" }, Slot::Has(c), [Slot::Empty]);
+    print(hash_of(a) == hash_of(b), hash_of(42) == (42).hash());
+
+    Account x = Account{ .id = "x", .balance = 1 };
+    Account y = Account{ .id = "x", .balance = 9 };
+    Account z = null;
+    print(x == y, x == z, z == null, z == z);
+    map[Account, int] seen = {};
+    seen[x] = 1;
+    seen[y] = 2;
+    print(seen.len, seen[x], x);
+    Account[] accts = [x, y];
+    print(accts, accts.contains(Account{ .id = "x" }));
+
+    print(Suit::Hearts, [Suit::Clubs, Suit::Hearts], "\(Suit::Clubs)");
+
+    Point p = Point{ 1, 2 }, q = Point{ 1, 2 };
+    print(p == q, p != Point{ 2, 1 }, p);
+    map[Point, int] grid = {};
+    grid[p] = 5;
+    print(grid[q]);
+    print(Tok::Num(1) == Tok::Num(1), Tok::Word("a") == Tok::Word("b"), Tok::End == Tok::End);
+
+    print((3).cmp(5), "b".cmp("a"), (2.5).eq(2.5), "abc".hash() == "abc".hash());
+    print([1, 2].eq([1, 2]), 10.0, 1e20, 0.1, 123456.0, 1.5e-7);
+}

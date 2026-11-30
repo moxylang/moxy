@@ -1,0 +1,136 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* dyn values: one vtable struct per interface (mxy_vt_Shape), one static vtable per
+   interface and type (__mxy_vt_Shape__Point) whose entries are thunks taking the boxed
+   value as void *, and a box made when a value becomes dyn. */
+
+static StrMap vt_types;
+static StrMap vt_made;
+
+void dyn_gen_reset(void) {
+    strmap_free(&vt_types);
+    strmap_free(&vt_made);
+}
+
+static Iface *dyn_iface(Type *t) { return iface_of_decl(type_unqual(t)->decl); }
+
+/* the method's C signature with `void *self` in front: "double (*area)(void *self)" */
+static char *slot_decl(Type *ft, const char *name) {
+    Type *u = type_unqual(ft);
+    Buf b = {0};
+    buf_fmt(&b, "(*%s)(void *self", name);
+    for (int i = 1; i < u->params.len; i++) {
+        char *p = ctype(u->params.items[i]);
+        buf_fmt(&b, ", %s", p);
+        free(p);
+    }
+    buf_put(&b, ")");
+    char *r = cdecl(u->base, buf_str(&b));
+    buf_free(&b);
+    return r;
+}
+
+static void vt_struct(Type *dyn) {
+    Iface *i = dyn_iface(dyn);
+    if (strmap_get(&vt_types, i->cname)) return;
+    strmap_put(&vt_types, i->cname, (void *)1);
+    Buf *b = &out.hproto;
+    buf_fmt(b, "typedef struct mxy_vt_%s {\n    mxy_vt head;\n", i->cname);
+    for (int k = 0; k < i->decl->list.len; k++) {
+        Node *m = i->decl->list.items[k];
+        char *d = slot_decl(iface_sig(i, m, NULL, dyn), m->name);
+        buf_fmt(b, "    %s;\n", d);
+        free(d);
+    }
+    buf_fmt(b, "} mxy_vt_%s;\n", i->cname);
+}
+
+/* the vtable for values of type `from` seen as `dyn`; returns its name */
+static char *vtable(Type *dyn, Type *from) {
+    Iface *i = dyn_iface(dyn);
+    Type *f = type_unqual(from);
+    char *tm = type_mangle(f);
+    char *name = xfmt("__mxy_vt_%s__%s", i->cname, tm);
+    if (strmap_get(&vt_made, name)) {
+        free(tm);
+        return name;
+    }
+    strmap_put(&vt_made, name, (void *)1);
+    vt_struct(dyn);
+    SymList *ms = dyn_methods(dyn, f);
+    int ref = f->kind == TY_STRUCT && f->is_ref;
+    char *T = ctype(f);
+    Buf *b = &glue;
+    char *drop = xstrdup("NULL");
+    if (managed(f)) {
+        free(drop);
+        drop = xfmt("__mxy_dyndrop_%s", tm);
+        buf_fmt(b, "static void %s(void *p) {\n", drop);
+        release_into(b, 1, f, xfmt("(*(%s *)p)", T));
+        buf_put(b, "}\n");
+    }
+    char *vw = vw_of(f);
+    buf_fmt(b, "static void __mxy_dynfmt_%s__%s(mxy_buf *b, const void *p) { mxy_vw_fmt(%s, b, p, 0); }\n", i->cname, tm, vw);
+    Buf entries = {0};
+    for (int k = 0; k < i->decl->list.len; k++) {
+        Node *m = i->decl->list.items[k];
+        Sym *s = ms && k < ms->len ? ms->items[k] : NULL;
+        if (!s) {
+            buf_put(&entries, ", NULL");
+            continue;
+        }
+        Type *ft = type_unqual(s->type);
+        char *thunk = xfmt("__mxy_dyn_%s__%s_%s", i->cname, tm, m->name);
+        Buf params = {0}, args = {0};
+        buf_put(&params, "void *self");
+        buf_put(&args, ref ? xfmt("*(%s *)self", T) : xfmt("(%s *)self", T));
+        for (int j = 1; j < ft->params.len; j++) {
+            char *pn = xfmt("a%d", j);
+            buf_fmt(&params, ", %s", cdecl(ft->params.items[j], pn));
+            buf_fmt(&args, ", %s", pn);
+            free(pn);
+        }
+        char *sig = cdecl(ft->base, xfmt("%s(%s)", thunk, buf_str(&params)));
+        const char *ret = type_unqual(ft->base)->kind == TY_VOID ? "" : "return ";
+        buf_fmt(b, "static %s {\n    %s%s(%s);\n}\n", sig, ret, s->cname, buf_str(&args));
+        buf_fmt(&entries, ", %s", thunk);
+        buf_free(&params);
+        buf_free(&args);
+        free(thunk);
+    }
+    char *tname = type_str(f);
+    buf_fmt(b, "static const mxy_vt_%s %s = {{%s, __mxy_dynfmt_%s__%s, \"%s\", sizeof(%s)}%s};\n", i->cname, name, drop,
+            i->cname, tm, tname, T, buf_str(&entries));
+    buf_free(&entries);
+    free(tname);
+    free(tm);
+    return name;
+}
+
+/* value as dyn: box an owned copy with its vtable */
+CExpr gen_to_dyn(Node *n, Ctx *c) {
+    Type *from = n->a->type;
+    char *vt = vtable(n->type, from);
+    CExpr e = gen_init(n->a, from, c);
+    char *v = consume(c, e, from);
+    if (v[0] == '{') v = xfmt("(%s)%s", ctype(from), v);
+    char *tmp = hoist(c, v, from, 0);
+    return (CExpr){xfmt("mxy_dyn_box(&%s, sizeof(%s), &%s)", tmp, tmp, vt), 1};
+}
+
+CExpr gen_dyn_call(Node *n, Ctx *c) {
+    Node *recv = n->a->a;
+    Iface *i = dyn_iface(recv->type);
+    vt_struct(recv->type);
+    Node *m = i->decl->list.items[n->op];
+    char *d = hoist(c, gen_borrow(recv, c), recv->type, 0);
+    Type *ft = type_unqual(n->a->type);
+    TypeList rest = {0};
+    for (int k = 1; k < ft->params.len; k++) vec_push(rest, ft->params.items[k]);
+    char *args = arg_list(&n->list, &rest, 0, c);
+    char *call = xfmt("((const mxy_vt_%s *)mxy_dyn_check(%s, %s).vt)->%s(mxy_dyn_data(%s)%s%s)", i->cname, d,
+                      loc_lit(n->loc), m->name, d, *args ? ", " : "", args);
+    return (CExpr){call, managed(ft->base)};
+}

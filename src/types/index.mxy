@@ -33,7 +33,11 @@ typedef enum {
     TY_UNKNOWN, /* value from C whose type Moxy can't see */
     TY_NULL,    /* type of null */
     TY_PARAM,   /* a generic's type parameter while its body is checked: name, bound */
+    TY_DYN,     /* dyn Iface: a boxed value and a vtable; decl = N_INTERFACE, args */
 } TypeKind;
+
+/* the standard interfaces a user type can implement with its own methods */
+enum { STD_EQ, STD_ORD, STD_HASH, STD_FORMAT, STD_DROP, STD_COUNT };
 
 typedef struct Generic Generic;
 
@@ -63,7 +67,9 @@ struct Type {
     Type *unqual;
     Generic *generic; /* an instance of a generic struct or enum, or a TY_PARAM's owner */
     TypeList args;    /* its type arguments */
-    int bound;        /* TY_PARAM: declared with a bound, so its uses are checked per instance */
+    int bound;        /* TY_PARAM: declared with a bound */
+    Sym *std[STD_COUNT]; /* user methods for Eq, Ord, Hash, Format and Drop, filled in by sema */
+    int drops;        /* has a Drop impl: its values are released even without managed fields */
 };
 
 extern Type *ty_void, *ty_bool, *ty_char, *ty_schar, *ty_uchar, *ty_short, *ty_ushort, *ty_int,
@@ -81,6 +87,7 @@ Type *type_future(Type *inner);
 Type *type_closure(Type *ret, TypeList params);
 Type *type_func(Type *ret, TypeList params, int variadic);
 Type *type_named(const char *name);
+Type *type_dyn(Node *iface, const char *name, const char *cname, TypeList args);
 Type *type_qual(Type *t, int quals);
 Type *type_unqual(Type *t);
 

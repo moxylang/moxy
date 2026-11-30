@@ -1,0 +1,10 @@
+'self' is implicit in methods; remove this parameter
+a static method has no self
+cannot assign to 'self'
+int already implements Eq; built-in types can't replace it
+Drop can only be implemented for structs and enums, not int
+'make' is a static method; call it as P::make()
+drop() runs by itself when the last reference goes; it can't be called
+P has no field or method 'nothing'
+P has no method 'nothing'
+'get' takes self; call it on a value, as in x.get()

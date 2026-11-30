@@ -1,0 +1,38 @@
+// methods on a struct: self is a pointer, written with '.'
+#include <math.h>
+
+struct Point { double x; double y; }
+
+impl Point {
+    double len() { return sqrt(self.x * self.x + self.y * self.y); }
+    void scale(double k) {
+        self.x *= k;
+        self.y *= k;
+    }
+    Point plus(Point o) { return Point{ .x = self.x + o.x, .y = self.y + o.y }; }
+    static Point origin() { return Point{ .x = 0, .y = 0 }; }
+    static Point at(double x, double y) { return Point{ .x = x, .y = y }; }
+    double twice_len() { return self.len() * 2; }
+}
+
+Point make() { return Point::at(5, 12); }
+
+void main() {
+    Point p = Point{ .x = 3, .y = 4 };
+    print(p.len());
+    p.scale(3);
+    print(p.x, p.y, p.len());
+    print(Point::at(0.5, 1.2).twice_len());
+    Point q = p.plus(Point::at(2, 2));
+    print(q.x, q.y);
+    print(Point::origin().len());
+    print(make().len());
+    Point[] ps = [Point::at(1, 0), Point::at(0, 2)];
+    ps[1].scale(3);
+    print(ps[1].y, ps[0].y);
+    Point *pp = &p;
+    pp.scale(0.5);
+    print(p.x);
+    fn() -> Point o = Point::origin;
+    print(o().x);
+}

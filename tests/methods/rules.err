@@ -1,0 +1,6 @@
+interface methods can't be static
+every type parameter of this impl must appear in its target
+Box<P> has no field or method 'biggest'
+impl for Box<T> has 'biggest', but Box<P> doesn't meet its bounds
+cannot sort a list of P
+P does not implement Ord; give it a cmp() with impl Ord for P
