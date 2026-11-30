@@ -103,15 +103,16 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 
 | File | Contents |
 |---|---|
-| `core.h` | atomic reference counts, panics, `mxy_buf`, value witnesses |
+| `core.h` | atomic reference counts, panics, the release worklist (`mxy_drop_deep`), the current statement for fault reports (`MXY_HERE`), `mxy_buf`, value witnesses |
 | `str.h` | strings: header `{rc, len}` before the bytes; literals have rc −1 (immortal) |
 | `fmt.h` | printing and value witnesses for builtin types; `MXY_FMT_ANY` uses `_Generic` for C values of unknown type |
 | `list.h` | copy-on-write lists, bounds checks, sort, slices |
 | `map.h` | insertion-ordered hash maps (an entry array plus an open-addressing index) |
-| `obj.h` | ref objects with strong and weak counts |
+| `obj.h` | ref objects: a 16-byte header (count word, pointer to a static `mxy_type` descriptor) |
 | `fn.h` | closures |
 | `future.h` | thread-per-call futures |
 | `process.h` | `args()`, assertions, file reading |
+| `fault.h` | SIGSEGV/SIGBUS handlers, installed by `main`, that report faults as panics |
 
 ## Command line (`src/cli`, `src/main.mxy`)
 

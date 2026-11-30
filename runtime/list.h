@@ -24,12 +24,16 @@ MXY_INLINE mxy_list *mxy_list_retain(mxy_list *l) {
     return l;
 }
 
-MXY_FN void mxy_list_release(mxy_list *l) {
-    if (!l || !mxy_rc_dec(&l->rc)) return;
+MXY_FN void mxy_list_finish(void *p) {
+    mxy_list *l = (mxy_list *)p;
     if (l->vw->drop)
         for (int64_t i = 0; i < l->len; i++) l->vw->drop(MXY_AT(l, i));
     free(l->data);
     free(l);
+}
+
+MXY_FN void mxy_list_release(mxy_list *l) {
+    if (l && mxy_rc_dec(&l->rc)) mxy_drop_deep(l, mxy_list_finish);
 }
 
 MXY_INLINE int64_t mxy_list_len(const mxy_list *l) { return l ? l->len : 0; }

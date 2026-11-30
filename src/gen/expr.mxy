@@ -217,8 +217,7 @@ CExpr gen_init(Node *n, Type *t, Ctx *c) {
     case TY_STRUCT:
         if (u->is_ref) {
             char *o = fresh("o");
-            raw_line(&c->pre, c->indent, "%s *%s = (%s *)mxy_obj_new(sizeof(%s), __mxy_dropf_%s, __mxy_fmtf_%s, \"%s\");",
-                     u->cname, o, u->cname, u->cname, u->cname, u->cname, u->name);
+            raw_line(&c->pre, c->indent, "%s *%s = (%s *)mxy_obj_new(&__mxy_type_%s);", u->cname, o, u->cname, u->cname);
             int pos = 0;
             for (int i = 0; i < n->list.len; i++) {
                 Node *item = n->list.items[i];

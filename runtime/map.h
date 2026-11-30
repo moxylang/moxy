@@ -46,8 +46,8 @@ MXY_INLINE mxy_map *mxy_map_retain(mxy_map *m) {
     return m;
 }
 
-MXY_FN void mxy_map_release(mxy_map *m) {
-    if (!m || !mxy_rc_dec(&m->rc)) return;
+MXY_FN void mxy_map_finish(void *p) {
+    mxy_map *m = (mxy_map *)p;
     for (int64_t i = 0; i < m->count; i++) {
         if (!MXY_ENTRY(m, i)->live) continue;
         mxy_vw_drop(m->kvw, MXY_KEY(m, i));
@@ -56,6 +56,10 @@ MXY_FN void mxy_map_release(mxy_map *m) {
     free(m->entries);
     free(m->index);
     free(m);
+}
+
+MXY_FN void mxy_map_release(mxy_map *m) {
+    if (m && mxy_rc_dec(&m->rc)) mxy_drop_deep(m, mxy_map_finish);
 }
 
 MXY_INLINE int64_t mxy_map_len(const mxy_map *m) { return m ? m->len : 0; }

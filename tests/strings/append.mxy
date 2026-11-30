@@ -1,0 +1,53 @@
+// s = s + x appends in place when s is the only reference; sharing and aliasing stay correct
+struct Label { string text; }
+ref struct Box { string text; }
+
+string twice(string s) {
+    s = s + s;
+    return s;
+}
+
+void main() {
+    string s = "";
+    for i in 0..100000 { s = s + "x"; }
+    assert(s.len == 100000 && s[99999] == 'x');
+
+    string a = "ab";
+    string keep = a;
+    a = a + "c";
+    assert(a == "abc" && keep == "ab");
+
+    string b = "1";
+    b += "2";
+    b = b + b;
+    assert(b == "1212");
+    b = b + "-" + b + "-";
+    assert(b == "1212-1212-");
+
+    string n = null;
+    n = n + "z";
+    assert(n == "z");
+
+    string arg = "hi";
+    assert(twice(arg) == "hihi" && arg == "hi");
+
+    Label l = Label{ .text = "a" };
+    Label copy = l;
+    for i in 0..3 { l.text = l.text + "\(i)"; }
+    assert(l.text == "a012" && copy.text == "a");
+
+    Box box = Box{ .text = "q" };
+    box.text = box.text + "r";
+    box.text += "s";
+    assert(box.text == "qrs");
+
+    string[] xs = ["m", "n"];
+    string[] ys = xs;
+    xs[0] += "!";
+    assert(xs[0] == "m!" && ys[0] == "m");
+
+    string c = "c";
+    fn() -> string grow = () => c + "d";
+    c = c + "e";
+    assert(c == "ce" && grow() == "cd");
+}

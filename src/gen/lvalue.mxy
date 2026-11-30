@@ -37,7 +37,7 @@ char *gen_lvalue(Node *n, Ctx *c) {
         return xfmt("%s[%s]", gen_value(n->a, c), gen_value(n->b, c));
     }
     case N_MEMBER: {
-        if (is_ref_or_ptr(n->a->type) || n->op == P_ARROW) return xfmt("%s->%s", gen_value(n->a, c), n->name);
+        if (is_ref_or_ptr(n->a->type) || n->op == P_ARROW) return xfmt("%s->%s", gen_deref_base(n->a, c), n->name);
         Type *u = type_unqual(n->a->type);
         if (u && type_is_unknownish(u) && n->a->kind != N_IDENT) return xfmt("%s.%s", gen_value(n->a, c), n->name);
         return xfmt("%s.%s", gen_lvalue(n->a, c), n->name);
@@ -70,6 +70,40 @@ static CExpr store_managed(Node *target, CExpr val, Type *t, Ctx *c) {
     raw_line(&c->pre, c->indent, "%s;", release_expr(t, xfmt("*%s", p)));
     raw_line(&c->pre, c->indent, "*%s = %s;", p, nv);
     return bor(xfmt("(*%s)", p));
+}
+
+/* the same storage, reachable without side effects: s, p.name, node.label */
+static int same_place(Node *a, Node *b) {
+    if (a->kind != b->kind) return 0;
+    if (a->kind == N_IDENT) return a->sym && a->sym == b->sym;
+    if (a->kind != N_MEMBER || (a->flags & F_WEAK) || (b->flags & F_WEAK)) return 0;
+    return a->op == b->op && str_eq(a->name, b->name) && same_place(a->a, b->a);
+}
+
+/* `s = s + a + b`: collects a, b when the leftmost operand is the target */
+static int appended_parts(Node *e, Node *target, NodeList *parts) {
+    if (e->kind != N_BINARY || e->builtin != B_STR_CONCAT) return 0;
+    if (!same_place(e->a, target) && !appended_parts(e->a, target, parts)) return 0;
+    vec_push(*parts, e->b);
+    return 1;
+}
+
+/* appends in place when the string is uniquely owned (see mxy_str_appendv) */
+static int gen_append(Node *target, Node *value, Ctx *c, CExpr *out) {
+    NodeList parts = {0};
+    if (!appended_parts(value, target, &parts)) {
+        vec_free(parts);
+        return 0;
+    }
+    Buf args = {0};
+    for (int i = 0; i < parts.len; i++) buf_fmt(&args, "%s%s", i ? ", " : "", gen_borrow(parts.items[i], c));
+    char *lv = gen_lvalue(target, c);
+    if (parts.len == 1) raw_line(&c->pre, c->indent, "mxy_str_append(&%s, %s);", lv, buf_str(&args));
+    else raw_line(&c->pre, c->indent, "mxy_str_appendv(&%s, %d, (mxy_str[]){%s});", lv, parts.len, buf_str(&args));
+    buf_free(&args);
+    vec_free(parts);
+    *out = bor(lv);
+    return 1;
 }
 
 static CExpr assign_index(Node *n, Ctx *c) {
@@ -120,6 +154,8 @@ CExpr gen_assign(Node *n, Ctx *c) {
             raw_line(&c->pre, c->indent, "%s = %s;", lv, nv);
             return bor(nv);
         }
+        CExpr appended;
+        if (type_unqual(t)->kind == TY_STRING && gen_append(target, n->b, c, &appended)) return appended;
         if (managed(t)) {
             CExpr v = gen_init(n->b, t, c);
             return store_managed(target, v, t, c);
@@ -135,12 +171,13 @@ CExpr gen_assign(Node *n, Ctx *c) {
         char *p = fresh("p");
         raw_line(&c->pre, c->indent, "%s = &%s;", cdecl(type_ptr(t), p), lv);
         char *rhs = gen_borrow(n->b, c);
+        if (n->builtin == B_STR_CONCAT) {
+            raw_line(&c->pre, c->indent, "mxy_str_append(%s, %s);", p, rhs);
+            return bor(xfmt("(*%s)", p));
+        }
         char *nv = fresh("n");
-        if (n->builtin == B_STR_CONCAT)
-            raw_line(&c->pre, c->indent, "mxy_str %s = mxy_str_concat(*%s, %s);", nv, p, rhs);
-        else
-            raw_line(&c->pre, c->indent, "mxy_list *%s = mxy_list_concat(*%s, %s, %s);", nv, p, rhs,
-                     vw_of(type_unqual(t)->base));
+        raw_line(&c->pre, c->indent, "mxy_list *%s = mxy_list_concat(*%s, %s, %s);", nv, p, rhs,
+                 vw_of(type_unqual(t)->base));
         raw_line(&c->pre, c->indent, "%s;", release_expr(t, xfmt("*%s", p)));
         raw_line(&c->pre, c->indent, "*%s = %s;", p, nv);
         return bor(xfmt("(*%s)", p));

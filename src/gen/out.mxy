@@ -73,6 +73,14 @@ char *loc_lit(Loc loc) {
     return buf_take(&b);
 }
 
+/* records the statement about to run, so a fault can name it (MXY_HERE) */
+void track_stmt(Buf *b, int indent, Loc loc) {
+    if (!gopts->line_directives || loc.line <= 0) return;
+    char *at = loc_lit(loc);
+    raw_line(b, indent, "MXY_HERE(%s);", at);
+    free(at);
+}
+
 char *sym_ref(Sym *s) {
     char *cap = capture_ref(s);
     if (cap) return cap;

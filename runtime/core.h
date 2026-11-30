@@ -15,6 +15,22 @@
 #define MXY_INLINE static inline __attribute__((unused))
 #define MXY_NORETURN __attribute__((noreturn))
 
+/* per-thread runtime state is thread-local only in programs that start threads */
+#ifdef MXY_THREADS
+#define MXY_TLS _Thread_local
+#else
+#define MXY_TLS
+#endif
+
+/* the statement running now, reported if the program faults. Unoptimized
+   builds only: generated code calls MXY_HERE("file.mxy:line:col") per statement */
+static MXY_TLS const char *mxy_here __attribute__((unused));
+#if defined(__OPTIMIZE__) || defined(NDEBUG)
+#define MXY_HERE(loc) ((void)0)
+#else
+#define MXY_HERE(loc) (mxy_here = (loc))
+#endif
+
 /* reference counts below zero mark immortal values (literals, statics) */
 MXY_INLINE void mxy_rc_inc(int64_t *rc) {
     if (__atomic_load_n(rc, __ATOMIC_RELAXED) >= 0) __atomic_fetch_add(rc, 1, __ATOMIC_RELAXED);
@@ -55,6 +71,58 @@ MXY_FN void *mxy_realloc(void *p, size_t n) {
     void *q = realloc(p, n ? n : 1);
     if (!q) mxy_panic(NULL, "out of memory");
     return q;
+}
+
+/* Releases that end a value's life run through mxy_drop_deep, so freeing a deep
+   structure (a million-node ref chain, lists of lists) can't overflow the stack.
+   Drops nest as plain calls until they are MXY_DROP_STACK bytes below the
+   outermost one; past that, values wait on a worklist that the outermost drop
+   drains. The common case costs one load and one compare. `fn` drops what the
+   value holds and frees it. */
+#define MXY_DROP_STACK 32768
+
+typedef struct {
+    void *p;
+    void (*fn)(void *);
+} mxy_dropjob;
+
+typedef struct {
+    char *base; /* frame of the outermost drop on this thread, or NULL */
+    int64_t len;
+    int64_t cap;
+    mxy_dropjob *jobs;
+} mxy_drops;
+
+static MXY_TLS mxy_drops mxy_dropping __attribute__((unused));
+
+MXY_FN void mxy_drop_slow(mxy_drops *d, void *p, void (*fn)(void *)) {
+    if (d->base) {
+        if (d->len == d->cap) {
+            d->cap = d->cap ? d->cap * 2 : 64;
+            d->jobs = (mxy_dropjob *)mxy_realloc(d->jobs, (size_t)d->cap * sizeof(mxy_dropjob));
+        }
+        d->jobs[d->len++] = (mxy_dropjob){p, fn};
+        return;
+    }
+    d->base = (char *)__builtin_frame_address(0);
+    fn(p);
+    if (d->cap) {
+        while (d->len) {
+            mxy_dropjob j = d->jobs[--d->len];
+            j.fn(j.p);
+        }
+        free(d->jobs);
+        d->jobs = NULL;
+        d->cap = 0;
+    }
+    d->base = NULL;
+}
+
+MXY_INLINE void mxy_drop_deep(void *p, void (*fn)(void *)) {
+    mxy_drops *d = &mxy_dropping;
+    /* with no outermost drop, base - sp wraps around and takes the slow path */
+    if (__builtin_expect((uintptr_t)d->base - (uintptr_t)__builtin_frame_address(0) <= MXY_DROP_STACK, 1)) fn(p);
+    else mxy_drop_slow(d, p, fn);
 }
 
 MXY_INLINE uint64_t mxy_hash_u64(uint64_t x) {

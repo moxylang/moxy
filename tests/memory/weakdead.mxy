@@ -1,0 +1,15 @@
+// reading through a weak field whose object is gone panics with a location
+ref struct Node {
+    string name;
+    weak Node parent;
+}
+
+void main() {
+    Node root = Node{ .name = "root" };
+    Node kid = Node{ .name = "kid", .parent = root };
+    print(kid.parent.name);
+    root = null;
+    print(kid.parent == null);
+    print(kid.parent.name);
+    print("unreachable");
+}

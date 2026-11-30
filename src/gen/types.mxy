@@ -258,6 +258,8 @@ static void emit_ref_helpers(Type *u) {
         }
     }
     buf_fmt(b, "    mxy_buf_puts(b, \"%s}\");\n}\n", first ? "" : " ");
+    buf_fmt(b, "static const mxy_type __mxy_type_%s = {__mxy_dropf_%s, __mxy_fmtf_%s, \"%s\", sizeof(%s)};\n", T, T, T,
+            u->name, T);
 }
 
 static void emit_typedef(Node *td) {

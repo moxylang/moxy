@@ -362,15 +362,29 @@ CExpr gen_call(Node *n, Ctx *c) {
     return bor(xfmt("%s(%s)", f, args));
 }
 
+static char *member_access(Node *n, Ctx *c) {
+    Type *ot = type_unqual(n->a->type);
+    char *o = gen_deref_base(n->a, c);
+    int arrow = n->op == P_ARROW || (ot && ((ot->kind == TY_STRUCT && ot->is_ref) || ot->kind == TY_PTR));
+    if (ot && ot->kind == TY_PTR && n->op == P_DOT) arrow = 0;
+    return xfmt("%s%s%s", o, arrow ? "->" : ".", n->name);
+}
+
+/* the object a member access reads through. A weak field read this way must
+   still be alive: `n.parent.name` panics with a location instead of crashing */
+char *gen_deref_base(Node *a, Ctx *c) {
+    if (a->kind != N_MEMBER || !(a->flags & F_WEAK)) return gen_borrow(a, c);
+    Type *ft = type_unqual(a->type);
+    char *access = member_access(a, c);
+    char *at = loc_lit(a->loc);
+    return borrow(c, own(xfmt("((%s *)mxy_obj_weak_get(%s, %s))", ft->cname, access, at)), a->type);
+}
+
 CExpr gen_member(Node *n, Ctx *c) {
     if (n->builtin == B_STR_LEN) return bor(xfmt("mxy_str_len(%s)", gen_borrow(n->a, c)));
     if (n->builtin == B_LIST_LEN) return bor(xfmt("mxy_list_len(%s)", gen_borrow(n->a, c)));
     if (n->builtin == B_MAP_LEN) return bor(xfmt("mxy_map_len(%s)", gen_borrow(n->a, c)));
-    Type *ot = type_unqual(n->a->type);
-    char *o = gen_borrow(n->a, c);
-    int arrow = n->op == P_ARROW || (ot && ((ot->kind == TY_STRUCT && ot->is_ref) || ot->kind == TY_PTR));
-    if (ot && ot->kind == TY_PTR && n->op == P_DOT) arrow = 0;
-    char *access = xfmt("%s%s%s", o, arrow ? "->" : ".", n->name);
+    char *access = member_access(n, c);
     if (n->flags & F_WEAK) {
         Type *ft = type_unqual(n->type);
         return own(xfmt("((%s *)mxy_obj_weak_load(%s))", ft->cname, access));
