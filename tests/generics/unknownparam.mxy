@@ -1,5 +1,8 @@
 struct Box<T> { U value; }
-
 T id<T>(V x) { return x; }
-
-void main() {}
+void main() {
+    Box<int> b = Box<int>{ .value = 1 };
+    print(b.value);
+    int y = id(3);
+    print(y);
+}

@@ -170,6 +170,8 @@ static int abstract_args(TypeList *args) {
 
 /* Pair<int, string>: the struct or enum for these arguments, made on first use */
 Type *generic_type(Generic *g, TypeList args, Loc loc) {
+    /* its declaration has errors, already reported once */
+    if (g->failed && !abstract_args(&args)) return ty_unknown;
     char *key = mangled(g, &args, 1);
     Type *t = strmap_get(&g->insts, key);
     if (t) {
@@ -297,8 +299,8 @@ void generics_check_patterns(void) {
             g->failed = 1;
             continue;
         }
-        generic_signature(g);
         int before = diag_errors();
+        generic_signature(g);
         int lambdas = prog.lambdas.len, cenums = prog.cenums.len, structs = prog.structs.len;
         check_function(g->pattern);
         if (diag_errors() > before) g->failed = 1;
