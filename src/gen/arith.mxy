@@ -1,0 +1,139 @@
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+
+/* above zero while generating a C constant expression (static initializers, case
+   labels, _Static_assert, sizeof), where the checked forms of runtime/arith.h
+   cannot appear */
+int unchecked_depth;
+
+/* an integer type C can do overflow arithmetic on, including <stdint.h> names */
+static int int_operand(Type *t) {
+    Type *u = type_unqual(t);
+    if (!u) return 0;
+    if (u->kind == TY_NAMED) return int_named_sign(u->cname) >= 0;
+    return type_is_integer(u);
+}
+
+static int known_unsigned(Type *t) {
+    switch (type_unqual(t)->kind) {
+    case TY_UINT: case TY_ULONG: case TY_ULLONG: return 1;
+    default: return 0;
+    }
+}
+
+/* a value C folds at compile time */
+static int int_const(Node *n) {
+    switch (n->kind) {
+    case N_INT: case N_CHAR: case N_BOOL: case N_SIZEOF: case N_ALIGNOF:
+        return 1;
+    case N_IDENT:
+        return n->sym && n->sym->kind == S_CONST;
+    case N_UNARY:
+        return (n->op == P_MINUS || n->op == P_PLUS || n->op == P_TILDE || n->op == P_BANG) && int_const(n->a);
+    case N_BINARY:
+        return int_const(n->a) && int_const(n->b);
+    case N_CAST:
+        return int_const(n->a);
+    default:
+        return 0;
+    }
+}
+
+static const char *arith_name(int op) {
+    switch (op) {
+    case P_PLUS: case P_PLUSEQ: case P_INC: return "ADD";
+    case P_MINUS: case P_MINUSEQ: case P_DEC: return "SUB";
+    case P_STAR: case P_STAREQ: return "MUL";
+    case P_SLASH: case P_SLASHEQ: return "DIV";
+    case P_PERCENT: case P_PERCENTEQ: return "MOD";
+    default: return NULL;
+    }
+}
+
+/* a struct field declared with a bit width has no address */
+static int is_bitfield(Node *n) {
+    if (n->kind != N_MEMBER) return 0;
+    Type *s = type_unqual(n->a->type);
+    if (s && s->kind == TY_PTR) s = type_unqual(s->base);
+    Node *f = s ? type_field(s, n->name, NULL, NULL) : NULL;
+    return f && f->a;
+}
+
+/* whether `a op b` needs the checked form: integers only, and not when C can see
+   the answer already (constants, unsigned + - *, division by a literal) */
+static int needs_check(const char *name, Node *a, Node *b) {
+    if (unchecked_depth || !name || !int_operand(a->type) || !int_operand(b->type)) return 0;
+    if (strcmp(name, "DIV") == 0 || strcmp(name, "MOD") == 0) return !(b->kind == N_INT && strtoll(b->text, NULL, 0) != 0);
+    if (int_const(a) && int_const(b)) return 0;
+    Type *ua = type_unqual(a->type), *ub = type_unqual(b->type);
+    if (ua->kind != TY_NAMED && ub->kind != TY_NAMED && known_unsigned(type_common(ua, ub))) return 0;
+    return 1;
+}
+
+/* a + b, a / b ...: NULL when plain C is enough */
+char *arith_binary(Node *n, const char *a, const char *b) {
+    const char *name = arith_name(n->op);
+    if (!needs_check(name, n->a, n->b)) return NULL;
+    return xfmt("MXY_%s(%s, %s, %s)", name, a, b, loc_lit(n->loc));
+}
+
+/* x += y ...: NULL when plain C is enough */
+char *arith_assign(Node *n, const char *lv, const char *v) {
+    const char *name = arith_name(n->op);
+    if (!needs_check(name, n->a, n->b) || is_bitfield(n->a)) return NULL;
+    return xfmt("MXY_SET(%s, %s, %s, %s, %s)", name, tok_spell((TokKind)n->op), lv, v, loc_lit(n->loc));
+}
+
+/* ++x, x-- ...: NULL when plain C is enough. Narrower types and unsigned ones
+   never overflow here: the + 1 happens in int, or wraps */
+char *arith_step(Node *n, const char *lv) {
+    Type *u = type_unqual(n->a->type);
+    if (unchecked_depth || is_bitfield(n->a)) return NULL;
+    int check = u->kind == TY_INT || u->kind == TY_LONG || u->kind == TY_LLONG ||
+                (u->kind == TY_NAMED && int_named_sign(u->cname) == 1);
+    if (!check) return NULL;
+    return xfmt("MXY_%s(%s, %s, %s, %s)", n->kind == N_POSTFIX ? "POST" : "PRE", arith_name(n->op),
+                tok_spell((TokKind)n->op), lv, loc_lit(n->loc));
+}
+
+/* x.wrapping_add(y), x.saturating_mul(y) ...: computed in x's type */
+CExpr gen_int_method(Node *n, Ctx *c) {
+    Node *callee = n->a;
+    const char *op = strchr(callee->name, '_') + 1;
+    char *a = gen_value(callee->a, c);
+    char *b = gen_value(n->list.items[0], c);
+    const char *kind = n->builtin == B_INT_WRAPPING ? "WRAPPING" : "SATURATING";
+    return (CExpr){xfmt("MXY_%s(%s, %s, %s, %s)", kind, op, ctype(n->type), a, b), 0};
+}
+
+static Sym *step_var(Node *step, int *up) {
+    Node *v = NULL;
+    if ((step->kind == N_POSTFIX || step->kind == N_UNARY) && (step->op == P_INC || step->op == P_DEC)) {
+        v = step->a;
+        *up = step->op == P_INC;
+    } else if (step->kind == N_ASSIGN && (step->op == P_PLUSEQ || step->op == P_MINUSEQ) && step->b->kind == N_INT &&
+               strtoll(step->b->text, NULL, 0) == 1) {
+        v = step->a;
+        *up = step->op == P_PLUSEQ;
+    }
+    return v && v->kind == N_IDENT ? v->sym : NULL;
+}
+
+/* `for (...; i < n; i++)` cannot overflow at the step when nothing else writes i:
+   the condition just showed i < n, compared in i's own type */
+int loop_step_bounded(Node *loop) {
+    Node *cond = loop->b, *step = loop->c;
+    int up = 0;
+    Sym *s = step ? step_var(step, &up) : NULL;
+    if (!s || !cond || s->kind != S_VAR || s->global || s->addr_taken) return 0;
+    Type *t = type_unqual(s->type);
+    if (t->kind != TY_INT && t->kind != TY_LONG && t->kind != TY_LLONG) return 0;
+    if (cond->kind != N_BINARY || cond->op != (up ? P_LT : P_GT)) return 0;
+    if (cond->a->kind != N_IDENT || cond->a->sym != s || !cond->b->type) return 0;
+    if (type_unqual(type_common(t, cond->b->type)) != t) return 0;
+    Node *init = loop->a;
+    int init_writes = init && init->kind == N_EXPR && init->a && init->a->kind == N_ASSIGN;
+    return s->writes <= 1 + init_writes;
+}

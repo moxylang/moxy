@@ -94,10 +94,13 @@ static void gen_for(Node *n, Buf *b, int indent) {
     }
     char *step = NULL;
     int step_complex = 0;
+    int bounded = loop_step_bounded(n);
     if (n->c) {
         Ctx c;
         ctx_init(&c, in + 1);
+        unchecked_depth += bounded;
         CExpr e = gen_expr(n->c, &c);
+        unchecked_depth -= bounded;
         step = e.s;
         step_complex = dirty(&c) || (e.owned && managed(n->c->type));
         ctx_free(&c);
@@ -115,7 +118,9 @@ static void gen_for(Node *n, Buf *b, int indent) {
         es.kind = N_EXPR;
         es.loc = n->c->loc;
         es.a = n->c;
+        unchecked_depth += bounded;
         gen_stmt(&es, b, in + 1);
+        unchecked_depth -= bounded;
     }
     raw_line(b, in, "}");
     gscope_pop(b, in);

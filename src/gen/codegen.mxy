@@ -28,7 +28,9 @@ static void emit_static_asserts(Buf *b) {
         macros_at(&mc, b, a);
         Ctx c;
         ctx_init(&c, 0);
+        unchecked_depth++;
         char *v = gen_value(a->a, &c);
+        unchecked_depth--;
         char *m = a->b ? c_string_lit(a->b->text) : xstrdup("\"static assertion\"");
         buf_fmt(b, "_Static_assert(%s, %s);\n", v, m);
         ctx_free(&c);

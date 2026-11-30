@@ -1,0 +1,16 @@
+// the names are contextual: a program that declares its own u8 keeps it
+int u8 = 3;
+
+int i16(int x) { return x * 2; }
+
+struct Packet { int u16; };
+
+void main() {
+    int i32 = 4;
+    i64 sum = u8 + i32;
+    print(u8, i32, i16(5), sum);
+    u8 = u8 + 1;
+    struct Packet p = {7};
+    p.u16 += u8;
+    print(u8, p.u16, sizeof(u32));
+}

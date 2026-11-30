@@ -162,6 +162,7 @@ char *vw_of(Type *t) {
     const char *p = prim_vw(u->kind);
     if (p) return xstrdup(p);
     if (u->kind == TY_STRUCT && u->is_ref) return xstrdup("&mxy_vw_obj");
+    if (u->kind == TY_NAMED && int_named_sign(u->cname) >= 0) return xfmt("&mxy_vw_%s", u->cname);
     char *h = struct_helpers(u);
     char *r = xfmt("&__mxy_vw_%s", h);
     free(h);

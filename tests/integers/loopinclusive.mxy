@@ -1,0 +1,12 @@
+#include <limits.h>
+
+// i <= INT_MAX holds for every int, so the step overflows. `guard` stops the
+// loop in --release builds, where the overflow is undefined
+void main() {
+    int guard = 0;
+    for (volatile int i = INT_MAX - 2; i <= INT_MAX; i++) {
+        print(i);
+        guard = guard + 1;
+        if (guard > 4) break;
+    }
+}

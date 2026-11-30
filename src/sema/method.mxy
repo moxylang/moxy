@@ -259,6 +259,8 @@ Type *check_method(Node **slot, Type *expected) {
     Node *callee = call->a;
     Type *t = check_expr(&callee->a, NULL);
     Type *u = type_unqual(t);
+    Type *it = check_int_method(call, callee, t);
+    if (it) return it;
     const Method *m = NULL;
     switch (u->kind) {
     case TY_STRING: m = find_method(str_methods, callee->name); break;

@@ -94,4 +94,5 @@ void out_reset(void) {
     strmap_free(&literals);
     lit_counter = 0;
     tmp_counter = 0;
+    unchecked_depth = 0;
 }

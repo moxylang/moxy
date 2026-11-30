@@ -17,6 +17,7 @@ struct Sym {
     int global;
     int param;
     int mutated;
+    int writes;      /* assignments, ++ and --: how many places change it */
     int addr_taken;
     int used;
     int captured;
@@ -97,6 +98,7 @@ enum {
     B_RES_IS_OK, B_RES_IS_ERR, B_RES_UNWRAP, B_RES_UNWRAP_OR, B_RES_ERROR,
     B_STR_CONCAT, B_STR_EQ, B_STR_CMP, B_VAL_EQ,
     B_WEAK_LOAD,
+    B_INT_WRAPPING, B_INT_SATURATING,
 };
 
 typedef struct {
@@ -190,6 +192,9 @@ int param_like(const char *name);
 Type *resolve_generic_ref(TypeRef *tr);
 int explicit_targs(Generic *g, TypeRef *tr, Type **binds);
 
+/* ints.mxy: wrapping_add, saturating_add ... on integers; NULL for other calls */
+Type *check_int_method(Node *call, Node *callee, Type *recv);
+
 /* infer.mxy */
 Type *check_generic_call(Node *n, Sym *s, Type *expected);
 Type *generic_structlit(Node *n, Type *expected);
@@ -202,6 +207,7 @@ Type *generic_fn_value(Node *n, Sym *s);
 #include "expr.mxy"
 #include "generic.mxy"
 #include "infer.mxy"
+#include "ints.mxy"
 #include "init.mxy"
 #include "lambda.mxy"
 #include "match.mxy"

@@ -243,6 +243,7 @@ Node *parse_program(TokenVec toks) {
     conds.len = 0;
     types_reset();
     types_prescan();
+    aliases_prescan();
     generics_prescan();
     Node *prog = node_new(N_BLOCK, toks.items[0].loc);
     parse_top_list(&prog->list, "", 0);

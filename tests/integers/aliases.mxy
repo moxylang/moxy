@@ -1,0 +1,27 @@
+// i8..u64, isize, usize, f32 and f64 are the <stdint.h> and <stddef.h> types
+i64 widen(i32 a, i32 b) { return (i64)a * b; }
+
+struct Pixel { u8 r; u8 g; u8 b; }
+
+void main() {
+    print(sizeof(i8), sizeof(i16), sizeof(i32), sizeof(i64));
+    print(sizeof(u8), sizeof(u16), sizeof(u32), sizeof(u64));
+    print(sizeof(isize) == sizeof(void *), sizeof(usize) == sizeof(void *), sizeof(f32), sizeof(f64));
+    print(widen(100000, 100000));
+    u8 small = 255;
+    i8 neg = -128;
+    u64 big = 18446744073709551615u;
+    f32 half = 0.5;
+    f64 third = 1.0 / 3.0;
+    print(small, neg, big, half, third > 0.33);
+    Pixel p = {10, 20, 30};
+    print(p.r + p.g + p.b);
+    u8[] bytes = [3, 1, 2];
+    bytes.sort();
+    print(bytes, bytes.contains(2));
+    map[i64, string] names = {1: "one"};
+    names[2] = "two";
+    print(names);
+    usize n = (usize)bytes.len;
+    print(n, (i32)-1, (u16)70000);
+}

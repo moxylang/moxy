@@ -100,7 +100,9 @@ static void gen_local_var(Node *n, Buf *b, int indent) {
     ctx_init(&c, indent);
     char *d = cdecl(t, name);
     if (n->flags & F_STATIC) {
+        unchecked_depth++;
         char *v = n->a ? gen_init(n->a, t, &c).s : NULL;
+        unchecked_depth--;
         char *line = v ? xfmt("static %s = %s;", d, v) : xfmt("static %s;", d);
         flush(&c, b, n->loc, line);
         ctx_free(&c);
@@ -127,7 +129,8 @@ static void gen_expr_stmt(Node *n, Buf *b, int indent) {
     char *line = NULL;
     if (strcmp(e.s, "((void)0)") != 0) {
         if (e.owned && managed(n->a->type)) line = xfmt("%s;", release_expr(n->a->type, e.s));
-        else if (n->a->kind == N_ASSIGN && (e.s[0] != '(' || n->a->builtin || strncmp(e.s, "(*", 2) == 0))
+        else if (n->a->kind == N_ASSIGN && (e.s[0] != '(' || n->a->builtin || strncmp(e.s, "(*", 2) == 0) &&
+                 strncmp(e.s, "MXY_SET(", 8) != 0)
             line = xfmt("(void)%s;", e.s);
         else if (n->a->kind == N_CALL || n->a->kind == N_ASSIGN || n->a->kind == N_UNARY || n->a->kind == N_POSTFIX)
             line = xfmt("%s;", e.s);
@@ -327,8 +330,11 @@ void gen_stmt(Node *n, Buf *b, int indent) {
     case N_CASE: {
         Ctx c;
         ctx_init(&c, indent);
+        unchecked_depth++;
         char *v = gen_value(n->a, &c);
-        if (n->b) line_at(b, indent > 0 ? indent - 1 : 0, n->loc, "case %s ... %s:;", v, gen_value(n->b, &c));
+        char *hi = n->b ? gen_value(n->b, &c) : NULL;
+        unchecked_depth--;
+        if (hi) line_at(b, indent > 0 ? indent - 1 : 0, n->loc, "case %s ... %s:;", v, hi);
         else line_at(b, indent > 0 ? indent - 1 : 0, n->loc, "case %s:;", v);
         ctx_free(&c);
         break;
@@ -348,7 +354,9 @@ void gen_stmt(Node *n, Buf *b, int indent) {
     case N_STATIC_ASSERT: {
         Ctx c;
         ctx_init(&c, indent);
+        unchecked_depth++;
         char *v = gen_value(n->a, &c);
+        unchecked_depth--;
         char *m = n->b ? c_string_lit(n->b->text) : xstrdup("\"static assertion\"");
         line_at(b, indent, n->loc, "_Static_assert(%s, %s);", v, m);
         ctx_free(&c);

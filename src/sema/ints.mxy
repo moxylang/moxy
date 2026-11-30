@@ -1,0 +1,45 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* integers with methods: C's integer types and <stdint.h> names, not bool or enums */
+static int has_int_methods(Type *u) {
+    if (u->kind == TY_NAMED) return int_named_sign(u->cname) >= 0;
+    return u->kind >= TY_CHAR && u->kind <= TY_ULLONG;
+}
+
+static int int_method_op(const char *op) {
+    return strcmp(op, "add") == 0 || strcmp(op, "sub") == 0 || strcmp(op, "mul") == 0;
+}
+
+Type *check_int_method(Node *call, Node *callee, Type *recv) {
+    Type *u = type_unqual(recv);
+    const char *name = callee->name;
+    if (!u || !has_int_methods(u)) return NULL;
+    int builtin = 0;
+    const char *op = NULL;
+    if (strncmp(name, "wrapping_", 9) == 0) {
+        builtin = B_INT_WRAPPING;
+        op = name + 9;
+    } else if (strncmp(name, "saturating_", 11) == 0) {
+        builtin = B_INT_SATURATING;
+        op = name + 11;
+    } else if (strncmp(name, "checked_", 8) == 0 && int_method_op(name + 8)) {
+        diag_error(callee->loc, "%s() needs optionals (T?), which Moxy doesn't have yet", name);
+        diag_hint("use wrapping_%s or saturating_%s", name + 8, name + 8);
+        return ty_unknown;
+    }
+    if (!op || !int_method_op(op)) return NULL;
+    if (call->list.len != 1) {
+        diag_error(call->loc, "%s() takes 1 argument, got %d", name, call->list.len);
+        for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
+        return ty_unknown;
+    }
+    check_init(&call->list.items[0], u);
+    coerce(&call->list.items[0], u, name);
+    call->builtin = builtin;
+    callee->builtin = builtin;
+    callee->type = ty_void;
+    return u;
+}

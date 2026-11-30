@@ -1,0 +1,8 @@
+#include <limits.h>
+
+// INT_MIN / -1 does not fit in an int
+void main() {
+    int m = INT_MIN, d = -1;
+    print(m % d);
+    print(m / d);
+}

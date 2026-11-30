@@ -47,6 +47,43 @@ Inside a string, `\(expr)` evaluates `expr` and formats it the way `print` does.
 
 All C types work as written: `int`, `unsigned long`, `char *`, `const char *`, fixed arrays `int buf[16]`, function pointers `int (*cmp)(const void *, const void *)`, `struct`, `union`, C `enum`, and `typedef`. Types from headers (`FILE`, `size_t`, `SDL_Window`) can be used without declaring them.
 
+### Fixed-width integers
+
+`i8 i16 i32 i64 u8 u16 u32 u64 isize usize f32 f64` name the `<stdint.h>` and `<stddef.h>` types, and the generated C spells them that way:
+
+| Name | C type | Name | C type |
+|---|---|---|---|
+| `i8` `i16` `i32` `i64` | `int8_t` ... `int64_t` | `u8` `u16` `u32` `u64` | `uint8_t` ... `uint64_t` |
+| `isize` | `ptrdiff_t` | `usize` | `size_t` |
+| `f32` | `float` | `f64` | `double` |
+
+They are contextual, not keywords. A program that declares something with one of these names (`int u8 = 3;`, `int i16(int x)`, a field) keeps its own meaning for that name everywhere, and a C `typedef ... u8;` wins over the alias. A name is read as a type only where a type can be followed by what comes next (`u8 x`, `u8 *p`, `(u8)`, `u8[]`, `Pair<u8>`), so a C variable from a header named `u8` still reads as a value in `u8 + 1` or `f(u8 - 1)`; before `*`, `)` or `,`, as in `f(u8)`, it reads as a type, the same ambiguity C has with typedef names. Lists and maps of these types print, compare, hash and sort like `int`.
+
+### Integer arithmetic
+
+Signed `+ - *` overflow and integer `/ %` by zero are undefined in C. In a debug build (`moxy run`, `moxy build`, `moxy test`) they panic with the location instead, and so does `INT_MIN / -1`:
+
+```
+panic: integer overflow in '+'
+  at sum.mxy:7:15
+```
+
+A `--release` build (`-O2 -DNDEBUG`) compiles the same C to the plain operators: its machine code is what C would produce.
+
+- Unsigned arithmetic wraps, as in C, in every build.
+- Narrow types follow C's promotions: `i8 + i8` is computed in `int`, so with `i8 c = 127`, `c + 1` is `128`; storing it back into an `i8` wraps without a panic.
+- Checked: `+ - * / %` on integer operands, `+= -= *= /= %=`, and `++`/`--` on `int`, `long`, `long long` and the signed `<stdint.h>` types. Not checked: pointer arithmetic, floats, bit-fields, values whose type Moxy can't see (C macros such as `INT_MAX`, C globals), constant expressions (static initializers, `case` labels, `sizeof`), division by a literal, and the step of `for (...; i < n; i++)` when nothing else in the function writes `i`.
+- In the generated C these are `MXY_ADD(a, b, "file.mxy:3:9")`, `MXY_SET(ADD, +=, x, y, ...)` and so on, defined in `runtime/arith.h`. Without `__builtin_add_overflow` (non-GCC/Clang compilers) they are the plain operators in every build.
+
+Explicit forms, on every integer type (`char` through `unsigned long long` and the names above), compute in the receiver's type in every build:
+
+| Method | Result |
+|---|---|
+| `x.wrapping_add(y)`, `wrapping_sub`, `wrapping_mul` | the result modulo 2<sup>bits</sup>: with `i8 x = 127`, `x.wrapping_add(1)` is `-128` |
+| `x.saturating_add(y)`, `saturating_sub`, `saturating_mul` | the result clamped to the type's range: with `u8 b = 250`, `b.saturating_add(10)` is `255` |
+
+`y` converts to `x`'s type first. `checked_add` and friends need optionals (`T?`) and are not available yet.
+
 ### `bool`
 
 `bool` with `true` and `false`. Comparisons and logical operators produce `bool`, so `print(1 < 2)` prints `true`.

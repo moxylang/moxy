@@ -184,5 +184,7 @@ CExpr gen_assign(Node *n, Ctx *c) {
     }
     char *lv = gen_lvalue(target, c);
     char *v = gen_value(n->b, c);
+    char *checked = arith_assign(n, lv, v);
+    if (checked) return bor(checked);
     return bor(xfmt("(%s %s %s)", lv, tok_spell((TokKind)n->op), v));
 }

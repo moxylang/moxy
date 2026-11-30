@@ -1,0 +1,51 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* aliases the program declares as something else (`int u8 = 3;`): there the name
+   means the program's own variable, field or function, everywhere */
+static StrMap alias_taken;
+
+static int alias_name(const char *name) { return int_alias(name) != NULL && !strmap_get(&alias_taken, name); }
+
+/* a token before a declared name: a type keyword, a known type, `*`, `>` or `]` */
+static int declares_after(Token *prev) {
+    switch (prev->kind) {
+    case P_STAR: case P_GT: case P_RBRACKET: case K_AUTO: case K_FOR:
+        return 1;
+    case T_IDENT:
+        return types_has(prev->text) || int_alias(prev->text) != NULL;
+    case K_VOID: case K_CHAR: case K_SHORT: case K_INT: case K_LONG: case K_FLOAT: case K_DOUBLE:
+    case K_SIGNED: case K_UNSIGNED: case K_BOOL: case K_STRING:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static int ends_declarator(TokKind k) {
+    return k == P_ASSIGN || k == P_SEMI || k == P_COMMA || k == P_LBRACKET || k == P_RPAREN || k == P_LPAREN;
+}
+
+void aliases_prescan(void) {
+    strmap_free(&alias_taken);
+    for (int i = 1; i + 1 < P.len; i++) {
+        Token *t = &P.toks[i];
+        if (t->kind != T_IDENT || !int_alias(t->text) || types_has(t->text)) continue;
+        if (declares_after(&P.toks[i - 1]) && ends_declarator(P.toks[i + 1].kind))
+            strmap_put(&alias_taken, t->text, (void *)1);
+    }
+}
+
+/* `u8` is a type where a type can be followed by what comes next:
+   `u8 x`, `u8 *p`, `(u8)`, `Pair<u8>`, `u8[]`, `map[string, u8]` */
+int alias_type_at(Token *t) {
+    if (t->kind != T_IDENT || !alias_name(t->text)) return 0;
+    switch (t[1].kind) {
+    case T_IDENT: case P_STAR: case P_RPAREN: case P_COMMA: case P_GT: case P_SHR: case P_LBRACKET:
+    case P_RBRACKET: case K_CONST: case K_VOLATILE: case K_RESTRICT:
+        return 1;
+    default:
+        return 0;
+    }
+}

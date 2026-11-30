@@ -1,0 +1,6 @@
+long square(long x) { return x * x; }
+
+void main() {
+    print(square(3037000499));
+    print(square(3037000500));
+}

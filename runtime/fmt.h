@@ -121,6 +121,22 @@ MXY_PRIM_VW(float, float, mxy_fmtv_float(b, v))
 MXY_PRIM_VW(double, double, mxy_fmtv_double(b, v))
 MXY_PRIM_VW(ldouble, long double, mxy_fmtv_ldouble(b, v))
 
+/* <stdint.h> and <stddef.h> integers (i8..u64, isize, usize) print as numbers */
+MXY_PRIM_VW(int8_t, int8_t, MXY_FMT_ANY(b, v))
+MXY_PRIM_VW(int16_t, int16_t, MXY_FMT_ANY(b, v))
+MXY_PRIM_VW(int32_t, int32_t, MXY_FMT_ANY(b, v))
+MXY_PRIM_VW(int64_t, int64_t, MXY_FMT_ANY(b, v))
+MXY_PRIM_VW(uint8_t, uint8_t, MXY_FMT_ANY(b, v))
+MXY_PRIM_VW(uint16_t, uint16_t, MXY_FMT_ANY(b, v))
+MXY_PRIM_VW(uint32_t, uint32_t, MXY_FMT_ANY(b, v))
+MXY_PRIM_VW(uint64_t, uint64_t, MXY_FMT_ANY(b, v))
+MXY_PRIM_VW(size_t, size_t, MXY_FMT_ANY(b, v))
+MXY_PRIM_VW(ptrdiff_t, ptrdiff_t, MXY_FMT_ANY(b, v))
+MXY_PRIM_VW(intptr_t, intptr_t, MXY_FMT_ANY(b, v))
+MXY_PRIM_VW(uintptr_t, uintptr_t, MXY_FMT_ANY(b, v))
+MXY_PRIM_VW(intmax_t, intmax_t, MXY_FMT_ANY(b, v))
+MXY_PRIM_VW(uintmax_t, uintmax_t, MXY_FMT_ANY(b, v))
+
 MXY_FN bool mxy_eq_ptr(const void *a, const void *b) { return *(void *const *)a == *(void *const *)b; }
 MXY_FN uint64_t mxy_hash_ptr(const void *p) { return mxy_hash_u64((uint64_t)(uintptr_t) * (void *const *)p); }
 MXY_FN int mxy_cmp_ptr(const void *a, const void *b) {

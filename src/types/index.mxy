@@ -1,4 +1,5 @@
 #include "ast/index.mxy"
+#include "ints/index.mxy"
 
 typedef enum {
     TY_VOID,

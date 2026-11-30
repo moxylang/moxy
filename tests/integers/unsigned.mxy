@@ -1,0 +1,21 @@
+// unsigned arithmetic wraps in every build; narrow types compute in int, as in C
+void main() {
+    unsigned int u = 0;
+    u = u - 1;
+    print(u);
+    u64 big = 18446744073709551615u;
+    big += 1;
+    print(big);
+    usize n = 0;
+    n--;
+    print(n == (usize)-1);
+    u8 b = 255;
+    b++;
+    print(b);
+    i8 c = 127;
+    int wide = c + 1;
+    c += 1;
+    print(wide, c);
+    int i = 7;
+    print(i / 2, i % 2, -i / 2, -i % 2);
+}
