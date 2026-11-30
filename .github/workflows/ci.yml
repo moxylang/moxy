@@ -33,7 +33,7 @@ jobs:
           done
 
       - name: Formatting
-        run: ./build/moxy fmt --check tests examples std tools
+        run: ./build/moxy fmt --check tests examples std tools bench
 
   sanitize:
     runs-on: ubuntu-latest
@@ -49,3 +49,28 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: ./build/asan/moxy test --sanitize tests
+
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install time
+        run: sudo apt-get install -y time
+
+      - name: Build
+        run: make -j4
+
+      - name: Benchmarks (fail on a regression above 5%)
+        run: bun bench/run.ts --check
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-results
+          path: bench/results.json

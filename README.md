@@ -83,6 +83,7 @@ cd moxy
 make            # builds build/moxy
 make test       # runs the test suite
 make verify     # checks that build/moxy rebuilds itself identically
+make bench      # benchmarks against C (see bench/README.md)
 make install    # installs to /usr/local/bin (PREFIX=... to change)
 ```
 

@@ -1,0 +1,32 @@
+// word count: build a text of skewed pseudo-random words, split it, count with a map.
+long next(long x) {
+    return (x * 1103515245 + 12345) & 0x7fffffff;
+}
+
+void main() {
+    int n = 500000;
+    long x = 42;
+    string[] words = [];
+    for (int i = 0; i < n; i++) {
+        x = next(x);
+        long a = (x >> 8) % 20000;
+        long id = a * a / 20000;
+        words.push("w\(id)");
+    }
+    string text = words.join(" ");
+
+    map[string, int] counts = {};
+    for w in text.split(" ") {
+        counts[w] = counts.get_or(w, 0) + 1;
+    }
+
+    long total = 0;
+    long best = 0;
+    long sumsq = 0;
+    for k, v in counts {
+        total += v;
+        if (v > best) { best = v; }
+        sumsq += (long)v * v;
+    }
+    print("words \(total) distinct \(counts.len) max \(best) sumsq \(sumsq)");
+}

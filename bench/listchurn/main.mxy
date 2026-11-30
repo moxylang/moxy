@@ -1,0 +1,47 @@
+// linked-list churn: build, reverse, sum and drop lists of ref struct nodes, again and again.
+ref struct Node {
+    long value;
+    Node next;
+}
+
+Node build(int n, long seed) {
+    Node head = null;
+    for (int i = 0; i < n; i++) {
+        Node node = Node{ .value = seed + i };
+        node.next = head;
+        head = node;
+    }
+    return head;
+}
+
+Node reverse(Node head) {
+    Node prev = null;
+    Node cur = head;
+    while (cur != null) {
+        Node nxt = cur.next;
+        cur.next = prev;
+        prev = cur;
+        cur = nxt;
+    }
+    return prev;
+}
+
+long sum(Node head) {
+    long total = 0;
+    Node cur = head;
+    while (cur != null) {
+        total += cur.value;
+        cur = cur.next;
+    }
+    return total;
+}
+
+void main() {
+    long checksum = 0;
+    for (int round = 0; round < 400; round++) {
+        Node list = build(10000, round);
+        list = reverse(list);
+        checksum += sum(list) % 1000003;
+    }
+    print("checksum \(checksum)");
+}
