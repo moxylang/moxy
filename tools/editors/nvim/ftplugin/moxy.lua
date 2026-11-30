@@ -1,0 +1,9 @@
+vim.bo.commentstring = "// %s"
+vim.bo.comments = "s1:/*,mb:*,ex:*/,://"
+vim.bo.cindent = true
+vim.bo.cinoptions = "j1,J1,(0,u0,U0,Ws"
+vim.bo.shiftwidth = 4
+vim.bo.softtabstop = 4
+vim.bo.expandtab = true
+vim.bo.formatoptions = "croql"
+vim.b.undo_ftplugin = "setl cms< com< cin< cino< sw< sts< et< fo<"

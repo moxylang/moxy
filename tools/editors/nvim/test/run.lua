@@ -1,0 +1,49 @@
+-- headless checks: nvim --headless -u NONE -l test/run.lua
+local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
+vim.opt.runtimepath:prepend(root)
+vim.cmd("filetype plugin on | syntax on")
+
+local failures = 0
+local function check(cond, what)
+  if not cond then
+    failures = failures + 1
+    print("FAIL " .. what)
+  end
+end
+
+-- filetype detection
+vim.cmd("runtime! ftdetect/*.lua")
+vim.cmd("edit /tmp/moxytest.mxy")
+vim.cmd("filetype detect")
+check(vim.bo.filetype == "moxy", "filetype detected as moxy, got " .. vim.bo.filetype)
+check(vim.bo.commentstring == "// %s", "commentstring")
+
+-- syntax groups
+vim.api.nvim_buf_set_lines(0, 0, -1, false, {
+  '#include "a.mxy"',
+  "enum Color { Red, Blue(int shade) }",
+  'auto s = "x \\(f(1, 2) + 3) y %d";',
+  "match c { Blue(v) => print(v) }",
+  "// note",
+})
+vim.cmd("syntax sync fromstart")
+local function group(line, col)
+  return vim.fn.synIDattr(vim.fn.synID(line, col, 1), "name")
+end
+check(group(1, 3) == "moxyInclude" or group(1, 3) == "moxyIncludeFile", "include directive " .. group(1, 3))
+check(group(2, 1) == "moxyStructure", "enum keyword " .. group(2, 1))
+check(group(2, 6) == "moxyTypeName", "enum name " .. group(2, 6))
+check(group(3, 15) == "moxyFunction", "call inside interpolation " .. group(3, 15))
+check(group(3, 27) == "moxyString", "string continues after interpolation " .. group(3, 27))
+check(group(4, 1) == "moxyKeyword", "match keyword " .. group(4, 1))
+check(group(4, 19) == "moxyOperator", "arrow " .. group(4, 19))
+check(group(5, 4) == "moxyComment", "comment " .. group(5, 4))
+
+-- setup builds a server config
+local server = require("moxy").config({ compiler = "/opt/moxy" })
+check(server.cmd[1] == "moxylsp", "server command")
+check(server.cmd_env.MOXY_PATH == "/opt/moxy", "compiler passed via MOXY_PATH")
+check(server.filetypes[1] == "moxy", "server filetypes")
+
+print(failures == 0 and "nvim checks passed" or (failures .. " nvim checks failed"))
+vim.cmd(failures == 0 and "qa!" or "cq!")
