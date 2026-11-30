@@ -1,0 +1,10 @@
+project:
+  name: "words"
+  version: "0.1.0"
+  type: "lib"
+
+build:
+  cc: "cc"
+  cflags: "-Wall"
+  includes:
+    - "src"

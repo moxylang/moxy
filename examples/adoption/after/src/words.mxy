@@ -1,0 +1,19 @@
+#include "text.h"
+
+// s comes from C, so it is a plain char pointer. Assigning it to a string
+// copies it into a managed string.
+int count_words(const char *s) {
+    string text = s;
+    int n = 0;
+    bool in_word = false;
+    for (long i = 0; i < text.len; i++) {
+        char c = text[i];
+        if (c == ' ' || c == '\t' || c == '\n') {
+            in_word = false;
+        } else if (!in_word) {
+            in_word = true;
+            n++;
+        }
+    }
+    return n;
+}
