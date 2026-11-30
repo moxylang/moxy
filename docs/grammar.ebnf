@@ -48,7 +48,9 @@ DIRECTIVE = "#" { any } newline ;
             (* only as the first token on a line; backslash-newline
                continues it; comments inside are skipped *)
 
-(* Comments are // to end of line and /* ... */. On top of the C
+(* Comments are // to end of line and /* ... */. A /// line or a /** */ block
+   directly above a declaration is a documentation comment for `moxy doc`; to
+   the parser it is an ordinary comment. On top of the C
    punctuation, Moxy adds  ..  ..=  =>  ::  |>  and  @ . *)
 
 

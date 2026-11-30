@@ -1,0 +1,40 @@
+#include "index.mxy"
+
+#include <string.h>
+
+const char *doc_kind_word(DocKind k) {
+    switch (k) {
+    case DK_FUNC: return "function";
+    case DK_STRUCT: return "struct";
+    case DK_REFSTRUCT: return "ref struct";
+    case DK_UNION: return "union";
+    case DK_ENUM: return "enum";
+    case DK_CENUM: return "C enum";
+    case DK_TYPEDEF: return "typedef";
+    case DK_VAR: return "variable";
+    case DK_FIELD: return "field";
+    case DK_VARIANT: return "variant";
+    case DK_ENUMERATOR: return "enumerator";
+    }
+    return "item";
+}
+
+/* the first sentence of the first paragraph, on dc_one line */
+char *doc_summary(const char *doc) {
+    if (!doc) return xstrdup("");
+    Buf b = {0};
+    const char *p = doc;
+    while (*p) {
+        if (*p == '\n') {
+            if (p[1] == '\n' || p[1] == '\0') break;
+            buf_putc(&b, ' ');
+        } else if (*p == '.' && (p[1] == ' ' || p[1] == '\n' || p[1] == '\0')) {
+            buf_putc(&b, '.');
+            break;
+        } else {
+            buf_putc(&b, *p);
+        }
+        p++;
+    }
+    return buf_take(&b);
+}

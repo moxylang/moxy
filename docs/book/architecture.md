@@ -120,12 +120,14 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 
 ## Command line (`src/cli`, `src/main.mxy`)
 
-`main.mxy` handles the commands that work on files (`moxy file.mxy`, `run file.mxy`, `build file.mxy`, `check`, `test`, `fmt`, `lint`, `emit`), and hands everything else to `goose_main`. `-p member` changes into a workspace member first.
+`main.mxy` handles the commands that work on files (`moxy file.mxy`, `run file.mxy`, `build file.mxy`, `check`, `test`, `fmt`, `lint`, `emit`, `doc`), and hands everything else to `goose_main`. `-p member` changes into a workspace member first.
 
 | File | Contents |
 |---|---|
 | `project.mxy` | the goose callbacks: `on_build` compiles the entry file (`src/main.mxy`, or `src/lib.mxy` for libraries) with include paths from configured includes and dependencies, adds extra C sources and dependency C sources, and links or archives; also `on_run`, `on_test`, `on_install`, the `new` template, and the `build:` keys `cc`, `cflags`, `ldflags` |
-| `compile.mxy` (also) | `source_dirs` lists the directory of every loaded `.mxy` file; builds pass them as `-I` so C headers next to sources resolve |
+| `doc/` | `moxy doc`: `docs.mxy` finds `///` and `/** */` blocks in the source text (the lexer drops comments), `collect.mxy` walks the parsed top-level declarations and attaches the block that ends on the line above each one, `spell.mxy` prints type syntax, `md.mxy` and `html.mxy` render |
+| `cache/` | incremental builds: `hash.mxy` (FNV-1a), `manifest.mxy` (key plus per-file hashes, one text file per step), `deps.mxy` (parses `cc -MMD` rules), `step.mxy` (`cc_cached`); `project.mxy` and `test.mxy` consult them |
+| `compile.mxy` (also) | `source_files` lists the `.mxy` files of the last compile for the cache; `source_dirs` lists the directory of every loaded `.mxy` file; builds pass them as `-I` so C headers next to sources resolve |
 | `test.mxy` | finds tests, compiles each in-process, runs it, and compares against `.out`, `.code` or `.err` files |
 | `compile.mxy` | the pipeline in one call; errors jump back with `longjmp` instead of exiting, so one bad file doesn't stop a test run |
 

@@ -1,0 +1,219 @@
+#include "index.mxy"
+
+#include <string.h>
+
+int doc_private;
+
+typedef struct {
+    char *ns;
+    char *text;
+} NsDoc;
+
+static struct {
+    NsDoc *items;
+    int len;
+    int cap;
+} ns_docs;
+
+void doc_ns_note(const char *ns, const char *text) {
+    for (int i = 0; i < ns_docs.len; i++)
+        if (strcmp(ns_docs.items[i].ns, ns) == 0) return;
+    NsDoc d = {xstrdup(ns), xstrdup(text)};
+    vec_push(ns_docs, d);
+}
+
+const char *doc_ns_doc(const char *ns) {
+    for (int i = 0; i < ns_docs.len; i++)
+        if (strcmp(ns_docs.items[i].ns, ns) == 0) return ns_docs.items[i].text;
+    return NULL;
+}
+
+typedef struct {
+    const DocBlockList *blocks;
+    TokenVec toks;
+    StrList *seen;
+} DocCtx;
+
+static int dc_listed(const StrList *l, const char *s) {
+    for (int i = 0; i < l->len; i++)
+        if (strcmp(l->items[i], s) == 0) return 1;
+    return 0;
+}
+
+static DocItem *dc_item_new(DocCtx *cx, DocKind kind, const char *name, Loc loc, const char *ns, char *sig) {
+    DocItem *it = xcalloc(1, sizeof(DocItem));
+    const SrcFile *f = diag_file(loc.file);
+    const char *d = doc_above(cx->blocks, loc.file, loc.line);
+    it->kind = kind;
+    it->name = xstrdup(name ? name : "");
+    it->ns = xstrdup(ns ? ns : "");
+    it->sig = sig;
+    it->doc = d ? xstrdup(d) : NULL;
+    it->file = xstrdup(f->display);
+    it->line = loc.line;
+    return it;
+}
+
+static Loc dc_start_loc(DocCtx *cx, Node *n) {
+    return n->pos >= 0 && n->pos < cx->toks.len ? cx->toks.items[n->pos].loc : n->loc;
+}
+
+static char *dc_join_name(const char *kw, const char *name, const TypeParamList *tp) {
+    char *g = doc_tparams(tp);
+    char *r = xfmt("%s %s%s", kw, name, g);
+    free(g);
+    return r;
+}
+
+static void dc_add_fields(DocCtx *cx, DocItem *it, Node *def) {
+    for (int i = 0; i < def->list.len; i++) {
+        Node *f = def->list.items[i];
+        if (f->kind != N_FIELD) continue;
+        char *t = doc_tref(f->tref);
+        char *sig = f->name ? xfmt("%s %s", t, f->name) : xstrdup(t);
+        free(t);
+        DocItem *m = dc_item_new(cx, DK_FIELD, f->name, f->loc, it->ns, sig);
+        vec_push(it->members, m);
+    }
+}
+
+static void dc_add_variants(DocCtx *cx, DocItem *it, Node *def) {
+    for (int i = 0; i < def->list.len; i++) {
+        Node *v = def->list.items[i];
+        if (v->kind != N_VARIANT) continue;
+        char *ps = v->params.len ? doc_params(&v->params, 0) : xstrdup("");
+        DocItem *m = dc_item_new(cx, DK_VARIANT, v->name, v->loc, it->ns, xfmt("%s%s", v->name, ps));
+        free(ps);
+        vec_push(it->members, m);
+    }
+}
+
+static void dc_add_enumerators(DocCtx *cx, DocItem *it, Node *def) {
+    for (int i = 0; i < def->list.len; i++) {
+        Node *e = def->list.items[i];
+        if (e->kind != N_ENUMERATOR) continue;
+        char *sig = e->a && e->a->kind == N_INT && e->a->text ? xfmt("%s = %s", e->name, e->a->text) : xstrdup(e->name);
+        DocItem *m = dc_item_new(cx, DK_ENUMERATOR, e->name, e->loc, it->ns, sig);
+        vec_push(it->members, m);
+    }
+}
+
+static DocItem *dc_func_item(DocCtx *cx, Node *n, Loc loc) {
+    char *ret = doc_tref(n->tref);
+    char *tp = doc_tparams(&n->tparams);
+    char *ps = doc_params(&n->params, n->op);
+    char *sig = xfmt("%s%s %s%s%s", n->flags & F_STATIC ? "static " : "", ret, n->name, tp, ps);
+    free(ret);
+    free(tp);
+    free(ps);
+    return dc_item_new(cx, DK_FUNC, n->name, loc, n->ns, sig);
+}
+
+static DocItem *dc_struct_item(DocCtx *cx, Node *n, Loc loc, const char *name) {
+    DocKind k = n->flags & F_UNION ? DK_UNION : n->flags & F_REF ? DK_REFSTRUCT : DK_STRUCT;
+    const char *kw = k == DK_UNION ? "union" : k == DK_REFSTRUCT ? "ref struct" : "struct";
+    DocItem *it = dc_item_new(cx, k, name, loc, n->ns, dc_join_name(kw, name, &n->tparams));
+    dc_add_fields(cx, it, n);
+    return it;
+}
+
+static int dc_hidden(Node *n) {
+    return !doc_private && (n->flags & F_STATIC) && (n->kind == N_FUNC || n->kind == N_VAR);
+}
+
+static void dc_one(DocCtx *cx, DocItemList *out, DocItem **prev, Node *n) {
+    Loc loc = dc_start_loc(cx, n);
+    const SrcFile *f = diag_file(loc.file);
+    if (loc.file < 0 || !file_exists(f->path) || dc_listed(cx->seen, f->path)) return;
+    DocItem *it = NULL;
+    switch (n->kind) {
+    case N_FUNC:
+        if (!dc_hidden(n)) it = dc_func_item(cx, n, loc);
+        break;
+    case N_VAR: {
+        if (dc_hidden(n)) break;
+        char *t = doc_tref(n->tref);
+        it = dc_item_new(cx, DK_VAR, n->name, loc, n->ns, xfmt("%s %s", t, n->name));
+        free(t);
+        break;
+    }
+    case N_STRUCT:
+        if (!(n->flags & F_BODY)) break;
+        it = dc_struct_item(cx, n, loc, n->name ? n->name : "");
+        break;
+    case N_ENUM:
+        it = dc_item_new(cx, DK_ENUM, n->name, loc, n->ns, dc_join_name("enum", n->name, &n->tparams));
+        dc_add_variants(cx, it, n);
+        break;
+    case N_CENUM:
+        if (!(n->flags & F_BODY)) break;
+        it = dc_item_new(cx, DK_CENUM, n->name ? n->name : "", loc, n->ns, xfmt("enum %s", n->name ? n->name : ""));
+        dc_add_enumerators(cx, it, n);
+        break;
+    case N_TYPEDEF: {
+        /* `typedef struct {...} Name;` names the struct just collected from the same group */
+        DocItem *p = *prev;
+        if (p && n->tref && n->tref->kind == TR_TAG && p->line == loc.line && !*p->name) {
+            free(p->name);
+            p->name = xstrdup(n->name);
+            const char *kw = p->kind == DK_UNION ? "union" : p->kind == DK_CENUM ? "enum" : p->kind == DK_REFSTRUCT ? "ref struct" : "struct";
+            free(p->sig);
+            p->sig = xfmt("%s %s", kw, n->name);
+            return;
+        }
+        if (p && n->tref && n->tref->kind == TR_TAG && n->tref->name && strcmp(p->name, n->tref->name) == 0 &&
+            strcmp(p->name, n->name) == 0)
+            return;
+        char *t = doc_tref(n->tref);
+        it = dc_item_new(cx, DK_TYPEDEF, n->name, loc, n->ns, xfmt("typedef %s %s", t, n->name));
+        free(t);
+        break;
+    }
+    default: break;
+    }
+    *prev = it;
+    if (it) vec_push(*out, it);
+}
+
+/* docs on `namespace x {` blocks, found by walking the tokens with a brace stack */
+static void dc_namespaces(DocCtx *cx) {
+    struct {
+        char *path;
+        int depth;
+    } stack[32];
+    int top = 0, depth = 0;
+    TokenVec t = cx->toks;
+    for (int i = 0; i < t.len; i++) {
+        if (t.items[i].kind == P_LBRACE) depth++;
+        else if (t.items[i].kind == P_RBRACE) {
+            depth--;
+            if (top && stack[top - 1].depth > depth) top--;
+        } else if (t.items[i].kind == T_IDENT && strcmp(t.items[i].text, "namespace") == 0 && i + 2 < t.len &&
+                   t.items[i + 1].kind == T_IDENT &&
+                   (t.items[i + 2].kind == P_LBRACE || t.items[i + 2].kind == P_COLONCOLON)) {
+            Buf path = {0};
+            if (top) buf_fmt(&path, "%s::", stack[top - 1].path);
+            buf_put(&path, t.items[i + 1].text);
+            int j = i + 2;
+            while (j + 1 < t.len && t.items[j].kind == P_COLONCOLON && t.items[j + 1].kind == T_IDENT) {
+                buf_fmt(&path, "::%s", t.items[j + 1].text);
+                j += 2;
+            }
+            char *p = buf_take(&path);
+            const char *d = doc_above(cx->blocks, t.items[i].loc.file, t.items[i].loc.line);
+            if (d) doc_ns_note(p, d);
+            if (j < t.len && t.items[j].kind == P_LBRACE && top < 32) {
+                stack[top].path = p;
+                stack[top].depth = depth + 1;
+                top++;
+            }
+        }
+    }
+}
+
+void doc_collect(Node *root, TokenVec toks, const DocBlockList *blocks, DocItemList *out, StrList *seen) {
+    DocCtx cx = {blocks, toks, seen};
+    DocItem *prev = NULL;
+    for (int i = 0; i < root->list.len; i++) dc_one(&cx, out, &prev, root->list.items[i]);
+    dc_namespaces(&cx);
+}

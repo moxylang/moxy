@@ -1,0 +1,77 @@
+#include "part.mxy"
+
+/// Reference counted tree node.
+///
+/// Children are owned by the parent.
+ref struct Node {
+    int value;
+    Node *next;
+}
+
+/// Something that holds two values of one type.
+struct Pair<T> {
+    T first;
+    T second;
+}
+
+/// How a shape is built.
+///
+/// - `Circle` has a radius
+/// - `Rect` has two sides
+enum Shape {
+    /// Round.
+    Circle(double radius),
+    Rect(double w, double h),
+    Empty,
+}
+
+/// A generic option-like wrapper.
+enum Maybe<T> {
+    Some(T value),
+    Nothing,
+}
+
+/// Colors with C enum values.
+enum color {
+    RED = 1,
+    GREEN,
+};
+
+/** Largest of two values. */
+T biggest<T: Ord>(T a, T b) {
+    return a > b ? a : b;
+}
+
+/// Sums the points of a list.
+int total(Point[] pts, map[string, int] seen, fn(int) -> int visit) {
+    int sum = 0;
+    for p in pts { sum += visit(point_norm(p)); }
+    return sum;
+}
+
+/// Math helpers.
+namespace geo {
+    /// Area of a rectangle.
+    double area(double w, double h) {
+        return w * h;
+    }
+
+    /// A vector in the namespace.
+    struct Vec {
+        double dx;
+        double dy;
+    }
+}
+
+static int hidden_helper(void) {
+    return 1;
+}
+
+/// Not attached: a blank line follows.
+
+int undocumented(void) {
+    return hidden_helper();
+}
+
+/// The answer.
+int answer = 42;

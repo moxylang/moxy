@@ -1,0 +1,322 @@
+#include "index.mxy"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+
+static StrMap dc_links; /* item name -> "page.html#anchor" */
+
+static const char *dc_style =
+    ":root{--bg:#fff;--fg:#1d2024;--dim:#5d6570;--line:#dde1e6;--code:#f3f5f7;--link:#0b5fd1}"
+    "@media(prefers-color-scheme:dark){:root{--bg:#14171a;--fg:#e4e7ea;--dim:#97a0aa;--line:#2a3036;--code:#1d2226;--link:#6aa7ff}}"
+    "*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,sans-serif}"
+    "main{max-width:50rem;margin:0 auto;padding:1.5rem 1rem 4rem}a{color:var(--link)}"
+    "header.top{border-bottom:1px solid var(--line);padding:.75rem 1rem}header.top a{text-decoration:none;font-weight:600}"
+    "h1{font-size:1.6rem;margin:1.5rem 0 1rem}h2{font-size:1.2rem;margin:2rem 0 .5rem}h3{font-size:1rem;margin:1rem 0 .25rem}"
+    "section.item{border-top:1px solid var(--line);padding:1rem 0}section.item h2{margin-top:0}"
+    "pre,code{font-family:ui-monospace,Menlo,monospace;font-size:.9em}pre{background:var(--code);padding:.6rem .8rem;overflow-x:auto;border-radius:4px}"
+    "code{background:var(--code);padding:.05em .3em;border-radius:3px}pre code{padding:0;background:none}"
+    ".kind{color:var(--dim);font-size:.8rem;text-transform:uppercase;letter-spacing:.04em;margin-right:.5rem}"
+    "ul.members{padding-left:1.2rem}table{border-collapse:collapse;width:100%}td{padding:.25rem .5rem;border-top:1px solid var(--line);vertical-align:top}"
+    "td.k{color:var(--dim);white-space:nowrap}.ns{color:var(--dim)}";
+
+static void dc_esc(Buf *b, const char *s, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        switch (s[i]) {
+        case '&': buf_put(b, "&amp;"); break;
+        case '<': buf_put(b, "&lt;"); break;
+        case '>': buf_put(b, "&gt;"); break;
+        case '"': buf_put(b, "&quot;"); break;
+        default: buf_putc(b, s[i]);
+        }
+    }
+}
+
+static char *dc_qual(const DocItem *it) { return *it->ns ? xfmt("%s::%s", it->ns, it->name) : xstrdup(it->name); }
+
+static char *dc_page_of(const char *file) {
+    char *p = xstrdup(file);
+    size_t n = strlen(p);
+    if (n > 4 && strcmp(p + n - 4, ".mxy") == 0) p[n - 4] = '\0';
+    for (char *c = p; *c; c++)
+        if (*c == '/') *c = '.';
+    char *r = xfmt("%s.html", p);
+    free(p);
+    return r;
+}
+
+static void dc_register_links(const DocItemList *items) {
+    for (int i = 0; i < items->len; i++) {
+        const DocItem *it = items->items[i];
+        if (!*it->name) continue;
+        char *page = dc_page_of(it->file);
+        char *q = dc_qual(it);
+        char *href = xfmt("%s#%s", page, q);
+        strmap_put(&dc_links, q, href);
+        if (!strmap_get(&dc_links, it->name)) strmap_put(&dc_links, it->name, href);
+        free(page);
+        free(q);
+    }
+}
+
+static const char *dc_find_link(const char *word, size_t n, const char *ns) {
+    char *w = xstrndup(word, n);
+    const char *href = strmap_get(&dc_links, w);
+    if (!href && *ns) {
+        char *q = xfmt("%s::%s", ns, w);
+        href = strmap_get(&dc_links, q);
+        free(q);
+    }
+    free(w);
+    return href;
+}
+
+/* text with identifiers that name a documented item turned into dc_links; `self` is not dc_linked */
+static void dc_linked(Buf *b, const char *s, const char *ns, const char *self) {
+    const char *p = s;
+    while (*p) {
+        if (isalpha((unsigned char)*p) || *p == '_') {
+            const char *e = p;
+            while (isalnum((unsigned char)*e) || *e == '_' || (e[0] == ':' && e[1] == ':' && (isalpha((unsigned char)e[2]) || e[2] == '_'))) e += e[0] == ':' ? 2 : 1;
+            size_t n = (size_t)(e - p);
+            const char *href = dc_find_link(p, n, ns);
+            if (href && !(self && strlen(self) == n && strncmp(self, p, n) == 0)) {
+                buf_put(b, "<a href=\"");
+                dc_esc(b, href, strlen(href));
+                buf_put(b, "\">");
+                dc_esc(b, p, n);
+                buf_put(b, "</a>");
+            } else {
+                dc_esc(b, p, n);
+            }
+            p = e;
+        } else {
+            dc_esc(b, p, 1);
+            p++;
+        }
+    }
+}
+
+/* `code` and **bold** inside dc_one line of prose */
+static void dc_inline_text(Buf *b, const char *s, size_t n, const char *ns) {
+    for (size_t i = 0; i < n;) {
+        if (s[i] == '`') {
+            const char *end = memchr(s + i + 1, '`', n - i - 1);
+            if (end) {
+                char *code = xstrndup(s + i + 1, (size_t)(end - s - i - 1));
+                const char *href = dc_find_link(code, strlen(code), ns);
+                buf_put(b, "<code>");
+                if (href) buf_fmt(b, "<a href=\"%s\">", href);
+                dc_esc(b, code, strlen(code));
+                if (href) buf_put(b, "</a>");
+                buf_put(b, "</code>");
+                free(code);
+                i = (size_t)(end - s) + 1;
+                continue;
+            }
+        }
+        if (s[i] == '*' && i + 1 < n && s[i + 1] == '*') {
+            const char *end = NULL;
+            for (size_t j = i + 2; j + 1 < n; j++)
+                if (s[j] == '*' && s[j + 1] == '*') {
+                    end = s + j;
+                    break;
+                }
+            if (end) {
+                buf_put(b, "<strong>");
+                dc_inline_text(b, s + i + 2, (size_t)(end - s - i - 2), ns);
+                buf_put(b, "</strong>");
+                i = (size_t)(end - s) + 2;
+                continue;
+            }
+        }
+        dc_esc(b, s + i, 1);
+        i++;
+    }
+}
+
+/* paragraphs, bullet lists, fenced code and #-headings */
+static void doc_html(Buf *b, const char *doc, const char *ns) {
+    int para = 0, list = 0, fence = 0;
+    const char *p = doc;
+    while (*p) {
+        const char *eol = strchr(p, '\n');
+        size_t n = eol ? (size_t)(eol - p) : strlen(p);
+        if (strncmp(p, "```", 3) == 0) {
+            if (para) buf_put(b, "</p>\n"), para = 0;
+            if (list) buf_put(b, "</ul>\n"), list = 0;
+            buf_put(b, fence ? "</code></pre>\n" : "<pre><code>");
+            fence = !fence;
+        } else if (fence) {
+            dc_esc(b, p, n);
+            buf_putc(b, '\n');
+        } else if (n == 0) {
+            if (para) buf_put(b, "</p>\n"), para = 0;
+            if (list) buf_put(b, "</ul>\n"), list = 0;
+        } else if (n >= 2 && (p[0] == '-' || p[0] == '*') && p[1] == ' ') {
+            if (para) buf_put(b, "</p>\n"), para = 0;
+            if (!list) buf_put(b, "<ul>\n"), list = 1;
+            buf_put(b, "<li>");
+            dc_inline_text(b, p + 2, n - 2, ns);
+            buf_put(b, "</li>\n");
+        } else if (p[0] == '#') {
+            const char *t = p;
+            while (*t == '#') t++;
+            while (*t == ' ') t++;
+            if (para) buf_put(b, "</p>\n"), para = 0;
+            if (list) buf_put(b, "</ul>\n"), list = 0;
+            buf_put(b, "<h3>");
+            dc_inline_text(b, t, n - (size_t)(t - p), ns);
+            buf_put(b, "</h3>\n");
+        } else {
+            if (!para) buf_put(b, "<p>"), para = 1;
+            else buf_putc(b, ' ');
+            dc_inline_text(b, p, n, ns);
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    if (fence) buf_put(b, "</code></pre>\n");
+    if (para) buf_put(b, "</p>\n");
+    if (list) buf_put(b, "</ul>\n");
+}
+
+static void dc_page_open(Buf *b, const char *title) {
+    buf_put(b, "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">");
+    buf_put(b, "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>");
+    dc_esc(b, title, strlen(title));
+    buf_put(b, "</title><link rel=\"stylesheet\" href=\"style.css\"></head><body>");
+    buf_put(b, "<header class=\"top\"><a href=\"index.html\">API reference</a></header><main>\n");
+}
+
+static void dc_page_close(Buf *b) { buf_put(b, "</main></body></html>\n"); }
+
+static void dc_item_html(Buf *b, const DocItem *it) {
+    char *q = dc_qual(it);
+    buf_put(b, "<section class=\"item\" id=\"");
+    dc_esc(b, q, strlen(q));
+    buf_fmt(b, "\"><h2><span class=\"kind\">%s</span>", doc_kind_word(it->kind));
+    if (*it->ns) {
+        buf_put(b, "<span class=\"ns\">");
+        dc_esc(b, it->ns, strlen(it->ns));
+        buf_put(b, "::</span>");
+    }
+    dc_esc(b, it->name, strlen(it->name));
+    buf_put(b, "</h2>\n<pre><code>");
+    dc_linked(b, it->sig, it->ns, it->name);
+    buf_put(b, "</code></pre>\n");
+    if (it->doc) doc_html(b, it->doc, it->ns);
+    if (it->members.len) {
+        buf_put(b, "<ul class=\"members\">\n");
+        for (int i = 0; i < it->members.len; i++) {
+            const DocItem *m = it->members.items[i];
+            buf_put(b, "<li><code>");
+            dc_linked(b, m->sig, it->ns, it->name);
+            buf_put(b, "</code>");
+            if (m->doc) {
+                buf_put(b, " ");
+                char *s = doc_summary(m->doc);
+                dc_inline_text(b, s, strlen(s), it->ns);
+                free(s);
+            }
+            buf_put(b, "</li>\n");
+        }
+        buf_put(b, "</ul>\n");
+    }
+    buf_put(b, "</section>\n");
+    free(q);
+}
+
+static int dc_write_page(const char *dir, const char *name, Buf *b) {
+    char *path = path_join(dir, name);
+    int rc = file_write(path, buf_str(b));
+    if (rc != 0) fprintf(stderr, "moxy: cannot write %s\n", path);
+    free(path);
+    return rc;
+}
+
+static int dc_file_page(const char *dir, const DocItemList *items, int from, int to) {
+    Buf b = {0};
+    const char *file = items->items[from]->file;
+    dc_page_open(&b, file);
+    buf_put(&b, "<h1><code>");
+    dc_esc(&b, file, strlen(file));
+    buf_put(&b, "</code></h1>\n");
+    const char *ns = "";
+    for (int i = from; i < to; i++) {
+        const DocItem *it = items->items[i];
+        if (strcmp(ns, it->ns) != 0) {
+            ns = it->ns;
+            const char *nd = doc_ns_doc(ns);
+            if (*ns && nd) {
+                buf_put(&b, "<h3>namespace <code>");
+                dc_esc(&b, ns, strlen(ns));
+                buf_put(&b, "</code></h3>\n");
+                doc_html(&b, nd, ns);
+            }
+        }
+        dc_item_html(&b, it);
+    }
+    dc_page_close(&b);
+    char *page = dc_page_of(file);
+    int rc = dc_write_page(dir, page, &b);
+    free(page);
+    buf_free(&b);
+    return rc;
+}
+
+static void dc_index_rows(Buf *b, const DocItemList *items, int from, int to) {
+    buf_put(b, "<table>\n");
+    char *page = dc_page_of(items->items[from]->file);
+    for (int i = from; i < to; i++) {
+        const DocItem *it = items->items[i];
+        char *q = dc_qual(it);
+        char *sum = doc_summary(it->doc);
+        buf_fmt(b, "<tr><td class=\"k\">%s</td><td><a href=\"%s#", doc_kind_word(it->kind), page);
+        dc_esc(b, q, strlen(q));
+        buf_put(b, "\"><code>");
+        dc_esc(b, q, strlen(q));
+        buf_put(b, "</code></a></td><td>");
+        dc_inline_text(b, sum, strlen(sum), it->ns);
+        buf_put(b, "</td></tr>\n");
+        free(q);
+        free(sum);
+    }
+    buf_put(b, "</table>\n");
+    free(page);
+}
+
+/* items arrive grouped by file, in source order */
+int doc_render_html(const DocItemList *items, const char *dir) {
+    if (dir_make(dir) != 0 && !dir_exists(dir)) {
+        fprintf(stderr, "moxy: cannot create %s\n", dir);
+        return 1;
+    }
+    dc_register_links(items);
+    Buf idx = {0};
+    dc_page_open(&idx, "API reference");
+    buf_put(&idx, "<h1>API reference</h1>\n");
+    int rc = 0;
+    for (int from = 0; from < items->len;) {
+        int to = from;
+        while (to < items->len && strcmp(items->items[to]->file, items->items[from]->file) == 0) to++;
+        rc |= dc_file_page(dir, items, from, to);
+        const char *file = items->items[from]->file;
+        char *page = dc_page_of(file);
+        buf_fmt(&idx, "<h2><a href=\"%s\"><code>", page);
+        dc_esc(&idx, file, strlen(file));
+        buf_put(&idx, "</code></a></h2>\n");
+        dc_index_rows(&idx, items, from, to);
+        free(page);
+        from = to;
+    }
+    dc_page_close(&idx);
+    rc |= dc_write_page(dir, "index.html", &idx);
+    buf_free(&idx);
+    Buf css = {0};
+    buf_put(&css, dc_style);
+    buf_putc(&css, '\n');
+    rc |= dc_write_page(dir, "style.css", &css);
+    buf_free(&css);
+    return rc;
+}

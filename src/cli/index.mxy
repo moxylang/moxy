@@ -16,6 +16,7 @@ typedef struct {
 char *compile_to_c(const char *path, const CompileOpts *o, int *uses_threads, int *has_main);
 int check_file(const char *path, int lint);
 void source_dirs(StrList *out);
+void source_files(StrList *out);
 
 /* cc.mxy: C -> binary */
 typedef struct {
@@ -29,6 +30,7 @@ typedef struct {
     int threads;
     int object_only;
     int sanitize;
+    const char *depfile; /* write a make rule listing every file the compile read */
 } CcOpts;
 
 int cc_run(const CcOpts *o);
@@ -44,6 +46,7 @@ int cmd_build_file(int argc, char **argv);
 int cmd_check(int argc, char **argv);
 
 /* test.mxy */
+void tests_cache_dir(const char *dir);
 int run_tests(StrList *paths, int sanitize, int release);
 int cmd_test_files(int argc, char **argv);
 
@@ -57,6 +60,8 @@ int project_main(int argc, char **argv);
 
 #include "cc.mxy"
 #include "compile.mxy"
+#include "cache/index.mxy"
+#include "doc/index.mxy"
 #include "file.mxy"
 #include "fmtcmd.mxy"
 #include "lintcmd.mxy"

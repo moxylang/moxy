@@ -1,0 +1,86 @@
+#include "cli/index.mxy"
+#include "ast/index.mxy"
+#include "diag/index.mxy"
+#include "lex/index.mxy"
+#include "load/index.mxy"
+#include "parse/index.mxy"
+
+/* moxy doc: API documentation from /// and slash-star-star comments above declarations */
+
+typedef enum {
+    DK_FUNC,
+    DK_STRUCT,
+    DK_REFSTRUCT,
+    DK_UNION,
+    DK_ENUM,
+    DK_CENUM,
+    DK_TYPEDEF,
+    DK_VAR,
+    DK_FIELD,
+    DK_VARIANT,
+    DK_ENUMERATOR,
+} DocKind;
+
+typedef struct DocItem DocItem;
+
+typedef struct {
+    DocItem **items;
+    int len;
+    int cap;
+} DocItemList;
+
+struct DocItem {
+    DocKind kind;
+    char *name;
+    char *ns;   /* namespace path, "" for global */
+    char *sig;  /* declaration as written for readers */
+    char *doc;  /* doc comment text, NULL if none */
+    char *file; /* display path of the defining file */
+    int line;
+    DocItemList members;
+};
+
+typedef struct {
+    int file; /* diag file id */
+    int end;  /* line of the block's last line */
+    char *text;
+} DocBlock;
+
+typedef struct {
+    DocBlock *items;
+    int len;
+    int cap;
+} DocBlockList;
+
+/* docs.mxy: comment scanning */
+void doc_scan(const char *text, int file, DocBlockList *out);
+const char *doc_above(const DocBlockList *blocks, int file, int line);
+
+/* spell.mxy */
+char *doc_tref(const TypeRef *t);
+char *doc_tparams(const TypeParamList *tp);
+char *doc_params(const ParamList *ps, int variadic);
+
+/* collect.mxy */
+extern int doc_private; /* also list static declarations */
+void doc_ns_note(const char *ns, const char *text);
+void doc_collect(Node *root, TokenVec toks, const DocBlockList *blocks, DocItemList *out, StrList *seen);
+const char *doc_ns_doc(const char *ns);
+
+/* text.mxy */
+char *doc_summary(const char *doc);
+const char *doc_kind_word(DocKind k);
+
+/* md.mxy / html.mxy */
+char *doc_render_md(const DocItemList *items);
+int doc_render_html(const DocItemList *items, const char *dir);
+
+int cmd_doc(int argc, char **argv);
+
+#include "docs.mxy"
+#include "spell.mxy"
+#include "collect.mxy"
+#include "text.mxy"
+#include "md.mxy"
+#include "html.mxy"
+#include "cmd.mxy"

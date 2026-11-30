@@ -294,6 +294,7 @@ A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). Libr
 | `moxy lint [paths]` | unused variables, shadowing, empty blocks |
 | `moxy check [--types] [paths]` | type-check only; `--types` also prints the inferred type of each `auto` local, for editors |
 | `moxy emit file.mxy [-o out.c]` | the generated C |
+| `moxy doc [paths] [-o dir] [--format html\|md]` | API docs from `///` comments |
 
 Errors look like this, and C compiler errors in generated code point back to your `.mxy` lines:
 

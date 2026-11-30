@@ -24,6 +24,14 @@ void source_dirs(StrList *out) {
     }
 }
 
+/* the .mxy files of the last compile that exist on disk (the embedded library does not) */
+void source_files(StrList *out) {
+    for (int i = first_file; i < diag_file_count(); i++) {
+        const SrcFile *f = diag_file(i);
+        if (file_exists(f->path)) vec_push(*out, xstrdup(f->path));
+    }
+}
+
 static char *compile_inner(const char *path, const CompileOpts *o, int *uses_threads, int *has_main) {
     first_file = diag_file_count();
     diag_reset();

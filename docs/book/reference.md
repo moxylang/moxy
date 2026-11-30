@@ -21,7 +21,7 @@ Memory management has its own chapter: [memory.md](memory.md).
 
 ## Lexical structure
 
-**Comments**: `// line` and `/* block */`.
+**Comments**: `// line` and `/* block */`. A `///` line or a `/** ... */` block directly above a declaration is a documentation comment; see [moxy doc](#documentation-moxy-doc).
 
 **Reserved words**: every C11 keyword, plus `bool`, `true` and `false` (keywords in C23 too). `string` and `null` are the string type and the null pointer, but they can also name a variable, parameter, field or function, as they can in C.
 
@@ -583,6 +583,37 @@ Moxy parses your C, so it reads only the C it understands. These extensions are 
 | K&R function definitions `int f(a) int a; {}` | prototype-style parameters |
 | `bool`, `true`, `false` as names | they're keywords, as in C23; rename the variable |
 | inline assembly with operands (`asm("..." : "=r"(x))`) | put it in a C file listed under `sources` in `moxy.yaml` |
+
+## Documentation: `moxy doc`
+
+`moxy doc [paths] [-o dir] [--format html|md] [--private]` writes API documentation for the declarations in the given files or directories (default: `src`, else the current directory). A documentation comment is a run of `///` lines or one `/** ... */` block that ends on the line right above the declaration; a blank line in between detaches it. The text is Markdown-flavoured: paragraphs, `- ` lists, fenced code, `#` headings, `` `code` `` and `**bold**`. In `/** */` blocks a leading ` * ` on each line is stripped.
+
+```c
+/// A point in the plane.
+struct Pair<T> {
+    T first;
+    /// The other one.
+    T second;
+}
+
+/** Largest of two values. */
+T biggest<T: Ord>(T a, T b) { return a > b ? a : b; }
+```
+
+What is documented: functions (with type parameters), structs, `ref struct`s, unions, Moxy enums (each variant with its payload) and C enums, typedefs, and global variables, each with its fields, variants or enumerators as members. Namespaces qualify the names of their contents, and a doc comment above `namespace x {` becomes the description of that group. Files pulled in with `#include "x.mxy"` are documented as their own modules, once, however many files include them; the embedded standard library is not. `static` functions and variables are left out unless `--private` is given. Undocumented items are still listed, with their signature.
+
+`--format html` (the default) writes one page per source file, an `index.html` listing every item with its first sentence, and `style.css`, into `-o dir` (default `build/doc`). Type names in signatures and in `` `code` `` spans link to the item that declares them, across files. `--format md` writes one Markdown file, `index.md`, into `-o dir`, or to standard output when `-o` is not given. A file that fails to parse is reported and skipped, and the exit status is 1.
+
+## Incremental builds
+
+`moxy build`, `run` and `test` in a project (a directory with `moxy.yaml`) keep a cache under `build/<debug|release>/cache` and skip work whose inputs did not change.
+
+- **Emit.** After a successful emit, the cache records every `.mxy` file that went into the program with a hash of its contents. The record is valid only for the same compiler binary, build mode, `moxy.yaml` and `moxy.lock` contents, include paths and `-I`/`cflags`/`ldflags`. When it still matches, the compiler does not read the sources again.
+- **C compile.** The C compiler is run with `-MMD -MF`, and the files it read (the generated C, your `.c` sources, and every header outside the system ones) are recorded with their hashes. `cc` runs again only when one of them or the command line changed, so editing a comment that leaves the generated C byte-identical emits but does not compile, and editing a C header compiles but does not emit.
+- **Output.** `Fresh` means nothing ran, `Unchanged` means the emit ran but the C compile did not, `Finished` means the artifact was rebuilt. Libraries cache each object separately and re-archive only when one changed.
+- **Tests.** `moxy test` in a project keeps each test's emitted C and binary under `cache/tests`, so unchanged tests are run without being rebuilt. Tests are always executed.
+
+Hashes are 64-bit FNV-1a over file contents: they catch edits, not adversaries. A C compiler that does not accept `-MMD -MF` (gcc and clang do) cannot be used with `build`. `moxy clean` removes the cache with the rest of `build/`. Single-file commands (`moxy run file.mxy`, `moxy build file.mxy`) and tests run outside a project are not cached.
 
 ## Standard library
 

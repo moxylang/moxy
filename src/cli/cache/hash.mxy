@@ -1,0 +1,59 @@
+#include "index.mxy"
+
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+static uint64_t fnv(uint64_t h, const char *p, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        h ^= (unsigned char)p[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static char *hex(uint64_t h) { return xfmt("%016llx", (unsigned long long)h); }
+
+char *cache_hash_text(const char *s) { return hex(fnv(14695981039346656037ULL, s, strlen(s))); }
+
+char *cache_hash_file(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    char buf[65536];
+    uint64_t h = 14695981039346656037ULL;
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) h = fnv(h, buf, n);
+    fclose(f);
+    return hex(h);
+}
+
+/* parts are separated by a byte no part contains, so ("ab","c") and ("a","bc") differ */
+char *cache_key(char **parts, int n) {
+    uint64_t h = 14695981039346656037ULL;
+    for (int i = 0; i < n; i++) {
+        const char *s = parts[i] ? parts[i] : "";
+        h = fnv(h, s, strlen(s));
+        h = fnv(h, "\x1f", 1);
+    }
+    return hex(h);
+}
+
+char *cache_exe_stamp(void) {
+    char path[4096];
+#ifdef __APPLE__
+    uint32_t len = sizeof(path);
+    if (_NSGetExecutablePath(path, &len) != 0) return xstrdup("");
+#else
+    ssize_t len = readlink("/proc/self/exe", path, sizeof(path) - 1);
+    if (len <= 0) return xstrdup("");
+    path[len] = '\0';
+#endif
+    struct stat st;
+    if (stat(path, &st) != 0) return xstrdup("");
+    return xfmt("%s:%lld:%lld", path, (long long)st.st_size, (long long)st.st_mtime);
+}

@@ -94,7 +94,60 @@ static char *entry_for(const Config *cfg) {
     return NULL;
 }
 
-/* builds the project in the current directory; returns the artifact path */
+static char *file_hash_or_empty(const char *path) {
+    char *h = cache_hash_file(path);
+    return h ? h : xstrdup("");
+}
+
+/* what a rebuild must agree with before the previous emit is reused: the compiler itself,
+   the configuration, and where sources may come from; the files read are checked apart */
+static char *emit_key(const Config *cfg, int release, const char *entry, const char *pkg_dir,
+                      const char *config_file, const char *flags) {
+    MoxyConf *conf = (MoxyConf *)fw.custom_data;
+    Buf dirs = {0};
+    buf_fmt(&dirs, "%s\n", cfg->src_dir[0] ? cfg->src_dir : "src");
+    for (int i = 0; i < cfg->include_count; i++) buf_fmt(&dirs, "%s\n", cfg->includes[i]);
+    for (int i = 0; i < cfg->dep_count; i++) {
+        char base[1024];
+        build_dep_base(&cfg->deps[i], pkg_dir, base, sizeof(base));
+        buf_fmt(&dirs, "%s\n", base);
+    }
+    for (int i = 0; i < cfg->source_count; i++) buf_fmt(&dirs, "%s\n", cfg->sources[i]);
+    char *parts[] = {MOXY_VERSION_STR, cache_exe_stamp(), release ? "release" : "debug", (char *)entry, cfg->name,
+                     cfg->type, conf->cc, conf->cflags, conf->ldflags, (char *)flags, buf_take(&dirs),
+                     file_hash_or_empty(config_file), file_hash_or_empty("moxy.lock")};
+    return cache_key(parts, 13);
+}
+
+/* the record of the last emit: which program text each input file had */
+typedef struct {
+    int fresh;
+    int threads;
+    int is_lib;
+    StrList files;
+} EmitRecord;
+
+static void emit_record_read(const char *path, const char *key, EmitRecord *r) {
+    memset(r, 0, sizeof(*r));
+    Manifest m;
+    if (!manifest_read(path, &m) || !manifest_fresh(&m, key)) return;
+    if (sscanf(m.meta ? m.meta : "", "threads=%d lib=%d", &r->threads, &r->is_lib) != 2) return;
+    r->files = m.files;
+    r->fresh = 1;
+}
+
+static void split_extra_sources(const Config *cfg, const char *pkg_dir, const char *config_file, CcOpts *cc) {
+    for (int i = 0; i < cfg->source_count; i++)
+        if (str_ends(cfg->sources[i], ".c")) vec_push(cc->sources, xstrdup(cfg->sources[i]));
+    static char pkg_files[256][512];
+    int npkg = 0;
+    build_collect_pkg_sources(cfg, pkg_dir, config_file, pkg_files, 256, &npkg, &fw);
+    for (int i = 0; i < npkg; i++)
+        if (str_ends(pkg_files[i], ".c")) vec_push(cc->sources, xstrdup(pkg_files[i]));
+}
+
+/* builds the project in the current directory; returns the artifact path. Steps whose
+   inputs did not change since the last build are skipped; see build/<mode>/cache */
 static char *build_here(const Config *cfg, int release, const char *build_dir, const char *pkg_dir,
                         const char *config_file) {
     MoxyConf conf = *(MoxyConf *)fw.custom_data;
@@ -103,52 +156,70 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
     if (!entry) return NULL;
     char *gen_dir = path_join(build_dir, "gen");
     char *out_dir = path_join(build_dir, mode);
+    char *cache_dir = path_join(out_dir, "cache");
     dir_make(gen_dir);
-    dir_make(out_dir);
+    dir_make(cache_dir);
 
     load_add_include_dir(cfg->src_dir[0] ? cfg->src_dir : "src");
     for (int i = 0; i < cfg->include_count; i++) load_add_include_dir(cfg->includes[i]);
     add_dep_paths(cfg, pkg_dir);
 
     char *cpath = xfmt("%s/%s.c", gen_dir, cfg->name);
-    info("Compiling", "%s v%s (%s)", cfg->name, cfg->version, mode);
-    CompileOpts co = {1, 0, cpath};
-    int threads = 0, has_main = 0;
-    char *c = compile_to_c(entry, &co, &threads, &has_main);
-    if (!c) return NULL;
-    file_write(cpath, c);
-
-    int is_lib = strcmp(cfg->type, "lib") == 0;
     char flags[4096];
     build_include_flags(cfg, pkg_dir, config_file, flags, sizeof(flags), &fw);
+    char *emit_manifest = xfmt("%s/%s.emit", cache_dir, cfg->name);
+    char *key = emit_key(cfg, release, entry, pkg_dir, config_file, flags);
+    EmitRecord rec;
+    emit_record_read(emit_manifest, key, &rec);
+    char *header = xfmt("%s/%s.h", out_dir, cfg->name);
+    if (rec.fresh && (!file_exists(cpath) || (rec.is_lib && !file_exists(header)))) rec.fresh = 0;
+
+    int threads = rec.threads, is_lib = rec.is_lib;
+    StrList inputs = rec.files;
+    int emitted = !rec.fresh;
+    if (!rec.fresh) {
+        info("Compiling", "%s v%s (%s)", cfg->name, cfg->version, mode);
+        CompileOpts co = {1, 0, cpath};
+        int has_main = 0;
+        unlink(emit_manifest);
+        char *c = compile_to_c(entry, &co, &threads, &has_main);
+        if (!c) return NULL;
+        char *old = file_read(cpath);
+        if (!old || strcmp(old, c) != 0) file_write(cpath, c);
+        free(old);
+        is_lib = strcmp(cfg->type, "lib") == 0;
+        if (!is_lib && !has_main) {
+            info("Note", "no main() in %s; building a library (set type: \"lib\" in %s)", entry, config_file);
+            is_lib = 1;
+        }
+        inputs = (StrList){0};
+        source_files(&inputs);
+    }
+
+    char *bin = path_join(out_dir, cfg->name);
+    char *lib = xfmt("%s/lib%s.a", out_dir, cfg->name);
     CcOpts cc = {0};
     Buf cflags = {0};
     split_flags(conf.cflags, &cc.includes, &cflags);
     split_flags(flags, &cc.includes, &cflags);
-    source_dirs(&cc.includes);
+    cache_dirs(&inputs, &cc.includes);
     cc.cc = conf.cc;
     cc.cflags = buf_str(&cflags);
     cc.ldflags = conf.ldflags;
     cc.release = release;
     cc.threads = threads;
     vec_push(cc.sources, cpath);
-    for (int i = 0; i < cfg->source_count; i++)
-        if (str_ends(cfg->sources[i], ".c")) vec_push(cc.sources, xstrdup(cfg->sources[i]));
-    static char pkg_files[256][512];
-    int npkg = 0;
-    build_collect_pkg_sources(cfg, pkg_dir, config_file, pkg_files, 256, &npkg, &fw);
-    for (int i = 0; i < npkg; i++)
-        if (str_ends(pkg_files[i], ".c")) vec_push(cc.sources, xstrdup(pkg_files[i]));
+    split_extra_sources(cfg, pkg_dir, config_file, &cc);
 
-    if (!is_lib && !has_main) {
-        info("Note", "no main() in %s; building a library (set type: \"lib\" in %s)", entry, config_file);
-        is_lib = 1;
-    }
+    int ran = 0;
     if (!is_lib) {
-        char *bin = path_join(out_dir, cfg->name);
         cc.output = bin;
-        if (cc_run(&cc) != 0) return NULL;
-        info("Finished", "%s", bin);
+        char *step = xfmt("%s/%s.cc", cache_dir, cfg->name);
+        if (cc_cached(&cc, step, &ran) != 0) return NULL;
+        char *meta = xfmt("threads=%d lib=%d", threads, is_lib);
+        if (!rec.fresh) manifest_write(emit_manifest, key, meta, &inputs);
+        if (ran) info("Finished", "%s", bin);
+        else info(emitted ? "Unchanged" : "Fresh", "%s", bin);
         return bin;
     }
 
@@ -164,18 +235,25 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
         char *obj = xfmt("%s/%s.o", obj_dir, stem);
         one.output = obj;
         one.object_only = 1;
-        if (cc_run(&one) != 0) return NULL;
+        char *step = xfmt("%s/%s.%d.cc", cache_dir, cfg->name, i);
+        if (cc_cached(&one, step, &ran) != 0) return NULL;
         buf_fmt(&objs, " %s", shell_quote(obj));
     }
-    char *lib = xfmt("%s/lib%s.a", out_dir, cfg->name);
-    char *cmd = xfmt("ar rcs %s%s", shell_quote(lib), buf_str(&objs));
-    if (system(cmd) != 0) {
-        err("ar failed");
-        return NULL;
+    if (ran || !file_exists(lib)) {
+        unlink(lib);
+        char *cmd = xfmt("ar rcs %s%s", shell_quote(lib), buf_str(&objs));
+        if (system(cmd) != 0) {
+            err("ar failed");
+            return NULL;
+        }
     }
-    char *header = xfmt("%s/%s.h", out_dir, cfg->name);
-    file_write(header, gen_header(cfg->name));
-    info("Finished", "%s (+ %s)", lib, header);
+    if (!rec.fresh) {
+        file_write(header, gen_header(cfg->name));
+        char *meta = xfmt("threads=%d lib=%d", threads, is_lib);
+        manifest_write(emit_manifest, key, meta, &inputs);
+    }
+    if (ran) info("Finished", "%s (+ %s)", lib, header);
+    else info(emitted ? "Unchanged" : "Fresh", "%s (+ %s)", lib, header);
     return lib;
 }
 
@@ -227,9 +305,9 @@ static int on_run(const Config *cfg, int release, const char *build_dir, const c
 
 static int on_test(const Config *cfg, int release, const char *build_dir, const char *pkg_dir,
                    const char *config_file, const char *test_dir, void *ud) {
-    (void)build_dir;
     (void)config_file;
     (void)ud;
+    tests_cache_dir(xfmt("%s/%s/cache/tests", build_dir, release ? "release" : "debug"));
     load_add_include_dir(cfg->src_dir[0] ? cfg->src_dir : "src");
     for (int i = 0; i < cfg->include_count; i++) load_add_include_dir(cfg->includes[i]);
     add_dep_paths(cfg, pkg_dir);

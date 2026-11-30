@@ -1,0 +1,14 @@
+/// A point in the plane.
+typedef struct {
+    int x; /* trailing comments are not docs */
+    /// The vertical coordinate.
+    int y;
+} Point;
+
+/** Distance from the origin, squared.
+ *
+ * Takes a `Point` by value.
+ */
+int point_norm(Point p) {
+    return p.x * p.x + p.y * p.y;
+}

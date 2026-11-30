@@ -1,0 +1,95 @@
+#include "index.mxy"
+
+#include <string.h>
+
+/* a doc comment is a run of /// lines, or dc_one slash-star-star block, ending on the line
+   right above the declaration it documents */
+
+static const char *dc_skip_blank(const char *p) {
+    while (*p == ' ' || *p == '\t') p++;
+    return p;
+}
+
+static void dc_add_block(DocBlockList *out, int file, int end, Buf *text) {
+    DocBlock b = {file, end, buf_take(text)};
+    vec_push(*out, b);
+}
+
+/* dc_one line of a slash-star-star block with its leading " * " stripped */
+static void dc_star_line(Buf *b, const char *s, size_t n) {
+    const char *p = s;
+    const char *e = s + n;
+    while (p < e && (*p == ' ' || *p == '\t')) p++;
+    if (p < e && *p == '*') {
+        p++;
+        if (p < e && *p == ' ') p++;
+    }
+    while (e > p && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r')) e--;
+    buf_putn(b, p, (size_t)(e - p));
+    buf_putc(b, '\n');
+}
+
+void doc_scan(const char *text, int file, DocBlockList *out) {
+    Buf run = {0};
+    int line = 0;
+    int in_block = 0;
+    int run_end = 0;
+    const char *p = text;
+    while (*p) {
+        const char *eol = strchr(p, '\n');
+        size_t n = eol ? (size_t)(eol - p) : strlen(p);
+        line++;
+        const char *s = dc_skip_blank(p);
+        size_t rest = n - (size_t)(s - p);
+        if (in_block) {
+            const char *end = NULL;
+            for (const char *q = s; q + 1 < s + rest; q++)
+                if (q[0] == '*' && q[1] == '/') {
+                    end = q;
+                    break;
+                }
+            dc_star_line(&run, s, end ? (size_t)(end - s) : rest);
+            if (end) {
+                in_block = 0;
+                dc_add_block(out, file, line, &run);
+            }
+        } else if (rest >= 3 && strncmp(s, "///", 3) == 0 && (rest == 3 || s[3] != '/')) {
+            const char *t = s + 3;
+            if (*t == ' ') t++;
+            size_t tn = rest - (size_t)(t - s);
+            while (tn && (t[tn - 1] == ' ' || t[tn - 1] == '\r')) tn--;
+            buf_putn(&run, t, tn);
+            buf_putc(&run, '\n');
+            run_end = line;
+        } else {
+            if (run.len) {
+                dc_add_block(out, file, run_end, &run);
+            }
+            if (rest >= 3 && strncmp(s, "/**", 3) == 0 && !(rest >= 4 && s[3] == '/') && !(rest >= 4 && s[3] == '*')) {
+                const char *end = NULL;
+                for (const char *q = s + 3; q + 1 < s + rest; q++)
+                    if (q[0] == '*' && q[1] == '/') {
+                        end = q;
+                        break;
+                    }
+                const char *body = s + 3;
+                size_t bn = end ? (size_t)(end - body) : rest - 3;
+                const char *bs = dc_skip_blank(body);
+                bn -= (size_t)(bs - body);
+                if (bn > 0 || !end) dc_star_line(&run, bs, bn);
+                if (end) dc_add_block(out, file, line, &run);
+                else in_block = 1;
+            }
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    if (run.len) dc_add_block(out, file, run_end, &run);
+    buf_free(&run);
+}
+
+const char *doc_above(const DocBlockList *blocks, int file, int line) {
+    for (int i = 0; i < blocks->len; i++)
+        if (blocks->items[i].file == file && blocks->items[i].end == line - 1) return blocks->items[i].text;
+    return NULL;
+}

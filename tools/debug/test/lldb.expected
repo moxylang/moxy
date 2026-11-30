@@ -17,7 +17,7 @@
 (Shape) sc = Shape::Circle(5)
 (Shape) sd = Shape::Dot
 (mxy_list *) shapes = 0xADDR len=2 [Shape::Rect(1, 2), Shape::Dot]
-(mxy_map *) mt = 0xADDR len=1 {"l": Tree::<tag 228>}
+(mxy_map *) mt = 0xADDR len=1 {"l": Tree::Leaf(7)}
 (Wrapper) w = (t = Tree::Leaf(9), on = true, c = 'z', d = 2.5)
 (geo__Kind) k = Kind::Pt(1, 2)
 (mxy_res_int) r = Ok(4)

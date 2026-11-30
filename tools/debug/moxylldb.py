@@ -121,9 +121,12 @@ def slot_value(ctx, name, addr, size, tname):
         t = ctx.target.GetBasicType(lldb.eBasicTypeUnsignedChar).GetArrayType(max(size, 1))
     # from the bytes rather than the address: CreateValueFromAddress sometimes hands back an invalid
     # value for synthetic children
+    #
+    # SBData.SetData does not copy: the buffer must outlive the value, and a temporary bytes object
+    # does not (the tag of an enum in a map read back as garbage).  SetDataWithOwnership copies.
     err = lldb.SBError()
     data = lldb.SBData()
-    data.SetData(err, ctx.mem.read(addr, size), ctx.target.GetByteOrder(), ctx.target.GetAddressByteSize())
+    data.SetDataWithOwnership(err, ctx.mem.read(addr, size), ctx.target.GetByteOrder(), ctx.target.GetAddressByteSize())
     return ctx.valobj.CreateValueFromData(name, data, t)
 
 
