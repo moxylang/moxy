@@ -1,0 +1,152 @@
+# Language additions: design
+
+Status: decided 2026-11-30, for ROADMAP.md Phase 1 and Phase 5. Every feature here keeps three rules:
+
+1. Valid C keeps meaning what it means in C. New syntax appears only where C would be a syntax error, or behind a name the compiler already knows is Moxy's.
+2. Each feature compiles to plain, readable C with no runtime type information.
+3. Compile time stays linear in program size. Generic instantiation is cached.
+
+## Generics
+
+```c
+struct Pair<A, B> { A first; B second; }
+enum Option<T> { Some(T value), None }
+ref struct Tree<T> { T value; Tree<T>? left; Tree<T>? right; }
+
+T first<T>(T[] xs) { return xs[0]; }
+T max<T: Ord>(T a, T b) { return a.cmp(b) > 0 ? a : b; }
+
+Pair<int, string> p = Pair<int, string>{ .first = 1, .second = "a" };
+auto q = Pair{ .first = 1, .second = "a" };     // inferred from fields
+int x = first([1, 2, 3]);                        // inferred from arguments
+long y = first<long>(xs);                        // explicit
+```
+
+- Type parameters follow the declared name: `struct Name<T>`, `enum Name<T>`, `R name<T>(...)`.
+- `<` after a name is a type-argument list only when that name is a known generic type or function. Otherwise it's C's less-than. This is the same rule Moxy already uses for `Result<T>`.
+- Bounds: `<T: Ord>`, `<T: Hash + Eq>`. A bound names an interface (below). Without a bound, a type parameter supports only what every type supports: copying, assignment, passing, and storing in collections.
+- Monomorphization: one C definition per distinct instantiation, named `Pair__int__string`, `first__long`. Pointer and qualifier spellings mangle to `p`/`c` (`char *` → `pchar`). Instantiations are deduplicated program-wide.
+- Generic bodies are type-checked once against their bounds, at definition time, and again per instantiation only for code generation. An error inside a generic body is reported at the body, not at every use.
+- `T[]`, `map[K, V]`, `Result<T, E>` and `Future<T>` keep their syntax but are implemented on this machinery. Element copy, drop, equality, hashing and formatting become direct calls through the instantiation.
+
+## Methods and interfaces
+
+```c
+struct Point { double x; double y; }
+
+impl Point {
+    double len() { return sqrt(self.x * self.x + self.y * self.y); }
+    void scale(double k) { self.x *= k; self.y *= k; }
+    static Point origin() { return Point{}; }
+}
+
+interface Shape {
+    double area();
+    string name();              // required
+}
+
+interface Named {
+    string name();
+    string greet() { return "hello, \(self.name())"; }   // default body
+}
+
+impl Shape for Point {
+    double area() { return 0; }
+    string name() { return "point"; }
+}
+
+double total<T: Shape>(T[] xs) { double t = 0; for x in xs { t += x.area(); } return t; }
+
+dyn Shape s = p;                // explicit vtable, boxed
+print(s.area());
+```
+
+- `impl Type { ... }` adds methods; `impl Interface for Type { ... }` implements an interface. Both work for structs, enums, `ref struct`s, generic types (`impl<T> Pair<T, T> { ... }`), and C types (`impl FILE { ... }` is allowed; methods on C types are plain functions).
+- Inside a method, `self` is the receiver. For a value type it is a pointer (`Point *self`), written with `.` (Moxy already allows `.` through pointers to its own types). For a `ref struct` it is the reference. `static` methods have no `self` and are called `Point::origin()`.
+- `p.len()` compiles to `Point_len(&p)`. Built-in methods on strings, lists and maps take priority only where no user method of that name exists on that type.
+- Interfaces are compile-time by default: a bounded generic calls the concrete function directly. `dyn Iface` is the only dynamic dispatch: a fat value of (pointer to boxed copy, pointer to static vtable), reference counted like a closure.
+- Standard interfaces the compiler knows: `Eq` (`bool eq(T other)`), `Ord` (`int cmp(T other)`), `Hash` (`uint64_t hash()`), `Format` (`void format(Buf *b)`, used by `print` and interpolation), `Into<U>` (`U into()`, used by `?`), `Drop` (`void drop()`, runs before fields are released). Built-in types implement the first four; user types get structural `Eq`, `Hash` and `Format` automatically when every field has them, and can override.
+
+## Optionals
+
+```c
+ref struct Node { string name; Node? parent; Node[] children; }
+
+Node? find(Node root, string name) { ... }
+
+Node? n = find(root, "x");
+if (n != null) { print(n.name); }          // n is Node inside this branch
+string label = n?.name ?? "none";
+match n { Some(v) => print(v.name), None => print("missing") }
+Node m = n!;                                // panics with a location if null
+```
+
+- `T?` is allowed for any Moxy type. For `ref struct` and closures it's a nullable pointer with no extra storage; for value types it's `Option<T>` (a tag and the value).
+- A `T?` value can't be used as a `T` until the compiler has proved it isn't null: inside `if (x != null)`, after `if (x == null) return ...;`, inside a `Some` arm, through `?.`, `??`, or `!`. Narrowing is flow-sensitive and ends at any assignment to the variable.
+- Reading a `weak` field yields `T?`.
+- `ref struct` references are non-optional: a `Node` is never null. Fields of `ref struct` type that aren't optional must be initialized in the struct literal. For one release (0.4) a non-optional `ref struct` that may be null is a warning with a fix-it to add `?`; from 0.5 it's an error.
+- **C pointers stay C.** `T *` is unchecked, as in C, so existing C code keeps compiling. The SIGSEGV handler (Phase 0) reports where a null C pointer was dereferenced. An optional `--strict-pointers` lint flags unchecked dereferences of pointers returned from C functions.
+
+## Errors
+
+```c
+enum ParseError { Empty, BadDigit(char c, int at) }
+
+Result<int, ParseError> parse(string s) { ... return Err(ParseError::Empty); }
+
+Result<Config> load(string path) {                 // Result<T> == Result<T, string>
+    string text = read_file(path)?;               // returns early on Err
+    int port = parse(text)?;                      // ParseError → string through Format
+    return Ok(Config{ .port = port });
+}
+```
+
+- `Result<T, E>`; `Result<T>` is shorthand for `Result<T, string>`.
+- Postfix `?` on a `Result` inside a function returning `Result<U, F>`: on `Err(e)` it returns `Err(conv(e))`, otherwise yields the `Ok` value. `conv` is the identity when `E == F`; `E.into()` when `E: Into<F>`; and formatting when `F` is `string` and `E: Format`. Anything else is a compile error naming the missing conversion.
+- Postfix `?` on a `T?` inside a function returning `U?` returns `null` early.
+- `?` runs `defer`s and releases like `return`.
+
+## Slices
+
+```c
+int[] xs = [1, 2, 3, 4, 5];
+int[..] mid = xs[1..4];       // a view: [2, 3, 4]
+int[..] all = xs[..];
+int buf[64];
+int[..] b = buf[0..n];        // views of C arrays too
+for x in mid { ... }
+mid[0] = 9;                   // writes through to xs (xs is made unique first)
+string s = "hello"[1..3];     // "el": strings are immutable, so a string slice is a string
+```
+
+- `T[..]` is a non-owning view: a pointer, a length, and a retained reference to the owner when the owner is a Moxy list (so the storage can't be freed under it). Views of C arrays hold no reference and follow C lifetime rules.
+- Range forms `a..b`, `a..=b`, `a..`, `..b`, `..`. Out-of-range bounds panic with a location.
+- Lists, slices and C arrays all accept `T[..]` parameters, so one function serves all three.
+
+## Integers
+
+- `i8 i16 i32 i64 u8 u16 u32 u64 isize usize f32 f64` are predefined aliases for `<stdint.h>`/`<stddef.h>` types. They're contextual names: a C variable named `u8` still works.
+- Signed overflow is undefined in C, so Moxy may check it: debug builds panic with a location on signed `+ - * ` overflow and on division by zero; release builds keep C behavior. Unsigned arithmetic wraps, as in C, always.
+- `wrapping_add`, `checked_add` (returns `T?`) and `saturating_add` (and `sub`, `mul`) on every integer type.
+
+## Concurrency (Phase 5)
+
+```c
+chan<int> c = chan<int>(16);           // buffered; chan<int>() is unbuffered
+Future<void> producer() { for i in 0..10 { c.send(i); } c.close(); }
+for v in c { print(v); }
+
+select {
+    v = a.recv() => print("a", v),
+    b.send(1)    => print("sent"),
+    timeout(100) => print("idle"),
+}
+
+shared ref struct Counter { long n; }   // may cross threads; fields need a lock to write
+```
+
+- `Future<T>` calls run on a work-stealing pool sized to the CPU count (`MOXY_THREADS` to override), not one thread each.
+- Values crossing into a future or a channel are marked thread-shared (memory design, layer 2).
+- A plain `ref struct` can't be sent to another thread; a `shared ref struct` can, and its fields can only be written under `lock (obj) { ... }`.
+- Dropping a `Future` cancels it: `await`, channel operations and `cancelled()` checks in the callee return early.
+- `std/io` and `std/net` operations called inside a future park the task on the pool's event loop (kqueue, epoll, IOCP) instead of blocking the thread.
