@@ -188,6 +188,8 @@ The bootstrap stages always build for the host, so `CC`, `CFLAGS` and `LDFLAGS` 
 make test                                          # build, then run tests/ and examples
 make verify                                        # build/moxy reproduces its own C
 make sanitize && ./build/asan/moxy test --sanitize tests
+bun bench/budget.ts                                # self-compile within 2x a C lexer pass over src/
+sh scripts/emitsame.sh old-moxy build/moxy         # a speedup changed no emitted C or warning
 ```
 
 CI runs the suite on Linux and macOS, plus an ASan/UBSan build of the compiler running every test with sanitizers (and LeakSanitizer) enabled for the generated programs. A Windows job builds and tests under MSYS2 (UCRT64 gcc), starting from C that a Linux job generates, and a cross job compiles every test for `x86_64-linux-musl` (run), `x86_64-windows-gnu` and `aarch64-linux-gnu` (built only) with `zig cc`.
