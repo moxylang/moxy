@@ -1,0 +1,49 @@
+// Values for the debugger formatters (tools/debug). Build with `moxy build`, stop in stop().
+namespace geo { enum Kind { Pt(int x, int y), Empty } }
+enum Shape { Circle(int r), Rect(int w, int h), Dot }
+enum Tree { Leaf(int v), Branch(string label, int n) }
+ref struct Person { string name; weak Person buddy; Person[] kids; }
+struct Pair { int a; string b; }
+struct Wrapper { Tree t; bool on; char c; double d; }
+
+Result<int> half(int x) { if (x % 2 != 0) return Err("odd"); return Ok(x / 2); }
+Result<string> greet(string who) { if (who == "") return Err("empty"); return Ok("hi " + who); }
+Result<void> nothing() { return Ok(); }
+
+void stop() {}
+
+void main() {
+    string s = "hello";
+    string empty = "";
+    string[] words = ["with \"quote\"", "tab\there", ""];
+    int[] l = [1, 2, 3];
+    int[] none = [];
+    int[][] grid = [[1, 2], [3], []];
+    bool[] flags = [true, false];
+    char[] cs = ['a', 'b'];
+    float[] fs = [0.5, 2.0];
+    double[] ds = [1.5, 2.5];
+    long[] ls = [10000000000];
+    map[string, int] m = {"a": 1, "b": 2};
+    map[int, string] m2 = {1: "x"};
+    map[string, int[]] ml = {"p": [1, 2]};
+    Shape sh = Shape::Rect(3, 4);
+    Shape sc = Shape::Circle(5);
+    Shape sd = Shape::Dot;
+    Shape[] shapes = [Shape::Rect(1, 2), Shape::Dot];
+    map[string, Tree] mt = {"l": Tree::Leaf(7)};
+    Wrapper w = Wrapper{ .t = Tree::Leaf(9), .on = true, .c = 'z', .d = 2.5 };
+    geo::Kind k = geo::Kind::Pt(1, 2);
+    Result<int> r = half(8);
+    Result<int> e = half(3);
+    Result<string> g = greet("bob");
+    Result<void> nv = nothing();
+    Pair p = Pair{ .a = 1, .b = "pb" };
+    Person ann = Person{ .name = "ann" };
+    Person ben = Person{ .name = "ben", .buddy = ann };
+    ann.kids = [ben];
+    Person nobody = null;
+    Person[] people = [ann, ben];
+    stop();
+    print(s, empty, words, l, none, grid, flags, cs, fs, ds, ls, m, m2, ml, sh, sc, sd, shapes, mt, w.on, k, r, e, g, nv, p.a, ann.name, nobody == null, people.len);
+}

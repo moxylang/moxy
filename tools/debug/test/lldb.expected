@@ -1,0 +1,41 @@
+(lldb) frame variable s empty words l none grid flags cs fs ds ls m m2 ml sh sc sd shapes mt w k r e g nv p ann ben nobody people
+(mxy_str) s = 0xADDR "hello"
+(mxy_str) empty = 0xADDR ""
+(mxy_list *) words = 0xADDR len=3 ["with \"quote\"", "tab\there", ""]
+(mxy_list *) l = 0xADDR len=3 [1, 2, 3]
+(mxy_list *) none = NULL
+(mxy_list *) grid = 0xADDR len=3 [[1, 2], [3], []]
+(mxy_list *) flags = 0xADDR len=2 [true, false]
+(mxy_list *) cs = 0xADDR len=2 ['a', 'b']
+(mxy_list *) fs = 0xADDR len=2 [0.5, 2.0]
+(mxy_list *) ds = 0xADDR len=2 [1.5, 2.5]
+(mxy_list *) ls = 0xADDR len=1 [10000000000]
+(mxy_map *) m = 0xADDR len=2 {"a": 1, "b": 2}
+(mxy_map *) m2 = 0xADDR len=1 {1: "x"}
+(mxy_map *) ml = 0xADDR len=1 {"p": [1, 2]}
+(Shape) sh = Shape::Rect(3, 4)
+(Shape) sc = Shape::Circle(5)
+(Shape) sd = Shape::Dot
+(mxy_list *) shapes = 0xADDR len=2 [Shape::Rect(1, 2), Shape::Dot]
+(mxy_map *) mt = 0xADDR len=1 {"l": Tree::<tag 228>}
+(Wrapper) w = (t = Tree::Leaf(9), on = true, c = 'z', d = 2.5)
+(geo__Kind) k = Kind::Pt(1, 2)
+(mxy_res_int) r = Ok(4)
+(mxy_res_int) e = Err("odd")
+(mxy_res_str) g = Ok("hi bob")
+(mxy_res_void) nv = Ok()
+(Pair) p = (a = 1, b = "pb")
+(Person *) ann = 0xADDR Person(strong=2, weak=2) {name: "ann", buddy: null, kids: len=1 [Person@0xADDR]}
+(Person *) ben = 0xADDR Person(strong=3, weak=1) {name: "ben", buddy: Person@0xADDR, kids: len=0 []}
+(Person *) nobody = NULL
+(mxy_list *) people = 0xADDR len=2 [Person@0xADDR, Person@0xADDR]
+(lldb) p sh
+(Shape) Shape::Rect(3, 4)
+(lldb) p ann
+(Person *) 0xADDR Person(strong=2, weak=2) {name: "ann", buddy: null, kids: len=1 [Person@0xADDR]}
+(lldb) v -P 2 l
+(mxy_list *) l = 0xADDR len=3 [1, 2, 3] {
+  [0] = 1
+  [1] = 2
+  [2] = 3
+}
