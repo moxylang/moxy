@@ -35,6 +35,88 @@ jobs:
       - name: Formatting
         run: ./build/moxy fmt --check tests examples std tools bench
 
+  # C for the Windows job's first stage. bootstrap/moxy.c predates the Windows
+  # port (it includes <sys/wait.h> and calls fork), so the Windows build starts
+  # from the C that src/ compiles to on Linux; that C has the _WIN32 paths.
+  winseed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build
+        run: make -j4
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winseed
+          path: build/moxy.c
+
+  # MinGW (UCRT64) under MSYS2: stage0 from winseed, then the usual stages,
+  # the fixed-point check and the test suite, all on Windows
+  windows:
+    needs: winseed
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Keep LF line endings
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: winseed
+          path: winseed
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make
+            diffutils
+            mingw-w64-ucrt-x86_64-gcc
+
+      - name: Build
+        run: make -j4 CC=gcc HOSTCC=gcc AR=ar HOSTAR=ar SEED=winseed/moxy.c
+
+      - name: Verify self-hosting
+        run: make verify CC=gcc HOSTCC=gcc AR=ar HOSTAR=ar SEED=winseed/moxy.c
+
+      - name: Test
+        run: make test CC=gcc HOSTCC=gcc AR=ar HOSTAR=ar SEED=winseed/moxy.c
+
+  # --target through zig cc: musl programs run on this host, Windows ones are
+  # only built (there is nothing to run them on)
+  cross:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: mlugg/setup-zig@v1
+        with:
+          version: 0.14.0
+
+      - name: Build
+        run: make -j4
+
+      - name: Tests for x86_64-linux-musl (built and run)
+        run: ./build/moxy test --target x86_64-linux-musl tests
+
+      - name: Tests for x86_64-windows-gnu and aarch64-linux-gnu (built only)
+        run: |
+          ./build/moxy test --target x86_64-windows-gnu tests
+          ./build/moxy test --target aarch64-linux-gnu tests
+
   sanitize:
     runs-on: ubuntu-latest
     steps:

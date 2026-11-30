@@ -1,4 +1,5 @@
 #include "base/index.mxy"
+#include "sys/index.mxy"
 
 typedef struct {
     char **items;
@@ -21,6 +22,7 @@ void source_files(StrList *out);
 /* cc.mxy: C -> binary */
 typedef struct {
     const char *cc;
+    const char *target; /* a zig target triple, or NULL for the host */
     const char *cflags;
     const char *ldflags;
     const char *output;
@@ -34,10 +36,17 @@ typedef struct {
 } CcOpts;
 
 int cc_run(const CcOpts *o);
-char *shell_quote(const char *s);
-char *make_temp_dir(void);
-void remove_tree(const char *path);
+char *cc_archiver(const CcOpts *o);
 int run_binary(const char *path, int argc, char **argv);
+
+/* target.mxy: --target triples */
+const char *target_norm(const char *triple);
+int target_arg(int argc, char **argv, int *i, const char **out);
+int target_is_windows(const char *triple);
+int target_runs_here(const char *triple);
+int target_check_runnable(const char *triple);
+char *target_host(void);
+char *target_exe(const char *path, const char *triple);
 
 /* file.mxy: single-file commands */
 int cmd_emit(int argc, char **argv);
@@ -47,7 +56,7 @@ int cmd_check(int argc, char **argv);
 
 /* test.mxy */
 void tests_cache_dir(const char *dir);
-int run_tests(StrList *paths, int sanitize, int release);
+int run_tests(StrList *paths, int sanitize, int release, const char *target);
 int cmd_test_files(int argc, char **argv);
 
 /* fmtcmd.mxy / lintcmd.mxy */
@@ -70,4 +79,5 @@ int project_main(int argc, char **argv);
 #include "lintcmd.mxy"
 #include "pkg/index.mxy"
 #include "project.mxy"
+#include "target.mxy"
 #include "test.mxy"

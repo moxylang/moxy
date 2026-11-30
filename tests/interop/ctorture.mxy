@@ -111,8 +111,8 @@ void main() {
     assert(tries == 3);
 
     assert(strlen(names[2]) == 3 && primes[4] == 11);
-    unsigned long big = 1UL << 40;
-    assert(big > 1000000000UL);
+    unsigned long long big = 1ULL << 40; // long is 32 bits on Windows
+    assert(big > 1000000000ULL);
     double d = (double)7 / 2;
     assert(d == 3.5);
     int ternary = k > 3 ? (k > 4 ? 2 : 1) : 0;

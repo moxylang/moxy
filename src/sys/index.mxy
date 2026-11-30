@@ -1,0 +1,38 @@
+/* the operating system: processes, the shell, temporary directories. posix.mxy
+   and win.mxy implement the same functions; each compiles on its own platform */
+#include "base/index.mxy"
+
+/* runs `path` with `args` (NULL-terminated, args[0] is the program) and waits.
+   stdout goes to `out_path` and stderr to `err_path` when they are given. Returns the exit status, 128 + n
+   when signal n ended it (and sets *sig), or -1 when it could not start. */
+int sys_spawn(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig);
+
+/* runs a command line through the platform shell; returns its exit status */
+int sys_shell(const char *cmd);
+
+/* quotes one argument for sys_shell */
+char *sys_quote(const char *s);
+
+/* true when sys_shell's status means the command was not found */
+int sys_not_found(int status);
+
+/* standard output of a command line run through the platform shell, or NULL
+   when it could not start or exited nonzero */
+char *sys_capture(const char *cmd);
+
+/* the null device, for redirections in sys_shell command lines */
+const char *sys_null(void);
+
+/* the running executable's path, or NULL */
+char *sys_exe_path(void);
+
+/* the user's home directory, or NULL */
+const char *sys_home(void);
+
+char *sys_temp_dir(void);
+void sys_remove_tree(const char *path);
+int sys_copy(const char *src, const char *dst_dir);
+double sys_now_ms(void);
+
+#include "posix.mxy"
+#include "win.mxy"

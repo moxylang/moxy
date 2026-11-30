@@ -17,7 +17,9 @@ static Type *int_literal_type(const char *text) {
     if (l == 1) return u ? ty_ulong : ty_long;
     unsigned long long v = strtoull(text, NULL, 0);
     if (u) return v > UINT_MAX ? ty_ulong : ty_uint;
-    if (v > INT_MAX) return ty_long;
+    /* C gives this long where long has 64 bits and long long where it has 32 (Windows);
+       long long holds it on both, so temporaries and auto locals don't truncate */
+    if (v > INT_MAX) return ty_llong;
     return ty_int;
 }
 

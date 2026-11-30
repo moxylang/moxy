@@ -1,23 +1,40 @@
 // std/time.mxy — clocks and sleeping
 #include <time.h>
 
-// milliseconds since the Unix epoch
-long now_ms() {
+#ifdef _WIN32
+extern double mxy_win_monotonic_ms();
+extern void mxy_win_sleep_ms(long ms);
+#endif
+
+// milliseconds since the Unix epoch (long long: Windows has a 32-bit long)
+long long now_ms() {
     struct timespec ts;
+#ifdef _WIN32
+    timespec_get(&ts, TIME_UTC);
+#else
     clock_gettime(CLOCK_REALTIME, &ts);
-    return (long)ts.tv_sec * 1000 + (long)(ts.tv_nsec / 1000000);
+#endif
+    return (long long)ts.tv_sec * 1000 + (long long)(ts.tv_nsec / 1000000);
 }
 
 // a monotonic clock for measuring durations, in milliseconds
 double monotonic_ms() {
+#ifdef _WIN32
+    return mxy_win_monotonic_ms();
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
+#endif
 }
 
 void sleep_ms(long ms) {
+#ifdef _WIN32
+    mxy_win_sleep_ms(ms);
+#else
     struct timespec ts;
     ts.tv_sec = ms / 1000;
     ts.tv_nsec = (ms % 1000) * 1000000;
     nanosleep(&ts, null);
+#endif
 }

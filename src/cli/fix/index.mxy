@@ -132,7 +132,8 @@ int fix_map_line(const char *a, const char *b, int line);
 /* cmd.mxy, check.mxy */
 char *fix_notes_text(const char *name, FixNotes *notes, const char *orig, const char *fixed, int map);
 int cmd_fix(int argc, char **argv);
-int fix_test(const char *path, int sanitize, int release, int (*rerun)(const char *, int, int, char **), char **why);
+int fix_test(const char *path, int sanitize, int release, const char *target,
+             int (*rerun)(const char *, int, int, const char *, char **), char **why);
 
 #include "text.mxy"
 #include "edit.mxy"

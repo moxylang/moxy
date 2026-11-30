@@ -1,9 +1,76 @@
 /* moxy runtime: memory faults. A program's main installs handlers for SIGSEGV
    and SIGBUS that report the fault like a panic (exit 101) instead of dying
    with a bare signal. They run on their own stack so a stack overflow is
-   reported too. Libraries never install them; the host program owns its
-   signals. */
-#if defined(__unix__) || defined(__APPLE__)
+   reported too. On Windows an unhandled-exception filter does the same for
+   access violations and stack overflows. Libraries never install them; the
+   host program owns its signals. */
+MXY_FN void mxy_fault_hex(char *out, uintptr_t v) {
+    char tmp[2 * sizeof(v)];
+    int n = 0;
+    do {
+        tmp[n++] = "0123456789abcdef"[v & 15];
+        v >>= 4;
+    } while (v);
+    *out++ = '0';
+    *out++ = 'x';
+    while (n) *out++ = tmp[--n];
+    *out = '\0';
+}
+
+#if defined(_WIN32)
+MXY_FN void mxy_fault_put(const char *s) { _write(2, s, (unsigned)strlen(s)); }
+
+/* the start of EXCEPTION_RECORD and EXCEPTION_POINTERS, which <windows.h>
+   would bring with all its macros */
+typedef struct {
+    unsigned long code;
+    unsigned long flags;
+    void *next;
+    void *address;
+    unsigned long nparams;
+    uintptr_t info[15];
+} mxy_win_exception;
+
+typedef struct {
+    mxy_win_exception *record;
+    void *context;
+} mxy_win_exception_ptrs;
+
+#define MXY_WIN_ACCESS_VIOLATION 0xc0000005UL
+#define MXY_WIN_IN_PAGE_ERROR 0xc0000006UL
+#define MXY_WIN_STACK_OVERFLOW 0xc00000fdUL
+
+MXY_FN long __stdcall mxy_on_fault(struct _EXCEPTION_POINTERS *ptrs) {
+    mxy_win_exception *e = ((mxy_win_exception_ptrs *)ptrs)->record;
+    if (e->code == MXY_WIN_STACK_OVERFLOW) {
+        fflush(stdout);
+        mxy_fault_put("panic: stack overflow");
+    } else if (e->code == MXY_WIN_ACCESS_VIOLATION || e->code == MXY_WIN_IN_PAGE_ERROR) {
+        fflush(stdout);
+        char hex[2 + 2 * sizeof(uintptr_t) + 1];
+        mxy_fault_hex(hex, e->nparams >= 2 ? e->info[1] : 0);
+        mxy_fault_put("panic: null or invalid memory access (address ");
+        mxy_fault_put(hex);
+        mxy_fault_put(")");
+    } else {
+        return 0; /* EXCEPTION_CONTINUE_SEARCH */
+    }
+    const char *here = mxy_here;
+    if (here) {
+        mxy_fault_put("\n  at ");
+        mxy_fault_put(here);
+    }
+    mxy_fault_put("\n");
+    _exit(101);
+}
+
+MXY_FN void mxy_catch_faults(void) {
+    /* the filter runs on the faulting thread; keep stack for it after an overflow */
+    unsigned long guarantee = 1u << 15;
+    SetThreadStackGuarantee(&guarantee);
+    SetUnhandledExceptionFilter(mxy_on_fault);
+}
+#elif defined(__unix__) || defined(__APPLE__)
 #include <signal.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -19,19 +86,6 @@ MXY_FN void mxy_fault_put(const char *s) {
         s += w;
         n -= (size_t)w;
     }
-}
-
-MXY_FN void mxy_fault_hex(char *out, uintptr_t v) {
-    char tmp[2 * sizeof(v)];
-    int n = 0;
-    do {
-        tmp[n++] = "0123456789abcdef"[v & 15];
-        v >>= 4;
-    } while (v);
-    *out++ = '0';
-    *out++ = 'x';
-    while (n) *out++ = tmp[--n];
-    *out = '\0';
 }
 
 /* the main thread's stack grows down from mxy_stack_top; a fault just past its

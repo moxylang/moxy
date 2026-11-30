@@ -2,11 +2,63 @@
    arguments; handles are reference counted. The last handle joins a finished
    thread or detaches a running one, which then frees the future itself. */
 #ifdef MXY_THREADS
+/* threads, locks and condition variables: pthreads, or Win32 (a handle from
+   _beginthreadex, an SRW lock and a condition variable, both valid when zeroed) */
+#ifdef _WIN32
+typedef uintptr_t mxy_thread;
+typedef struct { void *p; } mxy_lock;
+typedef struct { void *p; } mxy_cond;
+#define MXY_THREAD_FN unsigned __stdcall
+#define MXY_THREAD_END 0
+
+MXY_INLINE void mxy_lock_init(mxy_lock *l) { l->p = NULL; }
+MXY_INLINE void mxy_lock_free(mxy_lock *l) { (void)l; }
+MXY_INLINE void mxy_lock_take(mxy_lock *l) { AcquireSRWLockExclusive((struct _RTL_SRWLOCK *)l); }
+MXY_INLINE void mxy_lock_give(mxy_lock *l) { ReleaseSRWLockExclusive((struct _RTL_SRWLOCK *)l); }
+MXY_INLINE void mxy_cond_init(mxy_cond *c) { c->p = NULL; }
+MXY_INLINE void mxy_cond_free(mxy_cond *c) { (void)c; }
+MXY_INLINE void mxy_cond_wait(mxy_cond *c, mxy_lock *l) {
+    SleepConditionVariableSRW((struct _RTL_CONDITION_VARIABLE *)c, (struct _RTL_SRWLOCK *)l, MXY_WIN_INFINITE, 0);
+}
+MXY_INLINE void mxy_cond_wake_all(mxy_cond *c) { WakeAllConditionVariable((struct _RTL_CONDITION_VARIABLE *)c); }
+MXY_INLINE int mxy_thread_start(mxy_thread *t, unsigned(__stdcall *fn)(void *), void *arg) {
+    *t = _beginthreadex(NULL, 0, fn, arg, 0, NULL);
+    return *t ? 0 : -1;
+}
+MXY_INLINE mxy_thread mxy_thread_none(void) { return 0; }
+MXY_INLINE void mxy_thread_join(mxy_thread t) {
+    WaitForSingleObject((void *)t, MXY_WIN_INFINITE);
+    CloseHandle((void *)t);
+}
+MXY_INLINE void mxy_thread_detach(mxy_thread t) { CloseHandle((void *)t); }
+#else
+typedef pthread_t mxy_thread;
+typedef pthread_mutex_t mxy_lock;
+typedef pthread_cond_t mxy_cond;
+#define MXY_THREAD_FN void *
+#define MXY_THREAD_END NULL
+
+MXY_INLINE void mxy_lock_init(mxy_lock *l) { pthread_mutex_init(l, NULL); }
+MXY_INLINE void mxy_lock_free(mxy_lock *l) { pthread_mutex_destroy(l); }
+MXY_INLINE void mxy_lock_take(mxy_lock *l) { pthread_mutex_lock(l); }
+MXY_INLINE void mxy_lock_give(mxy_lock *l) { pthread_mutex_unlock(l); }
+MXY_INLINE void mxy_cond_init(mxy_cond *c) { pthread_cond_init(c, NULL); }
+MXY_INLINE void mxy_cond_free(mxy_cond *c) { pthread_cond_destroy(c); }
+MXY_INLINE void mxy_cond_wait(mxy_cond *c, mxy_lock *l) { pthread_cond_wait(c, l); }
+MXY_INLINE void mxy_cond_wake_all(mxy_cond *c) { pthread_cond_broadcast(c); }
+MXY_INLINE int mxy_thread_start(mxy_thread *t, void *(*fn)(void *), void *arg) {
+    return pthread_create(t, NULL, fn, arg);
+}
+MXY_INLINE mxy_thread mxy_thread_none(void) { return pthread_self(); }
+MXY_INLINE void mxy_thread_join(mxy_thread t) { pthread_join(t, NULL); }
+MXY_INLINE void mxy_thread_detach(mxy_thread t) { pthread_detach(t); }
+#endif
+
 typedef struct mxy_future {
     int64_t rc;
-    pthread_t thread;
-    pthread_mutex_t lock;
-    pthread_cond_t cond;
+    mxy_thread thread;
+    mxy_lock lock;
+    mxy_cond cond;
     int done;
     int orphaned;
     const mxy_vw *vw;
@@ -18,25 +70,30 @@ typedef struct mxy_future {
 
 MXY_FN void mxy_future_free(mxy_future *f) {
     if (f->vw->size) mxy_vw_drop(f->vw, f->result);
-    pthread_mutex_destroy(&f->lock);
-    pthread_cond_destroy(&f->cond);
+    mxy_lock_free(&f->lock);
+    mxy_cond_free(&f->cond);
     free(f->result);
     free(f);
 }
 
-MXY_FN void *mxy_future_main(void *p) {
+MXY_FN MXY_THREAD_FN mxy_future_main(void *p) {
     mxy_future *f = (mxy_future *)p;
+#ifdef _WIN32
+    /* room for the fault handler to report a stack overflow on this thread */
+    unsigned long guarantee = 1u << 15;
+    SetThreadStackGuarantee(&guarantee);
+#endif
     f->run(f->args, f->result);
     if (f->drop_args) f->drop_args(f->args);
     free(f->args);
     f->args = NULL;
-    pthread_mutex_lock(&f->lock);
+    mxy_lock_take(&f->lock);
     f->done = 1;
     int orphaned = f->orphaned;
-    pthread_cond_broadcast(&f->cond);
-    pthread_mutex_unlock(&f->lock);
+    mxy_cond_wake_all(&f->cond);
+    mxy_lock_give(&f->lock);
     if (orphaned) mxy_future_free(f);
-    return NULL;
+    return MXY_THREAD_END;
 }
 
 MXY_FN mxy_future *mxy_future_spawn(const mxy_vw *vw, void *args, void (*run)(void *, void *),
@@ -48,13 +105,13 @@ MXY_FN mxy_future *mxy_future_spawn(const mxy_vw *vw, void *args, void (*run)(vo
     f->run = run;
     f->drop_args = drop_args;
     f->result = (char *)mxy_zalloc(vw->size ? vw->size : 1);
-    pthread_mutex_init(&f->lock, NULL);
-    pthread_cond_init(&f->cond, NULL);
-    if (pthread_create(&f->thread, NULL, mxy_future_main, f) != 0) {
+    mxy_lock_init(&f->lock);
+    mxy_cond_init(&f->cond);
+    if (mxy_thread_start(&f->thread, mxy_future_main, f) != 0) {
         /* no thread available: run inline so the program still makes progress */
         f->orphaned = 0;
         mxy_future_main(f);
-        f->thread = pthread_self();
+        f->thread = mxy_thread_none();
         f->done = 2;
     }
     return f;
@@ -63,9 +120,9 @@ MXY_FN mxy_future *mxy_future_spawn(const mxy_vw *vw, void *args, void (*run)(vo
 /* waits for completion; returns a borrowed pointer to the result */
 MXY_FN void *mxy_future_await(mxy_future *f, const char *loc) {
     if (!f) mxy_panic(loc, "await on a null future");
-    pthread_mutex_lock(&f->lock);
-    while (!f->done) pthread_cond_wait(&f->cond, &f->lock);
-    pthread_mutex_unlock(&f->lock);
+    mxy_lock_take(&f->lock);
+    while (!f->done) mxy_cond_wait(&f->cond, &f->lock);
+    mxy_lock_give(&f->lock);
     return f->result;
 }
 
@@ -76,15 +133,15 @@ MXY_INLINE mxy_future *mxy_future_retain(mxy_future *f) {
 
 MXY_FN void mxy_future_release(mxy_future *f) {
     if (!f || !mxy_rc_dec(&f->rc)) return;
-    pthread_mutex_lock(&f->lock);
+    mxy_lock_take(&f->lock);
     int done = f->done;
     if (!done) f->orphaned = 1;
-    pthread_mutex_unlock(&f->lock);
+    mxy_lock_give(&f->lock);
     if (!done) {
-        pthread_detach(f->thread);
+        mxy_thread_detach(f->thread);
         return;
     }
-    if (done == 1) pthread_join(f->thread, NULL);
+    if (done == 1) mxy_thread_join(f->thread);
     mxy_future_free(f);
 }
 

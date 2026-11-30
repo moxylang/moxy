@@ -12,8 +12,8 @@ int cmd_lint(int argc, char **argv) {
     StrList files = {0};
     for (int i = 0; i < argc; i++) collect_mxy(argv[i], &files);
     if (!argc) collect_mxy(".", &files);
-    char cwd[4096];
-    char *found = mxyconf_find(getcwd(cwd, sizeof(cwd)) ? cwd : ".", NULL);
+    char *cwd = path_cwd();
+    char *found = mxyconf_find(cwd ? cwd : ".", NULL);
     MoxyConfig cfg = found ? mxyconf_load(found) : mxyconf_defaults();
     int mode = (cfg.lint_unused_vars ? LINT_UNUSED : 0) | (cfg.lint_shadow_vars ? LINT_SHADOW : 0) |
                (cfg.lint_empty_blocks ? LINT_EMPTY : 0);

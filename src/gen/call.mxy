@@ -71,7 +71,7 @@ static CExpr gen_print(Node *n, Ctx *c) {
 
 static CExpr gen_panic(Node *n, Ctx *c) {
     char *msg = gen_borrow(n->list.items[0], c);
-    raw_line(&c->pre, c->indent, "mxy_panic(%s, \"%%s\", %s ? %s : \"\");", loc_lit(n->loc), msg, msg);
+    raw_line(&c->pre, c->indent, "mxy_panic(%s, \"%%s\", mxy_cstr(%s));", loc_lit(n->loc), msg);
     return bor(xstrdup("((void)0)"));
 }
 

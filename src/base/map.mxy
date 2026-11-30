@@ -2,9 +2,9 @@
 
 #include <string.h>
 
-static unsigned long strmap_hash(const char *s) {
-    unsigned long h = 1469598103934665603ul;
-    for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ul;
+static unsigned long long strmap_hash(const char *s) {
+    unsigned long long h = 1469598103934665603ull;
+    for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ull;
     return h;
 }
 

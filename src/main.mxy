@@ -10,6 +10,7 @@ static void usage(void) {
     printf("  moxy <file.mxy>                    print the generated C\n");
     printf("  moxy run [--release] <file.mxy> [args]   build and run one file\n");
     printf("  moxy build <file.mxy> [-o out]     build one file\n");
+    printf("  moxy build --target <triple> <file.mxy>   cross-compile (zig cc; also run, test)\n");
     printf("  moxy check [--types] [files|dirs]  type-check without building\n");
     printf("  moxy test [files|dirs] [--sanitize]   run tests (tests/ and *.test.mxy)\n");
     printf("  moxy fmt [files] [--check]         format source\n");
@@ -18,7 +19,7 @@ static void usage(void) {
     printf("  moxy fix [--write] [files|dirs]    modernize C: preview as a diff, apply with --write\n\n");
     printf("projects (moxy.yaml):\n");
     printf("  moxy new <name> | init             create a project\n");
-    printf("  moxy build | run | test [--release] [-p member]\n");
+    printf("  moxy build | run | test [--release] [--target triple] [-p member]\n");
     printf("  moxy add <name|git-url> [--name n] [--version v] | remove <name> | update\n");
     printf("  moxy search [words] | publish [--index-dir dir] [--keywords a,b]\n");
     printf("  moxy clean | install [--prefix dir] | task <name>\n");

@@ -6,7 +6,8 @@
 /* a test x.mxy with an x.fix file: moxy fix must print exactly x.fix (the diff, then the
    suggestions), a second run must change nothing, and the fixed program must pass the
    same .out, .code and .stderr checks as the original */
-int fix_test(const char *path, int sanitize, int release, int (*rerun)(const char *, int, int, char **), char **why) {
+int fix_test(const char *path, int sanitize, int release, const char *target,
+             int (*rerun)(const char *, int, int, const char *, char **), char **why) {
     char *stem = xstrndup(path, strlen(path) - 4);
     char *want_path = xfmt("%s.fix", stem);
     if (!file_exists(want_path)) return 0;
@@ -36,7 +37,7 @@ int fix_test(const char *path, int sanitize, int release, int (*rerun)(const cha
         return 1;
     }
     if (str_eq(out, src)) return 0;
-    char *tmp = make_temp_dir();
+    char *tmp = sys_temp_dir();
     if (!tmp) {
         *why = xstrdup("cannot create a temporary directory");
         return 1;
@@ -50,8 +51,8 @@ int fix_test(const char *path, int sanitize, int release, int (*rerun)(const cha
         if (data) file_write(xfmt("%.*s%s", (int)strlen(fixed) - 4, fixed, exts[i]), data);
     }
     char *inner = NULL;
-    int failed = rerun(fixed, sanitize, release, &inner);
-    remove_tree(tmp);
+    int failed = rerun(fixed, sanitize, release, target, &inner);
+    sys_remove_tree(tmp);
     if (failed) {
         *why = xfmt("the fixed program fails: %s", inner ? inner : "?");
         return 1;

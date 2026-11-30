@@ -21,11 +21,25 @@ WARN      = -Wall -Wextra -std=c11
 INC       = -I$(GOOSE)/include -I$(GOOSE)/src
 YAML_DEFS = -DYAML_VERSION_MAJOR=0 -DYAML_VERSION_MINOR=2 -DYAML_VERSION_PATCH=5 -DYAML_VERSION_STRING='"0.2.5"'
 
+# goose on Windows: its POSIX calls mapped onto the C runtime by compat/win,
+# and libyaml linked statically
+GOOSE_WIN = -Icompat/win -include compat/win/goose.h -DYAML_DECLARE_STATIC
+YAML_WIN  = -DYAML_DECLARE_STATIC
+
+# building on Windows (MSYS2): programs end in .exe, and host and target are both Windows
+ifeq ($(OS),Windows_NT)
+EXE       = .exe
+GOOSE_OS  = $(GOOSE_WIN)
+YAML_OS   = $(YAML_WIN)
+endif
+
 BUILD = build
-BIN   = $(BUILD)/moxy
+BIN   = $(BUILD)/moxy$(EXE)
+BINC  = $(BUILD)/moxy.c
 SEED  = bootstrap/moxy.c
-S0    = $(BUILD)/stage0/moxy
-S1    = $(BUILD)/stage1/moxy
+S0    = $(BUILD)/stage0/moxy$(EXE)
+S1    = $(BUILD)/stage1/moxy$(EXE)
+S1C   = $(BUILD)/stage1/moxy.c
 
 EMBED    = src/embed/data.mxy
 EMBED_IN = VERSION $(wildcard runtime/*.h) $(wildcard std/*.mxy) scripts/genembed.sh
@@ -41,7 +55,7 @@ GOOSE_OBJS  = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/obj/goose/%.o) $(YAML_SRC:$(GOOS
 HGOOSE_LIB  = $(BUILD)/host/libgoose.a
 HGOOSE_OBJS = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o) $(YAML_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o)
 
-.PHONY: all clean install uninstall test check-goose sanitize verify seed bench playground playground-test
+.PHONY: all clean install uninstall test check-goose sanitize verify seed bench playground playground-test windows
 
 all: check-goose $(BIN)
 
@@ -57,17 +71,17 @@ $(S0): $(SEED) $(HGOOSE_LIB)
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOST_CFLAGS) -std=c11 -w $(INC) $(SEED) $(HGOOSE_LIB) -lm -o $@
 
-$(S1).c: $(S0) $(SRC)
+$(S1C): $(S0) $(SRC)
 	@mkdir -p $(dir $@)
 	$(S0) emit src/main.mxy > $@.tmp && mv $@.tmp $@
 
-$(S1): $(S1).c $(HGOOSE_LIB)
+$(S1): $(S1C) $(HGOOSE_LIB)
 	$(HOSTCC) $(HOST_CFLAGS) $(WARN) $(INC) $< $(HGOOSE_LIB) -lm -o $@
 
-$(BIN).c: $(S1) $(SRC)
+$(BINC): $(S1) $(SRC)
 	$(S1) emit src/main.mxy > $@.tmp && mv $@.tmp $@
 
-$(BIN): $(BIN).c $(GOOSE_LIB)
+$(BIN): $(BINC) $(GOOSE_LIB)
 	$(CC) $(CFLAGS) $(WARN) $(INC) $< $(GOOSE_LIB) -lm -o $@ $(LDFLAGS)
 
 $(GOOSE_LIB): $(GOOSE_OBJS)
@@ -78,28 +92,28 @@ $(HGOOSE_LIB): $(HGOOSE_OBJS)
 
 $(BUILD)/obj/goose/libs/%.o: $(GOOSE)/libs/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -w $(YAML_DEFS) -I$(GOOSE)/libs/libyaml/include -I$(GOOSE)/libs/libyaml/src -c $< -o $@
+	$(CC) $(CFLAGS) -w $(YAML_DEFS) $(YAML_OS) -I$(GOOSE)/libs/libyaml/include -I$(GOOSE)/libs/libyaml/src -c $< -o $@
 
 $(BUILD)/obj/goose/%.o: $(GOOSE)/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -std=c11 -w -I$(GOOSE)/src -I$(GOOSE)/libs/libyaml/include -c $< -o $@
+	$(CC) $(CFLAGS) -std=c11 -w $(GOOSE_OS) -I$(GOOSE)/src -I$(GOOSE)/libs/libyaml/include -c $< -o $@
 
 $(BUILD)/host/obj/libs/%.o: $(GOOSE)/libs/%.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) $(HOST_CFLAGS) -w $(YAML_DEFS) -I$(GOOSE)/libs/libyaml/include -I$(GOOSE)/libs/libyaml/src -c $< -o $@
+	$(HOSTCC) $(HOST_CFLAGS) -w $(YAML_DEFS) $(YAML_OS) -I$(GOOSE)/libs/libyaml/include -I$(GOOSE)/libs/libyaml/src -c $< -o $@
 
 $(BUILD)/host/obj/%.o: $(GOOSE)/%.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) $(HOST_CFLAGS) -std=c11 -w -I$(GOOSE)/src -I$(GOOSE)/libs/libyaml/include -c $< -o $@
+	$(HOSTCC) $(HOST_CFLAGS) -std=c11 -w $(GOOSE_OS) -I$(GOOSE)/src -I$(GOOSE)/libs/libyaml/include -c $< -o $@
 
 # build/moxy must generate exactly the C it was built from
 verify: all
 	./$(BIN) emit src/main.mxy > $(BUILD)/verify.c
-	@cmp $(BIN).c $(BUILD)/verify.c || { echo "build/moxy does not reproduce itself"; exit 1; }
+	@cmp $(BINC) $(BUILD)/verify.c || { echo "build/moxy does not reproduce itself"; exit 1; }
 	@echo "  fixed point ok"
 
 seed: verify
-	cp $(BIN).c $(SEED)
+	cp $(BINC) $(SEED)
 
 sanitize:
 	$(MAKE) BUILD=build/asan CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
@@ -114,6 +128,30 @@ test: all
 	  grep -qE "(void|int) main" $$f || continue; \
 	  ./$(BIN) run $$f > /dev/null || exit 1; \
 	done; echo "  examples ok"
+
+# moxy.exe for Windows, cross-built with MinGW from the same generated C as
+# build/moxy. goose builds unchanged with compat/win force-included.
+WINCC   ?= x86_64-w64-mingw32-gcc
+WINAR   ?= x86_64-w64-mingw32-ar
+WIN     = $(BUILD)/windows
+WIN_LIB  = $(WIN)/libgoose.a
+WIN_OBJS = $(GOOSE_SRC:$(GOOSE)/%.c=$(WIN)/obj/%.o) $(YAML_SRC:$(GOOSE)/%.c=$(WIN)/obj/%.o)
+
+windows: check-goose $(WIN)/moxy.exe
+
+$(WIN)/moxy.exe: $(BINC) $(WIN_LIB)
+	$(WINCC) $(CFLAGS) $(WARN) $(INC) $< $(WIN_LIB) -lm -static -o $@
+
+$(WIN_LIB): $(WIN_OBJS)
+	$(WINAR) rcs $@ $^
+
+$(WIN)/obj/libs/%.o: $(GOOSE)/libs/%.c
+	@mkdir -p $(dir $@)
+	$(WINCC) $(CFLAGS) -w $(YAML_DEFS) $(YAML_WIN) -I$(GOOSE)/libs/libyaml/include -I$(GOOSE)/libs/libyaml/src -c $< -o $@
+
+$(WIN)/obj/%.o: $(GOOSE)/%.c
+	@mkdir -p $(dir $@)
+	$(WINCC) $(CFLAGS) -std=c11 -w $(GOOSE_WIN) -I$(GOOSE)/src -I$(GOOSE)/libs/libyaml/include -c $< -o $@
 
 # benchmarks against C: `make bench`, or `make bench BENCHFLAGS=--check` to fail on a regression
 BENCHFLAGS ?=
@@ -143,7 +181,7 @@ playground-test: $(PG)/moxy.wasm
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin
-	install -m 755 $(BIN) $(DESTDIR)$(PREFIX)/bin/moxy
+	install -m 755 $(BIN) $(DESTDIR)$(PREFIX)/bin/moxy$(EXE)
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/moxy

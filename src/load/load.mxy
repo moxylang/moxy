@@ -39,10 +39,12 @@ static int seen(const char *key) {
 }
 
 static char *display_path(const char *real) {
-    char cwd[4096];
-    if (getcwd(cwd, sizeof(cwd))) {
+    char *cwd = path_cwd();
+    if (cwd) {
         size_t n = strlen(cwd);
-        if (strncmp(real, cwd, n) == 0 && real[n] == '/') return xstrdup(real + n + 1);
+        int under = strncmp(real, cwd, n) == 0 && real[n] == '/';
+        free(cwd);
+        if (under) return xstrdup(real + n + 1);
     }
     return xstrdup(real);
 }

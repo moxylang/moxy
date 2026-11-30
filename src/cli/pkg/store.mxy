@@ -77,8 +77,8 @@ char *pkg_index_url(void) {
 
 static char *cache_dir(const char *url) {
     const char *root = getenv("XDG_CACHE_HOME");
-    const char *home = getenv("HOME");
-    char *base = root && *root ? xfmt("%s/moxy", root) : xfmt("%s/.cache/moxy", home && *home ? home : ".");
+    const char *home = sys_home();
+    char *base = root && *root ? xfmt("%s/moxy", root) : xfmt("%s/.cache/moxy", home ? home : ".");
     if (strcmp(url, PKG_DEFAULT_INDEX) == 0) return xfmt("%s/index", base);
     unsigned long h = 5381;
     for (const char *p = url; *p; p++) h = h * 33 + (unsigned char)*p;
@@ -89,19 +89,18 @@ static char *cache_dir(const char *url) {
 char *pkg_index_sync(void) {
     char *url = pkg_index_url();
     char *dir = cache_dir(url);
-    char *qdir = shell_quote(dir);
-    char *qurl = shell_quote(url);
+    char *qdir = sys_quote(dir);
+    char *qurl = sys_quote(url);
     char *git = xfmt("%s/.git", dir);
     if (dir_exists(git)) {
-        char *cmd = xfmt("git -C %s fetch --quiet --depth 1 %s HEAD 2>/dev/null && git -C %s reset --hard --quiet FETCH_HEAD",
-                         qdir, qurl, qdir);
+        char *cmd = xfmt("git -C %s fetch --quiet --depth 1 %s HEAD 2>%s && git -C %s reset --hard --quiet FETCH_HEAD",
+                         qdir, qurl, sys_null(), qdir);
         if (sh_run(cmd) == 0) return dir;
         fprintf(stderr, "warning: could not update the package index from %s; using the cached copy\n", url);
         return dir;
     }
     char *parent = path_dir(dir);
-    char *mk = xfmt("mkdir -p %s", shell_quote(parent));
-    sh_run(mk);
+    dir_make(parent);
     fprintf(stderr, "Fetching the package index from %s\n", url);
     char *cmd = xfmt("git clone --quiet --depth 1 %s %s", qurl, qdir);
     if (sh_run(cmd) != 0) {

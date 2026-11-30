@@ -1,98 +1,99 @@
-#include <dirent.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include "index.mxy"
 
-char *shell_quote(const char *s) {
-    Buf b = {0};
-    buf_putc(&b, '\'');
-    for (const char *p = s; *p; p++) {
-        if (*p == '\'') buf_put(&b, "'\\''");
-        else buf_putc(&b, *p);
+static int cc_set(const char *cc) { return cc && *cc; }
+
+/* the C compiler: build.cc, then $CC, then `zig cc -target <triple>` for a
+   target, or the platform's cc. "cc" in moxy.yaml is the old default and means
+   "not set". */
+static char *cc_pick(const CcOpts *o, int *zig) {
+    *zig = 0;
+    if (cc_set(o->cc) && strcmp(o->cc, "cc") != 0) return xstrdup(o->cc);
+    const char *env = getenv("CC");
+    if (cc_set(env)) return xstrdup(env);
+    if (cc_set(o->target)) {
+        *zig = 1;
+        return xfmt("zig cc -target %s", o->target);
     }
-    buf_putc(&b, '\'');
-    return buf_take(&b);
+#ifdef _WIN32
+    return xstrdup("gcc");
+#else
+    return xstrdup("cc");
+#endif
+}
+
+/* a mingw compiler named without a target still builds Windows programs */
+static int cc_windows(const CcOpts *o, const char *cc) {
+    return cc_set(o->target) ? target_is_windows(o->target) : target_is_windows(NULL) || strstr(cc, "mingw") != NULL;
 }
 
 int cc_run(const CcOpts *o) {
     Buf cmd = {0};
-    const char *cc = o->cc && *o->cc ? o->cc : getenv("CC") ? getenv("CC") : "cc";
+    int zig = 0;
+    char *cc = cc_pick(o, &zig);
+    int windows = cc_windows(o, cc);
     buf_fmt(&cmd, "%s -std=c11", cc);
     buf_put(&cmd, o->release ? " -O2 -DNDEBUG" : " -g -O0");
     if (o->sanitize) buf_put(&cmd, " -fsanitize=address,undefined -fno-omit-frame-pointer");
     const char *env = getenv("CFLAGS");
     if (env && *env) buf_fmt(&cmd, " %s", env);
     if (o->cflags && *o->cflags) buf_fmt(&cmd, " %s", o->cflags);
-    for (int i = 0; i < o->includes.len; i++) buf_fmt(&cmd, " -I%s", shell_quote(o->includes.items[i]));
-    if (o->depfile) buf_fmt(&cmd, " -MMD -MF %s", shell_quote(o->depfile));
+    for (int i = 0; i < o->includes.len; i++) buf_fmt(&cmd, " -I%s", sys_quote(o->includes.items[i]));
+    if (o->depfile) buf_fmt(&cmd, " -MMD -MF %s", sys_quote(o->depfile));
     if (o->object_only) buf_put(&cmd, " -c");
-    buf_fmt(&cmd, " -o %s", shell_quote(o->output));
-    for (int i = 0; i < o->sources.len; i++) buf_fmt(&cmd, " %s", shell_quote(o->sources.items[i]));
+    buf_fmt(&cmd, " -o %s", sys_quote(o->output));
+    for (int i = 0; i < o->sources.len; i++) buf_fmt(&cmd, " %s", sys_quote(o->sources.items[i]));
     if (!o->object_only) {
         if (o->ldflags && *o->ldflags) buf_fmt(&cmd, " %s", o->ldflags);
         const char *ld = getenv("LDFLAGS");
         if (ld && *ld) buf_fmt(&cmd, " %s", ld);
-        if (o->threads) buf_put(&cmd, " -lpthread");
+        /* Windows programs use Win32 threads. MinGW gcc's _Thread_local still
+           goes through libwinpthread, so link it in rather than ship its DLL */
+        if (o->threads && !windows) buf_put(&cmd, " -lpthread");
+        if (o->threads && windows && !zig) buf_put(&cmd, " -static");
         buf_put(&cmd, " -lm");
     }
     if (getenv("MOXY_VERBOSE")) fprintf(stderr, "%s\n", buf_str(&cmd));
-    int status = system(buf_str(&cmd));
+    int status = sys_shell(buf_str(&cmd));
     buf_free(&cmd);
+    if (status != 0 && zig && sys_not_found(status))
+        fprintf(stderr, "moxy: --target %s needs zig (https://ziglang.org) on PATH, or a cross compiler in build.cc or $CC\n",
+                o->target);
+    free(cc);
     if (status == -1) return 1;
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    return status;
 }
 
-char *make_temp_dir(void) {
-    const char *base = getenv("TMPDIR");
-    if (!base || !*base) base = "/tmp";
-    char *tmpl = path_join(base, "moxyXXXXXX");
-    if (!mkdtemp(tmpl)) {
-        free(tmpl);
-        return NULL;
-    }
-    return tmpl;
-}
-
-void remove_tree(const char *path) {
-    DIR *d = opendir(path);
-    if (d) {
-        struct dirent *e;
-        while ((e = readdir(d))) {
-            if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
-            char *child = path_join(path, e->d_name);
-            struct stat st;
-            if (lstat(child, &st) == 0 && S_ISDIR(st.st_mode)) remove_tree(child);
-            else unlink(child);
-            free(child);
-        }
-        closedir(d);
-    }
-    rmdir(path);
+/* the archiver that matches cc_run's compiler: $AR, `zig ar`, or the
+   compiler's prefix (x86_64-w64-mingw32-gcc -> x86_64-w64-mingw32-ar) */
+char *cc_archiver(const CcOpts *o) {
+    const char *env = getenv("AR");
+    if (cc_set(env)) return xstrdup(env);
+    int zig = 0;
+    char *cc = cc_pick(o, &zig);
+    char *ar = NULL;
+    if (zig) ar = xstrdup("zig ar");
+    else if (!strchr(cc, ' ') && (str_ends(cc, "-gcc") || str_ends(cc, "-cc")))
+        ar = xfmt("%.*sar", (int)(strrchr(cc, '-') + 1 - cc), cc);
+    else ar = xstrdup("ar");
+    free(cc);
+    return ar;
 }
 
 int run_binary(const char *path, int argc, char **argv) {
     char **args = xcalloc((size_t)argc + 2, sizeof(char *));
     args[0] = (char *)path;
     for (int i = 0; i < argc; i++) args[i + 1] = argv[i];
-    fflush(stdout);
-    pid_t pid = fork();
-    if (pid == 0) {
-        execv(path, args);
-        perror("moxy: exec failed");
-        _exit(127);
-    }
+    int sig = 0;
+    int rc = sys_spawn(path, args, NULL, NULL, 0, &sig);
     free(args);
-    if (pid < 0) return 1;
-    int status;
-    waitpid(pid, &status, 0);
-    if (WIFEXITED(status)) return WEXITSTATUS(status);
-    if (WIFSIGNALED(status)) {
-        fprintf(stderr, "moxy: program terminated by signal %d\n", WTERMSIG(status));
-        return 128 + WTERMSIG(status);
+    if (rc < 0) {
+        fprintf(stderr, "moxy: cannot run %s\n", path);
+        return 1;
     }
-    return 1;
+    if (sig) fprintf(stderr, "moxy: program terminated by signal %d\n", sig);
+    return rc;
 }

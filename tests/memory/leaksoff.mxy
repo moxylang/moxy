@@ -5,7 +5,7 @@ ref struct Node { int id; Node next; }
 void *seen; // a raw pointer keeps the leak reachable for LeakSanitizer
 
 void main() {
-    setenv("MOXY_LEAKS", "0", 1);
+    putenv("MOXY_LEAKS=0"); // putenv rather than setenv: the C runtime on Windows has no setenv
     Node a = Node{ .id = 1 };
     a.next = a;
     seen = (void *)a;

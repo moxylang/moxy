@@ -13,6 +13,7 @@ char *gen_header(const char *libname);
 
 typedef struct {
     char cc[64];
+    char target[128];
     char cflags[1024];
     char ldflags[1024];
     char index[512];
@@ -25,11 +26,20 @@ static GooseFramework fw;
 static MoxyConf pinned;
 static int loads;
 
+/* --target from the command line; it overrides build.target */
+static const char *cli_target;
+
+static int cli_target_set;
+
+static const char *target_of(const MoxyConf *m) {
+    if (cli_target_set) return cli_target;
+    return target_norm(m->target);
+}
+
 static void conf_defaults(Config *cfg, void *custom, void *ud) {
     (void)ud;
     MoxyConf *m = custom;
     memset(m, 0, sizeof(*m));
-    strcpy(m->cc, "cc");
     strcpy(m->cflags, "-Wall");
     if (!cfg) return;
     if (++loads == 1) pinned = *m;
@@ -40,6 +50,7 @@ static int conf_parse(const char *section, const char *key, const char *val, voi
     (void)ud;
     MoxyConf *m = custom;
     if (strcmp(key, "cc") == 0) snprintf(m->cc, sizeof(m->cc), "%s", val);
+    else if (strcmp(key, "target") == 0) snprintf(m->target, sizeof(m->target), "%s", val);
     else if (strcmp(key, "cflags") == 0) snprintf(m->cflags, sizeof(m->cflags), "%s", val);
     else if (strcmp(key, "ldflags") == 0) snprintf(m->ldflags, sizeof(m->ldflags), "%s", val);
     else if (strcmp(key, "index") == 0) snprintf(m->index, sizeof(m->index), "%s", val);
@@ -50,7 +61,8 @@ static int conf_parse(const char *section, const char *key, const char *val, voi
 static int conf_write(FILE *f, const void *custom, void *ud) {
     (void)ud;
     const MoxyConf *m = loads > 0 ? &pinned : custom;
-    fprintf(f, "  cc: \"%s\"\n", m->cc);
+    if (m->cc[0]) fprintf(f, "  cc: \"%s\"\n", m->cc);
+    if (m->target[0]) fprintf(f, "  target: \"%s\"\n", m->target);
     fprintf(f, "  cflags: \"%s\"\n", m->cflags);
     if (m->ldflags[0]) fprintf(f, "  ldflags: \"%s\"\n", m->ldflags);
     if (m->index[0]) fprintf(f, "  index: \"%s\"\n", m->index);
@@ -102,6 +114,13 @@ static char *entry_for(const Config *cfg) {
         if (file_exists(cands[i])) return cands[i];
     err("no entry point: expected %s or %s", cands[0], cands[1]);
     return NULL;
+}
+
+/* build/<mode>, or build/<target>/<mode> so cross builds don't replace host ones */
+static char *out_dir_for(const char *build_dir, const char *target, int release) {
+    const char *mode = release ? "release" : "debug";
+    if (!target) return path_join(build_dir, mode);
+    return xfmt("%s/%s/%s", build_dir, target, mode);
 }
 
 static char *file_hash_or_empty(const char *path) {
@@ -162,10 +181,11 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
                         const char *config_file) {
     MoxyConf conf = *(MoxyConf *)fw.custom_data;
     const char *mode = release ? "release" : "debug";
+    const char *target = target_of(&conf);
     char *entry = entry_for(cfg);
     if (!entry) return NULL;
     char *gen_dir = path_join(build_dir, "gen");
-    char *out_dir = path_join(build_dir, mode);
+    char *out_dir = out_dir_for(build_dir, target, release);
     char *cache_dir = path_join(out_dir, "cache");
     dir_make(gen_dir);
     dir_make(cache_dir);
@@ -188,7 +208,8 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
     StrList inputs = rec.files;
     int emitted = !rec.fresh;
     if (!rec.fresh) {
-        info("Compiling", "%s v%s (%s)", cfg->name, cfg->version, mode);
+        if (target) info("Compiling", "%s v%s (%s, %s)", cfg->name, cfg->version, mode, target);
+        else info("Compiling", "%s v%s (%s)", cfg->name, cfg->version, mode);
         CompileOpts co = {1, 0, cpath};
         int has_main = 0;
         unlink(emit_manifest);
@@ -206,7 +227,7 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
         source_files(&inputs);
     }
 
-    char *bin = path_join(out_dir, cfg->name);
+    char *bin = target_exe(path_join(out_dir, cfg->name), target);
     char *lib = xfmt("%s/lib%s.a", out_dir, cfg->name);
     CcOpts cc = {0};
     Buf cflags = {0};
@@ -214,6 +235,7 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
     split_flags(flags, &cc.includes, &cflags);
     cache_dirs(&inputs, &cc.includes);
     cc.cc = conf.cc;
+    cc.target = target;
     cc.cflags = buf_str(&cflags);
     cc.ldflags = conf.ldflags;
     cc.release = release;
@@ -247,12 +269,12 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
         one.object_only = 1;
         char *step = xfmt("%s/%s.%d.cc", cache_dir, cfg->name, i);
         if (cc_cached(&one, step, &ran) != 0) return NULL;
-        buf_fmt(&objs, " %s", shell_quote(obj));
+        buf_fmt(&objs, " %s", sys_quote(obj));
     }
     if (ran || !file_exists(lib)) {
         unlink(lib);
-        char *cmd = xfmt("ar rcs %s%s", shell_quote(lib), buf_str(&objs));
-        if (system(cmd) != 0) {
+        char *cmd = xfmt("%s rcs %s%s", cc_archiver(&cc), sys_quote(lib), buf_str(&objs));
+        if (sys_shell(cmd) != 0) {
             err("ar failed");
             return NULL;
         }
@@ -278,7 +300,9 @@ static int run_member_binary(const Config *root, int release, int argc, char **a
         char *cfg_path = path_join(root->ws_members[i], fw.config_file);
         Config m;
         if (config_load(cfg_path, &m, &fw) != 0 || strcmp(m.type, "lib") == 0) continue;
-        char *bin = xfmt("%s/%s/%s/%s", root->ws_members[i], fw.build_dir, release ? "release" : "debug", m.name);
+        const char *target = target_of((MoxyConf *)fw.custom_data);
+        char *build = path_join(root->ws_members[i], fw.build_dir);
+        char *bin = target_exe(path_join(out_dir_for(build, target, release), m.name), target);
         return run_binary(bin, argc, argv);
     }
     err("no binary member in this workspace");
@@ -288,6 +312,7 @@ static int run_member_binary(const Config *root, int release, int argc, char **a
 static int on_run(const Config *cfg, int release, const char *build_dir, const char *pkg_dir,
                   const char *config_file, int argc, char **argv, void *ud) {
     (void)ud;
+    if (target_check_runnable(target_of((MoxyConf *)fw.custom_data))) return 1;
     StrList args = {0};
     int passthrough = 0;
     for (int i = 1; i < argc; i++) {
@@ -317,13 +342,14 @@ static int on_test(const Config *cfg, int release, const char *build_dir, const 
                    const char *config_file, const char *test_dir, void *ud) {
     (void)config_file;
     (void)ud;
-    tests_cache_dir(xfmt("%s/%s/cache/tests", build_dir, release ? "release" : "debug"));
+    const char *target = target_of((MoxyConf *)fw.custom_data);
+    tests_cache_dir(path_join(out_dir_for(build_dir, target, release), "cache/tests"));
     load_add_include_dir(cfg->src_dir[0] ? cfg->src_dir : "src");
     for (int i = 0; i < cfg->include_count; i++) load_add_include_dir(cfg->includes[i]);
     add_dep_paths(cfg, pkg_dir);
     StrList paths = {0};
     if (dir_exists(test_dir)) vec_push(paths, (char *)test_dir);
-    return run_tests(&paths, getenv("MOXY_SANITIZE") != NULL, release);
+    return run_tests(&paths, getenv("MOXY_SANITIZE") != NULL, release, target);
 }
 
 static int on_install(const Config *cfg, const char *prefix, const char *build_dir, const char *pkg_dir,
@@ -334,8 +360,7 @@ static int on_install(const Config *cfg, const char *prefix, const char *build_d
     int is_lib = strcmp(cfg->type, "lib") == 0;
     char *dest_dir = path_join(prefix, is_lib ? "lib" : "bin");
     dir_make(dest_dir);
-    char *cmd = xfmt("cp %s %s", shell_quote(art), shell_quote(dest_dir));
-    if (system(cmd) != 0) {
+    if (sys_copy(art, dest_dir) != 0) {
         err("install failed (permission denied? try --prefix ~/.local)");
         return 1;
     }
@@ -343,27 +368,33 @@ static int on_install(const Config *cfg, const char *prefix, const char *build_d
     return 0;
 }
 
+/* the moxy.yaml in `dir` or its parent, loaded into fw; NULL when there is none */
+static char *conf_near(const char *dir, Config *cfg) {
+    setup();
+    char *root = xstrdup(dir);
+    char *cfg_path = path_join(root, MOXY_CONFIG);
+    if (!file_exists(cfg_path)) {
+        root = path_dir(dir);
+        cfg_path = path_join(root, MOXY_CONFIG);
+        if (!file_exists(cfg_path)) return NULL;
+    }
+    if (config_load(cfg_path, cfg, &fw) != 0) return NULL;
+    return root;
+}
+
 /* compiler flags for single-file commands next to a moxy.yaml */
 int project_flags_for(const char *dir, char **cflags, char **ldflags, StrList *includes, StrList *sources) {
-    setup();
-    char *cfg_path = path_join(dir, MOXY_CONFIG);
-    if (!file_exists(cfg_path)) {
-        char *parent = path_dir(dir);
-        free(cfg_path);
-        cfg_path = path_join(parent, MOXY_CONFIG);
-        if (!file_exists(cfg_path)) return 0;
-        dir = parent;
-    }
     Config cfg;
-    if (config_load(cfg_path, &cfg, &fw) != 0) return 0;
+    char *root = conf_near(dir, &cfg);
+    if (!root) return 0;
     MoxyConf *m = (MoxyConf *)fw.custom_data;
     Buf rest = {0};
     split_flags(m->cflags, includes, &rest);
     *cflags = buf_take(&rest);
     *ldflags = xstrdup(m->ldflags);
     for (int i = 0; i < cfg.source_count; i++)
-        if (str_ends(cfg.sources[i], ".c")) vec_push(*sources, path_join(dir, cfg.sources[i]));
-    for (int i = 0; i < cfg.include_count; i++) vec_push(*includes, path_join(dir, cfg.includes[i]));
+        if (str_ends(cfg.sources[i], ".c")) vec_push(*sources, path_join(root, cfg.sources[i]));
+    for (int i = 0; i < cfg.include_count; i++) vec_push(*includes, path_join(root, cfg.includes[i]));
     return 1;
 }
 
@@ -381,6 +412,14 @@ int project_meta(PkgMeta *out) {
     char *text = file_read(MOXY_CONFIG);
     out->has_license = text && (strstr(text, "\nlicense:") || strstr(text, " license:") || strstr(text, "\tlicense:"));
     return 0;
+}
+
+/* build.target of the moxy.yaml next to `dir`, or NULL */
+const char *project_target_for(const char *dir) {
+    Config cfg;
+    if (!conf_near(dir, &cfg)) return NULL;
+    MoxyConf *m = (MoxyConf *)fw.custom_data;
+    return target_norm(m->target) ? xstrdup(m->target) : NULL;
 }
 
 static int extra_fmt(int argc, char **argv, GooseFramework *f) {
@@ -435,7 +474,27 @@ static void setup(void) {
     conf_defaults(NULL, m, NULL);
 }
 
+/* takes --target out of the arguments (before any `--`) for the callbacks */
+static int take_target(int argc, char **argv) {
+    int n = 0;
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--") == 0) {
+            while (i < argc) argv[n++] = argv[i++];
+            break;
+        }
+        if (i > 0 && target_arg(argc, argv, &i, &cli_target)) {
+            cli_target_set = 1;
+            continue;
+        }
+        argv[n++] = argv[i];
+    }
+    /* argv[argc] may not exist: pkg add forwards a fixed-size array */
+    if (n < argc) argv[n] = NULL;
+    return n;
+}
+
 int project_main(int argc, char **argv) {
     setup();
+    argc = take_target(argc, argv);
     return goose_main(&fw, argc, argv);
 }

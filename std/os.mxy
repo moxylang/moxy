@@ -2,6 +2,7 @@
 #include <stdlib.h>
 
 extern string[] mxy_args();
+extern int mxy_run_command(const char *command);
 
 // the command line, program name first
 string[] args() { return mxy_args(); }
@@ -15,9 +16,5 @@ string env(string name) {
 
 bool has_env(string name) { return getenv(name) != null; }
 
-// runs a shell command and returns its exit status
-int run(string command) {
-    int status = system(command);
-    if (status == -1) { return -1; }
-    return (status >> 8) & 255;
-}
+// runs a shell command (sh, or cmd.exe on Windows) and returns its exit status
+int run(string command) { return mxy_run_command(command); }

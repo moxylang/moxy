@@ -55,7 +55,7 @@ int cmd_pkg_add(int argc, char **argv) {
     }
     char *tag = e.tags[at];
     char *commit = e.commits[at];
-    char *forward[7] = {"moxy", "add", e.repository, "--name", (char *)name, "--version", tag};
+    char *forward[8] = {"moxy", "add", e.repository, "--name", (char *)name, "--version", tag, NULL};
     int rc = project_main(7, forward);
     if (rc != 0) return rc;
     char *sha = locked_sha(name);

@@ -1,27 +1,19 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
 
 #include "index.mxy"
 
 /* stdout of a command with trailing whitespace trimmed; NULL if it fails */
 char *sh_capture(const char *cmd) {
-    FILE *f = popen(cmd, "r");
-    if (!f) return NULL;
-    Buf b = {0};
-    char chunk[512];
-    size_t n;
-    while ((n = fread(chunk, 1, sizeof(chunk), f)) > 0) buf_putn(&b, chunk, n);
-    int status = pclose(f);
-    char *out = buf_take(&b);
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) return NULL;
+    char *out = sys_capture(cmd);
+    if (!out) return NULL;
     size_t len = strlen(out);
     while (len > 0 && (out[len - 1] == '\n' || out[len - 1] == '\r' || out[len - 1] == ' ')) out[--len] = '\0';
     return out;
 }
 
 int sh_run(const char *cmd) {
-    int status = system(cmd);
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    int status = sys_shell(cmd);
+    return status == -1 ? 1 : status;
 }

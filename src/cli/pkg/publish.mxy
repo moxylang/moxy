@@ -99,19 +99,19 @@ int cmd_publish(int argc, char **argv) {
     char *repo = NULL;
     char *commit = NULL;
     char *tag = NULL;
-    if (!sh_capture("git rev-parse --is-inside-work-tree 2>/dev/null")) {
+    if (!sh_capture(xfmt("git rev-parse --is-inside-work-tree 2>%s", sys_null()))) {
         problem(&errors, "this directory is not a git repository");
     } else {
         char *dirty = sh_capture("git status --porcelain");
         if (dirty && *dirty) problem(&errors, "the working tree is not clean; commit or stash your changes");
-        char *origin = sh_capture("git remote get-url origin 2>/dev/null");
+        char *origin = sh_capture(xfmt("git remote get-url origin 2>%s", sys_null()));
         if (!origin || !*origin) problem(&errors, "no 'origin' remote; the index needs a repository URL");
         else repo = public_url(origin);
         if (m.version && *m.version) {
             char *cands[3] = {(char *)tag_arg, xfmt("v%s", m.version), xstrdup(m.version)};
             for (int i = 0; i < 3 && !commit; i++) {
                 if (!cands[i]) continue;
-                char *cmd = xfmt("git rev-parse --verify --quiet %s 2>/dev/null", shell_quote(xfmt("refs/tags/%s^{commit}", cands[i])));
+                char *cmd = xfmt("git rev-parse --verify --quiet %s 2>%s", sys_quote(xfmt("refs/tags/%s^{commit}", cands[i])), sys_null());
                 commit = sh_capture(cmd);
                 if (commit && *commit) tag = cands[i];
                 else commit = NULL;

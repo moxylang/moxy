@@ -54,6 +54,7 @@ int dir_make(const char *path);
 char *path_dir(const char *path);
 char *path_join(const char *a, const char *b);
 char *path_real(const char *path);
+char *path_cwd(void);
 const char *path_base(const char *path);
 
 int str_ends(const char *s, const char *suffix);
