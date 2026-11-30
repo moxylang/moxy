@@ -90,6 +90,8 @@ int targs_ahead(int ahead, int fn) {
     if (close < 0) return 0;
     TokKind k = P.toks[close + 1].kind;
     if (k == P_LPAREN || k == P_LBRACE || k == P_COLONCOLON) return 1;
+    /* Pair<int, string>.fields: reflection on an instance */
+    if (!fn && k == P_DOT && P.toks[close + 2].kind == T_IDENT) return 1;
     return fn && (k == P_SEMI || k == P_COMMA || k == P_RPAREN || k == P_RBRACKET || k == P_RBRACE);
 }
 

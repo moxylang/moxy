@@ -279,6 +279,8 @@ static char *parse_path(Token *first) {
 
 static Node *parse_primary(void) {
     Token *t = peek();
+    Node *operand = parse_cond_operand();
+    if (operand) return operand;
     switch (t->kind) {
     case T_INT: {
         next();
@@ -480,6 +482,10 @@ static Node *parse_postfix(void) {
             n->b = parse_expr();
             expect(P_RBRACKET, "']'");
             e = n;
+            continue;
+        }
+        if ((t->kind == P_DOT || t->kind == P_ARROW) && peek_at(1)->kind == P_LBRACKET) {
+            e = parse_field_select(e);
             continue;
         }
         if (t->kind == P_DOT || t->kind == P_ARROW) {

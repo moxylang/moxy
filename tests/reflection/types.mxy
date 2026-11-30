@@ -1,0 +1,56 @@
+// static if on types: f.type and T comparisons, && || !, and untaken branches
+
+struct Mixed {
+    int n;
+    string s;
+    double d;
+    char c;
+}
+
+struct Plain {
+    int a;
+    int b;
+}
+
+string kind<T>() {
+    static if (T == int) { return "int"; }
+    static if (T == string || T == char *) { return "text"; }
+    static if (!(T == int) && !(T == string)) { return "other"; }
+}
+
+int ints<T>() {
+    int n = 0;
+    static for f in T.fields {
+        static if (f.type == int) { n += 1; }
+    }
+    return n;
+}
+
+int total<T>(T v) {
+    int sum = 0;
+    static for f in T.fields {
+        // the branch not taken is not type-checked, so it may name a field int lacks
+        static if (f.type == int) {
+            sum += v.[f];
+        } else {
+            sum += v.[f].no_such_field;
+        }
+    }
+    return sum;
+}
+
+void main() {
+    print(kind<int>(), kind<string>(), kind<double>());
+    print(ints<Mixed>(), ints<Plain>());
+    print(total(Plain{ .a = 4, .b = 5 }));
+    static if (Mixed.fields.len == 4) { print("four fields"); }
+    fn() -> int named = () => {
+        int n = 0;
+        static for f in Mixed.fields { static if (f.index < 2) { n += 1; } }
+        return n;
+    };
+    print(named());
+    static for f in Mixed.fields {
+        static if (f.type == double || f.type == char) { print(f.name, sizeof(f.type)); }
+    }
+}

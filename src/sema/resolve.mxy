@@ -360,6 +360,9 @@ Type *resolve_type(TypeRef *tr) {
     case TR_DYN:
         t = resolve_dyn(tr);
         break;
+    case TR_REFLECT:
+        t = reflect_type(tr);
+        break;
     default:
         t = ty_unknown;
     }

@@ -1,0 +1,52 @@
+// generic to_json over nested structs and a ref struct, unrolled per field
+
+struct Point {
+    int x;
+    int y;
+}
+
+struct Label {
+    string text;
+    Point at;
+    bool shown;
+}
+
+ref struct User {
+    string name;
+    int age;
+    Label tag;
+}
+
+string quote(string s) { return "\"\(s)\""; }
+
+string to_json<T>(T v) {
+    string out = "{";
+    static for f in T.fields {
+        static if (f.index > 0) { out += ","; }
+        out += quote(f.name) + ":";
+        static if (f.type == int) {
+            out += "\(v.[f])";
+        } else {
+            static if (f.type == string) {
+                out += quote(v.[f]);
+            } else {
+                static if (f.type == bool) {
+                    out += v.[f] ? "true" : "false";
+                } else {
+                    out += to_json(v.[f]);
+                }
+            }
+        }
+    }
+    return out + "}";
+}
+
+void main() {
+    Point p = Point{ .x = 1, .y = -2 };
+    print(to_json(p));
+    Label l = Label{ .text = "origin", .at = p, .shown = true };
+    print(to_json(l));
+    User u = User{ .name = "ada", .age = 36, .tag = l };
+    print(to_json(u));
+    print(Point.name, User.name, Label.fields.len);
+}

@@ -83,6 +83,13 @@ Node *parse_decl_group(int top);
 
 /* span.mxy */
 char *token_source(int first, int last);
+/* reflect.mxy */
+int reflect_type_at(int ahead);
+TypeRef *parse_reflect_type(void);
+int static_ahead(void);
+Node *parse_static(void);
+Node *parse_cond_operand(void);
+Node *parse_field_select(Node *value);
 
 /* generic.mxy */
 int is_generic_type(const char *name);
@@ -116,6 +123,7 @@ Node *parse_interface(void);
 #include "generic.mxy"
 #include "span.mxy"
 #include "impl.mxy"
+#include "reflect.mxy"
 #include "state.mxy"
 #include "stmt.mxy"
 #include "top.mxy"

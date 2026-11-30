@@ -1,0 +1,45 @@
+// v.[f] and p->[f] are lvalues: reset, copy and scale fields generically
+
+struct Stats {
+    int hits;
+    int misses;
+    double ratio;
+}
+
+ref struct Counter {
+    int a;
+    int b;
+}
+
+void reset<T>(T *p) {
+    static for f in T.fields {
+        p->[f] = (f.type)0;
+    }
+}
+
+T scaled<T>(T v, int k) {
+    T out = v;
+    static for f in T.fields {
+        f.type tmp = v.[f];
+        out.[f] = tmp * (f.type)k;
+    }
+    return out;
+}
+
+void bump<T>(T v) {
+    static for f in T.fields {
+        v.[f] += f.index + 1;
+    }
+}
+
+void main() {
+    Stats s = Stats{ .hits = 3, .misses = 1, .ratio = 0.75 };
+    Stats t = scaled(s, 2);
+    print(t.hits, t.misses, t.ratio);
+    reset(&s);
+    print(s.hits, s.misses, s.ratio);
+
+    Counter c = Counter{ .a = 10, .b = 20 };
+    bump(c);
+    print(c.a, c.b);
+}

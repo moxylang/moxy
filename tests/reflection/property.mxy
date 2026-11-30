@@ -1,0 +1,6 @@
+struct Point { int x; int y; }
+
+void main() {
+    print(Point.size);
+    static for f in Point.fields { print(f.offset); }
+}

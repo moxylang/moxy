@@ -2,7 +2,7 @@
 #include "base/index.mxy"
 #include "types/index.mxy"
 
-typedef enum { S_VAR, S_FUNC, S_TYPE, S_CONST, S_NS } SymKind;
+typedef enum { S_VAR, S_FUNC, S_TYPE, S_CONST, S_NS, S_REFLECT } SymKind;
 
 typedef struct Scope Scope;
 typedef struct FnCtx FnCtx;
@@ -309,6 +309,42 @@ Type *generic_structlit(Node *n, Type *expected);
 Type *generic_variant(Node *n, Generic *g, const char *variant, Type *expected);
 Type *generic_fn_value(Node *n, Sym *s);
 
+/* reflection: a compile-time value of T.name, T.fields, f.index, f.type ... */
+typedef enum { RV_ERROR, RV_INT, RV_STR, RV_TYPE, RV_ITEMS, RV_ITEM } RvKind;
+
+typedef struct {
+    RvKind kind;
+    int open;      /* depends on a type parameter: known per instance, not in the generic itself */
+    long num;      /* RV_INT */
+    char *str;     /* RV_STR */
+    Type *type;    /* RV_TYPE; RV_ITEMS and RV_ITEM: the struct or enum */
+    int variants;  /* RV_ITEMS: the enum's variants */
+    int variant;   /* a variant's fields, or one of them: the variant's position; else -1 */
+    int index;     /* RV_ITEM: position in its list */
+    int is_variant; /* RV_ITEM: a variant, not a field */
+} Rval;
+
+/* fields.mxy */
+int items_count(Rval *list);
+Rval item_at(Rval *list, int i);
+char *item_name(Rval *item);
+Type *item_type(Rval *item);
+
+/* reflect.mxy */
+Rval reflect_eval(Node *e);
+int reflect_base(Node *e);
+int reflect_member(Node **slot, Type **out);
+int field_select(Node *n);
+Type *reflect_type(TypeRef *tr);
+void reflect_bind(Sym *s, Rval item);
+void reflect_unbind(void);
+void mark_names_used(Node *n);
+
+/* staticfor.mxy, staticif.mxy */
+void check_static_for(Node *n);
+void check_static_if(Node *n);
+int type_implements(Type *t, TypeRef *iface, Loc loc);
+
 #include "bound.mxy"
 #include "call.mxy"
 #include "conform.mxy"
@@ -318,6 +354,7 @@ Type *generic_fn_value(Node *n, Sym *s);
 #include "dispatch.mxy"
 #include "dyn.mxy"
 #include "expr.mxy"
+#include "fields.mxy"
 #include "generic.mxy"
 #include "iface.mxy"
 #include "impl.mxy"
@@ -327,6 +364,9 @@ Type *generic_fn_value(Node *n, Sym *s);
 #include "lambda.mxy"
 #include "match.mxy"
 #include "method.mxy"
+#include "reflect.mxy"
 #include "resolve.mxy"
 #include "scope.mxy"
+#include "staticfor.mxy"
+#include "staticif.mxy"
 #include "stmt.mxy"

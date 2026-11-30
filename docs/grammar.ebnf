@@ -1,8 +1,8 @@
 (* Moxy grammar
 
    Moxy is a C superset that compiles to C11. This file describes the
-   syntax accepted by the parser in src/parse/ (state.c, types.c, expr.c,
-   stmt.c, top.c). Where the parser decides between two readings by
+   syntax accepted by the parser in src/parse/ (state, types, expr,
+   stmt, top, generic, reflect). Where the parser decides between two readings by
    looking ahead, the rule carries a comment saying how.
 
    Notation (ISO EBNF): "x" is a terminal, [ x ] is optional, { x } is
@@ -36,7 +36,8 @@ keyword = "auto" | "break" | "case" | "char" | "const" | "continue"
    and function names:
      match in await defer namespace using ref weak unowned strong fn map
      Result Future Ok Err impl interface dyn self Self, "type" after '@',
-     and "_" / "default" / "else" in patterns. *)
+     and "_" / "default" / "else" in patterns.
+   "static" before "for" or "if" starts compile-time reflection (6a). *)
 
 IDENT     = ( letter | "_" | "$" ) { letter | digit | "_" | "$" } ;
 INT       = ( digits | "0x" hexdigits | "0b" bindigits ) { "u" | "U" | "l" | "L" } ;
@@ -136,7 +137,8 @@ type_args   = "<" type_name { "," type_name } ">" ;
                  type_args only when the name is a known generic; otherwise
                  it is less-than. In an expression the list must be followed
                  by "(", "{" or "::", or, after a generic function's name,
-                 by ";" "," ")" "]" or "}". After a known non-generic type
+                 by ";" "," ")" "]" or "}", or, after a generic type's name,
+                 by "." IDENT (reflection: Pair<int, string>.fields). After a known non-generic type
                  name a type-shaped "<...>" is an error. *)
 
 
@@ -210,7 +212,11 @@ qualifier  = "const" | "volatile" | "restrict" ;
    mix it with the builtin type words. With only storage classes and
    qualifiers the type is int. *)
 
-type_ref   = type_path | moxy_type | dyn_type ;
+type_ref   = type_path | moxy_type | dyn_type | reflect_type ;
+
+reflect_type = IDENT "." "type" ;
+             (* only when IDENT is the variable of an enclosing static for:
+                f.type tmp = v.[f];  (f.type)0  sizeof(f.type) *)
 
 type_path  = IDENT { "::" IDENT } [ type_args ] ;   (* type_args: generic types only *)
              (* a known type name: a struct/union/enum tag or typedef seen
@@ -290,6 +296,8 @@ statement = DIRECTIVE
           | "goto" IDENT ";"
           | IDENT ":" [ statement ]          (* label; statement omitted only before "}" *)
           | static_assert
+          | static_for
+          | static_if
           | match
           | defer
           | local_decl
@@ -324,6 +332,31 @@ iterable  = expr [ ( ".." | "..=" ) expr ] ;
 defer     = "defer" ( block | statement ) ;
             (* recognized when "defer" is followed by "{", "*", "return",
                or an IDENT that is not followed by ";" or "=" *)
+
+
+(* ---- 6a. Compile-time reflection ----------------------------------- *)
+
+static_for  = "static" "for" IDENT "in" unary_expr statement ;
+              (* the source is T.fields, T.variants or c.fields; Type{...}
+                 literals are not parsed in it. The body is unrolled once
+                 per item by sema, so the loop never reaches C. *)
+
+static_if   = "static" "if" "(" static_cond ")" statement [ "else" statement ] ;
+              (* else static if chains like else if *)
+
+static_cond = expr ;
+              (* inside the condition a primary may also be a type, and
+                 "(" only groups (there are no casts):
+                   static_operand = type_name [ ":" IDENT { "::" IDENT } ]
+                 A type is read when the operand is f.type, string, a type
+                 keyword, or a type name not followed by "." or "(", so
+                 T.fields.len still parses as an expression. "T: Iface"
+                 asks whether T implements an interface. *)
+
+(* Reflection properties are ordinary member accesses on a type or a
+   static for variable, resolved by sema: T.name T.fields T.variants,
+   xs.len, f.name f.index f.type, c.name c.index c.fields. A generic
+   instance can be the base: Pair<int, string>.fields. *)
 
 
 (* ---- 7. match ------------------------------------------------------ *)
@@ -417,6 +450,7 @@ unary_expr  = ( "-" | "+" | "!" | "~" | "*" | "&" | "++" | "--" ) unary_expr
 postfix_expr = primary { "(" [ arg { "," arg } ] ")"
                        | "[" expr "]"
                        | ( "." | "->" ) ( IDENT | keyword )
+                       | ( "." | "->" ) "[" IDENT "]"     (* v.[f], p->[f] *)
                        | "++" | "--" } ;
 arg          = brace_init | type_name | assign_expr ;
                (* type_name when the argument starts with a type keyword,

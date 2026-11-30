@@ -164,6 +164,11 @@ int parse_specifiers(Specs *out) {
                 saw = 1;
                 continue;
             }
+            if (reflect_type_at(0)) {
+                named = parse_reflect_type();
+                saw = 1;
+                continue;
+            }
             if (is_type_start_at(0)) {
                 Token *n = peek();
                 if ((strcmp(n->text, "Result") == 0 || strcmp(n->text, "Future") == 0 ||

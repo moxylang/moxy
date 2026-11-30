@@ -1,0 +1,180 @@
+#include <stdlib.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* static if (cond): the condition is folded at compile time, and only the branch taken
+   is checked and generated; the other was parsed and is dropped. A condition over a type
+   parameter is known per instance only, so a generic's own check skips both branches. */
+
+enum { CE_ERROR, CE_OPEN, CE_OK };
+
+/* T: Iface. Interfaces are not in the language yet; this is where they plug in.
+   1 or 0, or -1 after reporting an error. */
+int type_implements(Type *t, TypeRef *iface, Loc loc) {
+    (void)t;
+    (void)iface;
+    diag_error(loc, "'T: Interface' conditions need interfaces, which are not available yet");
+    return -1;
+}
+
+static int fold(Node *e, long *out);
+
+static int type_side(Node *e) {
+    if (e->kind == N_TYPEARG) return 1;
+    if (e->kind == N_IDENT) {
+        Sym *s = lookup_quiet(e->name);
+        return s && s->kind == S_TYPE;
+    }
+    return e->kind == N_MEMBER && str_eq(e->name, "type") && reflect_base(e->a);
+}
+
+static int cond_type(Node *e, Type **out) {
+    Rval v = reflect_eval(e);
+    if (v.kind == RV_ERROR) return CE_ERROR;
+    if (v.kind != RV_TYPE) {
+        diag_error(e->loc, "expected a type to compare with");
+        return CE_ERROR;
+    }
+    *out = v.type;
+    return v.open ? CE_OPEN : CE_OK;
+}
+
+static int fold_types(Node *e, long *out) {
+    Type *a = NULL, *b = NULL;
+    int ra = cond_type(e->a, &a);
+    if (e->op == P_COLON) {
+        if (ra != CE_OK) return ra;
+        int r = type_implements(a, e->b->tref, e->loc);
+        if (r < 0) return CE_ERROR;
+        *out = r;
+        return CE_OK;
+    }
+    int rb = cond_type(e->b, &b);
+    if (ra == CE_ERROR || rb == CE_ERROR) return CE_ERROR;
+    if (ra == CE_OPEN || rb == CE_OPEN) return CE_OPEN;
+    int same = type_eq(a, b);
+    *out = e->op == P_EQ ? same : !same;
+    return CE_OK;
+}
+
+static int fold_arith(Node *e, long a, long b, long *out) {
+    switch (e->op) {
+    case P_EQ: *out = a == b; return CE_OK;
+    case P_NE: *out = a != b; return CE_OK;
+    case P_LT: *out = a < b; return CE_OK;
+    case P_GT: *out = a > b; return CE_OK;
+    case P_LE: *out = a <= b; return CE_OK;
+    case P_GE: *out = a >= b; return CE_OK;
+    case P_PLUS: *out = a + b; return CE_OK;
+    case P_MINUS: *out = a - b; return CE_OK;
+    case P_STAR: *out = a * b; return CE_OK;
+    case P_AMP: *out = a & b; return CE_OK;
+    case P_PIPE: *out = a | b; return CE_OK;
+    case P_CARET: *out = a ^ b; return CE_OK;
+    case P_SHL: *out = a << b; return CE_OK;
+    case P_SHR: *out = a >> b; return CE_OK;
+    case P_SLASH: case P_PERCENT:
+        if (!b) {
+            diag_error(e->loc, "division by zero in a static if condition");
+            return CE_ERROR;
+        }
+        *out = e->op == P_SLASH ? a / b : a % b;
+        return CE_OK;
+    default:
+        diag_error(e->loc, "'%s' is not allowed in a static if condition", tok_spell((TokKind)e->op));
+        return CE_ERROR;
+    }
+}
+
+static int fold_binary(Node *e, long *out) {
+    int eq = e->op == P_EQ || e->op == P_NE;
+    if (e->op == P_COLON || (eq && (type_side(e->a) || type_side(e->b)))) return fold_types(e, out);
+    long a = 0, b = 0;
+    int ra = fold(e->a, &a);
+    if (ra == CE_ERROR) return ra;
+    int logic = e->op == P_ANDAND || e->op == P_OROR;
+    /* short-circuits like the run-time operators: 0 && x never looks at x */
+    if (logic && ra == CE_OK && (e->op == P_ANDAND ? !a : a)) {
+        *out = e->op == P_OROR;
+        return CE_OK;
+    }
+    int rb = fold(e->b, &b);
+    if (rb == CE_ERROR) return rb;
+    if (ra == CE_OPEN || rb == CE_OPEN) return CE_OPEN;
+    if (logic) {
+        *out = b != 0;
+        return CE_OK;
+    }
+    return fold_arith(e, a, b, out);
+}
+
+static int fold_unary(Node *e, long *out) {
+    long a = 0;
+    int r = fold(e->a, &a);
+    if (r != CE_OK) return r;
+    switch (e->op) {
+    case P_BANG: *out = !a; return CE_OK;
+    case P_MINUS: *out = -a; return CE_OK;
+    case P_PLUS: *out = a; return CE_OK;
+    case P_TILDE: *out = ~a; return CE_OK;
+    default:
+        diag_error(e->loc, "'%s' is not allowed in a static if condition", tok_spell((TokKind)e->op));
+        return CE_ERROR;
+    }
+}
+
+static int fold_reflect(Node *e, long *out) {
+    Rval v = reflect_eval(e);
+    if (v.kind == RV_ERROR) return CE_ERROR;
+    if (v.kind == RV_INT) {
+        *out = v.num;
+        return v.open ? CE_OPEN : CE_OK;
+    }
+    if (v.kind == RV_TYPE) diag_error(e->loc, "a type is not a condition; compare it, as in f.type == int");
+    else diag_error(e->loc, "a static if condition needs an integer here");
+    return CE_ERROR;
+}
+
+static int fold(Node *e, long *out) {
+    switch (e->kind) {
+    case N_INT:
+        *out = strtol(e->text, NULL, 0);
+        return CE_OK;
+    case N_BOOL:
+        *out = e->op;
+        return CE_OK;
+    case N_UNARY: return fold_unary(e, out);
+    case N_BINARY: return fold_binary(e, out);
+    case N_TYPEARG:
+        diag_error(e->loc, "a type is not a condition; compare it, as in f.type == int");
+        return CE_ERROR;
+    case N_IDENT: case N_MEMBER:
+        if (reflect_base(e)) return fold_reflect(e, out);
+        break;
+    default:
+        break;
+    }
+    diag_error(e->loc, "static if needs a condition known at compile time");
+    diag_hint("use integer constants, f.index, T.fields.len, type comparisons such as f.type == int, and && || !");
+    return CE_ERROR;
+}
+
+void check_static_if(Node *n) {
+    long v = 0;
+    int r = fold(n->a, &v);
+    Node *taken = r == CE_OK ? (v ? n->b : n->c) : NULL;
+    if (r == CE_OPEN) {
+        mark_names_used(n->b);
+        mark_names_used(n->c);
+    }
+    n->a = n->b = n->c = NULL;
+    if (!taken) {
+        n->kind = N_EMPTY;
+        return;
+    }
+    n->kind = N_BLOCK;
+    if (taken->kind == N_BLOCK) n->list = taken->list;
+    else vec_push(n->list, taken);
+    check_stmt(n);
+}

@@ -265,6 +265,7 @@ int is_type_start_at(int ahead) {
     if (moxy_type_at(ahead)) return 1;
     if (ref_qualifier(t) && peek_at(ahead + 1)->kind == T_IDENT) return 1;
     if (dyn_ahead(ahead)) return 1;
+    if (reflect_type_at(ahead)) return 1;
     if (t->kind != T_IDENT) return 0;
     /* namespaced type: a::b::T */
     int i = ahead;
@@ -283,7 +284,7 @@ int is_decl_start(void) {
         break;
     }
     if (t->kind != T_IDENT) return is_type_start_at(0);
-    if (moxy_type_at(0)) return 1;
+    if (moxy_type_at(0) || reflect_type_at(0)) return 1;
     if (strcmp(t->text, "await") == 0 && !types_has("await")) return 0;
     int i = 0;
     while (peek_at(i + 1)->kind == P_COLONCOLON && peek_at(i + 2)->kind == T_IDENT) i += 2;

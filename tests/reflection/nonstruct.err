@@ -1,0 +1,3 @@
+static for runs over T.fields, T.variants or a variant's .fields
+Color is an enum; walk Color.variants instead
+int has no fields; .fields needs a struct or ref struct

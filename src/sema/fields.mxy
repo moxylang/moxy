@@ -1,0 +1,47 @@
+#include "index.mxy"
+
+/* The lists a static for walks: a struct's named fields, an enum's variants, and one
+   variant's payload fields. Anonymous struct members are not listed. */
+
+static Node *named_field(Type *t, int i) {
+    Node *d = type_unqual(t)->decl;
+    for (int j = 0; j < d->list.len; j++) {
+        Node *f = d->list.items[j];
+        if (f->kind != N_FIELD || !f->name) continue;
+        if (i-- == 0) return f;
+    }
+    return NULL;
+}
+
+static Node *variant_of(Type *t, int i) { return type_unqual(t)->decl->list.items[i]; }
+
+int items_count(Rval *list) {
+    if (list->variants) return type_unqual(list->type)->decl->list.len;
+    if (list->variant >= 0) return variant_of(list->type, list->variant)->params.len;
+    int n = 0;
+    while (named_field(list->type, n)) n++;
+    return n;
+}
+
+Rval item_at(Rval *list, int i) {
+    Rval r = {0};
+    r.kind = RV_ITEM;
+    r.type = list->type;
+    r.index = i;
+    r.is_variant = list->variants;
+    r.variant = list->variants ? i : list->variant;
+    return r;
+}
+
+char *item_name(Rval *item) {
+    if (item->is_variant) return variant_of(item->type, item->variant)->name;
+    if (item->variant >= 0) return variant_of(item->type, item->variant)->params.items[item->index].name;
+    return named_field(item->type, item->index)->name;
+}
+
+/* NULL for a variant, which has no type */
+Type *item_type(Rval *item) {
+    if (item->is_variant) return NULL;
+    if (item->variant >= 0) return resolve_type(variant_of(item->type, item->variant)->params.items[item->index].type);
+    return named_field(item->type, item->index)->type;
+}
