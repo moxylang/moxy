@@ -123,8 +123,8 @@ static char *emit_key(const Config *cfg, int release, const char *entry, const c
         buf_fmt(&dirs, "%s\n", base);
     }
     for (int i = 0; i < cfg->source_count; i++) buf_fmt(&dirs, "%s\n", cfg->sources[i]);
-    char *parts[] = {MOXY_VERSION_STR, cache_exe_stamp(), release ? "release" : "debug", (char *)entry, cfg->name,
-                     cfg->type, conf->cc, conf->cflags, conf->ldflags, (char *)flags, buf_take(&dirs),
+    char *parts[] = {MOXY_VERSION_STR, cache_exe_stamp(), release ? "release" : "debug", (char *)entry, (char *)cfg->name,
+                     (char *)cfg->type, conf->cc, conf->cflags, conf->ldflags, (char *)flags, buf_take(&dirs),
                      file_hash_or_empty(config_file), file_hash_or_empty("moxy.lock")};
     return cache_key(parts, 13);
 }
