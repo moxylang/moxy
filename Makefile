@@ -41,7 +41,7 @@ GOOSE_OBJS  = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/obj/goose/%.o) $(YAML_SRC:$(GOOS
 HGOOSE_LIB  = $(BUILD)/host/libgoose.a
 HGOOSE_OBJS = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o) $(YAML_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o)
 
-.PHONY: all clean install uninstall test check-goose sanitize verify seed bench
+.PHONY: all clean install uninstall test check-goose sanitize verify seed bench playground playground-test
 
 all: check-goose $(BIN)
 
@@ -117,6 +117,26 @@ BENCHFLAGS ?=
 
 bench: all
 	bun bench/run.ts $(BENCHFLAGS)
+
+# the browser playground: the compiler's source -> C pipeline built to wasm32-wasi
+# with zig cc, plus the page around it (playground/dist)
+WASMCC   ?= zig cc -target wasm32-wasi
+PG       = $(BUILD)/playground
+PG_SRC   = $(wildcard playground/wasm/*.mxy) $(wildcard playground/wasm/include/*.h)
+
+$(PG)/moxy.c: $(BIN) $(SRC) $(PG_SRC)
+	@mkdir -p $(dir $@)
+	./$(BIN) emit -Isrc playground/wasm/main.mxy > $@.tmp && mv $@.tmp $@
+
+$(PG)/moxy.wasm: $(PG)/moxy.c
+	$(WASMCC) -O2 -s -std=c11 -w -Iplayground/wasm/include $< -o $@
+
+playground: $(PG)/moxy.wasm
+	cd playground && bun run build.ts ../$(PG)/moxy.wasm
+
+# the wasm build must emit exactly what build/moxy emits
+playground-test: $(PG)/moxy.wasm
+	cd playground && bun test tests
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin
