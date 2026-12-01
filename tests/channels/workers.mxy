@@ -7,7 +7,9 @@ shared ref struct Job {
 Future<int> worker(chan<Job> jobs, chan<string> results) {
     int done = 0;
     for j in jobs {
-        results.send("\(j.name):\(j.id * j.id)");
+        string line = "";
+        lock (j) { line = "\(j.name):\(j.id * j.id)"; }
+        results.send(line);
         done++;
     }
     return done;

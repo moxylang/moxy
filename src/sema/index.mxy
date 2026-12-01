@@ -228,6 +228,13 @@ void check_async_sig(Node *fn);
 void check_lambda_crossing(Node *arg, const char *fname);
 void check_shared_fields(void);
 void check_locked_write(Node *target);
+void check_locked_access(Node *target, const char *how);
+void check_locked_read(Node *n, Type *ft);
+int unlocked_reads_mark(void);
+void unlocked_reads_flush(int mark);
+/* atomic.mxy: `atomic` fields of shared ref structs */
+void check_atomic_field(Type *owner, Node *f);
+void check_atomic_update(Node *target, int op);
 void check_lock_target(Node *target);
 void check_lock(Node *n);
 void note_global_write(Sym *s);
@@ -442,6 +449,7 @@ void check_static_for(Node *n);
 void check_static_if(Node *n);
 int type_implements(Type *t, TypeRef *iface, Loc loc);
 
+#include "atomic.mxy"
 #include "bound.mxy"
 #include "call.mxy"
 #include "chan.mxy"

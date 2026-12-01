@@ -1,0 +1,2 @@
+'atomic' is only allowed on struct fields
+atomicparam.mxy:2:12

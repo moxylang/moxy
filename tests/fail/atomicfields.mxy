@@ -1,0 +1,33 @@
+// `atomic` fields: only in a shared ref struct, only integers, bool and C
+// pointers, and only the updates that are one atomic operation
+struct Plain {
+    atomic int a;
+}
+
+ref struct Solo {
+    atomic int a;
+}
+
+shared ref struct Bad {
+    atomic string name;
+    atomic double ratio;
+    atomic int bits: 3;
+}
+
+shared ref struct Counter {
+    atomic long n;
+    atomic bool on;
+    atomic char *p;
+}
+
+atomic long total;
+
+void main() {
+    Counter c = Counter{};
+    c.n *= 2;
+    c.n /= 2;
+    c.n <<= 1;
+    c.on += 1;
+    c.p++;
+    c.p += 1;
+}

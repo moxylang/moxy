@@ -9,7 +9,13 @@
    lock; a `shared ref struct` can, and its fields are written only inside
    `lock (obj) { ... }`. Slices are views of storage the sender keeps using,
    so they can't cross either. Closures and dyn values hide what they hold:
-   the runtime checks those as they cross (runtime/obj.h). */
+   the runtime checks those as they cross (runtime/obj.h).
+
+   Inside a shared ref struct, a field whose value is counted (a string, list,
+   map, closure, object, or a struct holding one) is read only inside
+   `lock (obj)`: a thread that replaced it under the lock would free the old
+   value under the reader. Plain scalars may be read without the lock (a racy
+   read, as in C) and `atomic` fields are read and written without it. */
 
 /* types being looked through, so a type that holds itself (through a list)
    is looked at once */
@@ -129,6 +135,7 @@ void check_lambda_crossing(Node *arg, const char *fname) {
 
 /* a shared ref struct can hold only what may cross threads */
 void check_shared_fields(void) {
+    unlocked_reads_flush(0);
     for (int i = 0; i < prog.structs.len; i++) {
         Node *d = prog.structs.items[i];
         Type *t = d->type;
@@ -155,9 +162,55 @@ static int is_locked(Sym *s) {
     return 0;
 }
 
+/* the shared ref struct a field access reads through, or NULL */
+static Type *shared_base(Node *n) {
+    Type *bt = type_unqual(n->a->type);
+    if (bt && bt->kind == TY_OPT) bt = type_unqual(bt->base);
+    return bt && bt->kind == TY_STRUCT && bt->is_ref && bt->is_shared ? bt : NULL;
+}
+
+/* a field type whose value is counted, so reading it races with a thread
+   replacing it; a type parameter may be one */
+static int counted(Type *t) {
+    Type *u = type_unqual(t);
+    if (u && (u->kind == TY_OPT || u->kind == TY_ARRAY)) u = type_unqual(u->base);
+    return u && (u->kind == TY_PARAM || type_is_managed(t));
+}
+
+/* unlocked reads wait for the end of their statement, so a write to the same
+   field (`a.xs.push(x)`) is reported once, as a write */
+static NodeList unlocked_reads;
+
+/* n: `obj.field` of type ft, just checked */
+void check_locked_read(Node *n, Type *ft) {
+    if ((n->flags & F_ATOMIC) || !shared_base(n) || !counted(ft)) return;
+    if (is_locked(locked_name(n->a))) return;
+    vec_push(unlocked_reads, n);
+}
+
+int unlocked_reads_mark(void) { return unlocked_reads.len; }
+
+void unlocked_reads_flush(int mark) {
+    for (int i = mark; i < unlocked_reads.len; i++) {
+        Node *n = unlocked_reads.items[i];
+        if (!n) continue;
+        Sym *s = locked_name(n->a);
+        diag_error(n->loc, "field '%s' of shared ref struct %s is read outside a lock", n->name, shared_base(n)->name);
+        if (s) diag_hint("read it inside lock (%s) { ... }: another thread may replace it meanwhile", s->name);
+        else diag_hint("store the object in a variable and read the field inside lock (variable) { ... }");
+    }
+    unlocked_reads.len = mark;
+}
+
+static void drop_unlocked_read(Node *n) {
+    for (int i = 0; i < unlocked_reads.len; i++)
+        if (unlocked_reads.items[i] == n) unlocked_reads.items[i] = NULL;
+}
+
 /* a write to `target` (an assignment, ++, a mutating method) that changes a
-   field of a shared ref struct needs that object locked */
-void check_locked_write(Node *target) {
+   field of a shared ref struct needs that object locked, and so does lending
+   the field by address (a value method's receiver): `how` says which */
+void check_locked_access(Node *target, const char *how) {
     for (Node *n = target; n;) {
         switch (n->kind) {
         case N_UNWRAP:
@@ -177,12 +230,14 @@ void check_locked_write(Node *target) {
                 n = n->a;
                 continue;
             }
-            if (!bt->is_shared) return;
+            if (!bt->is_shared || (n->flags & F_ATOMIC)) return;
+            drop_unlocked_read(n);
             Sym *s = locked_name(n->a);
             if (is_locked(s)) return;
-            diag_error(n->loc, "field '%s' of shared ref struct %s is written outside a lock", n->name, bt->name);
-            if (s) diag_hint("write it inside lock (%s) { ... }", s->name);
-            else diag_hint("store the object in a variable and write the field inside lock (variable) { ... }");
+            diag_error(n->loc, "field '%s' of shared ref struct %s is %s outside a lock", n->name, bt->name, how);
+            const char *verb = strcmp(how, "written") == 0 ? "write the field" : "call the method";
+            if (s) diag_hint("%s inside lock (%s) { ... }", verb, s->name);
+            else diag_hint("store the object in a variable and %s inside lock (variable) { ... }", verb);
             return;
         }
         default:
@@ -190,6 +245,8 @@ void check_locked_write(Node *target) {
         }
     }
 }
+
+void check_locked_write(Node *target) { check_locked_access(target, "written"); }
 
 /* assigning the variable a lock holds would unlock a different object */
 void check_lock_target(Node *target) {

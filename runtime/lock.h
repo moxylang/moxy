@@ -7,7 +7,7 @@
    so two tasks taking turns on one worker don't count as one holder. While
    it holds a lock a task waits by sleeping its thread, not by switching.
    Programs that start no threads have nothing to exclude, so there the calls
-   do nothing. */
+   do nothing. The lock is reentrant: its holder may take it again. */
 #ifdef MXY_THREADS
 typedef struct mxy_olock {
     mxy_lock lock;
@@ -56,6 +56,20 @@ MXY_FN void mxy_obj_unlock(void *o, mxy_olock **slot) {
     mxy_lock_give(&l->lock);
 }
 
+MXY_FN int mxy_obj_trylock(mxy_olock **slot) {
+    mxy_olock *l = mxy_olock_get(slot);
+    mxy_parker *me = mxy_parker_self();
+    if (__atomic_load_n(&l->owner, __ATOMIC_RELAXED) == me) {
+        l->depth++;
+        return 1;
+    }
+    if (!mxy_lock_try(&l->lock)) return 0;
+    __atomic_store_n(&l->owner, me, __ATOMIC_RELAXED);
+    l->depth = 1;
+    me->holds++;
+    return 1;
+}
+
 MXY_FN void mxy_olock_free(mxy_olock *l) {
     if (!l) return;
     mxy_lock_free(&l->lock);
@@ -69,6 +83,25 @@ MXY_INLINE void mxy_obj_unlock(void *o, mxy_olock **slot) {
     (void)o;
     (void)slot;
 }
+MXY_INLINE int mxy_obj_trylock(mxy_olock **slot) {
+    (void)slot;
+    return 1;
+}
 MXY_INLINE void mxy_olock_free(mxy_olock *l) { (void)l; }
 MXY_INLINE void mxy_hold(int d) { (void)d; }
 #endif
+
+/* std/sync's Mutex: an object's lock taken and given back by hand, as
+   lock (o) { ... } does around its block. The hidden lock field follows the
+   header (src/gen/types.mxy) */
+#define MXY_OLOCK_SLOT(o) ((mxy_olock **)((char *)(o) + sizeof(mxy_obj)))
+MXY_FN void mxy_shared_lock(void *o) { mxy_obj_lock(MXY_OLOCK_SLOT(o)); }
+MXY_FN void mxy_shared_unlock(void *o) {
+#ifdef MXY_THREADS
+    mxy_olock *l = __atomic_load_n(MXY_OLOCK_SLOT(o), __ATOMIC_ACQUIRE);
+    if (!l || __atomic_load_n(&l->owner, __ATOMIC_RELAXED) != mxy_parker_self())
+        mxy_panic(NULL, "unlock of a lock this task does not hold");
+#endif
+    mxy_obj_unlock(o, MXY_OLOCK_SLOT(o));
+}
+MXY_FN int mxy_shared_trylock(void *o) { return mxy_obj_trylock(MXY_OLOCK_SLOT(o)); }

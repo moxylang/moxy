@@ -1,0 +1,48 @@
+// a value method on a field of a shared ref struct receives the field by
+// address; called inside the object's lock it runs while other tasks wait to
+// replace that field, so nothing it reads is freed under it
+struct Tally {
+    string name;
+    int[] marks;
+}
+
+impl Tally {
+    long weight() {
+        long w = self.name.len;
+        for m in self.marks { w += m; }
+        return w;
+    }
+    void mark(int m) { self.marks.push(m); }
+}
+
+shared ref struct Desk {
+    Tally tally;
+}
+
+Future<void> replace(Desk d, int rounds) {
+    for i in 0..rounds {
+        lock (d) { d.tally = Tally{ .name = "round \(i)", .marks = [i, 1] }; }
+    }
+}
+
+Future<long> weigh(Desk d, int rounds) {
+    long total = 0;
+    for i in 0..rounds {
+        lock (d) {
+            total += d.tally.weight();
+            d.tally.mark(0);
+        }
+    }
+    return total > 0 ? 1 : 0;
+}
+
+void main() {
+    putenv("MOXY_THREADS=4");
+    Desk d = Desk{ .tally = Tally{ .name = "start", .marks = [] } };
+    Future<void> w = replace(d, 3000);
+    Future<long> a = weigh(d, 3000);
+    Future<long> b = weigh(d, 3000);
+    await w;
+    print(await a + await b);
+    lock (d) { print(d.tally.name, d.tally.marks.len >= 2); }
+}

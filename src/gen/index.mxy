@@ -192,6 +192,11 @@ CExpr gen_assert(Node *n, Ctx *c);
 /* call.mxy */
 CExpr gen_call(Node *n, Ctx *c);
 CExpr gen_member(Node *n, Ctx *c);
+/* atomic.mxy */
+int is_atomic_place(Node *n);
+char *atomic_read(const char *place);
+CExpr gen_atomic_assign(Node *n, Ctx *c);
+CExpr gen_atomic_step(Node *n, Ctx *c);
 char *gen_deref_base(Node *a, Ctx *c);
 CExpr gen_closure_call(const char *fexpr, Type *ft, NodeList *args, int first, Ctx *c, Loc loc);
 char *arg_list(NodeList *args, TypeList *params, int first, int writes, Ctx *c);
@@ -283,6 +288,7 @@ CExpr gen_to_dyn(Node *n, Ctx *c);
 void dyn_gen_reset(void);
 
 #include "arith.mxy"
+#include "atomic.mxy"
 #include "assert.mxy"
 #include "call.mxy"
 #include "chan.mxy"

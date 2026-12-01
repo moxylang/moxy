@@ -79,7 +79,12 @@ static void gen_lock(Node *n, Buf *b, int indent) {
     gscope_push(GS_BLOCK);
     Cleanup cl = {CL_RAW, xfmt("mxy_obj_unlock(%s, &(%s)->__lock);", o, o), NULL, NULL, NULL, 0};
     vec_push(vec_last(gscopes).items, cl);
+    Node *v = n->a;
+    while (v->kind == N_UNWRAP) v = v->a;
+    int held = v->kind == N_IDENT && v->sym;
+    if (held) vec_push(own_locks, v->sym);
     gen_block_body(&n->list, b, indent + 1);
+    if (held) own_locks.len--;
     gscope_pop(b, indent + 1);
     raw_line(b, indent, "}");
     free(o);

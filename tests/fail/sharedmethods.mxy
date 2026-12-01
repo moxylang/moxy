@@ -1,0 +1,45 @@
+// a value method receives its struct by address, so calling one on a field of
+// a shared ref struct lends the field itself: it needs that object's lock, even
+// when the method only reads
+struct Inner {
+    string label;
+    int hits;
+}
+
+impl Inner {
+    string describe() { return self.label; }
+    int count() { return self.hits; }
+    void bump() { self.hits++; }
+}
+
+struct Plain {
+    int a;
+    int b;
+}
+
+impl Plain {
+    int sum() { return self.a + self.b; }
+}
+
+shared ref struct Box {
+    Inner inner;
+    Plain plain;
+    Box? next;
+}
+
+void main() {
+    Box b = Box{ .inner = Inner{ .label = "x" } };
+    print(b.inner.describe());
+    print(b.inner.count());
+    b.inner.bump();
+    print(b.plain.sum());
+    Box other = b;
+    lock (other) {
+        print(b.inner.describe());
+    }
+    lock (b) {
+        print(b.inner.describe());
+        b.inner.bump();
+        print(b.next!.inner.count());
+    }
+}

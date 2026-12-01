@@ -1,0 +1,15 @@
+// unlocking a Mutex this task doesn't hold is a panic (in a program that starts threads)
+#include "std/sync.mxy"
+
+Future<int> one() { return 1; }
+
+void main() {
+    Future<int> f = one();
+    print(await f);
+    Mutex<int> m = Mutex<int>::new(0);
+    m.lock();
+    m.unlock();
+    print("paired");
+    m.unlock();
+    print("unreachable");
+}

@@ -1,7 +1,8 @@
 // lending across calls: a place another thread may change is retained for the call
 // even when the callee writes nothing itself. Here the callee waits while a future
-// replaces a shared ref struct's field (under its lock) and a global; borrowed, the
-// old values would be freed while the callee still reads them
+// replaces a global; borrowed, the old value would be freed while the callee still
+// reads it. A shared ref struct's field is read only inside lock (x), and lent
+// through x itself it needs no retain: other threads replace it under that lock
 shared ref struct Account {
     string[] history;
     Note? head;
@@ -42,13 +43,17 @@ Future<void> reglobal(chan<int> go, chan<int> done) {
     done.send(1);
 }
 
-Future<void> again(Account a, chan<int> go, chan<int> done) {
-    go.recv();
+// replaces the history (under the lock, which the caller may already hold)
+long replace_then_count(Account a, string[] xs) {
     lock (a) {
         a.history = ["y"];
     }
-    done.send(1);
+    long n = 0;
+    for x in xs { n += x.len; }
+    return n;
 }
+
+Account kept = Account{ .history = ["k1", "k2"] };
 
 // a callee that only reads, lent a field inside the lock
 long total(string[] xs) {
@@ -61,28 +66,36 @@ void main() {
     Account a = Account{ .history = ["one", "two", "three"] };
     chan<int> go = chan<int>(1);
     chan<int> done = chan<int>(1);
-    Future<void> f = rewrite(a, go, done);
-    print(count(a.history, go, done));
-    await f;
     Future<void> h = reglobal(go, done);
     print(count(entries, go, done));
     await h;
+
+    // the future replaces the history only once main has left the lock
+    Future<void> f = rewrite(a, go, done);
+    lock (a) {
+        print(total(a.history));
+    }
+    go.send(1);
+    done.recv();
+    await f;
     lock (a) {
         print(a.history[0], total(a.history), entries[0]);
     }
 
-    // inside a lock on the object the place is still retained: the code generator
-    // does not tell which object a surrounding lock holds
-    Future<void> g = again(a, go, done);
+    // a callee that writes the field is lent a retained copy, lock or not
     lock (a) {
-        print(total(a.history));
+        print(replace_then_count(a, a.history), a.history[0]);
     }
-    print(count(a.history, go, done));
-    await g;
+
+    // a global's field is retained inside its lock: another thread may store
+    // a different object in the global meanwhile
+    lock (kept) {
+        print(total(kept.history));
+    }
 
     // a field read just before the same field is overwritten is taken (left NULL for
-    // the store) in a plain ref struct, but not in a shared one, which a thread
-    // reading without the lock could see empty
+    // the store) in a plain ref struct, but not in a shared one, which another
+    // thread could see empty
     Cell c = Cell{ .next = Cell{ .text = "first" } };
     Cell cs = Cell{ .text = "second" };
     Cell? cold = c.next;
@@ -99,7 +112,10 @@ void main() {
         a.head = second;
         lock (second) {
             second.next = old;
+            Note next = second.next!;
+            lock (next) {
+                print(second.text, next.text);
+            }
         }
-        print(a.head!.text, a.head!.next!.text);
     }
 }

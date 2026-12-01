@@ -573,6 +573,7 @@ CExpr gen_expr(Node *n, Ctx *c) {
         return bor(xstrdup(n->name));
     case N_UNARY: {
         if (n->op == P_AMP) return bor(xfmt("(&%s)", gen_lvalue(n->a, c)));
+        if ((n->op == P_INC || n->op == P_DEC) && is_atomic_place(n->a)) return gen_atomic_step(n, c);
         if (n->op == P_INC || n->op == P_DEC) {
             char *lv = gen_lvalue(n->a, c);
             char *checked = arith_step(n, lv);
@@ -582,6 +583,7 @@ CExpr gen_expr(Node *n, Ctx *c) {
         return bor(xfmt("(%s%s)", tok_spell((TokKind)n->op), a));
     }
     case N_POSTFIX: {
+        if (is_atomic_place(n->a)) return gen_atomic_step(n, c);
         char *lv = gen_lvalue(n->a, c);
         char *checked = arith_step(n, lv);
         return bor(checked ? checked : xfmt("(%s%s)", lv, tok_spell((TokKind)n->op)));

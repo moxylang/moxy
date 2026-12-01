@@ -303,17 +303,28 @@ int own_shared_struct(Type *t) {
     return u && u->kind == TY_STRUCT && u->is_ref && u->is_shared;
 }
 
+/* the variables of the lock (x) { ... } blocks around the code being generated */
+SymList own_locks;
+
+static int own_locked(Node *a) {
+    while (a && a->kind == N_UNWRAP) a = a->a;
+    for (int i = 0; a && a->kind == N_IDENT && a->sym && i < own_locks.len; i++)
+        if (own_locks.items[i] == a->sym) return 1;
+    return 0;
+}
+
 /* a borrowed value read from a place another thread may change while the callee
    runs, whatever the callee itself writes: a field reached through a shared ref
-   struct, or a global in a program that starts threads. A surrounding lock doesn't
-   exempt it: nothing here checks that the lock holds the object the place is in */
+   struct, or a global in a program that starts threads. A field of the object a
+   surrounding lock holds is exempt: other threads write it only under that lock
+   (the lock's variable can't be reassigned inside it, src/sema/race.mxy) */
 int own_foreign(Node *a) {
     if (!a) return 0;
     switch (a->kind) {
     case N_IDENT:
         return prog.threads && a->sym && a->sym->kind == S_VAR && a->sym->global;
     case N_MEMBER:
-        if (a->a && own_shared_struct(a->a->type)) return 1;
+        if (a->a && own_shared_struct(a->a->type)) return own_locked(a->a) ? own_foreign(a->a) : 1;
         return a->op != P_ARROW && own_foreign(a->a);
     case N_INDEX: case N_UNWRAP: case N_CONV: case N_CAST: case N_TRY:
         return own_foreign(a->a);

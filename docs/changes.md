@@ -35,9 +35,14 @@
 - Futures run on a work-stealing pool sized to the CPU count (`MOXY_THREADS` overrides) instead of one OS thread each.
 - `chan<T>` (buffered or unbuffered) with `send`, `recv` (returns `T?`), `close` and `for v in c`; `select` with send, receive, `timeout(ms)` and `default` arms.
 - Dropping the last handle to a `Future` cancels it; `cancelled()`, `await`, channel operations and `select` observe it. **Behavior change:** a future that is never awaited no longer keeps running after its handle goes away.
+- **Breaking:** a field of a `shared ref struct` that holds a counted value (string, list, map, closure, object, or a value holding one) is read only inside `lock` on the variable it is reached through; before, such a read raced with a writer that freed the old value. Value methods on its struct fields need the lock too. Scalars may still be read without it.
+- `atomic` fields in a `shared ref struct` (`atomic long hits;`): integers, `bool` and C pointers read and written without a lock, each access one `__atomic` builtin.
+- `print` and `string()` of a `shared ref struct` take its lock.
+- Inside `lock (x)`, a field read through `x` is lent to calls without a retain unless the callee may write it.
 
 ### Standard library
 
+- `std/sync`: `Mutex<T>` is the object's own lock, the one `lock (m)` takes, and reentrant; `Atomic<T>`, `Once` and the `std/net` sockets use `atomic` fields. **Behavior change:** `try_lock()` in the task that holds a `Mutex` now succeeds.
 - `std/fs`, `std/path` and `std/process` with a typed `IoError`; `std/json` with reflection-derived mapping; `std/sync` (`Mutex<T>`, `RwLock<T>`, `Atomic<T>`, `Once`, `WaitGroup`); `Set`, `Deque`, `Heap` and `OrderedMap`.
 - `std/hash` (wyhash, SipHash-1-3, FNV-1a, a `Hasher`), `std/rand` (seedable PRNG, unbiased ranges, shuffle, choice, OS entropy), `std/fmt` (fixed and precision formatting, separators, hex/bin/oct, padding), and a fuller `std/time` (`Duration`, `Instant`, dates and times, ISO 8601, unix timestamps).
 

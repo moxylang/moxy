@@ -145,6 +145,7 @@ static Type *check_unary(Node *n) {
     case P_INC: case P_DEC:
         if (!is_lvalue(n->a)) diag_error(n->loc, "'%s' needs a variable", tok_spell((TokKind)n->op));
         mark_mutated(n->a);
+        check_atomic_update(n->a, n->op);
         return t;
     default:
         return t;
@@ -354,6 +355,7 @@ static Type *check_assign(Node *n) {
         return t;
     }
     mark_mutated(target);
+    check_atomic_update(target, n->op);
     Type *u = type_unqual(t);
     Sym *vs = target->kind == N_IDENT ? target->sym : NULL;
     if (n->op == P_ASSIGN) {
@@ -644,6 +646,7 @@ static Type *check_inner(Node **slot, Type *expected) {
         }
         if (!is_lvalue(n->a)) diag_error(n->loc, "'%s' needs a variable", tok_spell((TokKind)n->op));
         mark_mutated(n->a);
+        check_atomic_update(n->a, n->op);
         return n->a->type;
     case N_BINARY: return check_binary(n);
     case N_ASSIGN: return check_assign(n);

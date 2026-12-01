@@ -428,6 +428,7 @@ CExpr gen_member(Node *n, Ctx *c) {
         Type *ft = held(n->type);
         return bor(xfmt("((%s *)mxy_obj_unowned_get(%s, %s))", ft->cname, access, loc_lit(n->loc)));
     }
+    if (n->flags & F_ATOMIC) return bor(atomic_read(access));
     if (n == own_field_take) move_offer_field(n, access);
     return bor(access);
 }

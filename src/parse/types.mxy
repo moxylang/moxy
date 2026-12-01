@@ -176,6 +176,11 @@ int parse_specifiers(Specs *out) {
                 next();
                 continue;
             }
+            if (atomic_qualifier_at(0) && !weak) {
+                weak = F_ATOMIC;
+                next();
+                continue;
+            }
             if (dyn_ahead(0)) {
                 named = parse_dyn();
                 saw = 1;
@@ -255,6 +260,7 @@ void parse_params(ParamList *out, TypeRefList *types, int *variadic) {
         Specs sp;
         Loc ploc = peek()->loc;
         if (!parse_specifiers(&sp)) fail(peek()->loc, "expected a parameter type");
+        if (sp.storage & F_ATOMIC) fail(ploc, "'atomic' is only allowed on struct fields");
         char *name = NULL;
         Loc nameloc = ploc;
         TypeRef *t = parse_declarator(sp.base, &name, NULL, &nameloc);
@@ -371,7 +377,7 @@ Node *parse_struct_body(Node *s) {
             char *name = NULL;
             f->tref = parse_declarator(sp.base, &name, NULL, &f->loc);
             f->name = name;
-            f->flags |= sp.storage & F_REFQUAL;
+            f->flags |= sp.storage & F_FIELDQUAL;
             if (accept(P_COLON)) f->a = parse_ternary();
             vec_push(s->list, f);
             if (!accept(P_COMMA)) break;

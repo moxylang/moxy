@@ -32,6 +32,7 @@ void own_effects(void);
 int own_writes(Sym *fn);
 int own_unstable(Node *a);
 int own_foreign(Node *a);
+extern SymList own_locks;
 int own_shared_struct(Type *t);
 int own_local_place(Node *t);
 int own_params_stable(void);

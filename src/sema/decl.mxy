@@ -196,6 +196,7 @@ static void pass_declare(Node *root) {
 }
 
 const char *refqual_name(int flags) {
+    if (flags & F_ATOMIC) return "atomic";
     if (flags & F_UNOWNED) return "unowned";
     if (flags & F_STRONG) return "strong";
     return "weak";
@@ -215,6 +216,7 @@ void complete_struct(Node *decl) {
         if (u->kind == TY_STRUCT && u->decl && !u->is_ref && u != t && !u->decl->name && f->name == NULL) {
             u->decl->flags |= F_INLINE;
         }
+        if (f->flags & F_ATOMIC) check_atomic_field(t, f);
         if (f->flags & F_REFQUAL) {
             const char *q = refqual_name(f->flags);
             Type *holds = u->kind == TY_OPT ? type_unqual(u->base) : u;
@@ -322,7 +324,7 @@ static void check_global(Node *v) {
             v->type = s->type;
         }
     }
-    if (v->flags & F_REFQUAL) diag_error(v->loc, "'%s' is only allowed on struct fields", refqual_name(v->flags));
+    if (v->flags & F_FIELDQUAL) diag_error(v->loc, "'%s' is only allowed on struct fields", refqual_name(v->flags));
     if (type_unqual(s->type)->kind == TY_VOID) diag_error(v->loc, "variables cannot have type void");
     if (!v->a && !(v->flags & F_EXTERN) && s->decl == v) null_by_default(v->loc, v->name, s->type, v->tref, v->loc);
     cur_scope = saved;

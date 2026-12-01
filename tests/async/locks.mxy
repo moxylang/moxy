@@ -77,13 +77,14 @@ void main() {
     Future<void>[] fs = [];
     for i in 0..6 { fs.push(spend(b, 400)); }
     for f in fs { await f; }
-    print(b.total, b.accounts.len, b.first_over(100));
+    lock (b) { print(b.total, b.accounts.len, b.first_over(100)); }
 
     Slot<string> s = Slot<string>{ .value = "a" };
     Future<string> x = swap(s, "b");
     string got = await x;
     Future<string> y = swap(s, "c");
-    print(got, await y, s.value);
+    string last = await y;
+    lock (s) { print(got, last, s.value); }
 
     print(through(b, false).is_ok(), through(b, true).is_ok(), b.total);
     lock (b) {
@@ -95,5 +96,5 @@ void main() {
         lock (b) { b.total = -1; }
     };
     reset();
-    print(b.total, child.parent != null);
+    lock (child) { print(b.total, child.parent != null); }
 }

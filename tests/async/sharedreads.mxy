@@ -1,0 +1,107 @@
+// counted fields of a shared ref struct are read inside its lock while other
+// tasks replace them under the same lock. What a reader takes out (a stored
+// copy, a returned value) stays alive after the lock is left; what it lends
+// inside the lock needs no copy, since nobody else can replace it until then
+shared ref struct Note {
+    string text;
+}
+
+shared ref struct Board {
+    string title;
+    string[] lines;
+    map[string, int] seen;
+    fn(int) -> int scale;
+    Note? pinned;
+    weak Note? last;
+    long version;
+    int slots[2];
+    void *handle;
+}
+
+Future<void> writer(Board b, int rounds) {
+    for i in 0..rounds {
+        Note n = Note{ .text = "note \(i)" };
+        lock (b) {
+            b.title = "title \(i)";
+            b.lines = ["a\(i)", "b\(i)"];
+            b.seen["k"] = i;
+            b.scale = (int x) => x * 2;
+            b.pinned = n;
+            b.last = n;
+            b.version = i;
+            b.slots[i % 2] = i;
+        }
+    }
+}
+
+long width(string s) { return s.len; }
+
+// prints a shared object while another task rewrites it: print takes its lock
+Future<long> show(Note n, int rounds) {
+    long total = 0;
+    for i in 0..rounds { total += string(n).len; }
+    return total > 0 ? 1 : 0;
+}
+
+Future<void> retext(Note n, int rounds) {
+    for i in 0..rounds {
+        lock (n) { n.text = "text \(i)"; }
+    }
+}
+
+// returns a field from inside the lock: the caller owns the copy
+string title_of(Board b) {
+    lock (b) { return b.title; }
+}
+
+Future<long> reader(Board b, int rounds) {
+    long total = 0;
+    for i in 0..rounds {
+        string t = "";
+        string[] ls = [];
+        Note? p = null;
+        lock (b) {
+            t = b.title;
+            ls = b.lines;
+            total += width(b.title) + b.lines.len + b.scale(1);
+            for l in b.lines { total += l.len; }
+            if (b.seen.has("k")) { total += 1; }
+            p = b.pinned;
+            Note? last = b.last;
+            if (last != null) { total += 1; }
+        }
+        total += t.len + ls.len + title_of(b).len;
+        if (p != null) {
+            Note q = p!;
+            lock (q) { total += q.text.len; }
+        }
+    }
+    return total > 0 ? 1 : 0;
+}
+
+void main() {
+    putenv("MOXY_THREADS=4");
+    Board b = Board{ .title = "start", .lines = [], .seen = {}, .scale = (int x) => x };
+    Future<void> w1 = writer(b, 2000);
+    Future<void> w2 = writer(b, 2000);
+    Future<long>[] rs = [];
+    for i in 0..3 { rs.push(reader(b, 2000)); }
+    await w1;
+    await w2;
+    long ok = 0;
+    for r in rs { ok += await r; }
+    // plain scalars need no lock (read while another task writes them, they race as in C)
+    print(ok, b.version, b.slots[1], b.handle == NULL);
+    lock (b) {
+        Note pin = b.pinned!;
+        lock (pin) { print(b.title, b.lines, b.seen["k"], b.scale(21), pin.text == "note 1999"); }
+    }
+    // printing a shared ref struct takes its lock for the fields it shows
+    Note n = Note{ .text = "shown" };
+    print(n);
+    Future<void> rt = retext(n, 2000);
+    Future<long> sh = show(n, 2000);
+    await rt;
+    print(await sh, n);
+    print(title_of(b));
+}

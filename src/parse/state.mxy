@@ -273,6 +273,14 @@ int ref_qualifier(Token *t) {
     return 0;
 }
 
+/* `atomic long n;`: a field qualifier only when a type follows, so a C name
+   `atomic` keeps working */
+int atomic_qualifier_at(int ahead) {
+    Token *t = peek_at(ahead);
+    if (t->kind != T_IDENT || strcmp(t->text, "atomic") != 0 || types_has(t->text)) return 0;
+    return is_type_start_at(ahead + 1);
+}
+
 int is_type_start_at(int ahead) {
     Token *t = peek_at(ahead);
     if (t->kind == K_STRING) return string_type_at(ahead);
