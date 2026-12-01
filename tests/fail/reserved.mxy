@@ -1,0 +1,8 @@
+// the runtime owns mxy_ globals, so a program can't define one
+int mxy_count = 3;
+static int mxy_hidden;
+namespace mxy_box { int inner = 1; }
+
+void main() {
+    mxy_count += 1;
+}
