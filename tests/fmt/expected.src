@@ -42,3 +42,14 @@ test "adds" {
 }
 
 int test(int test) { return test * 2; }
+
+string patterns(Shape s) {
+    match s {
+        Shape::Circle(r) if r > 1.0 => return "big",
+        Shape::Rect(0, h) | Shape::Rect(h, 0) => return "flat",
+        Shape::Box(Point{ .x = 0, .y = y }) => return "edge",
+        Shape::Circle(_)
+            | Shape::Square(_) => return "round",
+        _ => return "other",
+    }
+}

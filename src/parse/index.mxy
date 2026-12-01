@@ -18,6 +18,7 @@ typedef struct {
     int pos;
     int no_struct_lit; /* disables Type{...} literals (match/for-in heads) */
     int in_arm;        /* parsing a match arm body: ',' ends a statement */
+    int arm_arrow;     /* token index of the '=>' ending the match pattern and guard being parsed */
     char *ns;          /* current namespace path */
     char *conv;        /* a calling convention macro read before the last declarator's name */
 } Parser;
@@ -93,6 +94,10 @@ Node *parse_ternary(void);
 Node *parse_initializer(void);
 Node *parse_unary(void);
 
+/* pattern.mxy */
+Node *parse_pattern(int top);
+int arm_arrow(void);
+
 /* stmt.mxy */
 Node *parse_stmt(void);
 Node *parse_block(void);
@@ -148,6 +153,7 @@ Node *parse_interface(void);
 
 #include "alias.mxy"
 #include "expr.mxy"
+#include "pattern.mxy"
 #include "generic.mxy"
 #include "span.mxy"
 #include "impl.mxy"

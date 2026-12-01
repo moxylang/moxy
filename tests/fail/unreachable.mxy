@@ -1,0 +1,21 @@
+enum Shape {
+    Circle(double r),
+    Rect(int w, int h),
+    Empty
+}
+
+void main() {
+    Shape s = Shape::Empty;
+    match s {
+        Shape::Rect(_, _) => print("rect"),
+        Shape::Rect(0, h) => print("flat"),
+        _ => print("other"),
+    }
+    int n = 2;
+    match n {
+        1 | 2 => print("small"),
+        3 | 2 => print("again"),
+        _ => print("other"),
+        4 => print("late"),
+    }
+}

@@ -1,0 +1,313 @@
+#include <ctype.h>
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Typing a match pattern against the type of the value it matches. A bare name
+   is a constructor when the type has one by that name (a variant, None, Ok, Err),
+   a binding when it starts with a lowercase letter or '_', and otherwise a
+   constant compared by value. */
+
+typedef struct {
+    NodeList nodes;  /* the PK_BIND nodes so far */
+    NodeList *first; /* in a later alternative: the bindings it must repeat */
+} PatBinds;
+
+static void pat_check(Node *p, Type *t, PatBinds *bs);
+
+static const char *pat_segment(const char *path) {
+    const char *last = path;
+    for (const char *p = path; (p = strstr(p, "::")); p += 2) last = p + 2;
+    return last;
+}
+
+static void pat_type_error(Loc loc, const char *fmt, Type *t) {
+    char *s = type_str(t);
+    diag_error(loc, fmt, s);
+    free(s);
+}
+
+static Node *pat_bound(NodeList *list, const char *name) {
+    if (!list) return NULL;
+    for (int i = 0; i < list->len; i++)
+        if (str_eq(list->items[i]->name, name)) return list->items[i];
+    return NULL;
+}
+
+static void pat_bind(Node *p, Type *t, PatBinds *bs) {
+    p->op = PK_BIND;
+    if (pat_bound(&bs->nodes, p->name)) {
+        diag_error(p->loc, "'%s' is bound twice in this pattern", p->name);
+        return;
+    }
+    vec_push(bs->nodes, p);
+    if (bs->first) {
+        Node *f = pat_bound(bs->first, p->name);
+        if (!f) {
+            diag_error(p->loc, "'%s' is not bound by the first alternative", p->name);
+            diag_hint("every alternative of a pattern binds the same names");
+            return;
+        }
+        if (f->sym && !type_eq(f->sym->type, t)) {
+            char *a = type_str(t), *b = type_str(f->sym->type);
+            diag_error(p->loc, "'%s' is %s here but %s in the first alternative", p->name, a, b);
+            free(a);
+            free(b);
+        }
+        p->sym = f->sym;
+        return;
+    }
+    if (type_unqual(t)->kind == TY_VOID) {
+        diag_error(p->loc, "'%s' would bind a void value", p->name);
+        return;
+    }
+    Sym *s = sym_new(S_VAR, p->name, p->loc);
+    s->type = t;
+    s->owner = cur_fn;
+    p->sym = s;
+    scope_declare(cur_scope, s);
+}
+
+static int pat_variant_index(Type *e, Node *v) {
+    Type *u = type_unqual(e);
+    for (int i = 0; i < u->decl->list.len; i++)
+        if (u->decl->list.items[i] == v) return i;
+    return -1;
+}
+
+/* the variant of enum t that p names, checking a written `Enum::` prefix */
+static Node *pat_variant(Node *p, Type *t) {
+    Type *u = type_unqual(t);
+    const char *vname = pat_segment(p->name);
+    if (vname != p->name) {
+        char *prefix = xstrndup(p->name, strlen(p->name) - strlen(vname) - 2);
+        Sym *es = lookup_quiet(prefix);
+        int same = es && es->generic ? es->generic == u->generic : es && es->type && type_eq(es->type, t);
+        free(prefix);
+        if (!same) {
+            diag_error(p->loc, "pattern '%s' does not belong to %s", p->name, u->name);
+            return NULL;
+        }
+    }
+    Node *v = find_variant(t, vname);
+    if (!v) diag_error(p->loc, "%s has no variant '%s'", u->name, vname);
+    return v;
+}
+
+/* Some, None, Ok and Err: the constructor index, or -1 */
+static int pat_builtin(Type *t, const char *name) {
+    Type *u = type_unqual(t);
+    if (u->kind == TY_OPT) return str_eq(name, "Some") ? 0 : str_eq(name, "None") ? 1 : -1;
+    if (u->kind == TY_RESULT) return str_eq(name, "Ok") ? 0 : str_eq(name, "Err") ? 1 : -1;
+    return -1;
+}
+
+static void pat_payload(Node *p, Type *t, PatBinds *bs) {
+    Type *u = type_unqual(t);
+    int c = p->builtin, arity = pat_arity(t, c);
+    if (u->kind == TY_OPT) {
+        if (c == 0 && p->list.len != 1) diag_error(p->loc, "Some binds one value");
+        if (c == 1 && p->list.len) diag_error(p->loc, "None binds nothing");
+    } else if (u->kind == TY_RESULT) {
+        if (p->list.len > 1) diag_error(p->loc, c == 0 ? "Ok binds one value" : "Err binds one error");
+    } else if (p->list.len > arity) {
+        Node *v = u->decl->list.items[c];
+        diag_error(p->loc, "%s::%s carries %d value%s, the pattern binds %d", u->name, v->name, arity,
+                   arity == 1 ? "" : "s", p->list.len);
+    }
+    for (int i = 0; i < p->list.len && i < arity; i++) pat_check(p->list.items[i], pat_sub(t, c, i), bs);
+}
+
+/* Variant(p, ...), Some(p), Ok(p), Err(p) */
+static void pat_ctor(Node *p, Type *t, PatBinds *bs) {
+    Type *u = type_unqual(t);
+    if (u->kind == TY_ENUM) {
+        Node *v = pat_variant(p, t);
+        if (!v) return;
+        p->builtin = pat_variant_index(t, v);
+    } else if (u->kind == TY_OPT || u->kind == TY_RESULT) {
+        int c = pat_builtin(t, p->name);
+        if (c < 0) {
+            diag_error(p->loc, u->kind == TY_OPT ? "patterns for an optional are Some(value), None and _"
+                                                 : "patterns for a Result are Ok(value), Err(error) and _");
+            return;
+        }
+        p->builtin = c;
+    } else {
+        char *s = type_str(t);
+        diag_error(p->loc, "pattern '%s' does not fit a value of type %s", p->name, s);
+        free(s);
+        return;
+    }
+    pat_payload(p, t, bs);
+}
+
+/* the slot of a struct's direct field, or -1 */
+static int pat_field_slot(Type *s, Node *f) {
+    for (int i = 0, n = pat_slots(s); i < n; i++)
+        if (pat_slot(s, i) == f) return i;
+    return -1;
+}
+
+/* Point{ .x = 0, .y = y }: the fields it names; the rest match anything */
+static void pat_struct(Node *p, Type *t, PatBinds *bs) {
+    Type *u = type_unqual(t);
+    if (u->kind != TY_STRUCT || u->is_union || !u->decl) {
+        pat_type_error(p->loc, "a struct pattern cannot match a value of type %s", t);
+        return;
+    }
+    Sym *s = lookup_quiet(p->name);
+    if (!s) s = lookup_tag(p->name);
+    int same = s && s->generic ? s->generic == u->generic : s && s->type && type_eq(type_unqual(s->type), u);
+    if (!same) {
+        char *ts = type_str(t);
+        diag_error(p->loc, "pattern '%s' cannot match a value of type %s", p->name, ts);
+        free(ts);
+        return;
+    }
+    if (u->is_shared) {
+        diag_error(p->loc, "a pattern cannot read the fields of a shared ref struct");
+        diag_hint("read them inside lock (...) { } and match on the values");
+        return;
+    }
+    for (int i = 0; i < p->list.len; i++) {
+        Node *d = p->list.items[i];
+        Type *ft = NULL;
+        Node *f = type_field(u, d->name, &ft, NULL);
+        d->op = -1;
+        if (!f) {
+            diag_error(d->loc, "%s has no field '%s'", u->name, d->name);
+            continue;
+        }
+        int slot = pat_field_slot(u, f);
+        if (slot < 0) {
+            diag_error(d->loc, "'%s' is a field of an anonymous member; a pattern cannot name it", d->name);
+            continue;
+        }
+        if (f->flags & (F_WEAK | F_ATOMIC)) {
+            diag_error(d->loc, "a pattern cannot read the %s field '%s'", f->flags & F_WEAK ? "weak" : "atomic", d->name);
+            continue;
+        }
+        for (int k = 0; k < i; k++)
+            if (p->list.items[k]->op == slot) diag_error(d->loc, "field '%s' is named twice in this pattern", d->name);
+        d->op = slot;
+        pat_check(d->a, ft, bs);
+    }
+}
+
+/* a literal's identity, so two arms matching the same value can be told apart */
+static char *pat_key(Node *n) {
+    switch (n->kind) {
+    case N_INT: return xfmt("i%s", n->text);
+    case N_FLOAT: return xfmt("f%s", n->text);
+    case N_CHAR: return xfmt("c%s", n->text);
+    case N_STR: return xfmt("s%s", n->text);
+    case N_BOOL: return xfmt("b%d", n->op);
+    case N_IDENT: return xfmt("n%s", n->name);
+    case N_UNARY: {
+        if (n->op != P_MINUS) return NULL;
+        char *k = pat_key(n->a);
+        return k ? xfmt("-%s", k) : NULL;
+    }
+    default:
+        return NULL;
+    }
+}
+
+static void pat_lit(Node *p, Type *t) {
+    Type *u = type_unqual(t);
+    p->op = PK_LIT;
+    p->text = pat_key(p->a);
+    Type *pt = check_expr(&p->a, t);
+    if (u->kind == TY_BOOL && p->a->kind == N_BOOL) {
+        p->op = PK_CTOR;
+        p->builtin = p->a->op;
+        return;
+    }
+    if (pat_ctors(t) && u->kind != TY_BOOL) {
+        pat_type_error(p->loc, "this pattern does not fit a value of type %s", t);
+    } else if (u->kind == TY_STRING) {
+        coerce(&p->a, ty_string, "pattern");
+    } else if (!type_is_unknownish(u) && !type_is_unknownish(pt) && !(type_is_integer(pt) && type_is_integer(u)) &&
+               !type_eq(pt, u)) {
+        char *a = type_str(pt), *b = type_str(t);
+        diag_error(p->a->loc, "pattern of type %s cannot match %s", a, b);
+        free(a);
+        free(b);
+    }
+}
+
+/* a bare name or path: a constructor, a binding or a constant */
+static void pat_name(Node *p, Type *t, PatBinds *bs) {
+    Type *u = type_unqual(t);
+    int path = strchr(p->name, ':') != NULL;
+    if (u->kind == TY_ENUM && (path || find_variant(t, p->name))) {
+        Node *v = pat_variant(p, t);
+        if (!v) return;
+        p->op = PK_CTOR;
+        p->builtin = pat_variant_index(t, v);
+        return;
+    }
+    int c = path ? -1 : pat_builtin(t, p->name);
+    if (c >= 0) {
+        p->op = PK_CTOR;
+        p->builtin = c;
+        if (str_eq(p->name, "Some")) diag_error(p->loc, "Some binds one value");
+        return;
+    }
+    if (!path && (islower((unsigned char)p->name[0]) || p->name[0] == '_')) {
+        pat_bind(p, t, bs);
+        return;
+    }
+    if (u->kind == TY_ENUM && !lookup_quiet(p->name)) {
+        diag_error(p->loc, "%s has no variant '%s'", u->name, p->name);
+        return;
+    }
+    Node *id = node_new(N_IDENT, p->loc);
+    id->name = p->name;
+    id->pos = p->pos;
+    p->a = id;
+    pat_lit(p, t);
+}
+
+/* p | q: every alternative binds the names the first one does, at the same types */
+static void pat_or(Node *p, Type *t, PatBinds *bs) {
+    int from = bs->nodes.len;
+    pat_check(p->list.items[0], t, bs);
+    NodeList first = {0};
+    for (int i = from; i < bs->nodes.len; i++) vec_push(first, bs->nodes.items[i]);
+    for (int k = 1; k < p->list.len; k++) {
+        Node *alt = p->list.items[k];
+        PatBinds sub = {{0}, &first};
+        pat_check(alt, t, &sub);
+        for (int i = 0; i < first.len; i++)
+            if (!pat_bound(&sub.nodes, first.items[i]->name)) {
+                diag_error(alt->loc, "this alternative does not bind '%s'", first.items[i]->name);
+                diag_hint("every alternative of a pattern binds the same names");
+            }
+        free(sub.nodes.items);
+    }
+    free(first.items);
+}
+
+static void pat_check(Node *p, Type *t, PatBinds *bs) {
+    p->type = t;
+    switch (p->op) {
+    case PK_WILD: break;
+    case PK_NAME: pat_name(p, t, bs); break;
+    case PK_BIND: pat_bind(p, t, bs); break;
+    case PK_LIT: pat_lit(p, t); break;
+    case PK_CTOR: pat_ctor(p, t, bs); break;
+    case PK_STRUCT: pat_struct(p, t, bs); break;
+    case PK_OR: pat_or(p, t, bs); break;
+    default: break;
+    }
+}
+
+/* types the arm's pattern and declares its bindings in the current scope */
+void pattern_check(Node *arm, Type *t) {
+    PatBinds bs = {{0}, NULL};
+    pat_check(arm->c, t, &bs);
+    arm->list = bs.nodes;
+}

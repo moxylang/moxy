@@ -1,0 +1,28 @@
+enum Shape {
+    Circle(double r),
+    Square(double side),
+    Label(string text),
+    Empty
+}
+
+void main() {
+    Shape s = Shape::Empty;
+    match s {
+        Shape::Circle(x) | Shape::Square(y) => print("round or square"),
+        Shape::Circle(x) | Shape::Label(x) => print(x),
+        Shape::Circle(x) | Shape::Empty => print("circle or nothing"),
+        Shape::Square(v) | Shape::Square(v) => print("twice"),
+        _ => print("other"),
+    }
+    match s {
+        Shape::Square(a) if a > 0.0 => print("a"),
+        Shape::Label(t) => print(t),
+        Shape::Circle(r) | Shape::Square(r) => print(r),
+        _ => print("other"),
+    }
+    match s {
+        Shape::Circle(n) | Shape::Square(n) if n > 1.0 => print("big"),
+        Shape::Label(k) | Shape::Label(k) => print(k),
+        _ => print("other"),
+    }
+}

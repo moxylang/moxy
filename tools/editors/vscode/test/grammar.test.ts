@@ -61,6 +61,7 @@ const src = [
   "@type FILE;", // 13
   'test "adds" {', // 14
   "int test = test2(test);", // 15
+  "  Some(Point{ .x = 0 }) | None if ok => go(),", // 16
 ];
 
 has(src, 0, "include", "keyword.control.directive");
@@ -106,6 +107,9 @@ has(src, 13, "type", "storage.type.annotation");
 has(src, 14, "test", "keyword.other.test");
 has(src, 14, "adds", "string.quoted.double");
 not(src, 15, "test", "keyword");
+has(src, 16, "if", "keyword.control");
+has(src, 16, "=>", "keyword.operator.arrow");
+not(src, 16, "Point", "comment");
 
 console.log(`${checks - failures}/${checks} grammar checks passed`);
 process.exit(failures ? 1 : 0);

@@ -117,50 +117,6 @@ static int match_ahead(void) {
     }
 }
 
-static Node *parse_pattern(Node *arm) {
-    Token *t = peek();
-    if ((t->kind == T_IDENT && strcmp(t->text, "_") == 0) || t->kind == K_DEFAULT || t->kind == K_ELSE) {
-        next();
-        arm->name = xstrdup("_");
-        return arm;
-    }
-    if (t->kind == T_IDENT && peek_at(1)->kind != P_DOT && peek_at(1)->kind != P_ARROW) {
-        int save = P.pos;
-        next();
-        Buf b = {0};
-        buf_put(&b, t->text);
-        while (at(P_COLONCOLON) && peek_at(1)->kind == T_IDENT) {
-            next();
-            buf_put(&b, "::");
-            buf_put(&b, next()->text);
-        }
-        char *path = buf_take(&b);
-        int is_variant = strchr(path, ':') || strcmp(path, "Ok") == 0 || strcmp(path, "Err") == 0 ||
-                         (at(P_LPAREN) && path[0] >= 'A' && path[0] <= 'Z');
-        if (at(P_LPAREN) && is_variant) {
-            next();
-            arm->name = path;
-            while (!at(P_RPAREN)) {
-                Token *bt = expect(T_IDENT, "a binding name or '_'");
-                Node *bind = mk(N_IDENT, bt->loc);
-                bind->name = xstrdup(bt->text);
-                vec_push(arm->list, bind);
-                if (!accept(P_COMMA)) break;
-            }
-            expect(P_RPAREN, "')'");
-            return arm;
-        }
-        if (is_variant) {
-            arm->name = path;
-            return arm;
-        }
-        free(path);
-        P.pos = save;
-    }
-    arm->b = parse_ternary();
-    return arm;
-}
-
 Node *parse_arm_body(void) {
     if (at(P_LBRACE)) {
         Node *b = parse_block();
@@ -200,8 +156,12 @@ static Node *parse_match(void) {
     while (!at(P_RBRACE)) {
         if (at(T_EOF)) fail(kw->loc, "unclosed match");
         Node *arm = mk(N_ARM, peek()->loc);
-        parse_pattern(arm);
-        expect(P_FATARROW, "'=>' after match pattern");
+        int saved_arrow = P.arm_arrow;
+        P.arm_arrow = arm_arrow();
+        arm->c = parse_pattern(1);
+        if (accept(K_IF)) arm->b = parse_assign();
+        P.arm_arrow = saved_arrow;
+        expect(P_FATARROW, arm->b ? "'=>' after the guard" : "'=>' after match pattern");
         arm->a = parse_arm_body();
         vec_push(m->list, arm);
     }

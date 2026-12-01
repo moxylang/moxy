@@ -1,0 +1,62 @@
+enum Shape {
+    Circle(double r),
+    Rect(double w, double h),
+    Empty
+}
+
+string size(Shape s) {
+    match s {
+        Shape::Circle(r) if r > 10.0 => return "big circle",
+        Shape::Circle(r) => return "circle \(r)",
+        Shape::Rect(w, h) if w == h => return "square",
+        Shape::Rect(_, _) => return "rect",
+        Shape::Empty => return "empty",
+    }
+}
+
+string sign(int n) {
+    match n {
+        0 => return "zero",
+        n if n > 0 => return "positive",
+        _ => return "negative",
+    }
+}
+
+string word(string s) {
+    match s {
+        w if w.len() > 5 => return "long \(w)",
+        "hi" => return "greeting",
+        _ => return "other",
+    }
+}
+
+int limit = 3;
+
+void main() {
+    assert(size(Shape::Circle(20.0)) == "big circle");
+    assert(size(Shape::Circle(2.0)) == "circle 2.0");
+    assert(size(Shape::Rect(2.0, 2.0)) == "square");
+    assert(size(Shape::Rect(2.0, 3.0)) == "rect");
+    assert(size(Shape::Empty) == "empty");
+    assert(sign(0) == "zero" && sign(5) == "positive" && sign(-5) == "negative");
+    assert(word("banana!") == "long banana!");
+    assert(word("hi") == "greeting" && word("yo") == "other");
+
+    // a guard can read outer variables, and a failed guard falls through to the next arm
+    int count = 0;
+    for i in 0..6 {
+        match i {
+            x if x < limit => count += 1,
+            _ => count += 10,
+        }
+    }
+    assert(count == 33);
+
+    // a guard on an optional's payload
+    int? maybe = 7;
+    match maybe {
+        Some(v) if v % 2 == 0 => print("even"),
+        Some(v) => print("odd \(v)"),
+        None => print("none"),
+    }
+}

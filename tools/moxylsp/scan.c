@@ -325,13 +325,70 @@ static void bindings(Scan *s, int open, int close, int to) {
     }
 }
 
+/* the '{' of the block holding token k, or -1 when k is inside parentheses */
+static int enclosing_brace(const Scan *s, int k) {
+    for (int m = k - 1; m >= 0; m--) {
+        if ((scan_is(s, m, ")") || scan_is(s, m, "]") || scan_is(s, m, "}")) && s->match[m] >= 0) m = s->match[m];
+        else if (scan_is(s, m, "{")) return m;
+        else if (scan_is(s, m, "(") || scan_is(s, m, "[")) return -1;
+    }
+    return -1;
+}
+
+/* the '{' opens a match's arms: `match x {` */
+static int match_brace(const Scan *s, int open) {
+    for (int m = open - 1; m >= 0; m--) {
+        if (scan_is(s, m, ";") || scan_is(s, m, "{") || scan_is(s, m, "}") || scan_is(s, m, "=>")) return 0;
+        if ((scan_is(s, m, ")") || scan_is(s, m, "]")) && s->match[m] >= 0) m = s->match[m];
+        else if (scan_is(s, m, "match")) return 1;
+    }
+    return 0;
+}
+
+/* where the pattern ending at the arm's '=>' starts: after the arm before it */
+static int arm_start(const Scan *s, int arrow, int open) {
+    for (int m = arrow - 1; m > open; m--) {
+        if ((scan_is(s, m, ")") || scan_is(s, m, "]")) && s->match[m] >= 0) {
+            m = s->match[m];
+        } else if (scan_is(s, m, "}") && s->match[m] >= 0) {
+            /* Point{ ... } belongs to the pattern; any other block ended the arm before */
+            if (!is_id(s, s->match[m] - 1)) return m + 1;
+            m = s->match[m];
+        } else if (scan_is(s, m, ",") || scan_is(s, m, ";")) {
+            return m + 1;
+        }
+    }
+    return open + 1;
+}
+
+/* names a match pattern binds: lowercase names that are not called, qualified,
+   a field after '.', or inside the guard */
+static void pattern_bindings(Scan *s, int from, int arrow, int to) {
+    for (int k = from; k < arrow; k++) {
+        if (scan_is(s, k, "if")) return;
+        if (!is_id(s, k) || reserved_tok(s, k) || scan_tok_eq(s, k, "_")) continue;
+        char c = s->text[s->toks[k].start];
+        if (!(c >= 'a' && c <= 'z') && c != '_') continue;
+        if (scan_is(s, k + 1, "(") || scan_is(s, k + 1, "::") || scan_is(s, k + 1, "{") || scan_is(s, k + 1, ".")) continue;
+        if (scan_is(s, k - 1, "::") || scan_is(s, k - 1, ".")) continue;
+        decl_add(s, k, DK_LOCAL, k, to, 0);
+    }
+}
+
 static void arrows(Scan *s, int a, int b) {
     for (int k = a; k <= b && k < s->ntoks; k++) {
-        if (!scan_is(s, k, "=>") || !scan_is(s, k - 1, ")") || s->match[k - 1] < 0) continue;
-        int open = s->match[k - 1], close = k - 1;
+        if (!scan_is(s, k, "=>")) continue;
         int to = body_end(s, k + 1);
-        if (is_id(s, open - 1) && !reserved_tok(s, open - 1)) bindings(s, open, close, to);
-        else params(s, open, close, to);
+        int open = enclosing_brace(s, k);
+        if (open >= 0 && match_brace(s, open)) {
+            int from = arm_start(s, k, open);
+            pattern_bindings(s, from, k, to);
+            continue;
+        }
+        if (!scan_is(s, k - 1, ")") || s->match[k - 1] < 0) continue;
+        int po = s->match[k - 1], close = k - 1;
+        if (is_id(s, po - 1) && !reserved_tok(s, po - 1)) bindings(s, po, close, to);
+        else params(s, po, close, to);
     }
 }
 

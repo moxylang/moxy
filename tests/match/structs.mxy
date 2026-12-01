@@ -1,0 +1,74 @@
+struct Point {
+    int x;
+    int y;
+}
+
+ref struct Node {
+    string label;
+    int weight;
+    Node? next;
+}
+
+enum Event {
+    Click(Point at),
+    Key(char c)
+}
+
+string where(Point p) {
+    match p {
+        Point{ .x = 0, .y = 0 } => return "origin",
+        Point{ .x = 0, .y = y } => return "on the y axis at \(y)",
+        Point{ .y = 0 } => return "on the x axis",
+        Point{ .x = x, .y = y } if x == y => return "diagonal",
+        _ => return "somewhere",
+    }
+}
+
+string node(Node n) {
+    match n {
+        Node{ .label = "root" } => return "the root",
+        Node{ .weight = 0, .next = None } => return "a light leaf",
+        Node{ .next = Some(Node{ .label = l }) } => return "points at \(l)",
+        Node{ .label = l, .weight = w } => return "\(l) weighs \(w)",
+    }
+}
+
+string event(Event e) {
+    match e {
+        Event::Click(Point{ .x = 0, .y = _ }) => return "left edge",
+        Event::Click(Point{ .x = x, .y = y }) => return "click \(x),\(y)",
+        Event::Key('q') | Event::Key('Q') => return "quit",
+        Event::Key(c) => return "key \(c)",
+    }
+}
+
+string first(Node? n) {
+    match n {
+        Some(Node{ .label = l }) => return l,
+        None => return "-",
+    }
+}
+
+void main() {
+    assert(where(Point{ .x = 0, .y = 0 }) == "origin");
+    assert(where(Point{ .x = 0, .y = 4 }) == "on the y axis at 4");
+    assert(where(Point{ .x = 3, .y = 0 }) == "on the x axis");
+    assert(where(Point{ .x = 2, .y = 2 }) == "diagonal");
+    assert(where(Point{ .x = 1, .y = 2 }) == "somewhere");
+
+    Node leaf = Node{ .label = "leaf", .weight = 0, .next = null };
+    Node mid = Node{ .label = "mid", .weight = 2, .next = leaf };
+    Node root = Node{ .label = "root", .weight = 1, .next = mid };
+    Node lone = Node{ .label = "lone", .weight = 5, .next = null };
+    assert(node(root) == "the root");
+    assert(node(leaf) == "a light leaf");
+    assert(node(mid) == "points at leaf");
+    assert(node(lone) == "lone weighs 5");
+
+    assert(event(Event::Click(Point{ .x = 0, .y = 9 })) == "left edge");
+    assert(event(Event::Click(Point{ .x = 1, .y = 2 })) == "click 1,2");
+    assert(event(Event::Key('Q')) == "quit" && event(Event::Key('x')) == "key x");
+    assert(first(mid) == "mid");
+    Node? nobody = null;
+    assert(first(nobody) == "-");
+}

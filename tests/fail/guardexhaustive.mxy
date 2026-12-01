@@ -1,0 +1,38 @@
+struct Point {
+    int x;
+    int y;
+}
+
+enum Light { Red, Amber, Green }
+
+void main() {
+    Light l = Light::Red;
+    match l {
+        Light::Red => print("stop"),
+        Light::Amber => print("wait"),
+        Light::Green if true => print("go"),
+    }
+    int? n = 3;
+    match n {
+        Some(v) if v > 0 => print("positive"),
+        None => print("none"),
+    }
+    int k = 2;
+    match k {
+        x if x > 0 => print("positive"),
+        0 => print("zero"),
+    }
+    Result<int>? r = null;
+    match r {
+        Some(Ok(_)) => print("ok"),
+        None => print("none"),
+    }
+    Point p = Point{ .x = 1, .y = 2 };
+    match p {
+        Point{ .x = 0 } => print("left"),
+    }
+    bool b = true;
+    match b {
+        true => print("yes"),
+    }
+}

@@ -1,0 +1,118 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* match patterns: `_`, names, literals, Variant(p, ...), Type{ .field = p, ... }, p | p.
+   A literal is parsed above `|`, so `1 | 2` is two alternatives; `(A | B)` is one value. */
+
+static Node *pp_new(int kind, Loc loc) {
+    Node *p = mk(N_PAT, loc);
+    p->op = kind;
+    return p;
+}
+
+/* the token after a bare name ends the pattern there: `Empty =>`, `x,`, `None)` */
+static int pp_name_ends(TokKind k) {
+    switch (k) {
+    case P_FATARROW: case P_PIPE: case P_COMMA: case P_RPAREN: case P_RBRACE: case K_IF:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static int pp_capitalized(const char *path) { return path[0] >= 'A' && path[0] <= 'Z'; }
+
+static Node *pp_payload(Node *p) {
+    expect(P_LPAREN, "'('");
+    while (!at(P_RPAREN)) {
+        vec_push(p->list, parse_pattern(0));
+        if (!accept(P_COMMA)) break;
+    }
+    expect(P_RPAREN, "')' to close the pattern");
+    return p;
+}
+
+/* Point{ .x = 0, .y = y } */
+static Node *pp_fields(Node *p) {
+    expect(P_LBRACE, "'{'");
+    while (!at(P_RBRACE)) {
+        Token *dot = expect(P_DOT, "'.field = pattern' in a struct pattern");
+        Token *f = expect(T_IDENT, "a field name");
+        expect(P_ASSIGN, "'=' after the field name");
+        Node *d = mk(N_DESIG, dot->loc);
+        d->name = xstrdup(f->text);
+        d->a = parse_pattern(0);
+        vec_push(p->list, d);
+        if (!accept(P_COMMA)) break;
+    }
+    expect(P_RBRACE, "'}' to close the struct pattern");
+    return p;
+}
+
+static Node *pp_one(int top) {
+    Token *t = peek();
+    if ((t->kind == T_IDENT && strcmp(t->text, "_") == 0) || (top && (t->kind == K_DEFAULT || t->kind == K_ELSE))) {
+        next();
+        return pp_new(PK_WILD, t->loc);
+    }
+    if (t->kind == T_IDENT && peek_at(1)->kind != P_DOT && peek_at(1)->kind != P_ARROW) {
+        int save = P.pos;
+        next();
+        Buf b = {0};
+        buf_put(&b, t->text);
+        while (at(P_COLONCOLON) && peek_at(1)->kind == T_IDENT) {
+            next();
+            buf_put(&b, "::");
+            buf_put(&b, next()->text);
+        }
+        char *path = buf_take(&b);
+        int pathlike = strchr(path, ':') || pp_capitalized(path);
+        if (at(P_LPAREN) && (pathlike || strcmp(path, "Ok") == 0 || strcmp(path, "Err") == 0)) {
+            Node *p = pp_new(PK_CTOR, t->loc);
+            p->name = path;
+            return pp_payload(p);
+        }
+        if (at(P_LBRACE) && pathlike && (peek_at(1)->kind == P_DOT || peek_at(1)->kind == P_RBRACE)) {
+            Node *p = pp_new(PK_STRUCT, t->loc);
+            p->name = path;
+            return pp_fields(p);
+        }
+        if (pp_name_ends(peek()->kind)) {
+            Node *p = pp_new(PK_NAME, t->loc);
+            p->name = path;
+            return p;
+        }
+        free(path);
+        P.pos = save;
+    }
+    Node *p = pp_new(PK_LIT, t->loc);
+    p->a = parse_binary(binary_prec(P_PIPE) + 1);
+    return p;
+}
+
+Node *parse_pattern(int top) {
+    Node *first = pp_one(top);
+    if (!at(P_PIPE)) return first;
+    Node *alts = pp_new(PK_OR, first->loc);
+    vec_push(alts->list, first);
+    while (accept(P_PIPE)) vec_push(alts->list, pp_one(top));
+    return alts;
+}
+
+/* the '=>' that ends the arm starting here: a parenthesized pattern or guard just
+   before it is not a lambda's parameter list */
+int arm_arrow(void) {
+    int depth = 0;
+    for (int i = P.pos; i < P.len; i++) {
+        TokKind k = P.toks[i].kind;
+        if (k == T_EOF) break;
+        if (k == P_LPAREN || k == P_LBRACKET || k == P_LBRACE) depth++;
+        else if (k == P_RPAREN || k == P_RBRACKET || k == P_RBRACE) {
+            if (--depth < 0) break;
+        } else if (k == P_FATARROW && depth == 0) {
+            return i;
+        }
+    }
+    return -1;
+}

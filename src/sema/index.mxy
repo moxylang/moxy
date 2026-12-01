@@ -442,7 +442,15 @@ Type *check_unwrap(Node *n);
 Type *check_coalesce(Node *n, Type *expected);
 Type *check_optchain(Node **slot, Type *expected);
 Type *check_opt_compare(Node *n, Type *a, Type *b);
-void match_opt(Node *n, Type *t);
+
+/* pattern.mxy, cover.mxy: match patterns and what they cover */
+void pattern_check(Node *arm, Type *t);
+void match_cover(Node *n, Type *t);
+int pat_ctors(Type *t);
+int pat_arity(Type *t, int c);
+Type *pat_sub(Type *t, int c, int i);
+int pat_slots(Type *s);
+Node *pat_slot(Type *s, int slot);
 
 /* try.mxy: postfix ? */
 Type *try_typed(Node *n, Type *t);
@@ -474,6 +482,8 @@ int type_implements(Type *t, TypeRef *iface, Loc loc);
 #include "lambda.mxy"
 #include "macro.mxy"
 #include "match.mxy"
+#include "pattern.mxy"
+#include "cover.mxy"
 #include "method.mxy"
 #include "narrow.mxy"
 #include "opt.mxy"

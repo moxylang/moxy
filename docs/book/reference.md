@@ -722,7 +722,7 @@ defer fclose(f);
 
 ## Pattern matching
 
-`match` branches on enums, `Result`s, optionals, integers, chars, strings and bools:
+`match` branches on enums, `Result`s, optionals, structs, integers, chars, strings and bools:
 
 ```c
 match shape {
@@ -741,11 +741,76 @@ match code {
 }
 ```
 
-- A pattern binds each payload value by position. Use `_` to skip a value.
 - An arm's body is a statement or a block, followed by `,` or a newline.
-- An optional matches `Some(v) =>` and `None =>`.
-- Matching an enum, `Result`, optional or `bool` must cover every case or include `_ =>`; anything else must include `_ =>`. A missing case is a compile error that names it.
 - `break` and `continue` inside an arm apply to the enclosing loop.
+- Arms are tried in order; the first that matches runs.
+
+### Patterns
+
+| Pattern | Matches |
+|---|---|
+| `_` | anything |
+| `name` | anything, and binds it to `name` |
+| `0`, `-1`, `'a'`, `"text"`, `true`, `MAX` | a value equal to the literal or constant |
+| `Shape::Circle(p)`, `Circle(p)` | that variant, with its values matching `p, ...` by position |
+| `Some(p)`, `None` | an optional with a value matching `p`, or without one |
+| `Ok(p)`, `Err(p)` | a `Result` |
+| `Point{ .x = p, .y = q }` | a struct or `ref struct` whose named fields match; fields left out match anything |
+| `p1 \| p2` | either pattern |
+
+Patterns nest, so payloads and fields can hold any pattern:
+
+```c
+match lookup(key) {
+    Some(Ok(0)) => print("zero"),
+    Some(Ok(n)) => print("found", n),
+    Some(Err(e)) => print("failed:", e),
+    None => print("missing"),
+}
+
+match event {
+    Event::Click(Point{ .x = 0, .y = _ }) => print("left edge"),
+    Event::Click(Point{ .x = x, .y = y }) => print("click", x, y),
+    Event::Key('q') | Event::Key('Q') => quit(),
+    Event::Key(c) => print("key", c),
+}
+```
+
+A bare name is a constructor of the matched type when it has one by that name (a variant, `Some`, `None`, `Ok`, `Err`); otherwise a name starting with a lowercase letter or `_` binds, and any other name is a constant compared by value. So `Red` and `MAX` compare, while `n` binds. To compare against a lowercase variable, use a guard: `x if x == limit =>`.
+
+A struct pattern names the struct's type, `Point{ ... }` or `geo::Point{ ... }`; it cannot read `weak` or atomic fields, or the fields of a `shared ref struct`.
+
+### Alternatives
+
+`p1 | p2 =>` matches either. Every alternative binds the same names, at the same types; the binding takes its value from whichever alternative matched:
+
+```c
+match shape {
+    Circle(size) | Square(size) => print("size", size),
+    Rect(w, h) => print(w, h),
+    Empty => {},
+}
+```
+
+Inside a pattern, `|` separates alternatives, so `1 | 2 =>` matches 1 or 2. Parenthesize to use C's bitwise or as a value: `(FLAG_A | FLAG_B) =>`. Arm bodies are ordinary C, where `|` keeps its meaning.
+
+### Guards
+
+`pattern if cond =>` runs the arm only when `cond` holds. The guard sees the pattern's bindings; when it fails, matching continues with the next arm:
+
+```c
+match n {
+    0 => print("zero"),
+    x if x > 0 => print("positive"),
+    _ => print("negative"),
+}
+```
+
+### Exhaustiveness
+
+Matching an enum, `Result`, optional, `bool` or struct must cover every value, or include `_ =>`; anything else (numbers, chars, strings) must include `_ =>`. A missing case is a compile error that names it (`missing Some(Err(_))`). A guarded arm never counts as covering its pattern, since its guard may fail.
+
+An arm that can never run, because earlier unguarded arms already match everything it would, is a compile error, as is an alternative that earlier patterns already cover.
 
 ## Optionals
 

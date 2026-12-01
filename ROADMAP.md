@@ -62,9 +62,9 @@ Generics and methods come first because the standard library, the memory work an
 
 ### Pattern matching
 
-- [ ] Guards: `n if n > 0 =>`.
-- [ ] Several patterns in one arm: `1 | 2 =>`, `Circle(_) | Square(_) =>`.
-- [ ] Nested and struct patterns: `Some(Point{ .x = 0, .y = y }) =>`, enum payloads inside enums, literals inside payloads.
+- [x] Guards: `n if n > 0 =>`. The guard reads the bindings in place; one that needs temporaries runs into a flag first. Guarded arms never count toward exhaustiveness.
+- [x] Several patterns in one arm: `1 | 2 =>`, `Circle(_) | Square(_) =>`. Alternatives bind the same names at the same types; `(A | B)` is still a bitwise-or value.
+- [x] Nested and struct patterns: `Some(Point{ .x = 0, .y = y }) =>`, enum payloads inside enums, literals inside payloads. Coverage uses the usefulness algorithm, so unreachable arms are errors and missing cases are spelled out (`missing Some(Err(_))`).
 
 ## Phase 2: memory model
 

@@ -178,6 +178,14 @@ void main() {
     }
     auto sq = (int v) => v * v;
     print(sq(add(total, 1)));
+    match sq(3) {
+        big if big > 9 => print(big),
+        _ => print(0)
+    }
+    match s {
+        Shape{ .sides = 3, .name = nm } if nm != "" => print(nm),
+        _ => print(1)
+    }
 }
 `;
 
@@ -225,6 +233,15 @@ try {
 
   r = await def(at(main, "shade)", 1));
   eq(r.range.start, { line: 23, character: 13 }, "match binding");
+
+  r = await def(at(main, "big)", 0));
+  eq(r.range.start, { line: 29, character: 8 }, "match binding with a guard");
+
+  r = await def(at(main, "big >", 0));
+  eq(r.range.start, { line: 29, character: 8 }, "binding read in the guard");
+
+  r = await def(at(main, "nm)", 0));
+  eq(r.range.start, { line: 33, character: 35 }, "binding in a struct pattern");
 
   r = await def(at(main, "v * v", 0, 4));
   eq(r.range.start, { line: 26, character: 19 }, "lambda parameter");

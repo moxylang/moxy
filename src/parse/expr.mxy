@@ -169,7 +169,7 @@ Node *parse_initializer(void) {
 static int lambda_ahead(void) {
     if (!at(P_LPAREN)) return 0;
     int close = match_paren(P.pos);
-    return close > 0 && P.toks[close + 1].kind == P_FATARROW;
+    return close > 0 && P.toks[close + 1].kind == P_FATARROW && close + 1 != P.arm_arrow;
 }
 
 static Node *parse_lambda(void) {

@@ -27,6 +27,7 @@ vim.api.nvim_buf_set_lines(0, 0, -1, false, {
   "// note",
   'test "adds" {',
   "int test = 1;",
+  "  Some(Point{ .x = 0 }) | None if ok => go(),",
 })
 vim.cmd("syntax sync fromstart")
 local function group(line, col)
@@ -43,6 +44,8 @@ check(group(5, 4) == "moxyComment", "comment " .. group(5, 4))
 check(group(6, 1) == "moxyKeyword", "test block keyword " .. group(6, 1))
 check(group(6, 7) == "moxyString", "test block name " .. group(6, 7))
 check(group(7, 5) ~= "moxyKeyword", "a variable named test " .. group(7, 5))
+check(group(8, 32) == "moxyKeyword" or group(8, 32) == "moxyConditional", "guard keyword " .. group(8, 32))
+check(group(8, 38) == "moxyOperator", "arrow after a guard " .. group(8, 38))
 
 -- setup builds a server config
 local server = require("moxy").config({ compiler = "/opt/moxy" })

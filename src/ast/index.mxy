@@ -122,7 +122,8 @@ typedef enum {
     N_CASE,        /* a value, b = range end (gnu) | NULL */
     N_DEFAULT,
     N_MATCH,       /* a scrutinee, list = N_ARM */
-    N_ARM,         /* name = pattern path ("Shape::Circle", "Ok", "_"), list = bindings (N_IDENT), b = literal pattern, a = body */
+    N_ARM,         /* c = pattern (N_PAT), b = guard | NULL, a = body; sema fills list = the arm's bindings (N_PAT PK_BIND) */
+    N_PAT,         /* a pattern: op = PK_* below */
     N_DEFER,       /* a = statement */
     N_SELECT,      /* list = N_SELARM */
     N_SELARM,      /* op = SEL_*, name = binding (recv), a = channel or timeout, b = value (send), d = body */
@@ -209,6 +210,13 @@ enum {
     F_MOVEFREE = 1 << 25, /* N_IDENT with F_MOVE: nothing in its scope runs after without it, so a move drops its release */
     F_ATOMIC = 1 << 26,   /* field of a shared ref struct: read and written with atomic operations, no lock */
 };
+
+/* patterns (N_PAT op). PK_NAME is a bare name sema resolves into a variant, a constant or a binding.
+   PK_CTOR: name = path ("Shape::Circle", "Some", "Ok"), list = payload patterns; sema sets builtin = the
+   constructor's index. PK_STRUCT: name = type path, list = N_DESIG (name = field, a = pattern; sema
+   sets op = the field's slot).
+   PK_LIT: a = the value. PK_BIND: name, sym. PK_OR: list = alternatives. */
+enum { PK_WILD, PK_NAME, PK_BIND, PK_LIT, PK_CTOR, PK_STRUCT, PK_OR };
 
 /* select arms (N_SELARM op) */
 enum { SEL_RECV, SEL_SEND, SEL_TIMEOUT, SEL_DEFAULT };

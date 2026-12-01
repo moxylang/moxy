@@ -1,0 +1,4 @@
+Point has no field 'z'
+field 'x' is named twice in this pattern
+pattern 'Size' cannot match a value of type Point
+a pattern cannot read the weak field 'parent'

@@ -1,0 +1,7 @@
+match is not exhaustive; missing Light::Green
+a guarded arm never counts as covering its pattern
+match is not exhaustive; missing Some(_)
+match on this value needs a '_ =>' arm
+match is not exhaustive; missing false
+match is not exhaustive; missing Some(Err(_))
+match on Point needs a '_ =>' arm
