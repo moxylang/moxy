@@ -17,5 +17,5 @@ void main() {
     putenv("MOXY_THREADS=1");
     Future<Box> f = make(7);
     Box b = await f;
-    print(b.n, b.name);
+    lock (b) { print(b.n, b.name); }
 }
