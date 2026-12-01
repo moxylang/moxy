@@ -32,6 +32,16 @@
 
 ### Concurrency
 
+- `async` functions: `async T name(params) { ... }` (also `async void`, methods on `ref struct`s, `static` methods, and lambdas `async (x) => ...`). A call runs on the calling thread at once, until it first waits, then returns a `Future<T>`; the thread switches between its async calls only where they wait. Plain `ref struct`s, slices and any other value may be passed, captured and returned, with no `shared` or `lock`. `await` in `main` runs the thread's async calls until it has its value; a pool task's async calls stay on its worker. An async call's `Future` can't cross threads (a compile error where the type shows it, a runtime panic otherwise). Without fibers (`-DMXY_NO_FIBERS`, other targets) an async call runs to its end inside the call. `async` is contextual: C code using it as a name still compiles.
+- `all(fs)`, `race(fs)` (the others are cancelled) and `f.timeout(ms)` (a `Future<T?>`, null and `f` cancelled when it runs late), over async calls and pool futures alike.
+- `await f()?` now means `(await f())?`, and `await f()!` means `(await f())!`; before, `?` and `!` applied to the Future and failed to compile.
+- A host run loop (a GUI's) can drive async calls: `mxy_async_run()`, a pollable `mxy_async_fd()` and a `mxy_async_notify(fn, arg)` callback.
+- `sleep_ms` and `time_sleep` park an async call, a pool task, or `main` once it has made an async call, instead of blocking the thread; a cancelled one returns early.
+- `Future` methods: a method that returns `Future<T>` (or is `async`) called on a `ref struct` now gives the `Future`; before, its call was typed as the bare `T`. On a value type it is an error.
+- Timed waits on fibers are kept in a doubly linked list placed from the latest deadline instead of a list walked from the earliest: 10,000 async calls each sleeping 50 ms finish in 91 ms instead of 615 ms (Apple M1 Max).
+- A pool task cancelled before it started can be awaited (it gives the zero value) instead of waiting forever; only `race` and `timeout`, which cancel Futures that other handles still hold, could reach that.
+- Under ThreadSanitizer, fiber switches are announced (`__tsan_switch_to_fiber`), so programs that use futures can be checked with `-fsanitize=thread`.
+
 - Reference counts are plain (non-atomic) until a value crosses threads through a future, a channel or a lock; only then is it marked shared and counted atomically. A plain `ref struct` can't cross threads; declare it `shared ref struct`.
 - Waiting tasks park on fibers instead of blocking a pool worker. `std/net` and `std/http` sockets wait on the pool's event loop (kqueue, epoll; WSAPoll on Windows, untested).
 - Futures run on a work-stealing pool sized to the CPU count (`MOXY_THREADS` overrides) instead of one OS thread each.

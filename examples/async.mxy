@@ -1,39 +1,64 @@
-// Async / Futures example
+// async functions for waiting, Future functions for parallel work
 // Run with: moxy run examples/async.mxy
+//
+// A crawler-shaped program: several "fetches" wait at once on one thread,
+// sharing a plain ref struct with no `shared` and no `lock`, while a
+// checksum runs in parallel on the thread pool.
+#include "std/time.mxy"
 
-Future<int> compute(int x) {
-    return x * 2;
+// plain: async calls run on this thread, so they may all change it
+ref struct Crawl {
+    string[] log;
+    map[string, int] sizes;
 }
 
-Future<string> greet(string name) {
-    return name;
+// stands in for a network fetch: waits, then records what it got
+async int fetch(Crawl c, string url, long ms) {
+    c.log.push("start \(url)");
+    sleep_ms(ms); // parks: the other fetches run meanwhile
+    int size = url.len() * 100;
+    c.sizes[url] = size;
+    c.log.push("done  \(url)");
+    return size;
 }
 
-Future<void> do_work() {
-    return;
+// CPU work: a task on the pool, in parallel with everything above
+Future<long> checksum(long n) {
+    long h = 0;
+    for i in 0..n { h = (h * 31 + i) % 1000003; }
+    return h;
 }
 
-Future<int> add_one(int x) {
-    return x + 1;
+async Result<int> fetch_checked(Crawl c, string url) {
+    int size = await fetch(c, url, 5);
+    if (size > 1000) { return Err("\(url) is too big"); }
+    return Ok(size);
+}
+
+Result<int> total(Crawl c) {
+    // `await f()?` awaits, then returns early on Err
+    int a = await fetch_checked(c, "/a")?;
+    int b = await fetch_checked(c, "/about")?;
+    return Ok(a + b);
 }
 
 void main() {
-    // basic int future
-    int val = await compute(21);
-    print(val);
+    Crawl c = Crawl{ .log = [], .sizes = {} };
+    Future<long> sum = checksum(2000000);
 
-    // string future
-    string msg = await greet("hello from a thread");
-    print(msg);
+    // each fetch runs until it first waits; all() waits for every one
+    int[] sizes = await all([fetch(c, "/", 30), fetch(c, "/docs", 10), fetch(c, "/blog", 20)]);
+    print(sizes);
+    for line in c.log { print(line); }
 
-    // void future (side-effect only)
-    await do_work();
+    // the first to finish wins; the others are cancelled
+    int first = await race([fetch(c, "/slow", 200), fetch(c, "/fast", 5)]);
+    print("first:", first);
 
-    // chained awaits
-    int a = await compute(10);
-    int b = await add_one(a);
-    print(a);
-    print(b);
+    // null when it takes too long (and the fetch is cancelled)
+    int? quick = await fetch(c, "/very-slow", 500).timeout(20);
+    print("timed out:", quick == null);
 
-    print("done");
+    print(total(c));
+    print("checksum:", await sum);
 }

@@ -182,7 +182,11 @@ Narrowing ends at an assignment, so `if (n != null) { n = find(); print(n.name);
 | `chan<T> has no method '<name>'` (+ help: channels have `send(value)`, `recv()` and `close()`) | |
 | `sent value: expected <type>, found <type>` | `c.send("text")` on a `chan<int>` |
 | `cancelled() takes no arguments` | |
-| warning `this Future is dropped at once, which cancels the call` (+ help) | a `Future` function called as a statement; dropping the handle cancels the task. Keep the handle and `await` it, or call a plain function |
+| warning `this Future is dropped at once, which cancels the call` (+ help) | a `Future` function, or an `async` function or lambda, called as a statement; dropping the handle cancels the call (an async call runs until it first waits, and is cancelled there). Keep the handle and `await` it, or call a plain function |
+| `Future<T> has no method '<name>'` (+ help: a Future has `timeout(ms)`) | a method on a `Future` other than `timeout`; await it for its value |
+| `timeout() takes 1 argument, got <n>`, `timeout takes milliseconds as an integer, found <type>` | `f.timeout(ms)` |
+| `'async' marks a function: async T name(...) { ... }`, `'async' marks a function, not a parameter`, `'async' marks a function, not a field` | `async` before a variable, typedef, parameter or field |
+| `'<method>' returns a Future, so its receiver must be a ref struct` (+ help) | an `async` (or `Future`) method in an `impl` of a value type: its `self` points at the caller's variable, which may be gone before the call finishes. Use a `ref struct`, or a `static` method that takes the value |
 | `assert takes a condition and an optional message`, `panic takes one message`, `string(...) takes one value` | |
 | `'<T>' is not a struct defined in Moxy` | `T{...}` literals need a Moxy struct |
 
@@ -307,6 +311,7 @@ Values that cross into a task, out of one or through a channel must be safe to s
 | `<type> can't be captured by a lambda passed to future '<f>' ('<name>'): ...` | a lambda written as a `Future` argument that captures a plain `ref struct` |
 | `<type> can't be held by shared ref struct '<S>' (field '<f>'): ...` | a field of a `shared ref struct` that is or holds a plain `ref struct` |
 | `<type> can't be passed to future '<f>' (parameter '<p>'): it is a slice, a view of storage this thread keeps using` (+ help: `.to_list()`) | a slice parameter, or a type holding one, crossing threads |
+| `<type> can't be passed to future '<f>': it is an async call's Future, which stays on the thread that called it` (+ help) | an `async` call's `Future` (or a list, slice or optional of them) given to a `Future` function. Also `can't be returned from future '<f>'`, `can't be sent on a channel`, `can't be stored in shared ref struct <S>` and `can't be captured by a lambda passed to future '<f>' ('<name>')`. Await it on its own thread and pass the result, or make the receiver `async`. The compiler knows a `Future` is an async call's when it comes from one directly or from a variable initialized with one; elsewhere the runtime panics as it crosses |
 | `field '<f>' of shared ref struct <S> is written outside a lock` (+ help: write the field inside `lock (x) { ... }`) | assigning a field, `++`/`--`, `&x.f` or a mutating method (`x.items.push(v)`), outside `lock` on that object. Copy an object reached through another (`a.b.c = 1`) into a local and lock that |
 | `field '<f>' of shared ref struct <S> is lent by address to a method outside a lock` (+ help: call the method inside `lock (x) { ... }`) | a value method called on a struct field (`x.pos.len()`) receives the field itself |
 | `field '<f>' of shared ref struct <S> is read outside a lock` (+ help: read it inside `lock (x) { ... }`) | reading a field that holds a counted value (string, list, map, closure, object, a value holding one, or a type parameter) outside `lock` on the variable it is reached through; another thread could replace it and free the value being read. A lambda's body is outside the lock it is written in. Scalars and `atomic` fields need no lock |
@@ -353,6 +358,11 @@ panic: index 10 out of range for list of length 3
 | `read through a dead unowned reference` | reading an `unowned` field after its object was freed (debug builds only) |
 | `call through an empty dyn value` | calling a method on a `dyn` variable that was never given a value |
 | `await on a null future` | |
+| `an async call's Future crossed into another thread (<how>); it stays on the thread that called it` | an `async` call's `Future` the compiler couldn't see (in a list declared `Future<T>[]`, a struct field, a closure) was passed to a `Future` function, returned from one, sent on a channel or stored in a `shared ref struct` |
+| `await on an async call's Future on a thread other than the one that called it; ...`, `waiting on an async call's Future on a thread other than ...` | an `async` call's `Future` reached another thread through a global (globals aren't checked) and was awaited, or given to `all`, `race` or `timeout`, there |
+| `await on an unfinished async call while holding a lock; ...` | inside `lock (x) { ... }` (or with a `std/sync` lock held) code can't switch away, so nothing else on the thread could finish the async call. Await it after the block |
+| `race of no futures: nothing could finish first` | `race([])` |
+| `a null future in all or race`, `a null future in timeout`, `timeout on a null future` | |
 | `send on a null channel`, `receive from a null channel`, `close of a null channel` | a `chan<T>` variable that was declared but never given a channel |
 | `channel capacity <n> is negative` | `chan<int>(-1)` |
 | `select has no channel to wait on` | every channel in a `select` without `default` or `timeout` is `null`, so it would wait forever |

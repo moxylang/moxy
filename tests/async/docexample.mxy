@@ -1,0 +1,21 @@
+// the first example of Async functions in docs/book/reference.md
+#include "std/time.mxy"
+
+ref struct Page {
+    string url;
+    string[] lines;
+}
+
+async int fetch(Page p, long ms) {
+    p.lines.push("asked for \(p.url)");
+    sleep_ms(ms); // waits; other async calls run meanwhile
+    p.lines.push("got \(p.url)");
+    return p.lines.len();
+}
+
+void main() {
+    Page p = Page{ .url = "/a", .lines = [] };
+    Future<int> a = fetch(p, 20); // runs until sleep_ms, then returns
+    Future<int> b = fetch(p, 10);
+    print(await a + await b); // 6
+}

@@ -51,7 +51,7 @@ C is fast, portable and everywhere, but daily work in it means hand-rolled dynam
 | `enum Shape { Circle(double r) }` + `match` | a tag enum, a union, and a `switch` |
 | `Result<int> parse(string s)` | out-parameters and error codes |
 | `(int x) => x + k` | a function plus a context struct |
-| `Future<T>` / `await` | pthread boilerplate |
+| `async` / `Future<T>` / `await` | callbacks, event loops, pthread boilerplate |
 | `defer fclose(f);` | `goto cleanup` |
 
 The generated C is clean enough to read and debug, and `moxy emit file.mxy` shows it.
@@ -218,7 +218,10 @@ root.children.push(leaf);
 FILE *f = fopen(path, "r");
 defer fclose(f);              // runs however the scope exits
 
-Future<int> work(int n) { ... }
+async string fetch(Page p) { ... }   // waits on this thread; shares p freely
+string[] pages = await all([fetch(home), fetch(about)]);
+
+Future<int> work(int n) { ... }      // parallel CPU work on the thread pool
 Future<int> a = work(1);
 Future<int> b = work(2);
 print(await a + await b);
