@@ -1,0 +1,8 @@
+// the runtime owns mxy_ names, so a program can't define or declare a function with one
+int mxy_twice(int x) { return x * 2; }
+static int mxy_hidden(int x);
+namespace mxy_box { int inner() { return 1; } }
+
+void main() {
+    print(mxy_twice(2));
+}

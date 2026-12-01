@@ -74,6 +74,7 @@ print(x)           // fine
 | `'<name>' is already declared` | two different things share a name in the same namespace |
 | `function '<name>' is defined twice` (+ note) | two bodies for one function; definitions in different `#if` branches are allowed |
 | `global '<name>' is defined twice` | two initialized definitions of one global |
+| `function '<name>': names starting with mxy_ are reserved`, `global '<name>': names starting with mxy_ are reserved` | the runtime owns the `mxy_` prefix, so a program can't define or declare a function or global with it (also when the name is a namespace); `extern` declarations of runtime functions and globals are fine |
 | `redefinition of struct '<name>'` | two bodies for one struct outside of different `#if` branches |
 | `struct '<name>' cannot contain itself` | a struct field of its own type by value; use a pointer or a `ref struct` |
 | `typedef '<name>' refers to itself` | a cyclic typedef |
