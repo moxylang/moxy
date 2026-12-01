@@ -79,6 +79,7 @@ typedef struct mxy_ctx {
     mxy_drops drops;
     mxy_drops sharing;
     const char *why;
+    void *catching;    /* the panic boundary of the code running here (catch.h) */
 #ifdef MXY_GATES
     mxy_gate_state gates; /* the gates open in the task parked here (runtime/arena.h) */
 #endif
@@ -272,6 +273,7 @@ MXY_FN void mxy_fiber_switch(mxy_fibers *fb, mxy_ctx *to) {
     me->drops = mxy_dropping;
     me->sharing = mxy_sharing;
     me->why = mxy_share_why;
+    me->catching = mxy_catching;
 #ifdef MXY_GATES
     me->gates = mxy_gate_leave();
     mxy_gate_resume(to->gates);
@@ -283,6 +285,7 @@ MXY_FN void mxy_fiber_switch(mxy_fibers *fb, mxy_ctx *to) {
     mxy_dropping = to->drops;
     mxy_sharing = to->sharing;
     mxy_share_why = to->why;
+    mxy_catching = to->catching;
     mxy_my_parker = &to->parker;
 #ifdef MXY_ASAN
     __sanitizer_start_switch_fiber(&me->fake, to->bottom, to->extent);

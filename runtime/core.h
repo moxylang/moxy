@@ -159,9 +159,33 @@ MXY_INLINE void *mxy_take(void *slot) {
     return v;
 }
 
+/* the panic boundary in force on this thread (runtime/catch.h): an actor
+   message, a spawn block or a parallel loop's chunk, where a panic fails that
+   work instead of ending the program */
+#ifdef MXY_THREADS
+static MXY_TLS void *mxy_catching __attribute__((unused));
+static int64_t mxy_caught __attribute__((unused)); /* panics caught so far, for the leak report */
+MXY_FN void mxy_catch_panic(const char *where, const char *msg);
+#endif
+
 MXY_FN MXY_NORETURN void mxy_panic(const char *where, const char *fmt, ...) {
-    fflush(stdout);
     va_list ap;
+#ifdef MXY_THREADS
+    if (mxy_catching) {
+        char small[512];
+        va_start(ap, fmt);
+        int n = vsnprintf(small, sizeof small, fmt, ap);
+        va_end(ap);
+        char *text = small;
+        if (n >= (int)sizeof small && (text = (char *)malloc((size_t)n + 1)) != NULL) {
+            va_start(ap, fmt);
+            vsnprintf(text, (size_t)n + 1, fmt, ap);
+            va_end(ap);
+        }
+        mxy_catch_panic(where, text ? text : small);
+    }
+#endif
+    fflush(stdout);
     va_start(ap, fmt);
     fputs("panic: ", stderr);
     vfprintf(stderr, fmt, ap);

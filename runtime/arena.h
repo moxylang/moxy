@@ -88,6 +88,7 @@ typedef struct mxy_gate {
     struct mxy_gate *up;    /* the gate open around it on this thread */
     int depth;              /* 1 + up's; the heap is 0. -1: the record of a closed gate (debug) */
     int pieces;             /* debug record: chunks still inaccessible */
+    int arena;              /* an Arena's (std/arena.mxy): left, not closed, when a panic unwinds it */
     const char *loc;        /* the gate's place in the source */
     int dirty;              /* may hold a reference to something older: drops run */
     mxy_dropjob *skipped;   /* drops put off while clean */
@@ -506,6 +507,7 @@ MXY_FN void mxy_gate_open(mxy_gate *g, const char *loc) {
     g->up = mxy_gate_top;
     g->depth = g->up ? g->up->depth + 1 : 1;
     g->pieces = 0;
+    g->arena = 0;
     g->loc = loc;
     g->skipped = NULL;
     g->nskipped = g->capskipped = 0;
@@ -579,6 +581,7 @@ MXY_FN void *mxy_arena_new(void) {
     mxy_arena *a = (mxy_arena *)mxy_zalloc(sizeof(mxy_arena));
     a->g.depth = MXY_ARENA_SHUT;
     a->g.dirty = 1;
+    a->g.arena = 1;
     return a;
 }
 

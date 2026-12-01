@@ -85,6 +85,13 @@ MXY_FN void mxy_leaks(void (*drop_globals)(void)) {
     }
     if (left) fputs("  = help: objects that hold each other strongly are never freed; make the back-pointer weak or unowned"
               " (MOXY_LEAKS=0 turns this report off)\n", stderr);
+#ifdef MXY_THREADS
+    int64_t caught = __atomic_load_n(&mxy_caught, __ATOMIC_RELAXED);
+    if (left && caught)
+        fprintf(stderr, "  = note: %lld panic%s caught in actor messages, spawn blocks or parallel loops; what their unwound"
+                        " frames held was never released and may be listed here\n",
+                (long long)caught, caught == 1 ? " was" : "s were");
+#endif
     free(all);
 #else
     (void)drop_globals;

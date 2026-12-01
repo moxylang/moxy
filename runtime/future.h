@@ -2,8 +2,8 @@
    the pool (pool.h) and returns its handle; handles are reference counted, and
    dropping the last one cancels the task. */
 #ifdef MXY_THREADS
-MXY_FN mxy_future *mxy_future_spawn(const mxy_vw *vw, void *args, void (*run)(void *, void *),
-                                    void (*drop_args)(void *)) {
+/* a task not yet submitted: mxy_pool_submit runs it */
+MXY_FN mxy_future *mxy_future_make(const mxy_vw *vw, void *args, void (*run)(void *, void *), void (*drop_args)(void *)) {
     mxy_pool_start();
 #ifdef MXY_GATES
     mxy_gate_adopted(); /* the handle is on the heap, held by the code of a gate (runtime/arena.h) */
@@ -18,6 +18,12 @@ MXY_FN mxy_future *mxy_future_spawn(const mxy_vw *vw, void *args, void (*run)(vo
     f->drop_args = drop_args;
     f->result = (char *)f + head;
     if (mxy_ndirty) mxy_globals_share();
+    return f;
+}
+
+MXY_FN mxy_future *mxy_future_spawn(const mxy_vw *vw, void *args, void (*run)(void *, void *),
+                                    void (*drop_args)(void *)) {
+    mxy_future *f = mxy_future_make(vw, args, run, drop_args);
     mxy_pool_submit(f);
     return f;
 }
@@ -72,8 +78,23 @@ MXY_FN MXY_NORETURN void mxy_future_astray(const char *loc, const char *what) {
                    "(await it there, or make the work a Future function)", what);
 }
 
-/* the result, borrowed from the task; a task nobody started yet runs here */
-MXY_FN void *mxy_future_await(mxy_future *f, const char *loc) {
+MXY_FN void mxy_actor_wait_begin(mxy_future *f, const char *loc);
+MXY_FN void mxy_actor_wait_end(void);
+
+/* a failed message or spawn block: its panic, raised again in the awaiter */
+MXY_FN void *mxy_future_settled(mxy_future *f, void *r, const char *loc) {
+    if (__atomic_load_n(&f->state, __ATOMIC_ACQUIRE) == MXY_TASK_DONE && __builtin_expect(f->failed != NULL, 0)) {
+        __atomic_store_n(&f->reported, 1, __ATOMIC_RELEASE);
+        char what[256];
+        snprintf(what, sizeof what, "%s, awaited", f->what ? f->what : "a task");
+        mxy_repanic(f->failed, what, loc);
+    }
+    return r;
+}
+
+/* the result, borrowed from the task, without looking at a failure; a task
+   nobody started yet runs here */
+MXY_FN void *mxy_future_get(mxy_future *f, const char *loc) {
     if (!f) mxy_panic(loc, "await on a null future");
     if (f->home && f->home != &mxy_thread_tag) mxy_future_astray(loc, "await on");
     int s = __atomic_load_n(&f->state, __ATOMIC_ACQUIRE);
@@ -85,7 +106,30 @@ MXY_FN void *mxy_future_await(mxy_future *f, const char *loc) {
         mxy_task_run(f);
         return f->result;
     }
-    return mxy_future_wait(f);
+    /* an actor's message awaited by another actor's: the wait is noted, so
+       one that closes a cycle of actors awaiting each other panics */
+    int noted = f->mbox && mxy_cur_task && mxy_cur_task->mbox;
+    if (noted) mxy_actor_wait_begin(f, loc);
+    void *r = mxy_future_wait(f);
+    if (noted) mxy_actor_wait_end();
+    return r;
+}
+
+MXY_FN void *mxy_future_await(mxy_future *f, const char *loc) { return mxy_future_settled(f, mxy_future_get(f, loc), loc); }
+
+/* a combinator's input failed: the combinator fails the same way */
+MXY_FN int mxy_future_pass_failure(mxy_future *from) {
+    if (__atomic_load_n(&from->state, __ATOMIC_ACQUIRE) != MXY_TASK_DONE || !from->failed) return 0;
+    mxy_future *me = mxy_cur_task;
+    __atomic_store_n(&from->reported, 1, __ATOMIC_RELEASE);
+    if (me && !me->failed) {
+        size_t n = strlen(from->failed) + 1;
+        me->failed = (char *)mxy_alloc(n);
+        memcpy(me->failed, from->failed, n);
+        me->what = from->what;
+        me->sent = from->sent;
+    }
+    return 1;
 }
 
 MXY_INLINE mxy_future *mxy_future_retain(mxy_future *f) {
@@ -98,7 +142,10 @@ MXY_INLINE mxy_future *mxy_future_retain(mxy_future *f) {
 
 MXY_FN void mxy_future_release(mxy_future *f) {
     if (!f) return;
-    if (__atomic_sub_fetch(&f->handles, 1, __ATOMIC_ACQ_REL) == 0) mxy_task_cancel(f);
+    if (__atomic_sub_fetch(&f->handles, 1, __ATOMIC_ACQ_REL) == 0) {
+        mxy_task_cancel(f);
+        if (__atomic_load_n(&f->state, __ATOMIC_ACQUIRE) == MXY_TASK_DONE && f->failed) mxy_task_report(f);
+    }
     mxy_task_unref(f);
 }
 
@@ -217,7 +264,8 @@ MXY_FN void mxy_all_run(void *a, void *out) {
     mxy_combine *c = (mxy_combine *)a;
     mxy_list *l = c->vw->size ? mxy_list_new(c->vw, c->n) : NULL;
     for (int64_t i = 0; i < c->n; i++) {
-        void *r = mxy_future_await(c->fs[i], c->loc);
+        void *r = mxy_future_get(c->fs[i], c->loc);
+        if (mxy_future_pass_failure(c->fs[i])) break;
         if (l) mxy_list_push(&l, c->vw, r, 0);
     }
     if (l) memcpy(out, &l, sizeof l); /* all() of Future<void>s gives nothing */
@@ -232,7 +280,8 @@ MXY_FN void mxy_race_run(void *a, void *out) {
     mxy_combine *c = (mxy_combine *)a;
     int i = mxy_future_any(c->fs, c->n, 0, c->loc);
     if (i < 0) return;
-    if (c->vw->size && __atomic_load_n(&c->fs[i]->state, __ATOMIC_ACQUIRE) == MXY_TASK_DONE)
+    if (mxy_future_pass_failure(c->fs[i])) i = -1;
+    else if (c->vw->size && __atomic_load_n(&c->fs[i]->state, __ATOMIC_ACQUIRE) == MXY_TASK_DONE)
         mxy_vw_copy(c->vw, out, c->fs[i]->result);
     for (int64_t k = 0; k < c->n; k++)
         if (k != i) mxy_task_cancel(c->fs[k]);
@@ -248,6 +297,7 @@ MXY_FN void mxy_timeout_run(void *a, void *out) {
     mxy_combine *c = (mxy_combine *)a;
     mxy_future *f = c->fs[0];
     int i = mxy_future_any(c->fs, 1, mxy_now_ms() + (double)c->ms + 0.001, c->loc);
+    if (i == 0 && mxy_future_pass_failure(f)) return;
     if (i == 0 && __atomic_load_n(&f->state, __ATOMIC_ACQUIRE) == MXY_TASK_DONE) {
         if (c->tag >= 0) ((char *)out)[c->tag] = 1;
         if (c->vw->size) mxy_vw_copy(c->vw, (char *)out + c->val, f->result);
@@ -260,5 +310,37 @@ MXY_FN mxy_future *mxy_future_timeout(mxy_future *f, int64_t ms, const mxy_vw *v
                                       const char *loc) {
     if (!f) mxy_panic(loc, "timeout on a null future");
     return mxy_combine_start(&f, 1, vw, out, mxy_timeout_run, ms < 0 ? 0 : ms, tag, val, loc);
+}
+#endif
+
+#ifdef MXY_THREADS
+/* f.result(): f's value as Ok, or Err with the panic that failed it (an actor
+   message or a spawn block), instead of raising the panic in the awaiter.
+   c->tag, c->val and c->ms hold the offsets of the Result's ok, val and err */
+MXY_FN void mxy_result_run(void *a, void *out) {
+    mxy_combine *c = (mxy_combine *)a;
+    mxy_future *f = c->fs[0];
+    void *r = mxy_future_get(f, c->loc);
+    if (__atomic_load_n(&f->state, __ATOMIC_ACQUIRE) == MXY_TASK_DONE && f->failed) {
+        __atomic_store_n(&f->reported, 1, __ATOMIC_RELEASE);
+        mxy_buf b = {0};
+        mxy_buf_printf(&b, "%s\n  in %s", f->failed, f->what ? f->what : "a task");
+        mxy_str e = mxy_str_from_buf(&b);
+        memcpy((char *)out + c->ms, &e, sizeof e);
+        return;
+    }
+    if (mxy_cancelled() && __atomic_load_n(&f->state, __ATOMIC_ACQUIRE) != MXY_TASK_DONE) {
+        mxy_str e = mxy_str_from("cancelled before it finished");
+        memcpy((char *)out + c->ms, &e, sizeof e);
+        return;
+    }
+    ((char *)out)[c->tag] = 1;
+    if (c->vw->size) mxy_vw_copy(c->vw, (char *)out + c->val, r);
+}
+
+MXY_FN mxy_future *mxy_future_result(mxy_future *f, const mxy_vw *vw, const mxy_vw *out, int64_t ok, int64_t val, int64_t err,
+                                     const char *loc) {
+    if (!f) mxy_panic(loc, "result() on a null future");
+    return mxy_combine_start(&f, 1, vw, out, mxy_result_run, err, ok, val, loc);
 }
 #endif

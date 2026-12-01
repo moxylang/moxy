@@ -13,6 +13,19 @@ MXY_FN mxy_list *mxy_args(void) {
 
 /* values: "(left: .., right: ..)" for a failed comparison, or NULL */
 MXY_FN MXY_NORETURN void mxy_assert_fail(const char *loc, const char *expr, mxy_buf *values, mxy_str msg) {
+#ifdef MXY_THREADS
+    if (mxy_catching) {
+        char t[1024];
+        snprintf(t, sizeof t, "assertion failed: %s%s%.*s%s%s", expr, values && values->data ? " " : "",
+                 values && values->data ? (int)values->len : 0, values && values->data ? values->data : "",
+                 msg ? "\n  message: " : "", msg ? msg : "");
+        if (values) {
+            free(values->data);
+            values->data = NULL;
+        }
+        mxy_catch_panic(loc, t);
+    }
+#endif
     fflush(stdout);
     fprintf(stderr, "assertion failed: %s", expr);
     if (values && values->data) fprintf(stderr, " %.*s", (int)values->len, values->data);
