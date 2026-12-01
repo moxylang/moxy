@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include "std/time.mxy"
 
 // a message waits with its actor busy, so actors awaiting each other can't
 // both finish: the await that closes the cycle panics, naming every await in it
@@ -17,6 +18,9 @@ actor Back {
     void meet(Front f) { self.front = f; }
     int call_front() {
         Front f = self.front!;
+        // Front's around() sent this and then awaits it; give that await time to
+        // be noted, so this one is the await that closes the cycle and reports
+        sleep_ms(100);
         return await f.plain();
     }
 }

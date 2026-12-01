@@ -1,10 +1,10 @@
 1
-deadlock: actor Back awaits actor Front at tests/actors/deadlock.mxy:20:16, and actor Front awaits actor Back at tests/actors/deadlock.mxy:10:16
+deadlock: actor Back awaits actor Front at tests/actors/deadlock.mxy:24:16, and actor Front awaits actor Back at tests/actors/deadlock.mxy:11:16
   in actor Back's call_front(), awaited
-  at tests/actors/deadlock.mxy:10:16
+  at tests/actors/deadlock.mxy:11:16
   in actor Front's around()
 1
 deadlock: actor Selfish awaits a message to itself, which can't start until this one ends; call the method on self instead
-  at tests/actors/deadlock.mxy:27:16
+  at tests/actors/deadlock.mxy:31:16
   in actor Selfish's me()
 2
