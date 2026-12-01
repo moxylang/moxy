@@ -5,7 +5,8 @@
    objects made there that are still alive, and the object keeps a pointer to it
    after its fields so the count can drop when the object dies. When main
    returns, mxy_leaks prints every site with objects left. Release builds pass
-   NULL and track nothing. MOXY_LEAKS=0 turns the report off. */
+   NULL and track nothing. MOXY_LEAKS=0 turns the report off. With --cycles
+   the collector runs first (cycle.h), so only what it can't free is listed. */
 typedef struct mxy_site {
     const char *at;
     const char *name; /* the type, set on the first allocation */
@@ -51,8 +52,16 @@ MXY_INLINE void mxy_site_died(mxy_site *s) {
 MXY_FN void mxy_leaks(void (*drop_globals)(void)) {
 #if MXY_DEBUG
     const char *env = getenv("MOXY_LEAKS");
-    if (env && strcmp(env, "0") == 0) return;
+    if (env && strcmp(env, "0") == 0) {
+#ifdef MXY_CYCLES
+        mxy_cyc_exit();
+#endif
+        return;
+    }
     if (drop_globals) drop_globals();
+#ifdef MXY_CYCLES
+    mxy_cyc_exit(); /* garbage cycles aren't leaks; with the globals gone, more of them are garbage */
+#endif
     int64_t n = 0, left = 0;
     for (mxy_site *s = __atomic_load_n(&mxy_sites, __ATOMIC_ACQUIRE); s; s = s->next) {
         n++;
@@ -79,5 +88,8 @@ MXY_FN void mxy_leaks(void (*drop_globals)(void)) {
     free(all);
 #else
     (void)drop_globals;
+#ifdef MXY_CYCLES
+    mxy_cyc_exit();
+#endif
 #endif
 }

@@ -235,6 +235,10 @@ MXY_FN void mxy_task_exec(mxy_future *f) {
     if (__atomic_compare_exchange_n(&f->state, &s, MXY_TASK_RUNNING, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         mxy_task_run(f);
     mxy_task_unref(f);
+#ifdef MXY_CYCLES
+    /* this thread's garbage cycles, before the leak report can count the task done */
+    mxy_cycles_collect();
+#endif
     __atomic_fetch_sub(&mxy_pool.live, 1, __ATOMIC_ACQ_REL);
 }
 

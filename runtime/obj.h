@@ -20,8 +20,10 @@
    release code in another translation unit is reported as a leak.
 
    `share` marks what the fields hold shared (generated only in programs that
-   start threads), and `sendable` is set for a `shared ref struct`: only those
-   may cross into another thread. */
+   start threads, and under --cycles, whose collector walks fields with it),
+   and `sendable` is set for a `shared ref struct`: only those may cross into
+   another thread. With --cycles, `cyc` is set for the types that can be part
+   of a cycle (cycle.h). */
 typedef struct mxy_type {
     void (*drop)(void *self);
     void (*fmt)(mxy_buf *b, const void *self);
@@ -30,6 +32,9 @@ typedef struct mxy_type {
     int track;
     void (*share)(void *self);
     int sendable;
+#ifdef MXY_CYCLES
+    const struct mxy_cyc *cyc;
+#endif
 } mxy_type;
 
 typedef struct mxy_obj {
@@ -49,8 +54,26 @@ typedef struct mxy_obj {
 MXY_INLINE size_t mxy_obj_site_at(const mxy_type *t) { return (t->size + sizeof(void *) - 1) & ~(sizeof(void *) - 1); }
 MXY_INLINE mxy_site **mxy_obj_site(const mxy_type *t, void *o) { return (mxy_site **)((char *)o + mxy_obj_site_at(t)); }
 
+#ifdef MXY_CYCLES
+MXY_FN size_t mxy_cyc_size(const mxy_type *t);
+MXY_FN void mxy_cyc_tick(void);
+MXY_FN void mxy_cyc_kept(mxy_obj *o);
+MXY_FN int mxy_cyc_dead(mxy_obj *o);
+MXY_FN int mxy_cyc_gone(mxy_obj *o);
+#endif
+
 MXY_FN void *mxy_obj_new(const mxy_type *t, mxy_site *site) {
     mxy_obj *o;
+#ifdef MXY_CYCLES
+    mxy_cyc_tick();
+    if (t->cyc) {
+        o = (mxy_obj *)mxy_zalloc(mxy_cyc_size(t));
+        if (t->track) {
+            *mxy_obj_site(t, o) = site;
+            mxy_site_born(site, t->name);
+        }
+    } else
+#endif
     if (t->track) {
         o = (mxy_obj *)mxy_zalloc(mxy_obj_site_at(t) + sizeof(mxy_site *));
         *mxy_obj_site(t, o) = site;
@@ -124,6 +147,9 @@ MXY_INLINE void mxy_obj_release(void *p) {
     }
     o->count = c -= MXY_OBJ_STRONG;
     if (!(c & MXY_OBJ_STRONG_MASK)) mxy_drop_deep(o, mxy_obj_finish);
+#ifdef MXY_CYCLES
+    else if (o->type->cyc) mxy_cyc_kept(o);
+#endif
 }
 
 /* `x = T{...}` (reuse in place): when the variable at `slot` holds the only
@@ -160,6 +186,9 @@ MXY_FN void *mxy_obj_weak_load(void *p) {
     if (c & MXY_OBJ_IMMORTAL) return o;
     if (MXY_OBJ_PLAIN(c)) {
         if (!(c & MXY_OBJ_STRONG_MASK)) return NULL;
+#ifdef MXY_CYCLES
+        if (mxy_cyc_dead(o)) return NULL;
+#endif
         o->count = c + MXY_OBJ_STRONG;
         return o;
     }
@@ -182,6 +211,12 @@ MXY_FN void mxy_obj_share_fields(void *p) {
 /* marks the object shared, then what its fields hold */
 MXY_FN void mxy_obj_share(void *p) {
     mxy_obj *o = (mxy_obj *)p;
+#ifdef MXY_CYCLES
+    if (mxy_cyc_visit) {
+        if (o) mxy_cyc_visit(o);
+        return;
+    }
+#endif
     if (!o) return;
     uint64_t c = __atomic_load_n(&o->count, __ATOMIC_RELAXED);
     if (!MXY_OBJ_PLAIN(c)) return;
@@ -219,6 +254,10 @@ MXY_INLINE void *mxy_obj_unowned_get(void *p, const char *loc) {
     mxy_obj *o = (mxy_obj *)p;
     if (o && !(__atomic_load_n(&o->count, __ATOMIC_ACQUIRE) & (MXY_OBJ_STRONG_MASK | MXY_OBJ_IMMORTAL)))
         mxy_panic(loc, "read through a dead unowned reference");
+#ifdef MXY_CYCLES
+    if (o && MXY_OBJ_PLAIN(__atomic_load_n(&o->count, __ATOMIC_RELAXED)) && mxy_cyc_gone(o))
+        mxy_panic(loc, "read through an unowned reference to an object the cycle collector is freeing");
+#endif
 #else
     (void)loc;
 #endif

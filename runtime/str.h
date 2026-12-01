@@ -58,6 +58,9 @@ MXY_INLINE void mxy_str_release(mxy_str s) {
 #endif
 
 MXY_INLINE void mxy_str_share(mxy_str s) {
+#ifdef MXY_CYCLES
+    if (mxy_cyc_visit) return; /* a string holds no objects */
+#endif
     if (s) mxy_rc_mark(&MXY_STRHDR(s)->rc);
 }
 

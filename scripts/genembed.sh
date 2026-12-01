@@ -1,5 +1,5 @@
 #!/bin/sh
-# Embed VERSION, runtime/*.h and std/*.mxy into src/embed/data.mxy
+# Embed VERSION, runtime/*.h (cycle.h apart) and std/*.mxy into src/embed/data.mxy
 set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,6 +22,11 @@ escape() {
     done
     echo "    \"\";"
     echo
+    echo "/* added after the runtime only for programs built with --cycles */"
+    echo "static const char runtime_cycles_src[] ="
+    escape "$ROOT/runtime/cycle.h"
+    echo "    \"\";"
+    echo
     echo "typedef struct {"
     echo "    const char *path;"
     echo "    const char *source;"
@@ -37,6 +42,8 @@ escape() {
     echo "};"
     echo
     echo "const char *embed_runtime(void) { return runtime_src; }"
+    echo
+    echo "const char *embed_runtime_cycles(void) { return runtime_cycles_src; }"
     echo
     echo "int embed_std_count(void) { return (int)(sizeof(std_entries) / sizeof(std_entries[0])); }"
     echo

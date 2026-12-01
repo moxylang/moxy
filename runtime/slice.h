@@ -148,6 +148,9 @@ MXY_FN void mxy_fmtp_slice(mxy_buf *b, const void *p, int nested) {
 /* a view of a list shares the list; a view of a C array, the elements it sees */
 MXY_FN void mxy_slice_share(mxy_slice s) {
     if (s.owner) mxy_list_share(s.owner);
+#ifdef MXY_CYCLES
+    else if (mxy_cyc_visit) return; /* the view holds no references of its own */
+#endif
     else if (s.vw->share)
         for (int64_t i = 0; i < s.len; i++) s.vw->share(s.data + (size_t)i * s.vw->size);
 }

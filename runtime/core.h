@@ -83,8 +83,30 @@ MXY_INLINE int mxy_rc_shared(int64_t *rc) {
     return c < 0 || (c & MXY_RC_SHARED);
 }
 
+/* --cycles (cycle.h): while the collector walks an object's fields with the
+   share helpers, a value is looked into instead of marked, and only when this
+   thread holds it once (what else holds it is outside what the walk can see;
+   mxy_cyc_held notes that, so the collector looks again later) */
+#ifdef MXY_CYCLES
+static MXY_TLS void (*mxy_cyc_visit)(void *obj) __attribute__((unused));
+static MXY_TLS int mxy_cyc_held __attribute__((unused));
+MXY_FN void mxy_cyc_exit(void);
+MXY_FN long long mxy_cycles_collect(void);
+#else
+/* std/cycles in a program built without the collector */
+MXY_FN long long mxy_cycles_collect(void) { return 0; }
+MXY_FN bool mxy_cycles_enabled(void) { return false; }
+#endif
+
 /* marks the count shared; true if it wasn't (so what it holds needs marking too) */
 MXY_INLINE int mxy_rc_mark(int64_t *rc) {
+#ifdef MXY_CYCLES
+    if (mxy_cyc_visit) {
+        if (mxy_rc_unique(rc)) return 1;
+        if (!mxy_rc_shared(rc)) mxy_cyc_held = 1;
+        return 0;
+    }
+#endif
     if (mxy_rc_shared(rc)) return 0;
     __atomic_fetch_or(rc, MXY_RC_SHARED, __ATOMIC_RELAXED);
     return 1;

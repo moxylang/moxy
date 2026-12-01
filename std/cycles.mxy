@@ -1,0 +1,20 @@
+// std/cycles.mxy — the cycle collector, for programs built with --cycles
+// (moxy build/run/test --cycles, or `cycles: true` under build: in moxy.yaml).
+// Without it these do nothing: collect() returns 0 and enabled() false.
+//
+//     long n = cycles::collect(); // this thread's garbage cycles, freed now
+
+extern long long mxy_cycles_collect();
+extern bool mxy_cycles_enabled();
+
+namespace cycles {
+
+    // collects this thread's garbage cycles now instead of at the next threshold;
+    // returns how many objects it freed. Ref structs that crossed into another
+    // thread are never collected.
+    long collect() { return (long)mxy_cycles_collect(); }
+
+    // whether the program was built with the collector
+    bool enabled() { return mxy_cycles_enabled(); }
+
+}

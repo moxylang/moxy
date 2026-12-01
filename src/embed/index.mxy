@@ -6,4 +6,7 @@ int embed_std_count(void);
 /* the C runtime prepended to every generated program */
 const char *embed_runtime(void);
 
+/* the cycle collector (runtime/cycle.h), appended to the runtime under --cycles */
+const char *embed_runtime_cycles(void);
+
 #include "data.mxy"
