@@ -112,6 +112,22 @@ Type *check_raw(Node **slot, Type *expected) {
     return t;
 }
 
+/* `None` and `Some(v)` as values, where an optional is expected: None is the empty
+   optional, like null. Elsewhere an undeclared None or Some is left to C, which may
+   define one (X11 has a None) */
+static int undeclared(Node *e, const char *name) {
+    return e->kind == N_IDENT && !e->builtin && str_eq(e->name, name) && !lookup_quiet(name);
+}
+
+int none_name(Node *e) { return undeclared(e, "None"); }
+
+/* Some(v) where an optional is expected is v itself; the conversion to T? wraps it */
+Node *some_value(Node *call, Type *expected) {
+    if (!expected || type_unqual(expected)->kind != TY_OPT) return NULL;
+    if (call->list.len != 1 || !undeclared(call->a, "Some")) return NULL;
+    return call->list.items[0];
+}
+
 /* the hint after an error about using T? where a T is needed */
 void opt_hint(Node *e) {
     Type *u = type_unqual(e->type);

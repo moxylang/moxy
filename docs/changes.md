@@ -34,6 +34,8 @@
 - Exhaustiveness looks through nested patterns and names what is missing (`missing Some(Err(_))`); a guarded arm never counts as covering its pattern. **Behavior change:** an unreachable arm (after `_`, a repeated variant, or anything earlier arms cover) is now a compile error instead of a warning, and so is an alternative earlier patterns cover.
 - **Behavior change:** in a pattern, `|` separates alternatives; `1 | 2 =>` used to match the value 3. Parenthesize for C's bitwise or: `(A | B) =>`. A lowercase name that isn't a variant now binds the value (`x if x > 0 =>`) instead of comparing against a variable of that name.
 
+- `None` and `Some(v)` are values where an optional is expected (`p = None;`, `return Some(x);`, `x == None`), as they are patterns in `match`. Before, `None` passed the checker and reached the C compiler undeclared.
+
 ### Concurrency
 
 - `async` functions: `async T name(params) { ... }` (also `async void`, methods on `ref struct`s, `static` methods, and lambdas `async (x) => ...`). A call runs on the calling thread at once, until it first waits, then returns a `Future<T>`; the thread switches between its async calls only where they wait. Plain `ref struct`s, slices and any other value may be passed, captured and returned, with no `shared` or `lock`. `await` in `main` runs the thread's async calls until it has its value; a pool task's async calls stay on its worker. An async call's `Future` can't cross threads (a compile error where the type shows it, a runtime panic otherwise). Without fibers (`-DMXY_NO_FIBERS`, other targets) an async call runs to its end inside the call. `async` is contextual: C code using it as a name still compiles.

@@ -828,7 +828,7 @@ match n { Some(v) => print(v.name), None => print("missing") }
 Node m = n!;                                // panics with a location if null
 ```
 
-- A value converts to its optional where one is expected (`int? x = 5;`, `return node;`), and so does `null`. Optionals of different number types convert like the numbers (`i32?` to `long?`).
+- A value converts to its optional where one is expected (`int? x = 5;`, `return node;`), and so does `null`. Where an optional is expected, `None` is `null` and `Some(v)` is `v` (`p = None;`, `return Some(x);`, `x == None`); elsewhere an undeclared `None` or `Some` is left to C. Optionals of different number types convert like the numbers (`i32?` to `long?`).
 - A `T?` can't be used as a `T`: `x + 1`, `x.name`, `x[0]`, `x(1)` and `int y = x;` on an `int?` are errors until the compiler has proved `x` isn't null.
 - `==` and `!=` compare an optional with `null`, with another optional of the same type (two nulls are equal), or with a value. `print` shows the value or `null`.
 - An optional `ref struct`, closure or C pointer is a nullable pointer, with no extra storage. Any other `T?` is a struct holding a flag and the value (`mxy_opt_int`, with fields `some` and `val`).

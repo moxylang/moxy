@@ -1,0 +1,48 @@
+// None and Some(v) as values wherever an optional is expected; a None that C defines
+// is still C's where no optional is expected
+#define None 0L
+
+ref struct Item { int v; }
+struct Box { Item? n; int? k; }
+
+Item? pick(bool b) {
+    if (b) return Item{ .v = 1 };
+    return None;
+}
+
+int? half(int x) {
+    if (x % 2) return None;
+    return Some(x / 2);
+}
+
+bool empty(Item? p) { return p == None; }
+
+void main() {
+    Item? p = Item{ .v = 1 };
+    p = None;
+    print(p == null, p == None, None == p, p != None);
+
+    int? x = None;
+    print(x, x == None);
+    x = 4;
+    x = None;
+    print(x);
+
+    print(pick(false) == null, empty(None), empty(pick(true)));
+    print(half(8), half(3));
+
+    Box b = Box{ .n = None, .k = None };
+    print(b.n == null, b.k);
+
+    bool yes = true;
+    Item? q = yes ? None : p;
+    int?[] xs = [Some(1), None];
+    print(q == None, xs);
+
+    Item? r = Some(Item{ .v = 7 });
+    string? s = Some("s");
+    print(r!.v, s);
+
+    long w = None;
+    print(w);
+}

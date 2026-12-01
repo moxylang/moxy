@@ -458,6 +458,8 @@ void null_target_clear(void);
 void may_be_null(Node *v, Type *to);
 void null_by_default(Loc decl, const char *name, Type *t, TypeRef *tref, Loc site);
 Type *check_raw(Node **slot, Type *expected);
+int none_name(Node *e);
+Node *some_value(Node *call, Type *expected);
 void opt_hint(Node *e);
 int coerce_opt(Node **slot, Type *to, const char *what);
 Type *check_unwrap(Node *n);
