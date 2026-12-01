@@ -1,0 +1,19 @@
+// a const parameter of an actor method, an async function or an async lambda was
+// copied into a const field of the message's argument struct, which C cannot assign
+actor Counter {
+    long n;
+
+    void add(const long k) { self.n += k; }
+
+    long get() { return self.n; }
+}
+
+async long twice(const long k) { return k * 2; }
+
+int main() {
+    Counter c = Counter{ .n = 1 };
+    c.add(41);
+    print(await c.get());
+    print(await twice(21));
+    return 0;
+}
