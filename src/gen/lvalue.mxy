@@ -72,10 +72,18 @@ static int side_effect_free(Node *n) {
 
 /* stores an owned value into a managed slot, releasing what was there */
 static CExpr store_managed(Node *target, CExpr val, Type *t, Ctx *c) {
+    /* the retain for a store into a global is for the global, which is on the
+       heap: made with the heap as the target, an older value it retains doesn't
+       turn the gate the code runs in dirty (runtime/arena.h, mxy_gate_saw) */
+    Sym *g = target->kind == N_IDENT ? target->sym : NULL;
+    int heapward = prog.gates && !val.owned && g && g->kind == S_VAR &&
+                   (g->global || (g->decl && (g->decl->flags & F_STATIC)));
+    char *was = heapward ? gate_switch(c, "NULL") : NULL;
     char *v = consume(c, val, t);
     if (v[0] == '{') v = xfmt("(%s)%s", ctype(t), v);
     char *nv = fresh("n");
     raw_line(&c->pre, c->indent, "%s = %s;", cdecl(t, nv), v);
+    if (was) gate_switch_back(c, was);
     if (side_effect_free(target)) {
         char *lv = gen_lvalue(target, c);
         char *k = gate_keep_store(target, lv, t, nv, target->loc);

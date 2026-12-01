@@ -326,7 +326,7 @@ main.mxy:33:13: checks at run time where the string stored into 'h' must live (f
 main.mxy:41:7: stores into a field of 't', made here (no check)
 ```
 
-**Calls.** A function needs nothing special to be called inside a gate. In a program that uses gates, every store into a field, an element of a list or map held elsewhere, a global or through a pointer checks, when it runs, whether the value is younger than the memory it goes into, and copies it out if so. Outside a gate the check is a compare; inside one, two table lookups. Stores into the fields of an object the function itself just made skip it. A program without gates gets none of this code.
+**Calls.** A function needs nothing special to be called inside a gate. In a program that uses gates, every store into a field, an element of a list or map held elsewhere, a global or through a pointer checks, when it runs, whether the value is younger than the memory it goes into, and copies it out if so. Outside a gate the check is a compare; inside one, two table lookups. Stores into the fields of an object the function itself just made skip it. A program without gates gets none of this code. A program with a gate anywhere pays for the checks in code that never runs in one: about 10 to 12% on allocation-heavy benchmarks (an empty gate added to binarytrees, listchurn and jsonroundtrip), most of it in the retains and drops, which check whether a gate that holds nothing older is open.
 
 **`ref struct` objects** have identity, so they can't be copied out. Returning one made inside the gate, or storing it somewhere outside, is a compile error that names the line:
 

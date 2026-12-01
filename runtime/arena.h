@@ -375,9 +375,13 @@ __attribute__((noinline, cold)) static void *mxy_gate_heap(mxy_gate *g, size_t n
     return zero ? mxy_zalloc(n) : mxy_alloc(n);
 }
 
+/* outside every gate these are malloc and calloc, first and without the
+   detour through mxy_gate_heap: most programs that use gates allocate most of
+   their values outside them */
 MXY_FN void *mxy_valloc(size_t n) {
     mxy_gate *g = mxy_gate_target;
-    char *p = g ? (char *)mxy_gate_bump(g, n + 16) : NULL;
+    if (!g) return mxy_alloc(n);
+    char *p = (char *)mxy_gate_bump(g, n + 16);
     if (__builtin_expect(!p, 0)) return mxy_gate_heap(g, n, 0);
     *(size_t *)p = n;
     return p + 16;
@@ -385,7 +389,8 @@ MXY_FN void *mxy_valloc(size_t n) {
 
 MXY_FN void *mxy_vzalloc(size_t n) {
     mxy_gate *g = mxy_gate_target;
-    void *p = g ? mxy_gate_bump(g, n ? n : 1) : NULL;
+    if (!g) return mxy_zalloc(n);
+    void *p = mxy_gate_bump(g, n ? n : 1);
     if (__builtin_expect(!p, 0)) return mxy_gate_heap(g, n, 1);
     return memset(p, 0, n);
 }

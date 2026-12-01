@@ -1,0 +1,31 @@
+// a store into a global retains for the global, which is on the heap: storing
+// a heap value there leaves the gate clean, and a value the gate made is still
+// copied out (the case of gated jsonroundtrip's `src = s`)
+string src = "";
+string made = "";
+string[] names = [];
+static int count = 0;
+
+int dirty() { return mxy_gate_top->dirty; }
+
+void parse(string s) {
+    src = s;
+    count++;
+}
+
+void main() {
+    string heap = "from " + "the heap";
+    string[] list = ["a" + "b", "c" + "d"];
+    gate {
+        parse(heap);
+        print(dirty(), src);
+        names = list;
+        print(dirty(), names.len);
+        made = heap + "!";
+        print(dirty());
+        // holding an older value in the gate's own variable does turn it dirty
+        string mine = heap;
+        print(dirty(), mine.len());
+    }
+    print(src, made, "\(names)", count);
+}
