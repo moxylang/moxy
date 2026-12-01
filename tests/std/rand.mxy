@@ -1,0 +1,146 @@
+// std/rand: xoshiro256** vector, determinism, unbiased ranges, shuffle, choice, OS entropy
+#include "std/rand.mxy"
+
+void main() {
+    // the published xoshiro256** sequence from the state {1, 2, 3, 4}
+    Rng ref = Rng{ .s0 = 1, .s1 = 2, .s2 = 3, .s3 = 4 };
+    assert(ref.next_u64() == 11520);
+    assert(ref.next_u64() == 0);
+    assert(ref.next_u64() == 1509978240);
+    assert(ref.next_u64() == 1215971899390074240ULL);
+
+    // same seed, same sequence; different seed, different
+    Rng a = Rng::seeded(42);
+    Rng b = Rng::seeded(42);
+    Rng c = Rng::seeded(43);
+    bool differs = false;
+    for (int i = 0; i < 100; i++) {
+        u64 x = a.next_u64();
+        assert(x == b.next_u64());
+        if (x != c.next_u64()) { differs = true; }
+    }
+    assert(differs);
+    Rng pinned = Rng::seeded(42);
+    assert(pinned.next_u64() == 1546998764402558742ULL);
+
+    // ranges stay inside their bounds and reach both ends
+    Rng r = Rng::seeded(7);
+    int counts[6] = {0, 0, 0, 0, 0, 0};
+    for (int i = 0; i < 60000; i++) {
+        long long d = r.range(1, 7);
+        assert(d >= 1 && d <= 6);
+        counts[d - 1]++;
+    }
+    for (int i = 0; i < 6; i++) { assert(counts[i] > 9500 && counts[i] < 10500, "face \(i + 1): \(counts[i])"); }
+    assert(r.range(5, 5) == 5);
+    assert(r.range(9, 3) == 9);
+    bool sawlo = false;
+    bool sawhi = false;
+    for (int i = 0; i < 200; i++) {
+        long long v = r.range_incl(-2, 2);
+        assert(v >= -2 && v <= 2);
+        if (v == -2) { sawlo = true; }
+        if (v == 2) { sawhi = true; }
+    }
+    assert(sawlo && sawhi);
+    r.range_incl(-9223372036854775807LL - 1, 9223372036854775807LL);
+    assert(r.below(0) == 0);
+    assert(r.below(1) == 0);
+    // a bound that does not divide 2^64: the top of the range is not favored
+    int hi = 0;
+    u64 big = 0xC000000000000000ULL;
+    for (int i = 0; i < 40000; i++) { if (r.below(big) >= big / 2) { hi++; } }
+    assert(hi > 19000 && hi < 21000, "below(big) upper half: \(hi)");
+
+    // floats are in [0, 1) and roughly centered
+    double sum = 0;
+    for (int i = 0; i < 20000; i++) {
+        double f = r.next_f64();
+        assert(f >= 0 && f < 1);
+        sum += f;
+    }
+    assert(sum / 20000 > 0.48 && sum / 20000 < 0.52);
+    double g = r.f64_range(10, 20);
+    assert(g >= 10 && g < 20);
+    int heads = 0;
+    for (int i = 0; i < 20000; i++) { if (r.coin()) { heads++; } }
+    assert(heads > 9500 && heads < 10500);
+    int hits = 0;
+    for (int i = 0; i < 20000; i++) { if (r.chance(0.25)) { hits++; } }
+    assert(hits > 4500 && hits < 5500);
+    double nsum = 0;
+    for (int i = 0; i < 20000; i++) { nsum += r.normal(5, 2); }
+    assert(nsum / 20000 > 4.9 && nsum / 20000 < 5.1);
+
+    // jump gives a different stream
+    Rng j1 = Rng::seeded(1);
+    Rng j2 = Rng::seeded(1);
+    j2.jump();
+    assert(j1.next_u64() != j2.next_u64());
+
+    // shuffle keeps the elements, and moves some
+    int[] xs = [];
+    for (int i = 0; i < 50; i++) { xs.push(i); }
+    int[] orig = xs;
+    rand_shuffle(&r, &xs);
+    assert(xs.len == 50);
+    int moved = 0;
+    int total = 0;
+    for (int i = 0; i < 50; i++) {
+        total += xs[i];
+        if (xs[i] != orig[i]) { moved++; }
+    }
+    assert(total == 1225);
+    assert(moved > 30);
+    int[] sorted = xs;
+    sorted.sort();
+    assert(sorted == orig);
+    string[] words = ["a", "b", "c"];
+    rand_shuffle(&r, &words);
+    assert(words.len == 3 && words.contains("a") && words.contains("b") && words.contains("c"));
+    int[] none = [];
+    rand_shuffle(&r, &none);
+    assert(none.len == 0);
+
+    // choice and sample
+    Result<int> pick = rand_choice(&r, orig);
+    assert(pick.is_ok() && pick.unwrap() >= 0 && pick.unwrap() < 50);
+    assert(rand_choice(&r, none).is_err());
+    assert(rand_choice(&r, none).error() == "rand_choice: empty list");
+    int[] some = rand_sample(&r, orig, 10);
+    assert(some.len == 10);
+    for (int i = 0; i < 10; i++) {
+        for (int k = i + 1; k < 10; k++) { assert(some[i] != some[k]); }
+    }
+    assert(rand_sample(&r, orig, 500).len == 50);
+    assert(rand_sample(&r, orig, -1).len == 0);
+    assert(orig.len == 50 && orig[49] == 49);
+
+    // the default generator is reproducible once seeded
+    rand_seed(99);
+    long long first = rand_int(0, 1000000);
+    double ff = rand_float();
+    rand_seed(99);
+    assert(rand_int(0, 1000000) == first);
+    assert(rand_float() == ff);
+    assert(rand_u64() != rand_u64());
+    assert(rand_int(3, 4) == 3);
+
+    // operating-system entropy
+    assert(rand_os_u64() != rand_os_u64());
+    Result<u8[]> bytes = rand_os_bytes(600);
+    assert(bytes.is_ok() && bytes.unwrap().len == 600);
+    int distinct = 0;
+    bool seen[256];
+    for (int i = 0; i < 256; i++) { seen[i] = false; }
+    u8[] bs = bytes.unwrap();
+    for (int i = 0; i < 600; i++) {
+        if (!seen[bs[i]]) { seen[bs[i]] = true; distinct++; }
+    }
+    assert(distinct > 150);
+    assert(rand_os_bytes(0).unwrap().len == 0);
+    Rng e1 = Rng::from_entropy();
+    Rng e2 = Rng::from_entropy();
+    assert(e1.next_u64() != e2.next_u64());
+    print("ok");
+}

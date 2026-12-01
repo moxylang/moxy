@@ -1,0 +1,112 @@
+// std/fmt: fixed and scientific floats, thousands separators, radix, padding, Format wrappers
+#include "std/fmt.mxy"
+
+void main() {
+    // floats
+    assert(fmt_fixed(3.14159, 2) == "3.14");
+    assert(fmt_fixed(3.0, 0) == "3");
+    assert(fmt_fixed(2.5, 0) == "2");
+    assert(fmt_fixed(0.125, 2) == "0.12");
+    assert(fmt_fixed(-1.005, 1) == "-1.0");
+    assert(fmt_fixed(1e15, 1) == "1000000000000000.0");
+    assert(fmt_fixed(1.5, -3) == "2");
+    assert(fmt_sci(1500, 2) == "1.50e+03");
+    assert(fmt_sci(0.00012, 0) == "1e-04");
+    assert(fmt_percent(0.256, 1) == "25.6%");
+    assert(fmt_percent(1, 0) == "100%");
+
+    // thousands
+    assert(fmt_thousands(0, ",") == "0");
+    assert(fmt_thousands(999, ",") == "999");
+    assert(fmt_thousands(1000, ",") == "1,000");
+    assert(fmt_thousands(1234567, ",") == "1,234,567");
+    assert(fmt_thousands(-1234567, ".") == "-1.234.567");
+    assert(fmt_thousands(1000000, " ") == "1 000 000");
+    assert(fmt_thousands(-9223372036854775807LL - 1, ",") == "-9,223,372,036,854,775,808");
+    assert(fmt_thousands_f(1234567.891, 2, ",") == "1,234,567.89");
+    assert(fmt_thousands_f(-1234.5, 1, ",") == "-1,234.5");
+    assert(fmt_thousands_f(12.0, 0, ",") == "12");
+    assert(fmt_group("1234567", "-", 4) == "123-4567");
+
+    // radix
+    assert(fmt_hex(255) == "ff");
+    assert(fmt_hex(0) == "0");
+    assert(fmt_bin(5) == "101");
+    assert(fmt_oct(64) == "100");
+    assert(fmt_hex(0xffffffffffffffffULL) == "ffffffffffffffff");
+    assert(fmt_radix(255, 16, true) == "FF");
+    assert(fmt_radix(35, 36, false) == "z");
+    assert(fmt_radix(5, 1, false) == "");
+    assert(fmt_radix_signed(-255, 16, false) == "-ff");
+    assert(fmt_radix_signed(-9223372036854775807LL - 1, 16, false) == "-8000000000000000");
+    assert(fmt_prefixed(255, 16) == "0xff");
+    assert(fmt_prefixed(5, 2) == "0b101");
+    assert(fmt_prefixed(8, 8) == "0o10");
+    assert(fmt_prefixed(12, 10) == "12");
+    assert(fmt_zero(7, 3) == "007");
+    assert(fmt_zero(-7, 3) == "-007");
+    assert(fmt_zero(12345, 3) == "12345");
+    assert(fmt_radix_zero(10, 2, 8) == "00001010");
+
+    // padding and alignment
+    assert(fmt_left("ab", 5) == "ab   ");
+    assert(fmt_right("ab", 5) == "   ab");
+    assert(fmt_center("ab", 5) == " ab  ");
+    assert(fmt_center("ab", 6) == "  ab  ");
+    assert(fmt_align("ab", 6, '*', Align::Center) == "**ab**");
+    assert(fmt_align("abcdef", 3, '*', Align::Left) == "abcdef");
+    assert(fmt_align("héllo", 7, '.', Align::Right) == "..héllo");
+    assert(fmt_width("héllo") == 5);
+    assert(fmt_width("") == 0);
+    assert(fmt_truncate("hello world", 8) == "hello...");
+    assert(fmt_truncate("hello", 8) == "hello");
+    assert(fmt_truncate("héllo wörld", 8) == "héllo...");
+    assert(fmt_truncate("hello", 2) == "he");
+
+    // byte sizes
+    assert(fmt_bytes(0) == "0 B");
+    assert(fmt_bytes(1023) == "1023 B");
+    assert(fmt_bytes(1024) == "1.0 KiB");
+    assert(fmt_bytes(1536) == "1.5 KiB");
+    assert(fmt_bytes(5 * 1024 * 1024) == "5.0 MiB");
+    assert(fmt_bytes(-2048) == "-2.0 KiB");
+    assert(fmt_bytes_si(999) == "999 B");
+    assert(fmt_bytes_si(1500000) == "1.5 MB");
+
+    // methods
+    assert("ab".pad_start(5, '.') == "...ab");
+    assert("ab".pad_end(5, '.') == "ab...");
+    assert("ab".center(6, '-') == "--ab--");
+    assert("hello world".truncate(7) == "hell...");
+    assert("héllo".width() == 5);
+    assert((255).hex() == "ff");
+    assert((-255).hex() == "-ff");
+    assert((5).bin() == "101");
+    assert((8).oct() == "10");
+    assert((35).radix(36) == "z");
+    assert((5).zero_pad(3) == "005");
+    assert((1234567).thousands(",") == "1,234,567");
+    long long big = 9000000000;
+    assert(big.hex() == "218711a00");
+    assert(big.thousands(",") == "9,000,000,000");
+    u64 m = 0xffffffffffffffffULL;
+    assert(m.hex() == "ffffffffffffffff");
+    assert(m.bin().len == 64);
+    double d = 1234.5;
+    assert(d.fixed(1) == "1234.5");
+    assert(d.thousands(2, ",") == "1,234.50");
+    assert(d.sci(1) == "1.2e+03");
+    assert((0.5).percent(0) == "50%");
+
+    // Format integration: wrappers work in interpolation, nested and in lists
+    assert("\(fixed(2.0 / 3.0, 3))" == "0.667");
+    assert("[\(fmt_aligned(42, 6, Align::Right))]" == "[    42]");
+    assert("[\(fmt_aligned("hi", 6, Align::Center))]" == "[  hi  ]");
+    assert("[\(fmt_aligned(true, 6, Align::Left))]" == "[true  ]");
+    assert("\(hexed(255, 4, true))" == "0x00ff");
+    assert("\(binary(5, 8, false))" == "00000101");
+    assert(string(fixed(1.0, 2)) == "1.00");
+    Fixed[] fs = [fixed(1, 1), fixed(2, 2)];
+    assert(fs.join(",") == "1.0,2.00");
+    print("ok");
+}

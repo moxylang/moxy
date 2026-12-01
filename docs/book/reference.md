@@ -1044,6 +1044,130 @@ Include with `#include "std/<module>.mxy"`.
 | `std/math.mxy` | `abs_int`, `min_int`, `max_int`, `clamp_int`, `min_float`, `max_float`, `clamp_float`, `gcd`, `pow_int`, `sum_ints`, plus `<math.h>` |
 | `std/io.mxy` | `eprint`, `eprintln`, `readln`, `read_file`, `write_file`, `append_file`, `read_lines` |
 | `std/os.mxy` | `args`, `env`, `has_env`, `run` (through `sh`, or `cmd.exe` on Windows) |
-| `std/time.mxy` | `now_ms` (a `long long`), `monotonic_ms`, `sleep_ms` |
+| `std/time.mxy` | `now_ms` (a `long long`), `monotonic_ms`, `sleep_ms`, `now_ns`, `monotonic_ns`, `Duration`, `Instant`, `Date`, `Time`, `DateTime`, ISO 8601 parsing and output, `strftime`, UTC and local conversion, `time_sleep` (see [std/time](#stdtime)) |
+| `std/hash.mxy` | `hash_fnv1a`, `hash_wyhash`, `hash_siphash` (SipHash-1-3), `hash_combine`, `hash_mix`, `Hasher`, `hash_of`, `hash_all` (see [std/hash](#stdhash)) |
+| `std/rand.mxy` | `Rng` (xoshiro256\*\*), unbiased `below`/`range`, floats, `rand_shuffle`, `rand_choice`, `rand_sample`, OS entropy, a default generator (see [std/rand](#stdrand)) |
+| `std/fmt.mxy` | `fmt_fixed`, `fmt_sci`, `fmt_thousands`, `fmt_hex`/`fmt_bin`/`fmt_oct`/`fmt_radix`, `fmt_align`, `fmt_bytes`, methods on numbers and strings, `Format` wrappers (see [std/fmt](#stdfmt)) |
 | `std/test.mxy` | `assert_eq_int`, `assert_eq_float`, `assert_eq_str`, `assert_true`, `assert_false` |
 | `std/debug.mxy` | `todo`, `unreachable` |
+
+### std/hash
+
+```c
+#include "std/hash.mxy"
+```
+
+All hashes are 64-bit (`u64`) and the same on every platform.
+
+| Function | Notes |
+|---|---|
+| `hash_fnv1a(string)`, `hash_fnv1a_bytes(u8[])` | FNV-1a. Unkeyed and simple, with the published test vectors; weak against crafted input |
+| `hash_wyhash(string, u64 seed)`, `hash_wyhash_bytes(u8[], seed)` | the fast one: wyhash (final v4 construction), for tables and checksums over trusted keys. It needs a 128-bit multiply (`__uint128_t`: gcc, clang and zig, not MSVC) |
+| `hash_siphash(string, u64 k0, u64 k1)`, `hash_siphash_bytes(u8[], k0, k1)` | the DoS-resistant one: SipHash-1-3 with a 128-bit key. Take the key from `rand_os_u64()` once per table when keys come from outside |
+| `hash_mix(u64)` | a bijective bit mixer (splitmix64's finalizer) |
+| `hash_combine(u64 seed, u64 h)` | folds `h` into `seed`; order matters |
+| `hash_of(v)`, `hash_all(xs)` | `v.hash()` for any `T: Hash`, and an order-sensitive hash of a `T[]` |
+| `Hasher` | `Hasher::new()`, `Hasher::seeded(s)`, `write_u64`, `write_i64`, `write_bool`, `write_f64` (`0.0` and `-0.0` agree), `write_str`, `write_bytes`, `finish()`; `hash_into(&h, v)` feeds any `T: Hash` |
+
+`Hasher` is how an `impl Hash` combines fields:
+
+```c
+impl Hash for Point {
+    uint64_t hash() {
+        Hasher h = Hasher::new();
+        h.write_i64(self.x);
+        h.write_i64(self.y);
+        return h.finish();
+    }
+}
+```
+
+### std/rand
+
+```c
+#include "std/rand.mxy"
+
+Rng r = Rng::seeded(42);        // the same seed gives the same sequence on every platform
+long long die = r.range(1, 7);  // 1 to 6
+rand_shuffle(&r, &deck);
+Result<Card> c = rand_choice(&r, deck);
+```
+
+`Rng` is xoshiro256\*\* seeded through splitmix64. It is fast and statistically strong and it is **not** cryptographically secure.
+
+| Method | Result |
+|---|---|
+| `Rng::seeded(u64)`, `Rng::from_entropy()` | a generator; the second seeds from the operating system |
+| `next_u64()`, `next_u32()` | raw output |
+| `below(n)` | uniform in `[0, n)`, by rejection sampling, so no modulo bias; `0` when `n` is `0` |
+| `range(lo, hi)`, `range_incl(lo, hi)` | uniform `long long` in `[lo, hi)` and `[lo, hi]`; `lo` when the range is empty |
+| `next_f64()`, `f64_range(lo, hi)` | uniform doubles from 53 random bits, in `[0, 1)` and `[lo, hi)` |
+| `coin()`, `chance(p)` | `bool`, with probability 1/2 and `p` |
+| `normal(mean, stddev)` | normally distributed (Box-Muller) |
+| `jump()` | skips 2<sup>128</sup> outputs, for independent streams from one seed |
+
+| Function | Result |
+|---|---|
+| `rand_shuffle(&r, &xs)` | Fisher-Yates, in place |
+| `rand_choice(&r, xs)` | `Result<T>`: a random element, or `Err` on an empty list (a `T?` once optionals exist) |
+| `rand_sample(&r, xs, k)` | `k` distinct elements in random order; all of them when `k >= xs.len` |
+| `rand_os_u64()`, `rand_os_bytes(n)`, `rand_os_fill(buf, n)` | operating-system randomness: `getrandom` on Linux, `arc4random_buf` on macOS and the BSDs, `RtlGenRandom` on Windows, `/dev/urandom` as the fallback. Use these for keys and tokens |
+| `rand_int(lo, hi)`, `rand_float()`, `rand_u64()`, `rand_coin()`, `rand_seed(s)` | one thread-local default generator, seeded from the OS on first use or by `rand_seed` |
+
+### std/time
+
+```c
+#include "std/time.mxy"
+```
+
+`std/time.mxy` includes four parts: `clock` (the original functions, plus `now_ns()` for nanoseconds since the epoch and `monotonic_ns()`), `duration`, `date` and `datetime`.
+
+**Duration** is a signed nanosecond count in a `long long` (about 292 years either way): `Duration::nanos/micros/millis/secs/minutes/hours/days(n)`, `secs_f(x)`, `zero()`; `as_nanos/micros/millis/secs/minutes/hours()` (truncating), `as_secs_f()`; `add`, `sub`, `mul(k)` (saturating), `div(k)`, `neg`, `abs`, `is_zero`, `is_negative`, `subsec_nanos`. Durations compare with `==` and `<`, and print as `1h2m3.5s`, `250ms`, `1.5us`, `0s`.
+
+**Instant** is a reading of the monotonic clock: `Instant::now()`, `elapsed()`, `since(earlier)` (a `Duration`, negative when `earlier` is later), `add(d)`, `sub(d)`, and ordering. `time_sleep(d)` sleeps for at least `d`.
+
+**Date** is a proleptic Gregorian date `{ year, month, day }`: `Date::new(y, m, d)` (a `Result`: `Err("invalid day 30 for 2023-02")`), `Date::from_days(n)` and `days()` (days since 1970-01-01), `weekday()` (ISO: 1 is Monday, 7 is Sunday), `weekday_name()`, `month_name()`, `day_of_year()`, `is_leap()`, `add_days(n)`, `add_months(n)` and `add_years(n)` (a day past the end of the month moves to its last day), `days_until(o)`, `iso()`, `Date::parse("YYYY-MM-DD")`. Free helpers: `time_is_leap`, `time_days_in_month`, `time_days_from_civil`.
+
+**Time** is a time of day `{ hour, minute, second, nano }`: `Time::new(h, m, s)`, `Time::with_nano(h, m, s, n)`, `Time::midnight()`, `Time::from_secs`, `secs_of_day()`, `iso()`, `Time::parse("hh:mm[:ss[.fraction]]")`. There are no leap seconds: `second` is 0 to 59.
+
+**DateTime** is `{ date, time, offset }`, a wall clock and the seconds it is east of UTC (`0` for UTC):
+
+| | |
+|---|---|
+| `DateTime::from_unix(secs)`, `from_unix_ms`, `from_unix_ns`, `now_utc()`, `now_local()` | build one; the `from_unix` forms and `now_utc` are UTC |
+| `DateTime::new(y, mo, d, h, mi, s)`, `DateTime::of(date, time)`, `of_offset(date, time, off)`, `from_local(date, time)` | from fields; `from_local` uses the machine's zone |
+| `unix()`, `unix_ms()`, `unix_ns()` | the instant as a timestamp (`unix_ns` only for 1678 to 2262) |
+| `to_utc()`, `to_local()`, `with_offset(secs)` | the same instant on another zone; `time_offset(h, m)` builds an offset |
+| `add(d)`, `sub(d)`, `diff(o)` | instant arithmetic with a `Duration` |
+| `add_days`, `add_months`, `add_years` | calendar arithmetic that keeps the wall-clock time |
+| `iso()`, `wall()`, `strftime(pattern)` | `2026-11-30T09:05:00+01:00` (or `Z`), `2026-11-30 09:05:00`, and `%Y %m %d %e %H %I %p %M %S %f %N %a %A %b %B %j %u %z %:z %Z %s %F %T %%` |
+| `DateTime::parse(s)` | ISO 8601: `2026-11-30`, `2026-11-30T09:05`, a space for the `T`, fractions, `Z`, `+hh`, `+hhmm`, `+hh:mm`. A missing zone is read as UTC |
+
+`==` on DateTimes is structural, so two zones for one instant differ; `<` and `cmp` compare the instant. `to_local` and `from_local` use the C library's time zone (`TZ`, or the system's); on Windows they cannot see instants before 1970 and a `TZ` value needs the C library's `PST8PDT` style.
+
+### std/fmt
+
+```c
+#include "std/fmt.mxy"
+```
+
+Width and padding count characters (UTF-8 code points), not bytes. Floats are formatted by the C library, so `fmt_fixed(2.5, 0)` is `"2"` (round half to even on the binary value).
+
+| Function | Example |
+|---|---|
+| `fmt_fixed(x, prec)`, `fmt_sci(x, prec)`, `fmt_percent(ratio, prec)` | `"3.14"`, `"1.50e+03"`, `"25.6%"` |
+| `fmt_thousands(n, sep)`, `fmt_thousands_f(x, prec, sep)`, `fmt_group(digits, sep, size)` | `"1,234,567"`, `"1,234,567.89"` |
+| `fmt_hex(n)`, `fmt_bin(n)`, `fmt_oct(n)`, `fmt_radix(n, base, upper)`, `fmt_radix_signed(n, base, upper)` | `"ff"`, `"101"`, `"-ff"` |
+| `fmt_prefixed(n, base)`, `fmt_zero(n, width)`, `fmt_radix_zero(n, base, width)` | `"0xff"`, `"007"` |
+| `fmt_align(s, width, fill, Align::Left/Right/Center)`, `fmt_left`, `fmt_right`, `fmt_center`, `fmt_truncate(s, width)`, `fmt_width(s)` | `"  ab  "`, `"hello..."` |
+| `fmt_bytes(n)`, `fmt_bytes_si(n)` | `"1.5 KiB"`, `"1.5 MB"` |
+
+The same as methods: `s.pad_start(w, fill)`, `s.pad_end(w, fill)`, `s.center(w, fill)`, `s.truncate(w)`, `s.width()` on `string`; `hex()`, `bin()`, `oct()`, `radix(base)`, `zero_pad(w)`, `thousands(sep)` on `int` and `long long` (`hex`, `bin`, `oct`, `radix` on `uint64_t` too); `fixed(prec)`, `sci(prec)`, `thousands(prec, sep)`, `percent(prec)` on `double`.
+
+Wrapper types implement `Format`, so they work in interpolation, lists and `string(x)`: `fixed(x, 2)`, `hexed(n, width, prefix)`, `binary(n, width, prefix)`, and `fmt_aligned(v, width, Align::Right)` for any `T: Format`:
+
+```c
+print("total: \(fmt_aligned(fixed(total, 2), 10, Align::Right))");
+```
+
+Because `Duration`, `Date`, `Time` and `DateTime` implement `Format` too, `fmt_aligned(duration, 8, Align::Left)` pads them the same way.

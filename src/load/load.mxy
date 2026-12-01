@@ -144,7 +144,9 @@ static void splice_include(TokenVec *out, Token *dir_tok, const char *target, co
     } else {
         text = xstrdup(embedded);
         file = diag_add_file(target, target, text);
-        subdir = xstrdup(".");
+        /* never a real directory: an include inside the standard library must find the embedded
+           copy, not a std/ folder that happens to sit in the working directory */
+        subdir = xstrdup("<std>");
     }
     load_into(out, file, subdir, child_self);
     free(subdir);
