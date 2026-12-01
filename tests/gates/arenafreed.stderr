@@ -1,0 +1,2 @@
+panic: entered an arena after its free()
+arenafreed.mxy:8:5

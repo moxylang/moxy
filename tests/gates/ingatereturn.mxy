@@ -1,0 +1,11 @@
+// an `in gate` function's result is made in its caller's gate: returning it
+// from inside a gate of its own would copy it out
+string[] words(string s) in gate {
+    gate {
+        return s.split(" ");
+    }
+}
+
+void main() {
+    print("\(words("a b"))");
+}

@@ -285,6 +285,10 @@ static int space_between(const FTok *p, const FTok *t, const FTok *n, LineState 
     if (t->postfix) return 0;
     /* a match guard: Some(v) if v > 0 */
     if (is(t, "if") && is(p, ")")) return 1;
+    /* a function that allocates into its caller's gate: T f(...) in gate { */
+    if (is(t, "in") && is(p, ")") && n && is(n, "gate")) return 1;
+    /* gate { ... }: a block, not a literal of a type named gate (the parser has none) */
+    if (is(t, "{") && is(p, "gate")) return 1;
     if (is(p, ".") || is(p, "?.") || is(p, "->") || is(p, "::") || is(p, "(") || is(p, "[") || is(p, "@") || is(p, "..") ||
         is(p, "..=") || (is(p, "!") && !p->postfix) || is(p, "~"))
         return 0;

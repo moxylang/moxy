@@ -1,0 +1,1 @@
+'count' can't be `in gate`: an async function's body never runs in its caller's gate

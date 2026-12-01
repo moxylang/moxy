@@ -112,6 +112,7 @@ struct FnCtx {
     int has_goto;
     SymList locks;   /* variables of the lock (x) { ... } blocks around the statement being checked */
     int gates;       /* gate blocks open around the statement being checked */
+    int in_gate;     /* `T f(...) in gate`: its body runs in its caller's gate (src/sema/gate.mxy) */
     int gate_switches; /* switches open when the innermost gate opened: a case label of one is outside it */
 };
 
@@ -256,6 +257,7 @@ void gate_store(Node *target, Node *value, Loc loc);
 void gate_return(Node *value, Loc loc);
 void gate_async_arg(Node *value, const char *callee);
 void gate_flush(void);
+void gate_fn_check(Node *fn, FnCtx *ctx);
 int gate_holds_ref(Type *t);
 int gate_outer_var(Sym *s, int depth);
 char *gate_size_class(Type *t);

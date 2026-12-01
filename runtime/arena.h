@@ -513,20 +513,9 @@ MXY_FN void mxy_gate_open(mxy_gate *g, const char *loc) {
     mxy_gate_top = mxy_gate_target = g;
 }
 
-MXY_FN void mxy_gate_close(mxy_gate *g) {
-    if (mxy_gate_top != g) mxy_panic(g->loc, "gates closed out of order");
-    if (!g->dirty) {
-#if MXY_DEBUG
-        mxy_gate_flip(g); /* the drops run after all, so the leak report sees every object go */
-#else
-        free(g->skipped);
-        g->skipped = NULL;
-        __atomic_fetch_sub(&mxy_gates_clean, 1, __ATOMIC_RELAXED);
-#endif
-    }
-#ifdef MXY_CYCLES
-    mxy_cyc_gate(g);
-#endif
+/* the memory of g goes: kept inaccessible for a while in debug builds, to this
+   thread's cache or the spares otherwise */
+MXY_FN void mxy_gate_free_chunks(mxy_gate *g) {
 #if MXY_DEBUG
     mxy_gate_bury(g);
 #else
@@ -543,8 +532,102 @@ MXY_FN void mxy_gate_close(mxy_gate *g) {
     }
 #endif
     g->chunks = NULL;
+    g->top = g->end = NULL;
+}
+
+MXY_FN void mxy_gate_close(mxy_gate *g) {
+    if (mxy_gate_top != g) mxy_panic(g->loc, "gates closed out of order");
+    if (!g->dirty) {
+#if MXY_DEBUG
+        mxy_gate_flip(g); /* the drops run after all, so the leak report sees every object go */
+#else
+        free(g->skipped);
+        g->skipped = NULL;
+        __atomic_fetch_sub(&mxy_gates_clean, 1, __ATOMIC_RELAXED);
+#endif
+    }
+#ifdef MXY_CYCLES
+    mxy_cyc_gate(g);
+#endif
+    mxy_gate_free_chunks(g);
     mxy_gate_top = g->up;
     mxy_gate_target = g->prev;
+}
+
+/* Arenas as values (std/arena.mxy): a gate whose memory outlives its block.
+   `gate (a) { ... }` makes `a` the allocation target, as a gate block does,
+   with the same copy-outs; its closing brace leaves the memory alone, and
+   a.reset() or a.free() (or the last reference going) gives it back. While no
+   block of it is open its depth is MXY_ARENA_SHUT, younger than any open
+   gate, so a value of it found anywhere is copied out, never stored. Its drops
+   always run (it is never clean): a log of put-off drops would have to wait
+   for the reset. */
+#define MXY_ARENA_SHUT (1 << 30)
+
+typedef struct mxy_arena {
+    mxy_gate g;
+    int open;  /* a block of it is open (on some thread) */
+    int freed; /* free() was called: any use panics */
+} mxy_arena;
+
+MXY_FN void *mxy_arena_new(void) {
+    mxy_arena *a = (mxy_arena *)mxy_zalloc(sizeof(mxy_arena));
+    a->g.depth = MXY_ARENA_SHUT;
+    a->g.dirty = 1;
+    return a;
+}
+
+MXY_FN void mxy_arena_check(mxy_arena *a, const char *loc, const char *what) {
+    if (a->freed) mxy_panic(loc, "%s an arena after its free()", what);
+    if (__atomic_load_n(&a->open, __ATOMIC_ACQUIRE)) mxy_panic(loc, "%s an arena inside a `gate (...)` block of it", what);
+}
+
+MXY_FN mxy_gate *mxy_arena_enter(void *p, const char *loc) {
+    mxy_arena *a = (mxy_arena *)p;
+    if (a->freed) mxy_panic(loc, "entered an arena after its free()");
+    if (__atomic_exchange_n(&a->open, 1, __ATOMIC_ACQ_REL)) mxy_panic(loc, "entered an arena that a `gate (...)` block already has open");
+    mxy_gate *g = &a->g;
+    g->prev = mxy_gate_target;
+    g->up = mxy_gate_top;
+    g->depth = g->up ? g->up->depth + 1 : 1;
+    g->loc = loc;
+#ifdef MXY_CYCLES
+    g->cycroots = NULL;
+#endif
+    mxy_gate_top = mxy_gate_target = g;
+    return g;
+}
+
+MXY_FN void mxy_arena_leave(mxy_gate *g) {
+    if (mxy_gate_top != g) mxy_panic(g->loc, "gates closed out of order");
+#ifdef MXY_CYCLES
+    mxy_cyc_gate(g); /* nothing outside can reach what the block made */
+#endif
+    mxy_gate_top = g->up;
+    mxy_gate_target = g->prev;
+    g->depth = MXY_ARENA_SHUT;
+    __atomic_store_n(&((mxy_arena *)g)->open, 0, __ATOMIC_RELEASE);
+}
+
+MXY_FN void mxy_arena_reset(void *p, const char *loc) {
+    mxy_arena *a = (mxy_arena *)p;
+    mxy_arena_check(a, loc, "reset");
+    mxy_gate_free_chunks(&a->g);
+}
+
+MXY_FN void mxy_arena_free(void *p, const char *loc) {
+    mxy_arena *a = (mxy_arena *)p;
+    mxy_arena_check(a, loc, "freed");
+    mxy_gate_free_chunks(&a->g);
+    a->freed = 1;
+}
+
+/* the last reference to the Arena went */
+MXY_FN void mxy_arena_drop(void *p) {
+    mxy_arena *a = (mxy_arena *)p;
+    if (!a) return;
+    if (!a->freed) mxy_gate_free_chunks(&a->g);
+    free(a);
 }
 
 /* a task that waits gives its thread to other tasks: they start with no gate
@@ -564,4 +647,16 @@ MXY_INLINE void mxy_gate_resume(mxy_gate_state s) {
     mxy_gate_top = s.top;
     mxy_gate_target = s.target;
 }
+#else
+/* std/arena.mxy without a gate block anywhere: an arena is never entered, so
+   it never holds memory */
+MXY_FN void *mxy_arena_new(void) { return mxy_zalloc(sizeof(int)); }
+MXY_FN void mxy_arena_reset(void *p, const char *loc) {
+    if (*(int *)p) mxy_panic(loc, "reset an arena after its free()");
+}
+MXY_FN void mxy_arena_free(void *p, const char *loc) {
+    if (*(int *)p) mxy_panic(loc, "freed an arena after its free()");
+    *(int *)p = 1;
+}
+MXY_FN void mxy_arena_drop(void *p) { free(p); }
 #endif

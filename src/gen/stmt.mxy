@@ -112,6 +112,8 @@ static void flush(Ctx *c, Buf *b, Loc loc, const char *main_line) {
     }
 }
 
+void gen_flush(Ctx *c, Buf *b, Loc loc, const char *main_line) { flush(c, b, loc, main_line); }
+
 static int in_function(Sym *s) {
     for (int i = 0; i < gscopes.len; i++)
         for (int j = 0; j < gscopes.items[i].items.len; j++)

@@ -1,0 +1,42 @@
+// std/arena.mxy — Arena: a gate's memory held in a variable
+//
+//     Arena frame = Arena::new();
+//     for (;;) {
+//         gate (frame) { draw(scene); }   // what draw makes comes from frame
+//         gate (frame) { log_stats(); }   // and so does this, after it
+//         frame.reset();                  // both go here, in one step
+//     }
+//     frame.free();                       // or let the last reference go
+//
+// `gate (a) { ... }` works as `gate { ... }` does, with the same copy-outs:
+// what leaves the block is copied to where it is going. The difference is when
+// the memory goes: not at the closing brace, but at reset(), free() or when the
+// last reference to the Arena does. Nothing made in one block is reachable from
+// the next (it was copied out or let go), so an arena saves the work of a
+// gate per block and lets the code decide when the memory goes; it doesn't keep
+// data across blocks. reset() or free() inside a block of the same arena, and
+// any use after free(), panic. An Arena is a `shared ref struct`, made on the
+// heap; only one block of it may be open at a time, on any thread.
+
+shared ref struct Arena {
+    void *raw;
+}
+
+extern void *mxy_arena_new(void);
+extern void mxy_arena_reset(void *a, const char *loc);
+extern void mxy_arena_free(void *a, const char *loc);
+extern void mxy_arena_drop(void *a);
+
+impl Arena {
+    static Self new() { return Self{ .raw = mxy_arena_new() }; }
+
+    // gives back everything the arena's blocks made; the arena stays usable
+    void reset() { mxy_arena_reset(self.raw, NULL); }
+
+    // gives back the memory for good: any later use panics
+    void free() { mxy_arena_free(self.raw, NULL); }
+}
+
+impl Drop for Arena {
+    void drop() { mxy_arena_drop(self.raw); }
+}

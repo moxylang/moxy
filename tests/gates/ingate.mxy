@@ -1,0 +1,41 @@
+// `T f(...) in gate`: the function allocates into its caller's gate and its
+// result comes back without a copy; called outside any gate it is an ordinary
+// heap function. Its own scratch gates may fill a result declared before them
+string[] kept = [];
+
+string[] tokens(string src) in gate {
+    string[] out = [];
+    for w in src.split(" ") {
+        if (w.len() > 0) out.push(w.trim());
+    }
+    return out;
+}
+
+// scratch work in a gate of its own; the result lives in the caller's region
+string[] upper(string src) in gate {
+    string[] out = [];
+    gate {
+        string[] words = tokens(src);
+        for w in words { out.push(w.upper()); }
+    }
+    return out;
+}
+
+// stores into a global are copied out to the heap, as from any gate
+void remember(string s) in gate {
+    kept.push(s + "!");
+}
+
+void main() {
+    // outside a gate: heap values that live on
+    string[] heap = tokens("a  b c");
+    gate {
+        string[] t = tokens("one two  three");
+        string[] u = upper("x y");
+        remember(t[0]);
+        print("\(t) \(u)");
+        heap.push(u[1]);
+    }
+    print("\(heap)");
+    print("\(kept)");
+}

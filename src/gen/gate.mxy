@@ -435,10 +435,27 @@ void gen_gate(Node *n, Buf *b, int indent) {
         return;
     }
     char *g = xfmt("__g%d", ++gate_counter);
-    raw_line(b, indent, "mxy_gate %s;", g);
-    line_at(b, indent, n->loc, "mxy_gate_open(&%s, %s);", g, loc_lit(n->loc));
+    char *close;
+    if (n->a) {
+        /* gate (arena): the Arena's gate, held for the block (runtime/arena.h) */
+        Type *u = type_unqual(n->a->type);
+        Ctx c;
+        ctx_init(&c, indent);
+        char *o = gen_value(n->a, &c);
+        char *line = xfmt("%s *%s_a = (%s *)mxy_obj_retain(%s);", u->cname, g, u->cname, o);
+        gen_flush(&c, b, n->loc, line);
+        ctx_free(&c);
+        line_at(b, indent, n->loc, "mxy_gate *%s_p = mxy_arena_enter(%s_a->raw, %s);", g, g, loc_lit(n->loc));
+        close = xfmt("mxy_arena_leave(%s_p); mxy_obj_release(%s_a);", g, g);
+        gate_note(n->loc, "enters an arena: the block's values stay until its reset() or free()");
+        g = xfmt("(*%s_p)", g);
+    } else {
+        raw_line(b, indent, "mxy_gate %s;", g);
+        line_at(b, indent, n->loc, "mxy_gate_open(&%s, %s);", g, loc_lit(n->loc));
+        close = xfmt("mxy_gate_close(&%s);", g);
+    }
     gscope_push(GS_BLOCK);
-    Cleanup cl = {CL_RAW, xfmt("mxy_gate_close(&%s);", g), NULL, NULL, NULL, 0};
+    Cleanup cl = {CL_RAW, close, NULL, NULL, NULL, 0};
     vec_push(vec_last(gscopes).items, cl);
     gate_names[gate_len++] = g;
     gen_block_body(&n->list, b, indent);
@@ -450,6 +467,7 @@ void gen_gate(Node *n, Buf *b, int indent) {
 void gate_fn_begin(Node *fn, Buf *b) {
     gate_len = 0;
     gate_base = 0;
+    if (fn->flags & F_INGATE) gate_note(fn->loc, "'%s' is in gate: allocates in its caller's region and returns without a copy", fn->name);
     if (!gate_stress) return;
     gate_base = 1;
     char *g = xstrdup("__gf");

@@ -175,6 +175,8 @@ CExpr gen_expr(Node *n, Ctx *c);
 char *gen_borrow(Node *n, Ctx *c);
 char *gen_consume(Node *n, Ctx *c);
 char *gen_value(Node *n, Ctx *c);
+/* writes a finished statement: its prelude, the main line, then temp releases */
+void gen_flush(Ctx *c, Buf *b, Loc loc, const char *main_line);
 CExpr gen_init(Node *n, Type *t, Ctx *c);
 CExpr gen_conv(Node *n, Ctx *c);
 CExpr gen_interp(Node *n, Ctx *c);

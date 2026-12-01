@@ -1,0 +1,1 @@
+panic: reset an arena inside a `gate (...)` block of it

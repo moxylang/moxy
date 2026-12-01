@@ -186,9 +186,16 @@ dyn_type   = "dyn" IDENT { "::" IDENT } [ type_args ] ;
 
 decl_group = specifiers ";"                         (* tag only: struct S; enum E {..}; *)
            | specifiers                             (* see note: definition ending its line *)
-           | specifiers declarator block            (* function definition, top level only *)
+           | specifiers declarator [ in_gate ] block            (* function definition, top level only *)
+           | specifiers declarator in_gate ";"                  (* its prototype *)
            | wrap_macro declarator ( block | ";" )  (* top level only *)
            | specifiers init_decl { "," init_decl } ";" ;
+
+in_gate    = "in" "gate" ;
+             (* after a function's parameter list (and on a method's): the
+                function allocates into its caller's gate and returns without
+                a copy; a return from inside a gate of its own is an error,
+                and so is "in gate" on an async or Future function *)
 
 (* Library headers wrap a function's return type in a macro, or put a
    calling-convention macro before its name. Both are kept and written back
@@ -398,11 +405,14 @@ lock      = "lock" "(" expr ")" block ;
                is followed by "{", so a call statement lock(x); is still C.
                expr names a variable holding a shared ref struct *)
 
-gate      = "gate" block ;
-            (* recognized when "gate" is directly followed by "{" and isn't a
-               type name; anywhere else gate is an ordinary name. The block
-               can't contain goto, a label, or a case or default label of a
-               switch outside it *)
+gate      = "gate" [ "(" expr ")" ] block ;
+            (* recognized when "gate" is directly followed by "{", or by a
+               parenthesis whose closing ")" is followed by "{", and isn't a
+               type name; anywhere else gate is an ordinary name, and gate(x);
+               is still a call. With "(" expr ")" the block allocates from
+               that Arena (std/arena.mxy), whose memory outlives the block.
+               The block can't contain goto, a label, or a case or default
+               label of a switch outside it *)
 
 
 (* ---- 6a. Compile-time reflection ----------------------------------- *)

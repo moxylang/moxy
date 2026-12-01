@@ -59,3 +59,10 @@ async int fetch(int id) {
     int r = async(id);
     return await f(r)?;
 }
+
+string[] tokens(string src) in gate {
+    gate (frame) { draw(); }
+    gate { x(); }
+    gate(1);
+    return [];
+}

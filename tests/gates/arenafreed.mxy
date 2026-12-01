@@ -1,0 +1,9 @@
+// an arena can't be used after free()
+#include "std/arena.mxy"
+
+void main() {
+    Arena a = Arena::new();
+    gate (a) { print("once"); }
+    a.free();
+    gate (a) { print("twice"); }
+}

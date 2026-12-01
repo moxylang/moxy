@@ -1,0 +1,17 @@
+// an `in gate` function's body is checked as if it were in its caller's gate:
+// a ref struct it makes can't be stored into a global
+ref struct Node { int v; }
+
+Node? last = null;
+
+Node make(int v) in gate {
+    Node n = Node{ .v = v };
+    last = n;
+    return n;
+}
+
+void main() {
+    gate {
+        print(make(1).v);
+    }
+}

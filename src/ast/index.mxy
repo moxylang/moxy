@@ -211,6 +211,7 @@ enum {
     F_ATOMIC = 1 << 26,   /* field of a shared ref struct: read and written with atomic operations, no lock */
     F_GATE = 1 << 27,     /* block: the body of `gate { ... }`, whose values come from an arena freed at its end */
     F_ASYNC = 1 << 28,    /* function or lambda: `async`, runs on the calling thread's loop and returns a Future */
+    F_INGATE = 1 << 29,   /* function: `T f(...) in gate`, allocates into its caller's gate (src/sema/gate.mxy) */
 };
 
 /* patterns (N_PAT op). PK_NAME is a bare name sema resolves into a variant, a constant or a binding.

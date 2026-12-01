@@ -1,0 +1,6 @@
+// an async or Future function never runs in its caller's gate
+async int count(string s) in gate { return s.len(); }
+
+void main() {
+    print(await count("abc"));
+}

@@ -77,6 +77,12 @@ Node *parse_decl_group(int top) {
             fn->params = fparams;
             fn->tparams = generic_fn_take();
             fn->flags = sp.storage;
+            /* T f(...) in gate: allocates into its caller's gate (src/sema/gate.mxy) */
+            if (at_word("in") && word_at(1, "gate")) {
+                next();
+                next();
+                fn->flags |= F_INGATE;
+            }
             fn->name2 = wrap;
             fn->text = P.conv;
             if (t->variadic) fn->op = 1;

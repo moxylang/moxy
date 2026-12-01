@@ -1,0 +1,5 @@
+// gate (...) takes an Arena
+void main() {
+    int n = 3;
+    gate (n) { print(n); }
+}

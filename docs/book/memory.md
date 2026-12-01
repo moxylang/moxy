@@ -351,6 +351,43 @@ A `weak` or `unowned` reference to an object of the gate follows the same rule.
 
 **Async calls.** An `async` call runs on the calling thread, but it can outlive the gate it was made in: a `Future` started inside a gate may be stored outside it and awaited later. So an async body never allocates in its caller's gate either, and an async call made inside a gate copies its arguments out to the heap (an `async` lambda's captures too). A `ref struct` made inside the gate can't be passed to one, a compile error like the others (`a ref struct Box made inside a gate can't be passed to async 'read'`). `await` inside a gate parks the caller, which finds its gate again when it resumes; other code that runs on the thread meanwhile has no gate open. An async body can have gates of its own and wait inside them.
 
+**`in gate` functions.** Every function called inside a gate allocates in it, and its result comes back without a copy; nothing has to be declared for that. `in gate` after a function's parameters makes it a contract the compiler checks:
+
+```c
+string[] tokens(string src) in gate {
+    string[] out = [];
+    gate {                                   // scratch work, gone at its brace
+        for w in src.split(" ") { if (w.len() > 0) out.push(w.trim()); }
+    }
+    return out;                              // made in the caller's gate: no copy
+}
+```
+
+Its body is checked as if it were inside its caller's gate, with its parameters counted as the caller's: a `ref struct` it makes can't be stored into a global, and stores into globals show up in `moxy lint` as copy-outs. A `return` from inside one of its own gates is an error, since that would copy the result out; declare the result before the inner gate, as above. Called outside any gate it is an ordinary function whose values go on the heap. `async` and `Future` functions can't be `in gate`, since their bodies never run in a caller's gate. `moxy emit --explain-gates` notes each one.
+
+**Arenas as values.** `gate { ... }` frees its memory at the closing brace. For code that wants to decide when memory goes, or hold an arena across calls the way C code does, `std/arena.mxy` has `Arena`:
+
+```c
+#include "std/arena.mxy"
+
+Arena frame = Arena::new();
+while (running) {
+    gate (frame) { update(world); }      // what update makes comes from frame
+    gate (frame) { draw(world); }        // and so does this, after it
+    frame.reset();                       // both go here, in one step
+}
+frame.free();                            // or let the last reference to it go
+```
+
+A `gate (a) { ... }` block follows every rule of `gate { ... }`: values that leave it are copied out to where they are going, `ref struct` objects made in it can't leave, and it nests with other gates. What differs is that its closing brace keeps the memory: `a.reset()` gives back everything the arena's blocks made and keeps the arena for more, and `a.free()`, or the last reference to the `Arena` going away, gives the memory back for good. Since anything that leaves a block is copied out, nothing one block makes is reachable from the next: an arena chooses when memory is released, it doesn't carry data between blocks. Rules checked when the program runs: one block of an arena is open at a time (on any thread), and `reset()` or `free()` inside one of its blocks, or any use after `free()`, panics:
+
+```
+panic: entered an arena after its free()
+  at main.mxy:8:5
+```
+
+An arena's blocks always run drops (a plain gate puts them off while it holds nothing from outside itself), and its memory isn't made inaccessible between blocks, only at `reset()` and `free()` in debug builds. An `Arena` is a `shared ref struct`, made on the heap, so it may be stored anywhere and passed to other threads.
+
 **What isn't checked.**
 
 - C pointers into gate memory. `const char *p = s;` inside a gate, used after it, is a dangling pointer, as with any C pointer to memory that was freed. So is gate memory kept by C code (a C library holding a string it was handed).
@@ -422,4 +459,4 @@ On macOS, `leaks --atExit -- ./program` gives the same answer as LeakSanitizer.
 ## Future work
 
 - **Fewer retain/release pairs.** Parameters passed owned (+1) where the callee changes them, so a caller's last use can hand over a unique value; reuse across loop rounds (`T t = T{...}` in a loop body), not only in one assignment.
-- **Gate parameters and arenas as values.** `string[] tokens(string src) in gate` would let a function allocate its result in its caller's gate instead of copying it out, and an arena held in a variable would serve C-style code that keeps one across calls. Neither exists yet (roadmap M3).
+- **Data that lives in an arena across blocks.** An `Arena` decides when memory goes, but nothing in one block reaches the next, since what leaves a block is copied out. Keeping a parse tree in an arena between calls would need variables whose values live in a named arena, checked against its `reset()`; that isn't designed.

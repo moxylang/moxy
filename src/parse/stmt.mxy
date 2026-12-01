@@ -208,17 +208,31 @@ static Node *parse_lock(Token *t) {
     return outer;
 }
 
-/* gate { ... }: `gate` straight before a block. Nothing else in C can start
-   that way, so a variable or function named gate keeps working */
-static int gate_ahead(void) { return at_word("gate") && !types_has("gate") && peek_at(1)->kind == P_LBRACE; }
+/* gate { ... }: `gate` straight before a block; gate (arena) { ... }: before a
+   parenthesized expression and a block, as lock is. Nothing else in C can
+   start either way, so a variable or function named gate keeps working */
+static int gate_ahead(void) {
+    if (!at_word("gate") || types_has("gate")) return 0;
+    if (peek_at(1)->kind == P_LBRACE) return 1;
+    if (peek_at(1)->kind != P_LPAREN) return 0;
+    int depth = 0;
+    for (int i = 1;; i++) {
+        TokKind k = peek_at(i)->kind;
+        if (k == T_EOF) return 0;
+        if (k == P_LPAREN) depth++;
+        else if (k == P_RPAREN && --depth == 0) return peek_at(i + 1)->kind == P_LBRACE;
+    }
+}
 
 /* inside a plain block, as with lock, so code that takes a body apart
-   statement by statement still sees the gate */
+   statement by statement still sees the gate. The arena, if any, is `a` */
 static Node *parse_gate(Token *t) {
     next();
+    Node *arena = at(P_LPAREN) ? paren_cond() : NULL;
     Node *n = parse_block();
     n->loc = t->loc;
     n->flags |= F_GATE;
+    n->a = arena;
     Node *outer = mk(N_BLOCK, t->loc);
     outer->start = n->start;
     outer->stop = n->stop;

@@ -1,0 +1,11 @@
+// reset() inside a block of the same arena would free the block's own values
+#include "std/arena.mxy"
+
+void main() {
+    Arena a = Arena::new();
+    gate (a) {
+        string s = "x" + "y";
+        a.reset();
+        print(s);
+    }
+}

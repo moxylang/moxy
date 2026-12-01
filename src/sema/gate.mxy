@@ -129,7 +129,7 @@ static int made_outside(Node *e, int limit, FnCtx *fn, int hops) {
         Sym *s = e->sym;
         if (!s || s->kind != S_VAR) return 0;
         if (s->global || (s->decl && (s->decl->flags & F_STATIC)) || (s->owner && s->owner != fn)) return 1;
-        if (s->gate <= limit) return 1;
+        if (s->gate <= limit || (s->param && limit < 0)) return 1;
         if (s->mutated || !s->decl || s->decl->kind != N_VAR) return 0;
         return made_outside(s->decl->a, limit, fn, hops + 1);
     }
@@ -190,10 +190,13 @@ static Sym *place_base(Node *n) {
 /* a value stored into `target` inside a gate: through something from outside
    the gate it leaves the gate, and a ref struct made inside can't */
 void gate_store(Node *target, Node *value, Loc loc) {
-    if (!cur_fn || !cur_fn->gates || !value) return;
+    if (!cur_fn || (!cur_fn->gates && !cur_fn->in_gate) || !value) return;
     Sym *s = place_base(target);
     if (!gate_outer_var(s, cur_fn->gates)) return;
-    int limit = s->global || (s->decl && (s->decl->flags & F_STATIC)) || (s->owner && s->owner != cur_fn) ? 0 : s->gate;
+    int global = s->global || (s->decl && (s->decl->flags & F_STATIC)) || (s->owner && s->owner != cur_fn);
+    /* in an `in gate` function its own locals are in the caller's gate too: only
+       its parameters count as made outside */
+    int limit = global ? (cur_fn->in_gate ? -1 : 0) : s->gate;
     gate_need(value, limit, loc);
     if (lint_mode && value->kind != N_NULL && type_is_managed(value->type) && strcmp(gate_size_class(value->type), "checked") != 0) {
         char *ts = type_str(value->type);
@@ -204,6 +207,12 @@ void gate_store(Node *target, Node *value, Loc loc) {
 
 void gate_return(Node *value, Loc loc) {
     if (!cur_fn || !cur_fn->gates || !value) return;
+    if (cur_fn->in_gate) {
+        diag_error(loc, "'%s' is `in gate`: its result is made in its caller's gate, so it can't be returned from inside a gate of its own, which would copy it out",
+                   cur_fn->node && cur_fn->node->name ? cur_fn->node->name : "this function");
+        diag_hint("declare the result before the inner `gate {` and return it after the block");
+        return;
+    }
     gate_need(value, 0, loc);
     if (lint_mode && value->kind != N_NULL && type_is_managed(value->type) && strcmp(gate_size_class(value->type), "checked") != 0) {
         char *ts = type_str(value->type);
@@ -225,8 +234,35 @@ void gate_jump(Node *n) {
                n->kind == N_GOTO ? "goto" : "a label");
 }
 
+/* the Arena of std/arena.mxy */
+static int is_arena(Type *t) {
+    Type *u = type_unqual(t);
+    if (!u || u->kind != TY_STRUCT || !u->is_ref || !u->is_shared || !u->name || strcmp(u->name, "Arena") != 0 || !u->decl) return 0;
+    const SrcFile *f = diag_file(u->decl->loc.file);
+    size_t n = f && f->display ? strlen(f->display) : 0;
+    return n >= 13 && strcmp(f->display + n - 13, "std/arena.mxy") == 0;
+}
+
+/* `T f(...) in gate`: what it makes is its caller's, so it can't run anywhere else */
+void gate_fn_check(Node *fn, FnCtx *ctx) {
+    if (!(fn->flags & F_INGATE)) return;
+    ctx->in_gate = 1;
+    if (fn->sym && fn->sym->is_async)
+        diag_error(fn->loc, "'%s' can't be `in gate`: %s body never runs in its caller's gate", fn->name,
+                   fn->sym->is_local ? "an async function's" : "a Future function's");
+}
+
 void check_gate(Node *n) {
     prog.gates = 1;
+    if (n->a) {
+        Type *t = check_expr(&n->a, NULL);
+        if (!is_arena(t) && !type_is_unknownish(t)) {
+            char *ts = type_str(t);
+            diag_error(n->a->loc, "gate (...) needs an Arena, found %s", ts);
+            diag_hint("#include \"std/arena.mxy\" and make one with Arena::new(), or use `gate { ... }`");
+            free(ts);
+        }
+    }
     if (!cur_fn) return;
     int saved = cur_fn->gate_switches;
     cur_fn->gates++;

@@ -104,6 +104,7 @@ void check_function(Node *fn) {
     declare_params(&fn->params, ctx);
     if ((fn->flags & F_SELF) && fn->params.len && fn->params.items[0].sym) fn->params.items[0].sym->is_self = 1;
     check_async_sig(fn);
+    gate_fn_check(fn, ctx);
     if (sym->is_async && (fn->flags & F_SELF) && ft && ft->params.len && type_unqual(ft->params.items[0])->kind == TY_PTR) {
         diag_error(fn->loc, "'%s' returns a Future, so its receiver must be a ref struct", fn->name);
         diag_hint("self of a value type points at the caller's variable, which may be gone before the call finishes; "

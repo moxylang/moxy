@@ -1,0 +1,71 @@
+// arenas as values: `gate (a) { ... }` allocates from an Arena held in a
+// variable; its closing brace keeps the memory, reset() and free() give it back
+#include "std/arena.mxy"
+
+ref struct Tree { Tree? left; Tree? right; }
+
+Tree make(int d) {
+    if (d == 0) return Tree{};
+    return Tree{ .left = make(d - 1), .right = make(d - 1) };
+}
+
+int check(Tree t) {
+    int n = 1;
+    if (t.left != null) n += check(t.left!);
+    if (t.right != null) n += check(t.right!);
+    return n;
+}
+
+struct Frame { Arena mem; int drawn; }
+
+// C-style: a function handed the arena, entering it once per call
+string draw(Frame *f, int i) {
+    string out = "";
+    gate (f->mem) {
+        string[] parts = "a b c".split(" ");
+        for p in parts { out = out + p + "\(i)"; }
+        f->drawn++;
+    }
+    return out;
+}
+
+void main() {
+    Arena a = Arena::new();
+    string[] results = [];
+    int total = 0;
+    for (int round = 0; round < 3; round++) {
+        for (int i = 0; i < 4; i++) {
+            gate (a) {
+                Tree t = make(10);
+                total += check(t);
+                // stored outside the block: copied out, as from any gate
+                results.push("r\(round)i\(i)");
+            }
+        }
+        a.reset();
+    }
+    print(total, results.len, results[11]);
+
+    Frame f = Frame{ .mem = Arena::new(), .drawn = 0 };
+    string last = "";
+    for (int i = 0; i < 5; i++) last = draw(&f, i);
+    f.mem.reset();
+    print(last, f.drawn);
+
+    // nested: a gate inside an arena block, and an arena block inside a gate
+    string kept = "";
+    gate (a) {
+        string x = "outer";
+        gate {
+            kept = x + "-inner";
+        }
+    }
+    gate {
+        string y = "gate";
+        gate (a) {
+            kept = kept + "+" + y;
+        }
+    }
+    print(kept);
+    a.free();
+}
