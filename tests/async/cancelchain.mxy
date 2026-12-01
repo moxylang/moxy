@@ -1,0 +1,54 @@
+// dropping a future cancels the futures it awaits, however the timing falls:
+// the cancel can land before the await, while the await runs the inner
+// future in place, or while it waits on one running on another worker.
+// Each leaf reports that it has started, so it is always cancelled, never
+// skipped, and a lost cancel hangs a round. A cancelled task's channel
+// operations return at once, so the leaf reports back through a counter
+int stopped = 0;
+
+void spin(int n) {
+    for i in 0..n { __atomic_signal_fence(__ATOMIC_SEQ_CST); }
+}
+
+Future<int> leaf(chan<int> started, chan<int> gate) {
+    started.send(1);
+    int? r = gate.recv();
+    if (r == null && cancelled()) { __atomic_fetch_add(&stopped, 1, __ATOMIC_ACQ_REL); }
+    return 5;
+}
+
+Future<int> middle(chan<int> started, chan<int> gate, int delay) {
+    Future<int> s = leaf(started, gate);
+    spin(delay);
+    return await s;
+}
+
+Future<void> top(chan<int> started, chan<int> gate, int depth, int delay) {
+    Future<int> s = depth == 1 ? leaf(started, gate) : middle(started, gate, delay);
+    spin(delay);
+    await s;
+}
+
+void main() {
+    if (!getenv("MOXY_THREADS")) { putenv("MOXY_THREADS=3"); }
+    int delays[] = { 0, 10, 100, 1000, 10000, 100000 };
+    for round in 0..300 {
+        int depth = round % 2 + 1;
+        int delay = delays[(round / 2) % 6];
+        chan<int> started = chan<int>(1);
+        chan<int> gate = chan<int>();
+        Future<void> t = top(started, gate, depth, delay);
+        started.recv();
+        if (round % 3 == 1) { spin(delay); }
+        t = null;
+        int waited = 0;
+        while (__atomic_load_n(&stopped, __ATOMIC_ACQUIRE) <= round) {
+            if (waited++ == 10000) {
+                print("round", round, "depth", depth, "delay", delay, "hung");
+                exit(1);
+            }
+            select { timeout(1) => {} }
+        }
+    }
+    print("cancelled through every chain:", __atomic_load_n(&stopped, __ATOMIC_ACQUIRE));
+}

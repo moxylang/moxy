@@ -33,7 +33,11 @@ Future<void> spinner(chan<int> started) {
     finish();
 }
 
-Future<int> slow(chan<int> gate) {
+// slow, not outer, says it has started: a cancel that reaches outer before
+// its await drops s, and a slow that hadn't started yet would be skipped
+// rather than cancelled
+Future<int> slow(chan<int> started, chan<int> gate) {
+    started.send(1);
     int? r = gate.recv();
     print("slow:", r == null);
     finish();
@@ -41,8 +45,7 @@ Future<int> slow(chan<int> gate) {
 }
 
 Future<void> outer(chan<int> started, chan<int> gate) {
-    Future<int> s = slow(gate);
-    started.send(1);
+    Future<int> s = slow(started, gate);
     await s;
     finish();
 }
