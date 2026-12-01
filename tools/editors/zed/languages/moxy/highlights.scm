@@ -168,10 +168,10 @@
 
 ; Moxy's contextual keywords parse as identifiers in the C grammar
 ((identifier) @keyword
-  (#any-of? @keyword "match" "defer" "await" "in" "namespace" "using" "ref" "weak" "unowned" "strong" "fn" "auto"))
+  (#any-of? @keyword "match" "defer" "await" "in" "namespace" "using" "ref" "weak" "unowned" "strong" "fn" "auto" "parallel" "spawn"))
 
 ((type_identifier) @keyword
-  (#any-of? @keyword "ref" "weak" "unowned" "strong" "namespace"))
+  (#any-of? @keyword "ref" "weak" "unowned" "strong" "namespace" "actor"))
 
 ((type_identifier) @type.builtin
   (#any-of? @type.builtin "string" "Result" "Future" "map"))

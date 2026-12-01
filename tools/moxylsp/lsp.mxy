@@ -183,6 +183,9 @@ JsonNode *handle_completion(JsonNode *id) {
     add_item_doc(items, "Err", 4, "`Err(msg)` — error Result");
     add_item_doc(items, "await", 14, "`await expr` — resolve a Future");
     add_item_doc(items, "async", 14, "`async T f()` — runs on the calling thread; the call returns a Future<T>");
+    add_item_doc(items, "actor", 14, "`actor Name { fields; methods }` — state served one message at a time on the pool");
+    add_item_doc(items, "parallel", 14, "`parallel for i in 0..n { }` — the loop's iterations split across the pool");
+    add_item_doc(items, "spawn", 14, "`spawn { ... }` — runs the block on the pool; returns a Future of its value");
 
     // stdlib
     add_item(items, "str_len", 3);
@@ -219,6 +222,9 @@ string hover_doc(string word) {
     if (strcmp(word, "map") == 0) return "**map[K,V]** — hash map with insertion order: `m[k]`, `.get_or()`, `.has()`, `.remove()`, `.len`";
     if (strcmp(word, "Future") == 0) return "**Future\\<T\\>** — an async call, or a task on the pool; resolve with `await`";
     if (strcmp(word, "async") == 0) return "`async T f()` — runs on the calling thread until it waits; the call returns a Future<T>";
+    if (strcmp(word, "actor") == 0) return "`actor Name { fields; methods }` — one message at a time; from outside a void method returns at once, any other a Future";
+    if (strcmp(word, "parallel") == 0) return "`parallel for i in 0..n { }` — iterations run in chunks across the pool; write results by index";
+    if (strcmp(word, "spawn") == 0) return "`spawn { ... }` — runs the block on the pool; returns a Future of its value";
     if (strcmp(word, "print") == 0) return "`print(a, b, ...)` — prints values of any type, separated by spaces";
     if (strcmp(word, "assert") == 0) return "`assert(expr)` — exits with error on failure";
     if (strcmp(word, "Ok") == 0) return "`Ok(value)` — construct a successful Result";

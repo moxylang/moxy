@@ -470,6 +470,8 @@ static void field_body(Scan *s, int open, int close) {
     }
 }
 
+/* container: 0 file scope, 1 a namespace or extern block, 2 an impl or
+   interface (functions are methods), 3 an actor (and declarations are fields) */
 static void toplevel(Scan *s, int i, int end, int container) {
     static const char *boxes[] = {"namespace", "interface", "impl", "extern", NULL};
     while (i < end) {
@@ -494,6 +496,13 @@ static void toplevel(Scan *s, int i, int end, int container) {
         }
         if (scan_tok_eq(s, i, "using")) {
             while (i < end && !scan_is(s, i, ";")) i++;
+            continue;
+        }
+        /* actor Name { fields; methods }: its members, with methods as in an impl */
+        if (container == 0 && scan_tok_eq(s, i, "actor") && is_id(s, i + 1) && scan_is(s, i + 2, "{") && s->match[i + 2] >= 0) {
+            decl_add(s, i + 1, DK_TYPE, -1, -1, 1);
+            toplevel(s, i + 3, s->match[i + 2], 3);
+            i = s->match[i + 2] + 1;
             continue;
         }
         int j = i, seen_eq = 0, paren = -1;
@@ -542,7 +551,7 @@ static void toplevel(Scan *s, int i, int end, int container) {
             int n = name_before_paren(s, paren);
             int def = j < end && scan_is(s, j, "{") && s->match[j] >= 0;
             if (n > i && is_id(s, n) && !reserved_tok(s, n)) {
-                decl_add(s, n, container == 2 ? DK_METHOD : DK_FUNC, -1, -1, def);
+                decl_add(s, n, container >= 2 ? DK_METHOD : DK_FUNC, -1, -1, def);
                 if (s->match[paren] >= 0) params(s, paren, s->match[paren], def ? s->match[j] : -1);
                 if (def) body(s, j, s->match[j]);
             }
@@ -560,7 +569,7 @@ static void toplevel(Scan *s, int i, int end, int container) {
         } else if (kw >= 0 && is_id(s, kw + 1) && kw + 2 >= j) {
             decl_add(s, kw + 1, DK_TYPE, -1, -1, 0);
         } else {
-            decl_scan(s, i, j, DK_VAR, -1, -1, 0);
+            decl_scan(s, i, j, container == 3 ? DK_FIELD : DK_VAR, -1, -1, 0);
         }
         i = j + 1;
     }
