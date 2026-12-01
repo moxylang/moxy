@@ -76,9 +76,8 @@ char *pkg_index_url(void) {
 }
 
 static char *cache_dir(const char *url) {
-    const char *root = getenv("XDG_CACHE_HOME");
-    const char *home = sys_home();
-    char *base = root && *root ? xfmt("%s/moxy", root) : xfmt("%s/.cache/moxy", home ? home : ".");
+    char *base = cache_root_path();
+    if (!base) base = xstrdup(".cache/moxy");
     if (strcmp(url, PKG_DEFAULT_INDEX) == 0) return xfmt("%s/index", base);
     unsigned long h = 5381;
     for (const char *p = url; *p; p++) h = h * 33 + (unsigned char)*p;

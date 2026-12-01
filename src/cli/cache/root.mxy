@@ -4,13 +4,17 @@
 
 /* the per-user cache shared by every build (the precompiled runtime, the xcrun lookup):
    $MOXY_CACHE, else $XDG_CACHE_HOME/moxy, else ~/.cache/moxy; NULL when none is usable */
-char *cache_root(void) {
+char *cache_root_path(void) {
     const char *env = getenv("MOXY_CACHE");
     const char *home = sys_home();
-    char *dir = NULL;
-    if (env && *env) dir = xstrdup(env);
-    else if ((env = getenv("XDG_CACHE_HOME")) && *env) dir = path_join(env, "moxy");
-    else if (home) dir = xfmt("%s/.cache/moxy", home);
+    if (env && *env) return xstrdup(env);
+    if ((env = getenv("XDG_CACHE_HOME")) && *env) return path_join(env, "moxy");
+    if (home) return xfmt("%s/.cache/moxy", home);
+    return NULL;
+}
+
+char *cache_root(void) {
+    char *dir = cache_root_path();
     if (!dir || dir_make(dir) != 0) return NULL;
     return dir;
 }
