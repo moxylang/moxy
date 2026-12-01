@@ -1,0 +1,82 @@
+// dropping the last handle cancels a running future: cancelled() turns true,
+// and blocking channel operations and awaits in it return early
+int finished = 0;
+
+void sleep_ms(int ms) {
+    select { timeout(ms) => {} }
+}
+
+void finish() { __atomic_fetch_add(&finished, 1, __ATOMIC_ACQ_REL); }
+
+void wait_for(int n) {
+    for i in 0..10000 {
+        if (__atomic_load_n(&finished, __ATOMIC_ACQUIRE) >= n) { return; }
+        sleep_ms(1);
+    }
+    print("timed out waiting for", n);
+}
+
+Future<void> blocked(chan<int> started, chan<int> never) {
+    started.send(1);
+    Result<int> r = never.recv();
+    print("recv:", r.error());
+    print("send:", never.send(2));
+    print("cancelled:", cancelled());
+    finish();
+}
+
+Future<void> spinner(chan<int> started) {
+    started.send(1);
+    long n = 0;
+    while (!cancelled()) { n++; }
+    print("spinner stopped");
+    finish();
+}
+
+Future<int> slow(chan<int> gate) {
+    Result<int> r = gate.recv();
+    print("slow:", r.error());
+    finish();
+    return 5;
+}
+
+Future<void> outer(chan<int> started, chan<int> gate) {
+    Future<int> s = slow(gate);
+    started.send(1);
+    await s;
+    finish();
+}
+
+Future<void> looper(chan<int> started, chan<int> c) {
+    started.send(1);
+    for v in c { print(v); }
+    print("loop ended");
+    finish();
+}
+
+void main() {
+    print("main cancelled:", cancelled());
+    chan<int> started = chan<int>(8);
+    chan<int> never = chan<int>();
+    Future<void> a = blocked(started, never);
+    started.recv();
+    a = null;
+    wait_for(1);
+
+    Future<void> b = spinner(started);
+    started.recv();
+    b = null;
+    wait_for(2);
+
+    Future<void> c = outer(started, never);
+    started.recv();
+    c = null;
+    wait_for(4);
+
+    chan<int> nums = chan<int>();
+    Future<void> d = looper(started, nums);
+    started.recv();
+    d = null;
+    wait_for(5);
+    print("main done");
+}

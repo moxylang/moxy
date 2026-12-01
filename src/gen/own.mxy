@@ -23,6 +23,7 @@ char *retain_of(Type *t, const char *e) {
     case TY_MAP: return xfmt("mxy_map_retain(%s)", e);
     case TY_CLOSURE: return xfmt("mxy_fn_retain(%s)", e);
     case TY_FUTURE: return xfmt("mxy_future_retain(%s)", e);
+    case TY_CHAN: return xfmt("mxy_chan_retain(%s)", e);
     case TY_DYN: return xfmt("mxy_dyn_retain(%s)", e);
     case TY_STRUCT:
         if (u->is_ref) return xfmt("((%s *)mxy_obj_retain(%s))", u->cname, e);
@@ -44,6 +45,7 @@ char *release_expr(Type *t, const char *e) {
     case TY_MAP: return xfmt("mxy_map_release(%s)", e);
     case TY_CLOSURE: return xfmt("mxy_fn_release(%s)", e);
     case TY_FUTURE: return xfmt("mxy_future_release(%s)", e);
+    case TY_CHAN: return xfmt("mxy_chan_release(%s)", e);
     case TY_DYN: return xfmt("mxy_dyn_release(%s)", e);
     case TY_STRUCT:
         if (u->is_ref) return xfmt("mxy_obj_release(%s)", e);
@@ -153,6 +155,7 @@ static const char *prim_vw(TypeKind k) {
     case TY_MAP: return "&mxy_vw_map";
     case TY_CLOSURE: return "&mxy_vw_fn";
     case TY_FUTURE: return "&mxy_vw_future";
+    case TY_CHAN: return "&mxy_vw_chan";
     case TY_DYN: return "&mxy_vw_dyn";
     case TY_VOID: return "&mxy_vw_void";
     case TY_PTR: case TY_NULL: case TY_FUNC: return "&mxy_vw_ptr";

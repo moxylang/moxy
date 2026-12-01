@@ -1,0 +1,12 @@
+a channel carries values; chan<void> has none
+sent value: expected int, found string
+chan<int> has no method 'push'
+recv() takes 0 arguments, got 1
+int has no method 'recv'
+a channel loop has one variable
+a channel's capacity is an integer, found string
+select has both a default and a timeout arm
+timeout takes milliseconds as an integer, found string
+select has more than one default arm
+a select send needs a channel, found int
+cancelled() takes no arguments

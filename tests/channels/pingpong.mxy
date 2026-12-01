@@ -1,0 +1,22 @@
+// two futures trading a counter over unbuffered channels
+Future<int> player(chan<int> inbox, chan<int> outbox, int rounds) {
+    int hits = 0;
+    for v in inbox {
+        hits++;
+        if (v >= rounds) { break; }
+        outbox.send(v + 1);
+    }
+    outbox.close();
+    return hits;
+}
+
+void main() {
+    chan<int> ping = chan<int>();
+    chan<int> pong = chan<int>();
+    Future<int> a = player(ping, pong, 1000);
+    Future<int> b = player(pong, ping, 1000);
+    ping.send(0);
+    int ha = await a;
+    int hb = await b;
+    print(ha + hb);
+}

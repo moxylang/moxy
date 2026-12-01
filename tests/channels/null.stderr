@@ -1,0 +1,3 @@
+panic: send on a null channel
+  at 
+null.mxy:3:7

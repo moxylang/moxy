@@ -348,6 +348,11 @@ Type *resolve_type(TypeRef *tr) {
         t = type_future(resolve_type(tr->inner));
         prog.threads = 1;
         break;
+    case TR_CHAN:
+        t = type_chan(resolve_type(tr->inner));
+        if (type_unqual(t->base)->kind == TY_VOID) diag_error(tr->loc, "a channel carries values; chan<void> has none");
+        prog.threads = 1;
+        break;
     case TR_CLOSURE: {
         TypeList params = {0};
         for (int i = 0; i < tr->params.len; i++) vec_push(params, resolve_type(tr->params.items[i]));

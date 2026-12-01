@@ -1,0 +1,33 @@
+// a future dropped before any thread started it never runs
+int stop = 0;
+int bumps = 0;
+
+Future<void> spinner(chan<int> started) {
+    started.send(1);
+    while (!__atomic_load_n(&stop, __ATOMIC_ACQUIRE)) { }
+}
+
+Future<void> bump(string tag) {
+    __atomic_fetch_add(&bumps, 1, __ATOMIC_ACQ_REL);
+    print("bump ran", tag);
+}
+
+Future<void> probe(chan<int> out) {
+    out.send(1);
+}
+
+void main() {
+    putenv("MOXY_THREADS=1");
+    chan<int> started = chan<int>(1);
+    Future<void> s = spinner(started);
+    started.recv();
+    Future<void> b = bump("dropped");
+    b = null;
+    chan<int> out = chan<int>(1);
+    Future<void> p = probe(out);
+    __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
+    await s;
+    out.recv();
+    print("bumps:", __atomic_load_n(&bumps, __ATOMIC_ACQUIRE));
+    await p;
+}

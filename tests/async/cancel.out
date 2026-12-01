@@ -1,0 +1,8 @@
+main cancelled: false
+recv: cancelled
+send: false
+cancelled: true
+spinner stopped
+slow: cancelled
+loop ended
+main done

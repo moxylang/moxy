@@ -554,6 +554,8 @@ CExpr gen_expr(Node *n, Ctx *c) {
         return gen_result_ctor(n, c);
     case N_AWAIT:
         return gen_await(n, c);
+    case N_CHANNEW:
+        return gen_chan_new(n, c);
     case N_LAMBDA: {
         int owned = 0;
         char *v = lambda_value(n, c, &owned);

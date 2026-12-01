@@ -107,6 +107,12 @@ static Type *check_builtin(Node **slot, const char *name) {
         }
         return ty_void;
     }
+    if (strcmp(name, "cancelled") == 0) {
+        n->builtin = B_CANCELLED;
+        if (n->list.len) diag_error(n->loc, "cancelled() takes no arguments");
+        check_unknown_args(n);
+        return ty_bool;
+    }
     if (strcmp(name, "panic") == 0) {
         n->builtin = B_PANIC;
         if (n->list.len != 1) {

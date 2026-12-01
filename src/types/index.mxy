@@ -29,6 +29,7 @@ typedef enum {
     TY_MAP,     /* key, base = value */
     TY_RESULT,  /* base */
     TY_FUTURE,  /* base */
+    TY_CHAN,    /* base = element */
     TY_CLOSURE, /* base = return, params */
     TY_NAMED,   /* opaque C type from a header: name */
     TY_UNKNOWN, /* value from C whose type Moxy can't see */
@@ -85,6 +86,7 @@ Type *type_list(Type *elem);
 Type *type_map(Type *key, Type *val);
 Type *type_result(Type *inner);
 Type *type_future(Type *inner);
+Type *type_chan(Type *elem);
 Type *type_closure(Type *ret, TypeList params);
 Type *type_func(Type *ret, TypeList params, int variadic);
 Type *type_named(const char *name);

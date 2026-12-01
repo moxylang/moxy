@@ -29,12 +29,12 @@ static TypeRef *list_suffix(TypeRef *base) {
     return base;
 }
 
-/* Result<T>, Future<T>, map[K, V], fn(A, B) -> R */
-static TypeRef *moxy_type(void) {
+/* Result<T>, Future<T>, chan<T>, map[K, V], fn(A, B) -> R */
+TypeRef *moxy_type(void) {
     Token *t = next();
     Loc loc = t->loc;
-    if (strcmp(t->text, "Result") == 0 || strcmp(t->text, "Future") == 0) {
-        TypeRef *r = tref_new(t->text[0] == 'R' ? TR_RESULT : TR_FUTURE, loc);
+    if (strcmp(t->text, "Result") == 0 || strcmp(t->text, "Future") == 0 || strcmp(t->text, "chan") == 0) {
+        TypeRef *r = tref_new(t->text[0] == 'R' ? TR_RESULT : t->text[0] == 'F' ? TR_FUTURE : TR_CHAN, loc);
         expect(P_LT, "'<'");
         r->inner = parse_type_name();
         if (at(P_SHR)) {
@@ -171,9 +171,10 @@ int parse_specifiers(Specs *out) {
             }
             if (is_type_start_at(0)) {
                 Token *n = peek();
-                if ((strcmp(n->text, "Result") == 0 || strcmp(n->text, "Future") == 0 ||
-                     strcmp(n->text, "map") == 0 || strcmp(n->text, "fn") == 0) &&
-                    !types_has(n->text)) {
+                if (((strcmp(n->text, "Result") == 0 || strcmp(n->text, "Future") == 0 ||
+                      strcmp(n->text, "map") == 0 || strcmp(n->text, "fn") == 0) &&
+                     !types_has(n->text)) ||
+                    chan_type_at(0)) {
                     named = moxy_type();
                 } else {
                     Buf b = {0};

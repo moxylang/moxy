@@ -1,0 +1,6 @@
+void main() {
+    chan<int> c = chan<int>(1);
+    select {
+        print("x") => print("y"),
+    }
+}

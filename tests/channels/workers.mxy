@@ -1,0 +1,34 @@
+// fan out jobs to workers over one channel and collect results from another
+ref struct Job {
+    int id;
+    string name;
+}
+
+Future<int> worker(chan<Job> jobs, chan<string> results) {
+    int done = 0;
+    for j in jobs {
+        results.send("\(j.name):\(j.id * j.id)");
+        done++;
+    }
+    return done;
+}
+
+void main() {
+    chan<Job> jobs = chan<Job>(8);
+    chan<string> results = chan<string>(8);
+    Future<int>[] ws = [];
+    for i in 0..4 { ws.push(worker(jobs, results)); }
+    int n = 200;
+    Future<void> feeder = feed(jobs, n);
+    map[string, bool] seen = {};
+    for i in 0..n { seen[results.recv().unwrap()] = true; }
+    await feeder;
+    int done = 0;
+    for w in ws { done += await w; }
+    print(seen.len, done, seen.has("job7:49"), seen.has("job199:39601"));
+}
+
+Future<void> feed(chan<Job> jobs, int n) {
+    for i in 0..n { jobs.send(Job{ .id = i, .name = "job\(i)" }); }
+    jobs.close();
+}

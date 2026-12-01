@@ -172,7 +172,7 @@ Type *check_init(Node **slot, Type *t) {
             coerce(&n->list.items[0], t, "initializer");
         }
         if (type_is_managed(u) && n->list.len == 0 && u->kind != TY_STRING && u->kind != TY_CLOSURE &&
-            u->kind != TY_FUTURE && !(u->kind == TY_STRUCT && u->is_ref)) {
+            u->kind != TY_FUTURE && u->kind != TY_CHAN && !(u->kind == TY_STRUCT && u->is_ref)) {
             char *s = type_str(t);
             diag_error(n->loc, "'{}' cannot initialize %s", s);
             free(s);

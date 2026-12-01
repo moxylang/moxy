@@ -281,6 +281,7 @@ static int runs_code(Node *n) {
     case N_RETURN:
         return n->a != NULL;
     case N_EXPR: case N_IF: case N_WHILE: case N_DO: case N_FOR: case N_FORIN: case N_SWITCH: case N_MATCH:
+    case N_SELECT:
         return 1;
     default:
         return 0;
@@ -344,6 +345,9 @@ void gen_stmt(Node *n, Buf *b, int indent) {
         break;
     case N_MATCH:
         gen_match(n, b, indent);
+        break;
+    case N_SELECT:
+        gen_select(n, b, indent);
         break;
     case N_DEFER:
         add_defer(n->a);

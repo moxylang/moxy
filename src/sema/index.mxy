@@ -141,6 +141,8 @@ enum {
     B_STD_EQ, B_STD_CMP, B_STD_HASH, B_STD_FORMAT, /* standard methods of built-in and structural types */
     B_BUF_PUT,      /* b.put(value) on a Buf */
     B_OP_EQ, B_OP_CMP, /* == and < on user types, through eq() and cmp(): node->sym */
+    B_CHAN_SEND, B_CHAN_RECV, B_CHAN_CLOSE,
+    B_CANCELLED,    /* cancelled(): the running task's Future was dropped */
 };
 
 typedef struct {
@@ -297,6 +299,12 @@ Type *check_dyn_call(Node *call, Type *recv, Type *expected);
 SymList *dyn_methods(Type *dyn, Type *concrete);
 void dyn_reset(void);
 
+/* chan.mxy: channels and select */
+Type *check_chan_new(Node *n);
+Type *check_chan_method(Node *call, Type *t);
+void check_select(Node *n);
+void warn_dropped_future(Node *e);
+
 /* ints.mxy: wrapping_add, saturating_add ... on integers; NULL for other calls */
 Type *check_int_method(Node *call, Node *callee, Type *recv);
 
@@ -347,6 +355,7 @@ int type_implements(Type *t, TypeRef *iface, Loc loc);
 
 #include "bound.mxy"
 #include "call.mxy"
+#include "chan.mxy"
 #include "conform.mxy"
 #include "conv.mxy"
 #include "cycle.mxy"

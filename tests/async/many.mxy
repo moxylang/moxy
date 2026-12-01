@@ -1,0 +1,13 @@
+// ten thousand futures in flight at once
+Future<string> label(int i) {
+    return "n\(i)";
+}
+
+void main() {
+    Future<string>[] fs = [];
+    for i in 0..10000 { fs.push(label(i)); }
+    long total = 0;
+    for f in fs { total += (await f).len(); }
+    print(total);
+    print(await fs[9999]);
+}

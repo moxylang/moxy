@@ -1,0 +1,44 @@
+// a cancelled task's select runs none of its arms, and an await of a task
+// still running elsewhere returns early with a zero value
+int finished = 0;
+
+Future<int> stuck(chan<int> started, chan<int> never) {
+    started.send(1);
+    Result<int> r = never.recv();
+    return 7;
+}
+
+Future<void> waiter(chan<int> started, chan<int> never) {
+    started.send(1);
+    select {
+        v = never.recv() => print("recv arm ran"),
+        timeout(600000) => print("timeout arm ran"),
+    }
+    print("select skipped:", cancelled());
+    __atomic_store_n(&finished, 1, __ATOMIC_RELEASE);
+}
+
+Future<void> holder(chan<int> started, Future<int> s) {
+    started.send(1);
+    int n = await s;
+    print("await gave", n);
+    __atomic_store_n(&finished, 2, __ATOMIC_RELEASE);
+}
+
+void main() {
+    chan<int> started = chan<int>(1);
+    chan<int> never = chan<int>();
+    Future<void> w = waiter(started, never);
+    started.recv();
+    w = null;
+    while (__atomic_load_n(&finished, __ATOMIC_ACQUIRE) != 1) { select { timeout(1) => {} } }
+
+    Future<int> s = stuck(started, never);
+    started.recv();
+    Future<void> h = holder(started, s);
+    started.recv();
+    h = null;
+    while (__atomic_load_n(&finished, __ATOMIC_ACQUIRE) != 2) { select { timeout(1) => {} } }
+    never.close();
+    print(await s);
+}

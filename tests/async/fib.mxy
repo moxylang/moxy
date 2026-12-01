@@ -1,0 +1,12 @@
+// futures that await futures, nested far deeper than a pool of two threads
+Future<long> fib(int n) {
+    if (n < 2) { return n; }
+    Future<long> a = fib(n - 1);
+    Future<long> b = fib(n - 2);
+    return await a + await b;
+}
+
+void main() {
+    putenv("MOXY_THREADS=2");
+    print(await fib(22));
+}

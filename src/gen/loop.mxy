@@ -211,6 +211,9 @@ static void gen_forin(Node *n, Buf *b, int indent) {
             line_at(b, in + 1, n->loc, "char %s = %s[%s];", v1->cname, snap, i);
         }
         break;
+    case TY_CHAN:
+        gen_chan_loop(n, snap, b, in);
+        break;
     case TY_MAP:
         line_at(b, in, n->loc, "for (int64_t %s = 0; %s < mxy_map_slots(%s); %s++) {", i, i, snap, i);
         raw_line(b, in + 1, "if (!mxy_map_live(%s, %s)) continue;", snap, i);

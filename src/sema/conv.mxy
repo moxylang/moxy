@@ -50,7 +50,7 @@ int coerce(Node **slot, Type *to, const char *what) {
             return 1;
         }
         break;
-    case TY_LIST: case TY_MAP: case TY_FUTURE:
+    case TY_LIST: case TY_MAP: case TY_FUTURE: case TY_CHAN:
         if (f->kind == TY_NULL) return 1;
         break;
     case TY_CLOSURE: {

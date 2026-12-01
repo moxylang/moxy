@@ -48,6 +48,17 @@ int is_decl_start(void);
 /* alias.mxy: i8..u64, isize, usize, f32, f64 as contextual type names */
 void aliases_prescan(void);
 int alias_type_at(Token *t);
+int declares_after(Token *prev);
+int ends_declarator(TokKind k);
+
+/* chan.mxy: chan<T> types and chan<T>(n) values */
+void chans_prescan(void);
+int chan_type_at(int ahead);
+Node *parse_chan_new(void);
+
+/* select.mxy */
+int select_ahead(void);
+Node *parse_select(void);
 
 /* types.mxy */
 typedef struct {
@@ -60,6 +71,7 @@ typedef struct {
 int parse_specifiers(Specs *out);
 TypeRef *parse_declarator(TypeRef *base, char **name, ParamList *fparams, Loc *nameloc);
 TypeRef *parse_type_name(void);
+TypeRef *moxy_type(void);
 void parse_params(ParamList *out, TypeRefList *types, int *variadic);
 Node *parse_struct_body(Node *s);
 Node *parse_cenum_body(Node *e);
@@ -77,6 +89,7 @@ Node *parse_unary(void);
 Node *parse_stmt(void);
 Node *parse_block(void);
 Node *parse_local_decls(void);
+Node *parse_arm_body(void);
 
 /* top.mxy */
 Node *parse_decl_group(int top);
@@ -128,3 +141,5 @@ Node *parse_interface(void);
 #include "stmt.mxy"
 #include "top.mxy"
 #include "types.mxy"
+#include "chan.mxy"
+#include "select.mxy"

@@ -58,7 +58,7 @@ static void infer_unify(Infer *in, Type *pat, Type *act, Loc loc) {
     case TY_PTR: case TY_ARRAY:
         if (act->kind == TY_PTR || act->kind == TY_ARRAY) infer_unify(in, pat->base, act->base, loc);
         return;
-    case TY_LIST: case TY_RESULT: case TY_FUTURE:
+    case TY_LIST: case TY_RESULT: case TY_FUTURE: case TY_CHAN:
         if (act->kind == pat->kind) infer_unify(in, pat->base, act->base, loc);
         return;
     case TY_MAP:
@@ -133,6 +133,7 @@ static Type *subst(Infer *in, Type *t, int loose, Loc loc) {
     case TY_LIST: r = type_list(subst(in, u->base, loose, loc)); break;
     case TY_RESULT: r = type_result(subst(in, u->base, loose, loc)); break;
     case TY_FUTURE: r = type_future(subst(in, u->base, loose, loc)); break;
+    case TY_CHAN: r = type_chan(subst(in, u->base, loose, loc)); break;
     case TY_MAP: r = type_map(subst(in, u->key, loose, loc), subst(in, u->base, loose, loc)); break;
     case TY_FUNC: case TY_CLOSURE: {
         TypeList params = {0};

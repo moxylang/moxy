@@ -79,6 +79,12 @@ Type *type_future(Type *inner) {
     return t;
 }
 
+Type *type_chan(Type *elem) {
+    Type *t = type_new(TY_CHAN);
+    t->base = elem;
+    return t;
+}
+
 Type *type_closure(Type *ret, TypeList params) {
     Type *t = type_new(TY_CLOSURE);
     t->base = ret;
@@ -127,7 +133,7 @@ int type_eq(Type *a, Type *b) {
     if (a == b) return 1;
     if (!a || !b || a->kind != b->kind) return 0;
     switch (a->kind) {
-    case TY_PTR: case TY_LIST: case TY_RESULT: case TY_FUTURE:
+    case TY_PTR: case TY_LIST: case TY_RESULT: case TY_FUTURE: case TY_CHAN:
         return type_eq(a->base, b->base);
     case TY_ARRAY:
         return a->len == b->len && type_eq(a->base, b->base);
@@ -198,7 +204,7 @@ int type_is_refcounted(Type *t) {
     t = type_unqual(t);
     if (!t) return 0;
     switch (t->kind) {
-    case TY_STRING: case TY_LIST: case TY_MAP: case TY_FUTURE: case TY_CLOSURE: case TY_DYN:
+    case TY_STRING: case TY_LIST: case TY_MAP: case TY_FUTURE: case TY_CHAN: case TY_CLOSURE: case TY_DYN:
         return 1;
     case TY_STRUCT:
         return t->is_ref;

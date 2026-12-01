@@ -1,0 +1,127 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* chan<T>(capacity), chan<T>() */
+Type *check_chan_new(Node *n) {
+    Type *t = resolve_type(n->tref);
+    if (n->a) {
+        Type *c = check_expr(&n->a, NULL);
+        if (!type_is_integer(c) && !type_is_unknownish(c)) {
+            char *s = type_str(c);
+            diag_error(n->a->loc, "a channel's capacity is an integer, found %s", s);
+            free(s);
+        }
+    }
+    return t;
+}
+
+static Type *chan_elem(Node **slot, const char *what) {
+    Type *t = check_expr(slot, NULL);
+    Type *u = type_unqual(t);
+    if (u->kind == TY_CHAN) return u->base;
+    if (!type_is_unknownish(u)) {
+        char *s = type_str(t);
+        diag_error((*slot)->loc, "%s needs a channel, found %s", what, s);
+        free(s);
+    }
+    return ty_unknown;
+}
+
+static void sent_value(Node **slot, Type *elem) {
+    check_init(slot, elem);
+    coerce(slot, elem, "sent value");
+}
+
+/* c.send(v) -> bool, c.recv() -> Result<T>, c.close() */
+Type *check_chan_method(Node *call, Type *t) {
+    Node *callee = call->a;
+    Type *elem = type_unqual(t)->base;
+    const char *name = callee->name;
+    int nargs = str_eq(name, "send") ? 1 : 0;
+    int builtin = str_eq(name, "send") ? B_CHAN_SEND : str_eq(name, "recv") ? B_CHAN_RECV
+                  : str_eq(name, "close") ? B_CHAN_CLOSE : B_NONE;
+    if (builtin == B_NONE) {
+        char *s = type_str(t);
+        diag_error(callee->loc, "%s has no method '%s'", s, name);
+        diag_hint("channels have send(value), recv() and close()");
+        free(s);
+        for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
+        return ty_unknown;
+    }
+    if (call->list.len != nargs) {
+        diag_error(call->loc, "%s() takes %d argument%s, got %d", name, nargs, nargs == 1 ? "" : "s", call->list.len);
+        for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
+        return ty_unknown;
+    }
+    call->builtin = builtin;
+    callee->builtin = builtin;
+    callee->type = ty_void;
+    switch (builtin) {
+    case B_CHAN_SEND:
+        sent_value(&call->list.items[0], elem);
+        return ty_bool;
+    case B_CHAN_RECV:
+        return type_result(elem);
+    default:
+        return ty_void;
+    }
+}
+
+static void select_arm(Node *arm, int *defaults, int *timeouts) {
+    Type *elem = ty_unknown;
+    switch (arm->op) {
+    case SEL_RECV:
+        elem = chan_elem(&arm->a, "a select receive");
+        break;
+    case SEL_SEND:
+        elem = chan_elem(&arm->a, "a select send");
+        sent_value(&arm->b, elem);
+        break;
+    case SEL_TIMEOUT: {
+        Type *t = check_expr(&arm->a, NULL);
+        if (!type_is_integer(t) && !type_is_unknownish(t)) {
+            char *s = type_str(t);
+            diag_error(arm->a->loc, "timeout takes milliseconds as an integer, found %s", s);
+            free(s);
+        }
+        if ((*timeouts)++) diag_error(arm->loc, "select has more than one timeout arm");
+        break;
+    }
+    default:
+        if ((*defaults)++) diag_error(arm->loc, "select has more than one default arm");
+        break;
+    }
+    scope_push(SC_BLOCK);
+    if (arm->name) {
+        Sym *s = sym_new(S_VAR, arm->name, arm->loc);
+        s->type = type_result(elem);
+        s->owner = cur_fn;
+        scope_declare(cur_scope, s);
+        arm->sym = s;
+        cur_fn->has_cleanup = 1;
+    }
+    check_stmt(arm->d);
+    pop_checked();
+}
+
+void check_select(Node *n) {
+    int defaults = 0, timeouts = 0;
+    for (int i = 0; i < n->list.len; i++) select_arm(n->list.items[i], &defaults, &timeouts);
+    if (defaults && timeouts) {
+        diag_error(n->loc, "select has both a default and a timeout arm");
+        diag_hint("default runs at once when nothing is ready, so the timeout could never fire");
+    }
+    if (!n->list.len) diag_error(n->loc, "select needs at least one arm");
+    cur_fn->has_cleanup = 1;
+    prog.threads = 1;
+}
+
+/* an expression statement that drops a Future cancels the call it started */
+void warn_dropped_future(Node *e) {
+    Type *u = type_unqual(e->type);
+    if (!u || u->kind != TY_FUTURE || e->kind != N_CALL) return;
+    diag_warn(e->loc, "this Future is dropped at once, which cancels the call");
+    diag_hint("keep it (Future<T> f = ...) and await it, or call a plain function instead");
+}

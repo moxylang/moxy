@@ -42,6 +42,7 @@ static char *dc_spell_inner(const TypeRef *t) {
     case TR_LIST: return dc_wrap("%s[]", t->inner);
     case TR_RESULT: return dc_wrap("Result<%s>", t->inner);
     case TR_FUTURE: return dc_wrap("Future<%s>", t->inner);
+    case TR_CHAN: return dc_wrap("chan<%s>", t->inner);
     case TR_ARRAY:
         a = doc_tref(t->inner);
         r = t->size && t->size->text ? xfmt("%s[%s]", a, t->size->text) : xfmt("%s[]", a);

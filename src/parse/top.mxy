@@ -252,6 +252,7 @@ Node *parse_program(TokenVec toks) {
     types_reset();
     types_prescan();
     aliases_prescan();
+    chans_prescan();
     generics_prescan();
     ifaces_prescan();
     Node *prog = node_new(N_BLOCK, toks.items[0].loc);
