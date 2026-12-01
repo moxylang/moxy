@@ -28,7 +28,8 @@ static int type_side(Node *e) {
         Sym *s = lookup_quiet(e->name);
         return s && s->kind == S_TYPE;
     }
-    return e->kind == N_MEMBER && str_eq(e->name, "type") && reflect_base(e->a);
+    return e->kind == N_MEMBER && (str_eq(e->name, "type") || str_eq(e->name, "elem") || str_eq(e->name, "key") ||
+                                   str_eq(e->name, "value")) && reflect_base(e->a);
 }
 
 static int cond_type(Node *e, Type **out) {

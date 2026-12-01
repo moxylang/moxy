@@ -1,0 +1,10 @@
+accepted 75 of 75
+rejected 174 of 174
+accepts [100000.0]
+accepts [1.2345678901234568e+29]
+accepts [0]
+accepts [0.0]
+rejects line 1, column 3: \u0000 is not supported: Moxy strings end at a NUL byte
+accepts ["𐀀"]
+accepts ["￾"]
+accepts {"a":1}

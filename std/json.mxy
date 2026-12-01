@@ -1,0 +1,15 @@
+// std/json.mxy — parse and write JSON, and map it to and from Moxy types
+//
+//     #include "std/json.mxy"
+//
+//   Json, JsonError, ToJson, FromJson     the value type and its errors (jsonvalue.mxy)
+//   json_parse(text)                      Result<Json, JsonError> (jsonparse.mxy)
+//   json_emit(j), json_pretty(j)          compact and indented text (jsonemit.mxy)
+//   to_json(v), from_json<T>(text)        derive-style mapping for any type (jsonmap.mxy)
+//   json_of(v), from_value<T>(j)          the same, through a Json value
+//
+// See jsonmap.mxy for what maps to what.
+#include "std/jsonvalue.mxy"
+#include "std/jsonparse.mxy"
+#include "std/jsonemit.mxy"
+#include "std/jsonmap.mxy"

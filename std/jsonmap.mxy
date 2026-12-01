@@ -1,0 +1,289 @@
+// std/jsonmap.mxy — derive-style mapping between Moxy values and JSON
+//
+//     struct Item { string name; int qty; double[] prices; Item? parent; }
+//     string text = to_json(item);                         // {"name":"nut","qty":3,...}
+//     Result<Item, JsonError> r = from_json<Item>(text);   // and back
+//     Json tree = json_of(item);                           // the Json value, to inspect or change
+//     Result<Item, JsonError> r2 = from_value<Item>(tree);
+//
+// The mapping follows the type, with compile-time reflection, so there is nothing to
+// write per struct:
+//
+//   bool                      true / false
+//   integers (any width)      a JSON integer; decoding checks the range. A u64 above
+//                             2^63 - 1 is written as a floating-point number, so it
+//                             comes back rounded (the largest u64 survives)
+//   float, double             a number (Int or Num). NaN and infinity encode as null
+//   string                    a string
+//   T[]                       an array
+//   map[string, V]            an object, in insertion order; map keys may also be
+//                             integers, written as strings ("7")
+//   T?                        null, or the value
+//   struct, ref struct        an object with one member per field, by name
+//   enum with no payloads     the variant's name as a string
+//   Json                      itself
+//
+// Decoding a struct takes the members it has fields for, ignores the others, and
+// reports a missing member unless the field is optional (then it is null). A field of
+// optional type that is null is written as null, not left out. Errors name where they
+// happened: `$.items[2].qty: expected number, found string`.
+//
+// Anything else is made to fit by implementing ToJson (`Json to_value()`) and FromJson
+// (`Result<void, JsonError> set_value(Json j)`) on the type; those win over the derived
+// mapping and are how enums with payloads are written, for instance:
+//
+//     impl ToJson for Shape {
+//         Json to_value() {
+//             match *self { Circle(r) => return Json::Obj({"circle": json_of(r)}), None => return Json::Null }
+//         }
+//     }
+//
+// Mapping to a Json has no failure case; mapping from one returns a Result.
+#include "std/jsonparse.mxy"
+#include "std/jsonemit.mxy"
+
+JsonError json_error(string path, string msg) {
+    return JsonError{ .message = msg, .line = 0, .col = 0, .offset = 0, .path = path };
+}
+
+JsonError json_mismatch(string path, string wanted, Json found) {
+    return json_error(path, "expected \(wanted), found \(json_kind(found))");
+}
+
+// ---- Moxy value to Json ----
+
+Json json_of<T>(T v) {
+    static if (T: ToJson) {
+        return v.to_value();
+    } else static if (T == bool) {
+        return Json::Bool(v);
+    } else static if (T.is_int) {
+        static if (T.is_unsigned) {
+            if ((unsigned long long)v > 9223372036854775807ULL) return Json::Num((double)v);
+        }
+        return Json::Int((long long)v);
+    } else static if (T.is_float) {
+        return Json::Num((double)v);
+    } else static if (T == string) {
+        return Json::Str(v);
+    } else static if (T.is_list) {
+        Json[] out = [];
+        for x in v { out.push(json_of(x)); }
+        return Json::Arr(out);
+    } else static if (T.is_map) {
+        map[string, Json] out = {};
+        for k, x in v {
+            static if (T.key == string) {
+                out[k] = json_of(x);
+            } else {
+                out[string(k)] = json_of(x);
+            }
+        }
+        return Json::Obj(out);
+    } else static if (T.is_optional) {
+        if (v == null) return Json::Null;
+        return json_of(v!);
+    } else static if (T.is_enum) {
+        static if (T.is_simple) {
+            static for c in T.variants {
+                if ((int)v == c.index) return Json::Str(c.name);
+            }
+            return Json::Null;
+        } else {
+            static_assert(0, "json_of: an enum with payloads needs an impl ToJson");
+        }
+    } else static if (T.is_struct) {
+        map[string, Json] out = {};
+        static for f in T.fields {
+            out[f.name] = json_of(v.[f]);
+        }
+        return Json::Obj(out);
+    } else {
+        static_assert(0, "json_of: this type has no JSON mapping; implement ToJson for it");
+    }
+}
+
+string to_json<T>(T v) { return json_emit(json_of(v)); }
+string to_json_pretty<T>(T v) { return json_pretty(json_of(v)); }
+
+// ---- Json to Moxy value ----
+
+Result<long long, JsonError> json_signed(Json j, string path, int bits) {
+    long long n = 0;
+    match j {
+        Int(i) => { n = i; }
+        Num(d) => {
+            if (d != floor(d)) return Err(json_error(path, "expected an integer, found \(d)"));
+            if (d < -9223372036854775808.0 || d >= 9223372036854775808.0) return Err(json_error(path, "number out of range"));
+            n = (long long)d;
+        }
+        _ => { return Err(json_mismatch(path, "number", j)); }
+    }
+    if (bits < 64) {
+        long long hi = (1LL << (bits - 1)) - 1;
+        if (n < -hi - 1 || n > hi) return Err(json_error(path, "number \(n) out of range for a signed \(bits)-bit integer"));
+    }
+    return Ok(n);
+}
+
+Result<unsigned long long, JsonError> json_unsigned(Json j, string path, int bits) {
+    unsigned long long n = 0;
+    match j {
+        Int(i) => {
+            if (i < 0) return Err(json_error(path, "number \(i) out of range for an unsigned \(bits)-bit integer"));
+            n = (unsigned long long)i;
+        }
+        Num(d) => {
+            if (d != floor(d)) return Err(json_error(path, "expected an integer, found \(d)"));
+            if (d < 0.0 || d > 18446744073709551616.0) return Err(json_error(path, "number out of range"));
+            // above 2^63 a number is a double, so the largest u64 arrives rounded up to 2^64
+            n = d == 18446744073709551616.0 ? 18446744073709551615ULL : (unsigned long long)d;
+        }
+        _ => { return Err(json_mismatch(path, "number", j)); }
+    }
+    if (bits < 64 && n > ((1ULL << bits) - 1)) return Err(json_error(path, "number \(n) out of range for an unsigned \(bits)-bit integer"));
+    return Ok(n);
+}
+
+Result<double, JsonError> json_double(Json j, string path) {
+    match j {
+        Int(i) => { return Ok((double)i); }
+        Num(d) => { return Ok(d); }
+        _ => { return Err(json_mismatch(path, "number", j)); }
+    }
+}
+
+Result<Json[], JsonError> json_array(Json j, string path) {
+    match j {
+        Arr(items) => { return Ok(items); }
+        _ => { return Err(json_mismatch(path, "array", j)); }
+    }
+}
+
+Result<map[string, Json], JsonError> json_object(Json j, string path) {
+    match j {
+        Obj(m) => { return Ok(m); }
+        _ => { return Err(json_mismatch(path, "object", j)); }
+    }
+}
+
+// a field the object lacks: null for an optional, an error for anything else
+Result<T, JsonError> json_missing<T>(string path) {
+    static if (T.is_optional) {
+        T out = null;
+        return Ok(out);
+    } else {
+        return Err(json_error(path, "missing member"));
+    }
+}
+
+// a type with its own FromJson: fills `out`, the zero value. An error from inside it is
+// located relative to its own value ("$" or nothing); this puts it at `path`.
+Result<T, JsonError> json_custom<T: FromJson>(T out, Json j, string path) {
+    Result<void, JsonError> r = out.set_value(j);
+    if (r.is_err()) {
+        JsonError e = r.error();
+        if (e.line == 0) e.path = e.path.len == 0 ? path : path + e.path.slice(1, e.path.len);
+        return Err(e);
+    }
+    return Ok(out);
+}
+
+Result<T, JsonError> json_decode<T>(Json j, string path) {
+    static if (T: FromJson) {
+        static if (T.is_enum) {
+            T zero;
+            return json_custom(zero, j, path);
+        } else {
+            T zero = {};
+            return json_custom(zero, j, path);
+        }
+    } else static if (T == Json) {
+        return Ok(j);
+    } else static if (T == bool) {
+        match j {
+            Bool(b) => { return Ok(b); }
+            _ => { return Err(json_mismatch(path, "bool", j)); }
+        }
+    } else static if (T.is_int) {
+        static if (T.is_unsigned) {
+            unsigned long long n = json_unsigned(j, path, (int)sizeof(T) * 8)?;
+            return Ok((T)n);
+        } else {
+            long long n = json_signed(j, path, (int)sizeof(T) * 8)?;
+            return Ok((T)n);
+        }
+    } else static if (T.is_float) {
+        double d = json_double(j, path)?;
+        return Ok((T)d);
+    } else static if (T == string) {
+        match j {
+            Str(s) => { return Ok(s); }
+            _ => { return Err(json_mismatch(path, "string", j)); }
+        }
+    } else static if (T.is_list) {
+        Json[] items = json_array(j, path)?;
+        T out = [];
+        for i in 0..items.len {
+            T.elem x = json_decode<T.elem>(items[i], path + "[\(i)]")?;
+            out.push(x);
+        }
+        return Ok(out);
+    } else static if (T.is_map) {
+        map[string, Json] members = json_object(j, path)?;
+        T out = {};
+        for k, v in members {
+            T.value x = json_decode<T.value>(v, path + "." + k)?;
+            static if (T.key == string) {
+                out[k] = x;
+            } else {
+                long long n = k.to_int().unwrap_or(0);
+                if (string(n) != k) return Err(json_error(path + "." + k, "expected an integer key"));
+                out[(T.key)n] = x;
+            }
+        }
+        return Ok(out);
+    } else static if (T.is_optional) {
+        T out = null;
+        if (j.is_null()) return Ok(out);
+        T.elem x = json_decode<T.elem>(j, path)?;
+        out = x;
+        return Ok(out);
+    } else static if (T.is_enum) {
+        static if (T.is_simple) {
+            match j {
+                Str(s) => {
+                    static for c in T.variants {
+                        if (s == c.name) return Ok((T)c.index);
+                    }
+                    return Err(json_error(path, "unknown \(T.name) variant \"\(s)\""));
+                }
+                _ => { return Err(json_mismatch(path, "string", j)); }
+            }
+        } else {
+            static_assert(0, "from_json: an enum with payloads needs an impl FromJson");
+        }
+    } else static if (T.is_struct) {
+        map[string, Json] members = json_object(j, path)?;
+        T out = {};
+        static for f in T.fields {
+            if (members.has(f.name)) {
+                out.[f] = json_decode<f.type>(members[f.name], path + "." + f.name)?;
+            } else {
+                out.[f] = json_missing<f.type>(path + "." + f.name)?;
+            }
+        }
+        return Ok(out);
+    } else {
+        static_assert(0, "from_json: this type has no JSON mapping; implement FromJson for it");
+    }
+}
+
+// the Json as a T
+Result<T, JsonError> from_value<T>(Json j) { return json_decode<T>(j, "$"); }
+
+// parses `text` and maps it to a T
+Result<T, JsonError> from_json<T>(string text) {
+    Json j = json_parse(text)?;
+    return json_decode<T>(j, "$");
+}

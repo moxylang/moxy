@@ -1,0 +1,61 @@
+// T.is_struct, T.is_enum, T.is_simple, T.is_list, T.is_map, T.is_optional, T.is_bool, T.is_int,
+// T.is_unsigned, T.is_float, and the types T.elem, T.key and T.value
+enum Color { Red, Green }
+enum Shape { Circle(float r), None }
+struct Point { int x; int y; }
+ref struct Node { int n; }
+
+string kind<T>() {
+    static if (T.is_struct) return "struct";
+    else static if (T.is_enum) {
+        static if (T.is_simple) return "unit enum";
+        else return "enum";
+    }
+    else static if (T.is_list) return "list";
+    else static if (T.is_map) return "map";
+    else static if (T.is_optional) return "optional";
+    else static if (T.is_bool) return "bool";
+    else static if (T.is_int) {
+        static if (T.is_unsigned) return "unsigned";
+        else return "signed";
+    }
+    else static if (T.is_float) return "float";
+    else static if (T == string) return "string";
+    else return "other";
+}
+
+string of<T>(T v) { return kind<T>(); }
+
+string inner<T>(T v) {
+    static if (T.is_list || T.is_optional) {
+        T.elem e;
+        return kind<T>() + " of " + of(e);
+    } else static if (T.is_map) {
+        T.key k;
+        T.value x;
+        return "map " + of(k) + " to " + of(x);
+    } else {
+        return kind<T>();
+    }
+}
+
+// explicit type arguments take the same spellings
+int count<T>(T v) {
+    static if (T.is_list) {
+        T.elem[] copy = [];
+        for x in v { copy.push(x); }
+        return (int)first_len<T.elem>(copy);
+    }
+    return 0;
+}
+
+long first_len<T>(T[] xs) { return xs.len; }
+
+void main() {
+    print(kind<Point>(), kind<Node>(), kind<Color>(), kind<Shape>(), kind<int[]>(), kind<map[string, int]>(), kind<Node?>());
+    print(kind<bool>(), kind<int>(), kind<long>(), kind<u8>(), kind<u64>(), kind<i16>(), kind<usize>(), kind<float>(), kind<double>(), kind<string>(), kind<char>());
+    print(inner([Point{}]), inner([[1.5]]), inner(map_of()), inner<Color?>(null), inner(5));
+    print(count([1, 2, 3]), count(["a"]), count(5));
+}
+
+map[string, u8] map_of() { map[string, u8] m = {}; return m; }

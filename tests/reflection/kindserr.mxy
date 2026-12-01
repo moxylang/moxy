@@ -1,0 +1,8 @@
+void names<T>(T v) {
+    T.elem e;
+}
+
+void main() {
+    names(5);
+    names([1]);
+}

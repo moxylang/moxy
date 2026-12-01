@@ -1,0 +1,234 @@
+// std/jsonvalue.mxy — the Json value, JsonError, and the ToJson and FromJson interfaces
+//
+//     Json j = Json::Obj({"name": Json::Str("ada"), "tags": Json::Arr([Json::Int(1), Json::Null])});
+//     j.get("name")      // Json? : Str("ada"), or null when there is no such member
+//     j.at(0)            // Json? : an array element
+//     j.as_str()         // string? ; as_int(), as_num(), as_bool(), as_arr(), as_obj() likewise
+//
+// Numbers are two cases: `Int` for an integer literal that fits in 64 bits, `Num`
+// (a double) for everything else, so ids and counters survive a round trip. An
+// object is a `map[string, Json]`, which keeps the order members were inserted
+// (the order they had in the text). Equality treats Int(1) and Num(1.0) as the same
+// number; printing a Json prints it as compact JSON.
+#include <math.h>
+
+enum Json {
+    Null,
+    Bool(bool b),
+    Int(long long i),
+    Num(double d),
+    Str(string s),
+    Arr(Json[] items),
+    Obj(map[string, Json] members)
+}
+
+// what went wrong, and where. A parse error has a line and column (both from 1) and
+// the byte offset; a mapping error has the path of the value ("$.items[2].name").
+struct JsonError {
+    string message;
+    long line;
+    long col;
+    long offset;
+    string path;
+}
+
+impl Format for JsonError {
+    void format(Buf *b) {
+        if (self.line > 0) b.put("line \(self.line), column \(self.col): \(self.message)");
+        else if (self.path.len > 0) b.put("\(self.path): \(self.message)");
+        else b.put(self.message);
+    }
+}
+
+// a value that knows how to become JSON; Json_of and to_json use it in place of the derived mapping
+interface ToJson {
+    Json to_value();
+}
+
+// a value that knows how to fill itself from JSON, for from_json and from_value.
+// `self` starts as the zero value of the type
+interface FromJson {
+    Result<void, JsonError> set_value(Json j);
+}
+
+impl ToJson for Json {
+    Json to_value() { return *self; }
+}
+
+// a short name for the kind of value: "null", "bool", "number", "string", "array", "object"
+string json_kind(Json j) {
+    match j {
+        Null => return "null",
+        Bool(b) => return "bool",
+        Int(i) => return "number",
+        Num(d) => return "number",
+        Str(s) => return "string",
+        Arr(a) => return "array",
+        Obj(m) => return "object",
+    }
+}
+
+impl Json {
+    bool is_null() {
+        match *self {
+            Null => return true,
+            _ => return false,
+        }
+    }
+
+    bool? as_bool() {
+        match *self {
+            Bool(b) => return b,
+            _ => return null,
+        }
+    }
+
+    // an Int, or a Num that is a whole number in range
+    long long? as_int() {
+        match *self {
+            Int(i) => return i,
+            Num(d) => {
+                if (d == floor(d) && d >= -9223372036854775808.0 && d < 9223372036854775808.0) return (long long)d;
+                return null;
+            }
+            _ => return null,
+        }
+    }
+
+    double? as_num() {
+        match *self {
+            Int(i) => return (double)i,
+            Num(d) => return d,
+            _ => return null,
+        }
+    }
+
+    string? as_str() {
+        match *self {
+            Str(s) => return s,
+            _ => return null,
+        }
+    }
+
+    Json[]? as_arr() {
+        match *self {
+            Arr(a) => return a,
+            _ => return null,
+        }
+    }
+
+    map[string, Json]? as_obj() {
+        match *self {
+            Obj(m) => return m,
+            _ => return null,
+        }
+    }
+
+    // the member `key` of an object, or null (also null when this is not an object)
+    Json? get(string key) {
+        match *self {
+            Obj(m) => {
+                if (m.has(key)) return m[key];
+                return null;
+            }
+            _ => return null,
+        }
+    }
+
+    // the element `i` of an array, or null
+    Json? at(long i) {
+        match *self {
+            Arr(a) => {
+                if (i < 0 || i >= a.len) return null;
+                return a[i];
+            }
+            _ => return null,
+        }
+    }
+
+    bool has(string key) {
+        match *self {
+            Obj(m) => return m.has(key),
+            _ => return false,
+        }
+    }
+
+    // elements of an array, members of an object, bytes of a string; 0 for the rest
+    long len() {
+        match *self {
+            Arr(a) => return a.len,
+            Obj(m) => return m.len,
+            Str(s) => return s.len,
+            _ => return 0,
+        }
+    }
+
+    // the member names of an object, in order
+    string[] keys() {
+        match *self {
+            Obj(m) => return m.keys(),
+            _ => return [],
+        }
+    }
+}
+
+bool json_num_eq(Json a, Json b) {
+    match a {
+        Int(x) => {
+            match b {
+                Int(y) => return x == y,
+                Num(y) => return (double)x == y,
+                _ => return false,
+            }
+        }
+        Num(x) => {
+            match b {
+                Int(y) => return x == (double)y,
+                Num(y) => return x == y,
+                _ => return false,
+            }
+        }
+        _ => return false,
+    }
+}
+
+impl Eq for Json {
+    bool eq(Json o) {
+        match *self {
+            Null => {
+                match o { Null => return true, _ => return false, }
+            }
+            Bool(x) => {
+                match o { Bool(y) => return x == y, _ => return false, }
+            }
+            Int(x) => return json_num_eq(*self, o),
+            Num(x) => return json_num_eq(*self, o),
+            Str(x) => {
+                match o { Str(y) => return x == y, _ => return false, }
+            }
+            Arr(x) => {
+                match o {
+                    Arr(y) => {
+                        if (x.len != y.len) return false;
+                        for i in 0..x.len { if (x[i] != y[i]) return false; }
+                        return true;
+                    }
+                    _ => return false,
+                }
+            }
+            Obj(x) => {
+                match o {
+                    Obj(y) => {
+                        if (x.len != y.len) return false;
+                        for k, v in x {
+                            if (!y.has(k)) return false;
+                            if (v != y[k]) return false;
+                        }
+                        return true;
+                    }
+                    _ => return false,
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,337 @@
+// std/jsonparse.mxy — JSON text to a Json value
+//
+//     Result<Json, JsonError> r = json_parse("{\"a\": [1, 2.5, null]}");
+//     match r { Ok(j) => print(j), Err(e) => print(e) }      // e: "line 1, column 7: ..."
+//
+// Strict RFC 8259: no comments, no trailing commas, no leading zeros, no NaN or
+// Infinity, double quotes only, and the whole text must be one value. Invalid UTF-8 and
+// unpaired surrogate escapes are errors. Nesting is limited to 512 levels. An integer
+// that fits in 64 bits is an Int; any other number is a Num (a double); a number too
+// large for a double is an error. A repeated object key keeps its first position and the
+// last value. Moxy strings end at a NUL byte, so "\u0000" is an error too.
+#include "std/jsonvalue.mxy"
+
+struct JsonParser {
+    string src;
+    long pos;
+}
+
+// a hex digit's value, or -1
+int json_hex(int c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+// the code point as UTF-8
+string json_utf8(int cp) {
+    string out = "";
+    if (cp < 0x80) {
+        out += string((char)cp);
+    } else if (cp < 0x800) {
+        out += string((char)(0xC0 | (cp >> 6)));
+        out += string((char)(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out += string((char)(0xE0 | (cp >> 12)));
+        out += string((char)(0x80 | ((cp >> 6) & 0x3F)));
+        out += string((char)(0x80 | (cp & 0x3F)));
+    } else {
+        out += string((char)(0xF0 | (cp >> 18)));
+        out += string((char)(0x80 | ((cp >> 12) & 0x3F)));
+        out += string((char)(0x80 | ((cp >> 6) & 0x3F)));
+        out += string((char)(0x80 | (cp & 0x3F)));
+    }
+    return out;
+}
+
+impl JsonParser {
+    // the byte at the cursor, or -1 at the end
+    int peek() {
+        if (self.pos >= self.src.len) return -1;
+        return (int)(u8)self.src[self.pos];
+    }
+
+    int byte_at(long i) {
+        if (i >= self.src.len) return -1;
+        return (int)(u8)self.src[i];
+    }
+
+    JsonError err_at(long at, string msg) {
+        long line = 1;
+        long col = 1;
+        for i in 0..at {
+            int c = (int)(u8)self.src[i];
+            if (c == 10) {
+                line += 1;
+                col = 1;
+            } else if ((c & 0xC0) != 0x80) {
+                col += 1;
+            }
+        }
+        return JsonError{ .message = msg, .line = line, .col = col, .offset = at, .path = "" };
+    }
+
+    JsonError err(string msg) { return self.err_at(self.pos, msg); }
+
+    // an error that names the byte under the cursor
+    JsonError unexpected(string wanted) {
+        int c = self.peek();
+        if (c < 0) return self.err("unexpected end of input, expected \(wanted)");
+        if (c >= 0x20 && c < 0x7F) return self.err("unexpected character '\(string((char)c))', expected \(wanted)");
+        return self.err("unexpected byte 0x\(fmt_hex_byte(c)), expected \(wanted)");
+    }
+
+    void skip_ws() {
+        while (true) {
+            int c = self.peek();
+            if (c == 32 || c == 9 || c == 10 || c == 13) self.pos += 1;
+            else break;
+        }
+    }
+
+    bool literal(string word) {
+        long n = word.len;
+        if (self.pos + n > self.src.len) return false;
+        if (self.src.slice(self.pos, self.pos + n) != word) return false;
+        self.pos += n;
+        return true;
+    }
+
+    // one hex quad after \u; -1 when malformed
+    int quad(long at) {
+        int v = 0;
+        for i in 0..4 {
+            int h = json_hex(self.byte_at(at + i));
+            if (h < 0) return -1;
+            v = v * 16 + h;
+        }
+        return v;
+    }
+
+    // the length of the UTF-8 sequence at the cursor, or 0 when it is not valid
+    int utf8_len() {
+        int c = self.peek();
+        int c1 = self.byte_at(self.pos + 1);
+        int c2 = self.byte_at(self.pos + 2);
+        int c3 = self.byte_at(self.pos + 3);
+        if (c >= 0xC2 && c <= 0xDF) return (c1 >= 0x80 && c1 <= 0xBF) ? 2 : 0;
+        if (c >= 0xE0 && c <= 0xEF) {
+            int lo = c == 0xE0 ? 0xA0 : 0x80;
+            int hi = c == 0xED ? 0x9F : 0xBF;
+            if (c1 < lo || c1 > hi) return 0;
+            return (c2 >= 0x80 && c2 <= 0xBF) ? 3 : 0;
+        }
+        if (c >= 0xF0 && c <= 0xF4) {
+            int lo = c == 0xF0 ? 0x90 : 0x80;
+            int hi = c == 0xF4 ? 0x8F : 0xBF;
+            if (c1 < lo || c1 > hi) return 0;
+            return (c2 >= 0x80 && c2 <= 0xBF && c3 >= 0x80 && c3 <= 0xBF) ? 4 : 0;
+        }
+        return 0;
+    }
+
+    // a string literal; the cursor is on the opening quote
+    Result<string, JsonError> string_lit() {
+        self.pos += 1;
+        string out = "";
+        long start = self.pos;
+        while (true) {
+            int c = self.peek();
+            if (c < 0) return Err(self.err("unterminated string"));
+            if (c == '"') {
+                out += self.src.slice(start, self.pos);
+                self.pos += 1;
+                return Ok(out);
+            }
+            if (c < 0x20) return Err(self.err("control character in string"));
+            if (c >= 0x80) {
+                int n = self.utf8_len();
+                if (n == 0) return Err(self.err("invalid UTF-8 in string"));
+                self.pos += n;
+                continue;
+            }
+            if (c != '\\') {
+                self.pos += 1;
+                continue;
+            }
+            out += self.src.slice(start, self.pos);
+            long esc = self.pos;
+            self.pos += 1;
+            int e = self.peek();
+            self.pos += 1;
+            if (e == '"') out += "\"";
+            else if (e == '\\') out += "\\";
+            else if (e == '/') out += "/";
+            else if (e == 'b') out += string((char)8);
+            else if (e == 'f') out += string((char)12);
+            else if (e == 'n') out += "\n";
+            else if (e == 'r') out += "\r";
+            else if (e == 't') out += "\t";
+            else if (e == 'u') {
+                int cp = self.quad(self.pos);
+                if (cp < 0) return Err(self.err_at(esc, "invalid \\u escape"));
+                self.pos += 4;
+                if (cp >= 0xD800 && cp <= 0xDBFF) {
+                    if (self.byte_at(self.pos) != '\\' || self.byte_at(self.pos + 1) != 'u') {
+                        return Err(self.err_at(esc, "unpaired surrogate escape"));
+                    }
+                    int lo = self.quad(self.pos + 2);
+                    if (lo < 0xDC00 || lo > 0xDFFF) return Err(self.err_at(esc, "unpaired surrogate escape"));
+                    self.pos += 6;
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                    return Err(self.err_at(esc, "unpaired surrogate escape"));
+                }
+                if (cp == 0) return Err(self.err_at(esc, "\\u0000 is not supported: Moxy strings end at a NUL byte"));
+                out += json_utf8(cp);
+            } else {
+                return Err(self.err_at(esc, "invalid escape"));
+            }
+            start = self.pos;
+        }
+    }
+
+    Result<Json, JsonError> number() {
+        long start = self.pos;
+        bool neg = false;
+        if (self.peek() == '-') {
+            neg = true;
+            self.pos += 1;
+        }
+        int c = self.peek();
+        if (c == '0') {
+            self.pos += 1;
+            int d = self.peek();
+            if (d >= '0' && d <= '9') return Err(self.err("leading zeros are not allowed"));
+        } else if (c >= '1' && c <= '9') {
+            while (self.peek() >= '0' && self.peek() <= '9') self.pos += 1;
+        } else {
+            return Err(self.unexpected("a digit"));
+        }
+        bool whole = true;
+        if (self.peek() == '.') {
+            whole = false;
+            self.pos += 1;
+            if (!(self.peek() >= '0' && self.peek() <= '9')) return Err(self.unexpected("a digit after '.'"));
+            while (self.peek() >= '0' && self.peek() <= '9') self.pos += 1;
+        }
+        if (self.peek() == 'e' || self.peek() == 'E') {
+            whole = false;
+            self.pos += 1;
+            if (self.peek() == '+' || self.peek() == '-') self.pos += 1;
+            if (!(self.peek() >= '0' && self.peek() <= '9')) return Err(self.unexpected("a digit in the exponent"));
+            while (self.peek() >= '0' && self.peek() <= '9') self.pos += 1;
+        }
+        string text = self.src.slice(start, self.pos);
+        if (whole) {
+            // accumulate as a negative number so -9223372036854775808 fits
+            long long acc = 0;
+            bool fits = true;
+            for i in (neg ? 1 : 0)..text.len {
+                int dg = (int)text[i] - '0';
+                if (acc < (-9223372036854775807LL - 1 + dg) / 10) {
+                    fits = false;
+                    break;
+                }
+                acc = acc * 10 - dg;
+            }
+            if (fits && neg) return Ok(Json::Int(acc));
+            if (fits && acc != -9223372036854775807LL - 1) return Ok(Json::Int(-acc));
+        }
+        double d = text.to_float().unwrap_or(0.0);
+        if (isinf(d)) return Err(self.err_at(start, "number out of range"));
+        return Ok(Json::Num(d));
+    }
+
+    Result<Json, JsonError> array(int depth) {
+        self.pos += 1;
+        Json[] items = [];
+        self.skip_ws();
+        if (self.peek() == ']') {
+            self.pos += 1;
+            return Ok(Json::Arr(items));
+        }
+        while (true) {
+            Json v = self.value(depth + 1)?;
+            items.push(v);
+            self.skip_ws();
+            int c = self.peek();
+            if (c == ',') {
+                self.pos += 1;
+                continue;
+            }
+            if (c == ']') {
+                self.pos += 1;
+                return Ok(Json::Arr(items));
+            }
+            return Err(self.unexpected("',' or ']'"));
+        }
+    }
+
+    Result<Json, JsonError> object(int depth) {
+        self.pos += 1;
+        map[string, Json] members = {};
+        self.skip_ws();
+        if (self.peek() == '}') {
+            self.pos += 1;
+            return Ok(Json::Obj(members));
+        }
+        while (true) {
+            self.skip_ws();
+            if (self.peek() != '"') return Err(self.unexpected("a string key"));
+            string key = self.string_lit()?;
+            self.skip_ws();
+            if (self.peek() != ':') return Err(self.unexpected("':'"));
+            self.pos += 1;
+            Json v = self.value(depth + 1)?;
+            members[key] = v;
+            self.skip_ws();
+            int c = self.peek();
+            if (c == ',') {
+                self.pos += 1;
+                continue;
+            }
+            if (c == '}') {
+                self.pos += 1;
+                return Ok(Json::Obj(members));
+            }
+            return Err(self.unexpected("',' or '}'"));
+        }
+    }
+
+    Result<Json, JsonError> value(int depth) {
+        if (depth >= 512) return Err(self.err("nesting is too deep (the limit is 512 levels)"));
+        self.skip_ws();
+        int c = self.peek();
+        if (c == '{') return self.object(depth);
+        if (c == '[') return self.array(depth);
+        if (c == '"') {
+            string s = self.string_lit()?;
+            return Ok(Json::Str(s));
+        }
+        if (c == '-' || (c >= '0' && c <= '9')) return self.number();
+        if (c == 't') {
+            if (self.literal("true")) return Ok(Json::Bool(true));
+        } else if (c == 'f') {
+            if (self.literal("false")) return Ok(Json::Bool(false));
+        } else if (c == 'n') {
+            if (self.literal("null")) return Ok(Json::Null);
+        }
+        return Err(self.unexpected("a value"));
+    }
+}
+
+string fmt_hex_byte(int c) {
+    string digits = "0123456789abcdef";
+    return string(digits[(c >> 4) & 15]) + string(digits[c & 15]);
+}
+
+// parses one JSON value; anything but whitespace after it is an error
+Result<Json, JsonError> json_parse(string text) {
+    JsonParser p = JsonParser{ .src = text, .pos = 0 };
+    Json v = p.value(0)?;
+    p.skip_ws();
+    if (p.pos < p.src.len) return Err(p.unexpected("the end of the text"));
+    return Ok(v);
+}

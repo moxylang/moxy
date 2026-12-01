@@ -1,0 +1,170 @@
+// std/json mapping: derived to_json and from_json over structs, ref structs, enums, lists,
+// maps and optionals, ToJson and FromJson overrides, and error paths
+#include "std/json.mxy"
+
+enum Color { Red, Green, Blue }
+
+struct Point { int x; int y; }
+
+struct Shape {
+    string name;
+    Point[] outline;
+    Color color;
+    double? weight;
+    map[string, int] tags;
+}
+
+ref struct Node {
+    string label;
+    Node? next;
+}
+
+ref struct Tree {
+    string name;
+    Node[] nodes;
+    Tree[] subtrees;
+}
+
+struct Ints {
+    i8 a;
+    u8 b;
+    i16 c;
+    u16 d;
+    i32 e;
+    u32 f;
+    i64 g;
+    u64 h;
+    long long i;
+    unsigned j;
+    float k;
+}
+
+// an enum with payloads: written by hand
+enum Event { Click(int x, int y), Key(string name), Quit }
+
+impl ToJson for Event {
+    Json to_value() {
+        match *self {
+            Click(x, y) => return Json::Obj({"click": Json::Arr([json_of(x), json_of(y)])}),
+            Key(name) => return Json::Obj({"key": json_of(name)}),
+            Quit => return Json::Str("quit"),
+        }
+    }
+}
+
+impl FromJson for Event {
+    Result<void, JsonError> set_value(Json j) {
+        match j {
+            Str(s) => {
+                if (s == "quit") { *self = Event::Quit; return Ok(); }
+                return Err(JsonError{ .message = "unknown event \(s)" });
+            }
+            Obj(m) => {
+                if (m.has("key")) {
+                    string name = from_value<string>(m["key"])?;
+                    *self = Event::Key(name);
+                    return Ok();
+                }
+                if (m.has("click")) {
+                    int[] xy = from_value<int[]>(m["click"])?;
+                    if (xy.len != 2) return Err(JsonError{ .message = "click takes two numbers" });
+                    *self = Event::Click(xy[0], xy[1]);
+                    return Ok();
+                }
+                return Err(JsonError{ .message = "unknown event object" });
+            }
+            _ => { return Err(JsonError{ .message = "expected an event" }); }
+        }
+    }
+}
+
+// a type with its own encoding: a version as "major.minor"
+struct Version { int major; int minor; }
+
+impl ToJson for Version {
+    Json to_value() { return Json::Str("\(self.major).\(self.minor)"); }
+}
+
+impl FromJson for Version {
+    Result<void, JsonError> set_value(Json j) {
+        string s = from_value<string>(j)?;
+        string[] parts = s.split(".");
+        if (parts.len != 2) return Err(JsonError{ .message = "expected major.minor" });
+        self.major = parts[0].to_int().unwrap_or(0);
+        self.minor = parts[1].to_int().unwrap_or(0);
+        return Ok();
+    }
+}
+
+struct Package { string name; Version version; Event[] events; }
+
+void main() {
+    Shape s = Shape{ .name = "tri", .outline = [Point{ .x = 0, .y = 0 }, Point{ .x = 4, .y = 0 }, Point{ .x = 0, .y = 3 }],
+                     .color = Color::Blue, .weight = 2.5, .tags = {"sides": 3, "corners": 3} };
+    string text = to_json(s);
+    print(text);
+    print(to_json_pretty(Point{ .x = 1, .y = -1 }));
+    Shape back = from_json<Shape>(text).unwrap();
+    print(back == s, back.outline.len, back.color, back.weight, back.tags);
+    s.weight = null;
+    print(to_json(s), from_json<Shape>(to_json(s)).unwrap() == s);
+
+    // missing optional is null, extra members are ignored, order does not matter
+    Shape partial = from_json<Shape>("{\"tags\":{},\"color\":\"Red\",\"outline\":[],\"name\":\"p\",\"extra\":[1,2,{\"deep\":null}]}").unwrap();
+    print(partial.name, partial.weight == null, partial.color);
+
+    // ref structs, linked and nested
+    Tree tree = Tree{ .name = "root", .nodes = [Node{ .label = "a" }, Node{ .label = "b", .next = Node{ .label = "b2" } }],
+                      .subtrees = [Tree{ .name = "leaf" }] };
+    string tt = to_json(tree);
+    print(tt);
+    Tree t2 = from_json<Tree>(tt).unwrap();
+    print(t2.name, t2.nodes.len, t2.nodes[1].next!.label, t2.subtrees[0].name, to_json(t2) == tt);
+
+    // every integer width, with range checks
+    Ints n = Ints{ .a = -128, .b = 255, .c = -32768, .d = 65535, .e = -2147483647 - 1, .f = 4294967295u, .g = -9223372036854775807LL - 1,
+                   .h = 9223372036854775807ULL, .i = 5, .j = 7, .k = 0.5 };
+    string nt = to_json(n);
+    print(nt);
+    Ints n2 = from_json<Ints>(nt).unwrap();
+    print(n2.a, n2.b, n2.c, n2.d, n2.e, n2.f, n2.g, n2.h, n2.i, n2.j, n2.k);
+    print(from_json<i8>("128"), from_json<i8>("-128"), from_json<u8>("-1"), from_json<u16>("65536"), from_json<u32>("4294967296"));
+    print(from_json<u64>("18446744073709551615"), from_json<u64>("-1"), from_json<i64>("9223372036854775808"), from_json<int>("3.0"), from_json<int>("3.5"));
+    print(to_json(18446744073709551615ULL), to_json(-5), to_json(1.5f), to_json(3.0), to_json(1.0 / 0.0));
+
+    // scalars, lists and maps at the top level
+    print(from_json<bool>("true"), from_json<string>("\"hi\""), from_json<double>("2"), from_json<int[]>("[1,2,3]"), from_json<string[][]>("[[\"a\"],[]]"));
+    print(from_json<map[string, double]>("{\"a\":1,\"b\":2.5}"), from_json<map[int, string]>("{\"2\":\"b\",\"10\":\"c\"}"));
+    print(to_json(["a", "b"]), to_json(Color::Green), to_json([Color::Red, Color::Blue]), to_json<string?>(null), to_json<string?>("s"));
+    map[int, bool] flags = {};
+    flags[3] = true;
+    flags[1] = false;
+    print(to_json(flags), from_json<map[int, bool]>(to_json(flags)).unwrap()[3]);
+    print(from_json<Json>("{\"keep\": [1, {\"as\": \"is\"}]}"), to_json(Json::Arr([Json::Int(1), Json::Null])));
+
+    // type mismatches name the path
+    print(from_json<Shape>("[]"));
+    print(from_json<Shape>("{\"name\": \"x\", \"outline\": [{\"x\": 1, \"y\": 2}, {\"x\": \"no\", \"y\": 0}], \"color\": \"Red\", \"tags\": {}}"));
+    print(from_json<Shape>("{\"name\": \"x\", \"outline\": [], \"color\": \"Pink\", \"tags\": {}}"));
+    print(from_json<Shape>("{\"name\": \"x\", \"outline\": [], \"color\": \"Red\", \"tags\": {\"a\": true}}"));
+    print(from_json<Shape>("{\"name\": \"x\", \"outline\": [], \"color\": \"Red\"}"));
+    print(from_json<Shape>("{\"name\": \"x\", \"outline\": []"));
+    print(from_json<Color>("3"), from_json<bool>("1"), from_json<string>("null"), from_json<int[]>("{}"), from_json<Tree>("{\"name\":\"a\",\"nodes\":[{\"label\":2}],\"subtrees\":[]}"));
+
+    // user encodings win over the derived one
+    Event[] events = [Event::Click(3, 4), Event::Key("q"), Event::Quit];
+    string et = to_json(events);
+    print(et);
+    print(from_json<Event[]>(et));
+    print(from_json<Event>("{\"key\": 5}"));
+    print(from_json<Event[]>("[\"quit\", {\"nope\": 1}]"));
+    Package pkg = Package{ .name = "moxy", .version = Version{ .major = 0, .minor = 4 }, .events = [Event::Quit] };
+    string pt = to_json(pkg);
+    print(pt);
+    print(from_json<Package>(pt).unwrap().version.minor, from_json<Package>("{\"name\":\"x\",\"version\":\"1\",\"events\":[]}"));
+    print(from_json<Package>("{\"name\":\"x\",\"version\":7,\"events\":[]}"));
+
+    // a Json value works as a field and as an intermediate form
+    Json tree2 = json_of(s);
+    print(tree2.get("outline")!.len(), tree2.get("color"), from_value<Shape>(tree2).unwrap() == s);
+}
