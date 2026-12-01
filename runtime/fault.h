@@ -47,11 +47,23 @@ MXY_FN long __stdcall mxy_on_fault(struct _EXCEPTION_POINTERS *ptrs) {
         mxy_fault_put("panic: stack overflow");
     } else if (e->code == MXY_WIN_ACCESS_VIOLATION || e->code == MXY_WIN_IN_PAGE_ERROR) {
         fflush(stdout);
-        char hex[2 + 2 * sizeof(uintptr_t) + 1];
-        mxy_fault_hex(hex, e->nparams >= 2 ? e->info[1] : 0);
-        mxy_fault_put("panic: null or invalid memory access (address ");
-        mxy_fault_put(hex);
-        mxy_fault_put(")");
+        uintptr_t addr = e->nparams >= 2 ? e->info[1] : 0;
+#ifdef MXY_GATES
+        const char *gate = mxy_gate_fault(addr);
+#else
+        const char *gate = NULL;
+#endif
+        if (gate) {
+            mxy_fault_put("panic: a value from the gate at ");
+            mxy_fault_put(gate);
+            mxy_fault_put(" was used after the gate closed; it escaped without being copied out");
+        } else {
+            char hex[2 + 2 * sizeof(uintptr_t) + 1];
+            mxy_fault_hex(hex, addr);
+            mxy_fault_put("panic: null or invalid memory access (address ");
+            mxy_fault_put(hex);
+            mxy_fault_put(")");
+        }
     } else {
         return 0; /* EXCEPTION_CONTINUE_SEARCH */
     }
@@ -107,8 +119,17 @@ MXY_FN void mxy_on_fault(int sig, siginfo_t *info, void *uctx) {
     uintptr_t addr = (uintptr_t)info->si_addr;
     char hex[2 + 2 * sizeof(uintptr_t) + 1];
     mxy_fault_hex(hex, addr);
+#ifdef MXY_GATES
+    const char *gate = mxy_gate_fault(addr);
+#else
+    const char *gate = NULL;
+#endif
     if (mxy_fault_in_stack_guard(addr)) {
         mxy_fault_put("panic: stack overflow");
+    } else if (gate) {
+        mxy_fault_put("panic: a value from the gate at ");
+        mxy_fault_put(gate);
+        mxy_fault_put(" was used after the gate closed; it escaped without being copied out");
     } else {
         mxy_fault_put("panic: null or invalid memory access (address ");
         mxy_fault_put(hex);

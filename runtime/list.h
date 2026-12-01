@@ -11,13 +11,13 @@ typedef struct mxy_list {
 #define MXY_AT(l, i) ((l)->data + (size_t)(i) * (l)->vw->size)
 
 MXY_FN mxy_list *mxy_list_new(const mxy_vw *vw, int64_t cap) {
-    mxy_list *l = (mxy_list *)mxy_alloc(sizeof(mxy_list));
+    mxy_list *l = (mxy_list *)mxy_valloc(sizeof(mxy_list));
     l->rc = 1;
     l->views = 0;
     l->len = 0;
     l->cap = cap < 4 ? 4 : cap;
     l->vw = vw;
-    l->data = (char *)mxy_alloc((size_t)l->cap * vw->size);
+    l->data = (char *)mxy_valloc((size_t)l->cap * vw->size);
     return l;
 }
 
@@ -43,8 +43,8 @@ MXY_FN void mxy_list_finish(void *p) {
     mxy_list *l = (mxy_list *)p;
     if (l->vw->drop)
         for (int64_t i = 0; i < l->len; i++) l->vw->drop(MXY_AT(l, i));
-    free(l->data);
-    free(l);
+    mxy_vfree(l->data);
+    mxy_vfree(l);
 }
 
 MXY_INLINE void mxy_list_release(mxy_list *l) {
@@ -115,7 +115,7 @@ MXY_FN void mxy_list_reserve(mxy_list *l, int64_t n) {
     if (n <= l->cap) return;
     int64_t cap = l->cap * 2;
     if (cap < n) cap = n;
-    l->data = (char *)mxy_realloc(l->data, (size_t)cap * l->vw->size);
+    l->data = (char *)mxy_vrealloc(l->data, (size_t)cap * l->vw->size);
     l->cap = cap;
 }
 

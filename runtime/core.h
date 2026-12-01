@@ -135,6 +135,31 @@ MXY_FN void *mxy_realloc(void *p, size_t n) {
     return q;
 }
 
+/* Values (strings, lists, maps, objects, closures, dyn boxes) allocate through
+   these. In a program that uses `gate { }` (runtime/arena.h) they come from the
+   open gate's arena, if any, and a free of gate memory does nothing; otherwise
+   they are the four above. The runtime's own bookkeeping (task queues,
+   channels, worklists) always uses the heap. */
+#ifdef MXY_GATES
+MXY_FN void *mxy_valloc(size_t n);
+MXY_FN void *mxy_vzalloc(size_t n);
+MXY_FN void *mxy_vrealloc(void *p, size_t n);
+MXY_INLINE void mxy_vfree(void *p);
+#else
+#define mxy_valloc mxy_alloc
+#define mxy_vzalloc mxy_zalloc
+#define mxy_vrealloc mxy_realloc
+#define mxy_vfree free
+#endif
+
+/* ref struct objects: values, except under --gate-stress, which keeps them on
+   the heap so every function body can be a gate */
+#if defined(MXY_GATES) && !defined(MXY_GATE_STRESS)
+#define mxy_oalloc mxy_vzalloc
+#else
+#define mxy_oalloc mxy_zalloc
+#endif
+
 /* Releases that end a value's life run through mxy_drop_deep, so freeing a deep
    structure (a million-node ref chain, lists of lists) can't overflow the stack.
    Drops nest as plain calls until they are MXY_DROP_STACK bytes below the

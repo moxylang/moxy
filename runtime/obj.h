@@ -51,13 +51,14 @@ MXY_INLINE mxy_site **mxy_obj_site(const mxy_type *t, void *o) { return (mxy_sit
 
 MXY_FN void *mxy_obj_new(const mxy_type *t, mxy_site *site) {
     mxy_obj *o;
+    /* a shared ref struct is made for other threads: never in a gate */
+    size_t n = t->track ? mxy_obj_site_at(t) + sizeof(mxy_site *) : t->size;
+    o = (mxy_obj *)(t->sendable ? mxy_zalloc(n) : mxy_oalloc(n));
     if (t->track) {
-        o = (mxy_obj *)mxy_zalloc(mxy_obj_site_at(t) + sizeof(mxy_site *));
         *mxy_obj_site(t, o) = site;
         mxy_site_born(site, t->name);
     } else {
         (void)site;
-        o = (mxy_obj *)mxy_zalloc(t->size);
     }
     o->count = MXY_OBJ_STRONG | MXY_OBJ_WEAK;
     o->type = t;
@@ -91,7 +92,7 @@ MXY_FN void mxy_obj_weak_release(void *p) {
     if (!o) return;
     uint64_t c = __atomic_load_n(&o->count, __ATOMIC_RELAXED);
     if (c & MXY_OBJ_IMMORTAL) return;
-    if (!(mxy_obj_count_sub(o, c, MXY_OBJ_WEAK) & MXY_OBJ_WEAK_MASK)) free(o);
+    if (!(mxy_obj_count_sub(o, c, MXY_OBJ_WEAK) & MXY_OBJ_WEAK_MASK)) mxy_vfree(o);
 }
 
 /* the last strong reference is gone: drop the fields, then give up the weak
@@ -103,7 +104,7 @@ MXY_FN void mxy_obj_finish(void *p) {
     if (o->type->track) mxy_site_died(*mxy_obj_site(o->type, o));
 #endif
     if (o->type->drop) o->type->drop(o);
-    if ((__atomic_load_n(&o->count, __ATOMIC_ACQUIRE) & ~MXY_OBJ_SHARED) == MXY_OBJ_WEAK) free(o);
+    if ((__atomic_load_n(&o->count, __ATOMIC_ACQUIRE) & ~MXY_OBJ_SHARED) == MXY_OBJ_WEAK) mxy_vfree(o);
     else mxy_obj_weak_release(o);
 }
 

@@ -14,7 +14,7 @@ typedef struct {
 #define MXY_LIT(name, text) static struct { mxy_strhdr h; char s[sizeof(text)]; } name __attribute__((unused)) = {{-1, (int64_t)sizeof(text) - 1}, text}
 
 MXY_FN char *mxy_str_alloc(int64_t len) {
-    mxy_strhdr *h = (mxy_strhdr *)mxy_alloc(sizeof(mxy_strhdr) + (size_t)len + 1);
+    mxy_strhdr *h = (mxy_strhdr *)mxy_valloc(sizeof(mxy_strhdr) + (size_t)len + 1);
     h->rc = 1;
     h->len = len;
     char *s = (char *)(h + 1);
@@ -51,7 +51,7 @@ MXY_INLINE mxy_str mxy_str_retain(mxy_str s) {
 #pragma GCC diagnostic ignored "-Wfree-nonheap-object"
 #endif
 MXY_INLINE void mxy_str_release(mxy_str s) {
-    if (s && mxy_rc_dec(&MXY_STRHDR(s)->rc)) free(MXY_STRHDR(s));
+    if (s && mxy_rc_dec(&MXY_STRHDR(s)->rc)) mxy_vfree(MXY_STRHDR(s));
 }
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic pop
@@ -98,8 +98,12 @@ MXY_FN void mxy_str_appendv(mxy_str *sp, int64_t n, const mxy_str *parts) {
         if (total == la) return;
         mxy_strhdr *h = MXY_STRHDR(a);
         size_t need = sizeof(mxy_strhdr) + (size_t)total + 1;
+#ifdef MXY_GATES
+        size_t have = mxy_gate_in_span(h) ? mxy_gate_size(h) : MXY_MALLOC_SIZE(h);
+#else
         size_t have = MXY_MALLOC_SIZE(h);
-        if (have < need) h = (mxy_strhdr *)mxy_realloc(h, have ? need + need / 2 : need);
+#endif
+        if (have < need) h = (mxy_strhdr *)mxy_vrealloc(h, have ? need + need / 2 : need);
         h->len = total;
         s = (char *)(h + 1);
     } else {
@@ -179,7 +183,7 @@ MXY_FN void mxy_split_piece(mxy_split *it, mxy_str *cur, const char *p, int64_t 
     if (!d || n > it->cap || !mxy_rc_unique(&MXY_STRHDR(d)->rc)) {
         mxy_str_release(*cur);
         it->cap = n < 32 ? 32 : n;
-        mxy_strhdr *h = (mxy_strhdr *)mxy_alloc(sizeof(mxy_strhdr) + (size_t)it->cap + 1);
+        mxy_strhdr *h = (mxy_strhdr *)mxy_valloc(sizeof(mxy_strhdr) + (size_t)it->cap + 1);
         h->rc = 1;
         d = (char *)(h + 1);
         *cur = d;

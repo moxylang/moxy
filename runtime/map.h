@@ -25,7 +25,7 @@ typedef struct mxy_map {
 #define MXY_VAL(m, i) ((void *)((m)->entries + (size_t)(i) * (m)->esize + (m)->voff))
 
 MXY_FN mxy_map *mxy_map_new(const mxy_vw *kvw, const mxy_vw *vvw, int64_t cap) {
-    mxy_map *m = (mxy_map *)mxy_zalloc(sizeof(mxy_map));
+    mxy_map *m = (mxy_map *)mxy_vzalloc(sizeof(mxy_map));
     m->rc = 1;
     m->kvw = kvw;
     m->vvw = vvw;
@@ -33,10 +33,10 @@ MXY_FN mxy_map *mxy_map_new(const mxy_vw *kvw, const mxy_vw *vvw, int64_t cap) {
     m->voff = m->koff + MXY_ALIGN8(kvw->size);
     m->esize = m->voff + MXY_ALIGN8(vvw->size);
     m->cap = cap < 8 ? 8 : cap;
-    m->entries = (char *)mxy_alloc((size_t)m->cap * m->esize);
+    m->entries = (char *)mxy_valloc((size_t)m->cap * m->esize);
     m->icap = 16;
     while (m->icap < m->cap * 2) m->icap *= 2;
-    m->index = (int64_t *)mxy_alloc((size_t)m->icap * sizeof(int64_t));
+    m->index = (int64_t *)mxy_valloc((size_t)m->icap * sizeof(int64_t));
     for (int64_t i = 0; i < m->icap; i++) m->index[i] = -1;
     return m;
 }
@@ -48,9 +48,9 @@ MXY_INLINE mxy_map *mxy_map_retain(mxy_map *m) {
 
 /* frees a map's storage once its keys and values are dropped */
 MXY_FN void mxy_map_free(mxy_map *m) {
-    free(m->entries);
-    free(m->index);
-    free(m);
+    mxy_vfree(m->entries);
+    mxy_vfree(m->index);
+    mxy_vfree(m);
 }
 
 MXY_FN void mxy_map_finish(void *p) {
@@ -80,9 +80,9 @@ MXY_FN int64_t mxy_map_find(const mxy_map *m, const void *key, uint64_t h) {
 }
 
 MXY_FN void mxy_map_reindex(mxy_map *m, int64_t icap) {
-    free(m->index);
+    /* resized rather than replaced, so the index stays where the map lives (a gate or the heap) */
     m->icap = icap;
-    m->index = (int64_t *)mxy_alloc((size_t)icap * sizeof(int64_t));
+    m->index = (int64_t *)mxy_vrealloc(m->index, (size_t)icap * sizeof(int64_t));
     for (int64_t i = 0; i < icap; i++) m->index[i] = -1;
     for (int64_t s = 0; s < m->count; s++) {
         if (!MXY_ENTRY(m, s)->live) continue;
@@ -104,7 +104,7 @@ MXY_FN void mxy_map_grow(mxy_map *m) {
     m->count = w;
     if (m->count * 2 >= m->cap) {
         m->cap *= 2;
-        m->entries = (char *)mxy_realloc(m->entries, (size_t)m->cap * m->esize);
+        m->entries = (char *)mxy_vrealloc(m->entries, (size_t)m->cap * m->esize);
     }
     int64_t icap = m->icap;
     while (icap < m->cap * 2) icap *= 2;

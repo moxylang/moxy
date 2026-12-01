@@ -61,6 +61,9 @@ typedef struct mxy_ctx {
     mxy_drops drops;
     mxy_drops sharing;
     const char *why;
+#ifdef MXY_GATES
+    mxy_gate_state gates; /* the gates open in the task parked here (runtime/arena.h) */
+#endif
     struct mxy_ctx *next;
 #ifdef MXY_ASAN
     void *fake;
@@ -239,6 +242,10 @@ MXY_FN void mxy_fiber_switch(mxy_fibers *fb, mxy_ctx *to) {
     me->drops = mxy_dropping;
     me->sharing = mxy_sharing;
     me->why = mxy_share_why;
+#ifdef MXY_GATES
+    me->gates = mxy_gate_leave();
+    mxy_gate_resume(to->gates);
+#endif
     fb->cur = to;
     fb->from = me;
     mxy_cur_task = to->task;
