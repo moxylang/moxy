@@ -1,0 +1,6 @@
+field 'text' of shared ref struct Doc is read outside a lock
+sharedloops.mxy:10:16
+field 'counts' of shared ref struct Doc is written outside a lock
+sharedloops.mxy:12:7
+field 'counts' of shared ref struct Doc is read outside a lock
+sharedloops.mxy:12:21

@@ -1,0 +1,13 @@
+// a split loop and a one-lookup map update on a shared ref struct's field read
+// the field, so they need the lock like any other read
+shared ref struct Doc {
+    string text;
+    map[string, int] counts;
+}
+
+void main() {
+    Doc d = Doc{ .text = "a b a", .counts = {} };
+    for w in d.text.split(" ") { print(w); }
+    string k = "a";
+    d.counts[k] = d.counts.get_or(k, 0) + 1;
+}

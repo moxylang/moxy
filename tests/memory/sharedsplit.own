@@ -1,0 +1,2 @@
+sharedsplit.mxy:10:25: splits in place (a piece the loop keeps no reference to lends its buffer to the next)
+sharedsplit.mxy:11:25: updates a map entry with one lookup
