@@ -144,6 +144,7 @@ static jmp_buf *recover;
 void diag_set_recover(jmp_buf *jb) { recover = jb; }
 
 _Noreturn void diag_bail(void) {
+    diag_busy(0);
     if (recover) {
         jmp_buf *jb = recover;
         recover = NULL;

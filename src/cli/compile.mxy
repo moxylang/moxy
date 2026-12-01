@@ -80,7 +80,9 @@ char *compile_to_c(const char *path, const CompileOpts *o, int *uses_threads, in
     jmp_buf jb;
     if (setjmp(jb)) return NULL;
     diag_set_recover(&jb);
+    diag_busy(1);
     char *c = compile_inner(path, o, uses_threads, has_main);
+    diag_busy(0);
     diag_set_recover(NULL);
     return c;
 }
@@ -89,7 +91,9 @@ int check_file(const char *path, int lint) {
     jmp_buf jb;
     if (setjmp(jb)) return diag_errors() ? diag_errors() : 1;
     diag_set_recover(&jb);
+    diag_busy(1);
     int rc = check_file_inner(path, lint);
+    diag_busy(0);
     diag_set_recover(NULL);
     return rc;
 }

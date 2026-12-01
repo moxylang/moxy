@@ -111,6 +111,7 @@ Node *parse_assign(void) {
 }
 
 Node *parse_expr(void) {
+    diag_at(peek()->loc);
     Node *left = parse_assign();
     while (at(P_COMMA)) {
         Token *c = next();

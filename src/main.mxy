@@ -64,6 +64,7 @@ static void take_cycles(int *argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    diag_ice_arm();
     int first = 1;
     while (first < argc && str_starts(argv[first], "--enable-")) first++;
     if (first > 1) {

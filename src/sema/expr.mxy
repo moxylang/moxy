@@ -808,6 +808,7 @@ static Type *check_inner(Node **slot, Type *expected) {
 }
 
 Type *check_expr(Node **slot, Type *expected) {
+    diag_at((*slot)->loc);
     Type *t = check_inner(slot, expected);
     if (!t) t = ty_unknown;
     if ((*slot)->kind != N_CONV || !(*slot)->type) (*slot)->type = t;
