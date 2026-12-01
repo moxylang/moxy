@@ -1,0 +1,5 @@
+concat.mxy:4:39: concatenates 3 strings in one allocation
+concat.mxy:10:51: concatenates 7 strings in one allocation
+concat.mxy:12:38: concatenates 5 strings in one allocation
+concat.mxy:16:26: concatenates 3 strings in one allocation
+concat.mxy:18:29: concatenates 3 strings in one allocation

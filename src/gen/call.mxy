@@ -204,7 +204,10 @@ static CExpr gen_list_method(Node *n, Node *recv, Ctx *c) {
         char *l = hoist(c, gen_borrow(recv, c), lt, 0);
         return bor(xfmt("(*%s(%s, mxy_list_len(%s) - 1, %s))", list_op(elem, LO_AT), l, l, loc));
     }
-    case B_LIST_JOIN: return own(xfmt("mxy_list_join(%s, %s)", gen_borrow(recv, c), gen_borrow(a->items[0], c)));
+    case B_LIST_JOIN: {
+        const char *f = type_unqual(elem)->kind == TY_STRING ? "mxy_list_join_str" : "mxy_list_join";
+        return own(xfmt("%s(%s, %s)", f, gen_borrow(recv, c), gen_borrow(a->items[0], c)));
+    }
     case B_LIST_MAP: case B_LIST_FILTER: case B_LIST_EACH: {
         char *l = hoist(c, gen_borrow(recv, c), lt, 0);
         Node *fn = a->items[0];

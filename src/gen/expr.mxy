@@ -392,11 +392,33 @@ static const char *cmp_op(int op) {
     }
 }
 
+/* `a + b + c` on strings: the operands, so the result is built in one allocation */
+static void concat_parts(Node *e, NodeList *parts) {
+    if (e->kind == N_BINARY && e->builtin == B_STR_CONCAT) {
+        concat_parts(e->a, parts);
+        concat_parts(e->b, parts);
+        return;
+    }
+    vec_push(*parts, e);
+}
+
 static CExpr gen_binary(Node *n, Ctx *c) {
     switch (n->builtin) {
     case B_STR_CONCAT: {
-        char *a = gen_borrow(n->a, c), *b = gen_borrow(n->b, c);
-        return own(xfmt("mxy_str_concat(%s, %s)", a, b));
+        NodeList parts = {0};
+        concat_parts(n, &parts);
+        if (parts.len == 2) {
+            char *a = gen_borrow(parts.items[0], c), *b = gen_borrow(parts.items[1], c);
+            vec_free(parts);
+            return own(xfmt("mxy_str_concat(%s, %s)", a, b));
+        }
+        own_note(n->loc, "concatenates %d strings in one allocation", parts.len);
+        Buf args = {0};
+        for (int i = 0; i < parts.len; i++) buf_fmt(&args, "%s%s", i ? ", " : "", gen_borrow(parts.items[i], c));
+        CExpr r = own(xfmt("mxy_str_concatv(%d, (mxy_str[]){%s})", parts.len, buf_str(&args)));
+        buf_free(&args);
+        vec_free(parts);
+        return r;
     }
     case B_STR_EQ: {
         char *a = gen_borrow(n->a, c), *b = gen_borrow(n->b, c);

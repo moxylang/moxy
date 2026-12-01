@@ -121,6 +121,13 @@ MXY_FN void mxy_str_appendv(mxy_str *sp, int64_t n, const mxy_str *parts) {
 
 MXY_INLINE void mxy_str_append(mxy_str *sp, mxy_str b) { mxy_str_appendv(sp, 1, &b); }
 
+/* parts[0] + ... + parts[n - 1] in one allocation */
+MXY_FN mxy_str mxy_str_concatv(int64_t n, const mxy_str *parts) {
+    mxy_str s = NULL;
+    mxy_str_appendv(&s, n, parts);
+    return s;
+}
+
 MXY_FN bool mxy_str_eq(mxy_str a, mxy_str b) {
     if (a == b) return true;
     if (!a || !b) return false;
