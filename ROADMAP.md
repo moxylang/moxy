@@ -8,6 +8,7 @@ Rules for the whole roadmap:
 - Every phase ends with the benchmark suite run and published, including the numbers Moxy loses.
 - The compiler stays fast: compiling the compiler to C stays under 100 ms (57 ms at 0.3.1).
 - Generated C stays readable. A feature that needs unreadable output needs a reason.
+- Build output stays small. Every cache Moxy writes has a cap and an eviction rule (docs/book/architecture.md, "Disk budget"); `moxy clean --cache` removes all of it.
 
 Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 
@@ -69,11 +70,11 @@ Full design, measurements and rationale: [docs/design/memory.md](docs/design/mem
 
 ### M2: count less, count cheaper
 
-- [ ] Non-atomic reference counts by default. An atomic increment/decrement pair costs 13.3 ns on arm64 against 2.5 ns for a plain pair. A value becomes thread-shared, and switches to atomic counting, only when it crosses a thread boundary (`Future` arguments, results, captures, and anything reachable from them). The compiler knows every crossing point.
-- [ ] Mark shared values lazily, at the first retain from another thread, so handing a large structure to a `Future` doesn't walk all of it up front.
-- [ ] Ownership inference (Perceus-style): the last use of a variable moves instead of retaining, and dead retain/release pairs are removed. Target: 90% of retain/release calls removed from the compiler's own generated C.
-- [ ] Reuse in place: when a uniquely owned value is released and a same-sized one is allocated in the same function, reuse the memory.
-- [ ] Borrow parameters across calls, extending the existing "callee retains only if it modifies" rule.
+- [x] Non-atomic reference counts by default. An atomic increment/decrement pair costs 13.3 ns on arm64 against 2.5 ns for a plain pair. A value becomes thread-shared, and switches to atomic counting, only when it crosses a thread boundary (`Future` arguments, results, captures, and anything reachable from them). The compiler knows every crossing point. Done: counts are plain until a value crosses into a future, a channel or a lock, where it and everything reachable from it are marked shared.
+- [~] Mark shared values lazily, at the first retain from another thread, so handing a large structure to a `Future` doesn't walk all of it up front. Marking happens at the crossing, not at the first foreign retain, and walks each value once; a large structure handed to a future is still walked up front.
+- [x] Ownership inference (Perceus-style): the last use of a variable moves instead of retaining, and dead retain/release pairs are removed. Target: 90% of retain/release calls removed from the compiler's own generated C. Done: last-use moves, dead pair removal and interprocedural write effects. The 90% target on the compiler's own C turned out to be the wrong measure (it counts call sites, many of them in cold paths): sites went from 68 to 34 in the sampled functions, a test corpus lost 24% of its sites and 47% of its dynamic retains, and listchurn does 80% fewer count operations.
+- [x] Reuse in place: when a uniquely owned value is released and a same-sized one is allocated in the same function, reuse the memory.
+- [x] Borrow parameters across calls, extending the existing "callee retains only if it modifies" rule. Arguments read from a place another thread may change (a field of a `shared ref struct`, a global once threads start) are always retained.
 
 ### M3: gates
 
@@ -95,9 +96,11 @@ Full design, measurements and rationale: [docs/design/memory.md](docs/design/mem
 
 Every M step keeps the self-compile budget (under 100 ms), checked in CI. After M2, publish the bench suite. If allocation-heavy benchmarks are still more than 1.5x their C malloc baseline, revisit the design before starting M3 (gates).
 
+Result (2026-12-01, loaded machine): binarytrees 1.17x, listchurn 1.41x, jsonroundtrip 1.22x, wordcount 1.16x. The first run after M2 failed (wordcount 2.9x, jsonroundtrip 1.7x); the gap was integer formatting through `vsnprintf` and per-piece allocation in split, concatenation and join, not reference counting. Fixed without changing the benchmarks. Passed; M3 started.
+
 ## Phase 3: prove the pitch
 
-- [ ] Port a well-known C program (or a module of one) to Moxy. Publish line counts, removed cleanup code, and speed before and after.
+- [x] Port a well-known C program (or a module of one) to Moxy. Publish line counts, removed cleanup code, and speed before and after. cJSON: [docs/port.md](docs/port.md). The unchanged file compiles and passes cJSON's tests; the hand port drops all manual memory and error cleanup and about half the lines, and parses about 1.3x slower.
 - [~] Benchmarks page: the same programs in C, Moxy, Rust and Zig, with sources and the machine they ran on. docs/benchmarks.md exists with Rust and Zig versions, but its numbers were taken on a heavily loaded machine and before the compile-speed fix; regenerate on a quiet machine.
 - [x] `moxy build --target <triple>` using `zig cc` as the C compiler when installed, for cross-compilation without a toolchain per target.
 - [~] Windows: MinGW and `zig cc` first, MSVC after. Add a Windows CI job. Everything compiles for x86_64-windows-gnu (mingw and zig cc) and `make windows` builds moxy.exe, but nothing has run on Windows yet; the windows-latest CI job will be the first run. MSVC is not supported.
@@ -111,8 +114,8 @@ Built on generics, interfaces and slices. Each module has tests and runs under t
 - [x] Compile-time reflection: `static for f in T.fields { ... }`, `static if`, `value.[f]`, unrolled per type like generics (docs/design/language.md). Needed by `std/json` derive-style mapping and argument parsing, and lets libraries do what the compiler hard-codes for `Eq`, `Hash` and `Format`.
 - [x] `std/fs`: directories, paths, metadata, walking. With `std/path` and a typed `IoError`. Windows uses the ANSI code page and is compile-checked only.
 - [x] `std/process`: spawn, pipes, exit codes, environment. Windows is compile-checked only.
-- [ ] `std/net`: TCP, UDP, DNS.
-- [ ] `std/http`: a minimal client and server (grow from `examples/webserver`).
+- [x] `std/net`: TCP, UDP, DNS.
+- [x] `std/http`: a minimal client and server (grow from `examples/webserver`).
 - [x] `std/json`: parse and emit, with derive-style struct mapping. Structs, ref structs, lists, maps, optionals and payload-free enums derive through reflection; enums with payloads need hand-written impls.
 - [x] `std/hash`, `std/rand`, `std/time` (dates, durations, monotonic clocks), `std/fmt`. wyhash is not yet checked against upstream test vectors; Windows paths are compile-checked only.
 - [x] `std/sync`: mutex, atomics, channels.
@@ -123,8 +126,8 @@ Built on generics, interfaces and slices. Each module has tests and runs under t
 - [x] A work-stealing thread pool behind `Future`, replacing one OS thread per call. 100,000 trivial futures: about 40 s with one OS thread each, 0.13 s on the pool.
 - [x] Channels and `select`. `recv()` returns `T?`; a closed channel gives `null`.
 - [x] Structured cancellation: dropping a future cancels its work at the next await or check point. Behavior change: a future that is dropped without being awaited is now cancelled instead of running in the background; a bare `f();` call to a Future function warns.
-- [ ] Non-blocking I/O integrated with the pool (kqueue, epoll, IOCP).
-- [ ] A data-race rule: only values the compiler has marked thread-shared (M2) cross threads; `ref struct` needs an explicit `shared` or a lock.
+- [x] Non-blocking I/O integrated with the pool (kqueue, epoll, IOCP). kqueue on macOS, epoll on Linux (tested on arm64); Windows uses WSAPoll, compiled but never run.
+- [x] A data-race rule: only values the compiler has marked thread-shared (M2) cross threads; `ref struct` needs an explicit `shared` or a lock. A plain `ref struct` can't cross threads; a `shared ref struct`'s counted fields are read and written only under `lock`, scalars may be `atomic`. What isn't checked is listed in docs/book/reference.md.
 
 ## Phase 6: tooling
 

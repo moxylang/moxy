@@ -32,6 +32,8 @@
 
 ### Concurrency
 
+- Reference counts are plain (non-atomic) until a value crosses threads through a future, a channel or a lock; only then is it marked shared and counted atomically. A plain `ref struct` can't cross threads; declare it `shared ref struct`.
+- Waiting tasks park on fibers instead of blocking a pool worker. `std/net` and `std/http` sockets wait on the pool's event loop (kqueue, epoll; WSAPoll on Windows, untested).
 - Futures run on a work-stealing pool sized to the CPU count (`MOXY_THREADS` overrides) instead of one OS thread each.
 - `chan<T>` (buffered or unbuffered) with `send`, `recv` (returns `T?`), `close` and `for v in c`; `select` with send, receive, `timeout(ms)` and `default` arms.
 - Dropping the last handle to a `Future` cancels it; `cancelled()`, `await`, channel operations and `select` observe it. **Behavior change:** a future that is never awaited no longer keeps running after its handle goes away.
@@ -42,12 +44,19 @@
 
 ### Standard library
 
+- `std/net` (TCP, UDP, addresses, name lookup) and `std/http` (a small HTTP/1.1 server and client); `examples/webserver` uses them.
 - `std/sync`: `Mutex<T>` is the object's own lock, the one `lock (m)` takes, and reentrant; `Atomic<T>`, `Once` and the `std/net` sockets use `atomic` fields. **Behavior change:** `try_lock()` in the task that holds a `Mutex` now succeeds.
 - `std/fs`, `std/path` and `std/process` with a typed `IoError`; `std/json` with reflection-derived mapping; `std/sync` (`Mutex<T>`, `RwLock<T>`, `Atomic<T>`, `Once`, `WaitGroup`); `Set`, `Deque`, `Heap` and `OrderedMap`.
 - `std/hash` (wyhash, SipHash-1-3, FNV-1a, a `Hasher`), `std/rand` (seedable PRNG, unbiased ranges, shuffle, choice, OS entropy), `std/fmt` (fixed and precision formatting, separators, hex/bin/oct, padding), and a fuller `std/time` (`Duration`, `Instant`, dates and times, ISO 8601, unix timestamps).
 
 ### Memory and runtime
 
+- Ownership inference: a variable's last use moves instead of retaining, dead retain/release pairs are removed, a released value's memory is reused by a same-sized allocation, and arguments are lent across calls when the callee doesn't write them.
+- Integers in interpolation and `string()` are formatted without `printf`, into a stack buffer; `a + b + c` and `join` allocate once; `for w in s.split(sep)` doesn't build the list; `m[k] = m.get_or(k, d) + x` looks the key up once. wordcount went from 2.9x C to 1.2x, jsonroundtrip from 1.7x to 1.2x.
+- Fixed: `xs[i] = f()` stored into freed memory when `f()` grew `xs`.
+- Fixed: arm64 Linux crashed switching fibers (gcc ignores `naked` there).
+- Fixed: a `ref struct` literal with a C array field generated invalid C.
+- Fixed: the debug leak report sometimes counted objects a finishing task was about to release.
 - List, slice and map operations are generated per element type, with direct element copy, release, equality and hashing (n-body went from 3.9x C to about 1.4x).
 - The compiler warns about `ref struct` types that can form a strong reference cycle, naming the path and suggesting `weak`; `strong` on a field silences it.
 - Debug builds report `ref struct` objects still alive at exit, grouped by allocation site (`MOXY_LEAKS=0` turns it off).
@@ -60,6 +69,7 @@
 
 ### Tooling
 
+- Bounded caches: precompiled runtimes keep the 8 most recently used (`MOXY_PCH_KEEP`), the project test cache drops deleted tests and caps at 256 MB, temporary directories are removed on exit, on signals and when their process is gone. `moxy clean --cache` and `--dry-run`.
 - `moxy fmt` handles continuation lines that start with an operator, cast chains on `&x`, `return []` and `for x in [..]`; the whole tree is formatted and CI checks it.
 - The debugger formatters show optionals as `Some(v)`/`None`.
 - The compiler compiles itself in about 60 ms again, and CI checks the budget.
@@ -80,6 +90,7 @@
 
 ### Documentation
 
+- [docs/port.md](port.md): cJSON ported to Moxy, with line counts and benchmarks. Compiling cJSON.c unchanged forced four compiler fixes, two of them silent miscompilations of valid C.
 - Adopting Moxy in an existing C project (docs/guide/adoption.md), CONTRIBUTING.md, a language change process (docs/proposals/), a stability policy (docs/stability.md), starter tasks (docs/starter.md), and a static docs site generator (site/) with a GitHub Pages workflow.
 
 ## 0.3.1
