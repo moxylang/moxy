@@ -16,9 +16,18 @@ async int tick(Count c, int i) {
     return i;
 }
 
-// peak resident memory in bytes, or -1 where this test can't tell
+#if defined(__SANITIZE_THREAD__)
+#define TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define TSAN 1
+#endif
+#endif
+
+// peak resident memory in bytes, or -1 where this test can't tell: on Windows,
+// and under ThreadSanitizer, whose shadow memory grows with every stack touched
 long long peak() {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(TSAN)
     return -1;
 #else
     struct rusage ru;
