@@ -2,8 +2,8 @@
 
 ref struct Tree<T> {
     T value;
-    Tree<T> left;
-    Tree<T> right;
+    Tree<T>? left;
+    Tree<T>? right;
 }
 
 ref struct Node<T> {
@@ -14,14 +14,14 @@ ref struct Node<T> {
 
 Tree<T> leaf<T>(T v) { return Tree<T>{ .value = v }; }
 
-Tree<T> insert<T: Ord>(Tree<T> t, T v) {
+Tree<T> insert<T: Ord>(Tree<T>? t, T v) {
     if (t == null) return leaf(v);
     if (v < t.value) t.left = insert(t.left, v);
     else t.right = insert(t.right, v);
     return t;
 }
 
-T[] walk<T>(Tree<T> t) {
+T[] walk<T>(Tree<T>? t) {
     if (t == null) return [];
     T[] out = walk(t.left);
     out.push(t.value);
@@ -43,11 +43,11 @@ Node<T> add<T>(Node<T> parent, T v) {
 }
 
 void main() {
-    Tree<int> t = null;
+    Tree<int>? t = null;
     for x in [5, 2, 8, 1, 9, 3] { t = insert(t, x); }
     print(walk(t));
 
-    Tree<string> words = null;
+    Tree<string>? words = null;
     for w in ["pear", "apple", "fig"] { words = insert(words, w); }
     print(walk(words));
 

@@ -113,7 +113,7 @@ void main() {
 
     Account x = Account{ .id = "x", .balance = 1 };
     Account y = Account{ .id = "x", .balance = 9 };
-    Account z = null;
+    Account? z = null;
     print(x == y, x == z, z == null, z == z);
     map[Account, int] seen = {};
     seen[x] = 1;

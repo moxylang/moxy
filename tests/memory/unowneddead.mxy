@@ -6,7 +6,7 @@ ref struct Pet { unowned Owner owner; }
 
 void main() {
     dup2(1, 2);
-    Owner o = Owner{ .name = "ann" };
+    Owner? o = Owner{ .name = "ann" };
     Pet p = Pet{ .owner = o };
     print(p.owner.name);
     o = null;

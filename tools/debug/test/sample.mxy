@@ -42,7 +42,7 @@ void main() {
     Person ann = Person{ .name = "ann" };
     Person ben = Person{ .name = "ben", .buddy = ann };
     ann.kids = [ben];
-    Person nobody = null;
+    Person? nobody = null;
     Person[] people = [ann, ben];
     stop();
     print(s, empty, words, l, none, grid, flags, cs, fs, ds, ls, m, m2, ml, sh, sc, sd, shapes, mt, w.on, k, r, e, g, nv, p.a, ann.name, nobody == null, people.len);

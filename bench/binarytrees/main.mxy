@@ -1,7 +1,7 @@
 // binary-trees: allocate and walk many short-lived complete trees.
 ref struct Tree {
-    Tree left;
-    Tree right;
+    Tree? left;
+    Tree? right;
 }
 
 Tree make(int depth) {
@@ -15,7 +15,7 @@ Tree make(int depth) {
 
 long check(Tree t) {
     if (t.left == null) { return 1; }
-    return 1 + check(t.left) + check(t.right);
+    return 1 + check(t.left!) + check(t.right!);
 }
 
 void main() {

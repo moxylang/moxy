@@ -235,8 +235,13 @@ static void cyc_warn(Cyc *g, CycEdge *e, int c, CycEdge *many) {
     diag_warn(f->loc, "strong reference cycle: %s", buf_str(&b));
     buf_free(&b);
     Type *ft = type_unqual(f->type);
+    const char *opt = "";
+    if (ft->kind == TY_OPT) {
+        ft = type_unqual(ft->base);
+        opt = "?";
+    }
     if (ft->kind == TY_STRUCT && ft->is_ref)
-        diag_hint("make it weak: weak %s %s; (or mark it strong to keep it)", ft->name, f->name);
+        diag_hint("make it weak: weak %s%s %s; (or mark it strong to keep it)", ft->name, opt, f->name);
     else
         diag_hint("hold the back-pointer in a weak field instead (or mark this field strong to keep it)");
 }

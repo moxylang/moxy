@@ -1,26 +1,28 @@
 // releasing very deep structures must not overflow the stack
-ref struct N { int v; N next; }
+ref struct N { int v; N? next; }
 ref struct L { L[] next; }
 ref struct M { map[int, M] next; }
 struct V { V[] next; }
 
 void main() {
-    N head = null;
+    N? head = null;
     for i in 0..1000000 { head = N{ .v = i, .next = head }; }
-    assert(head.v == 999999 && head.next.v == 999998);
+    assert(head!.v == 999999 && head!.next!.v == 999998);
     head = null;
 
-    L l = L{};
-    for i in 0..300000 { l = L{ .next = [l] }; }
-    l = null;
-
-    M m = M{};
-    for i in 0..300000 {
-        map[int, M] next = {};
-        next[i] = m;
-        m = M{ .next = next };
+    // released at the end of each block
+    {
+        L l = L{};
+        for i in 0..300000 { l = L{ .next = [l] }; }
     }
-    m = null;
+    {
+        M m = M{};
+        for i in 0..300000 {
+            map[int, M] next = {};
+            next[i] = m;
+            m = M{ .next = next };
+        }
+    }
 
     V v = V{};
     for i in 0..300000 { v = V{ .next = [v] }; }

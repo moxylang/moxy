@@ -1,7 +1,7 @@
 // MOXY_LEAKS=0 turns the debug leak report off
 #include <stdlib.h>
 
-ref struct Node { int id; Node next; }
+ref struct Node { int id; Node? next; }
 void *seen; // a raw pointer keeps the leak reachable for LeakSanitizer
 
 void main() {

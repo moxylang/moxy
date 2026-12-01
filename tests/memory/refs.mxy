@@ -12,7 +12,7 @@ Node add_child(Node parent, string name) {
 }
 
 string path(Node n) {
-    Node p = n.parent;
+    Node? p = n.parent;
     if (p == null) { return n.name; }
     return path(p) + "/" + n.name;
 }
@@ -29,7 +29,7 @@ void main() {
     assert(path(bin) == "root/home/bin");
     assert(root.children.len == 1 && root.children[0] == usr);
 
-    Node orphan = Node{ .name = "orphan" };
+    Node? orphan = Node{ .name = "orphan" };
     Node kid = add_child(orphan, "kid");
     orphan = null;
     assert(kid.parent == null);

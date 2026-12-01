@@ -64,12 +64,12 @@ T max_of<T: Ord>(T[] xs) {
     return best;
 }
 
-ref struct Node<T> { T value; Node<T> next; }
+ref struct Node<T> { T value; Node<T>? next; }
 
 impl<T> Node<T> {
     long length() {
         long n = 0;
-        Node<T> cur = self;
+        Node<T>? cur = self;
         while (cur != null) {
             n++;
             cur = cur.next;

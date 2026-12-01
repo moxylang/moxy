@@ -2,10 +2,10 @@
 // where they were made. Globals are released first, so what they hold isn't listed.
 #include <unistd.h>
 
-ref struct Node { int id; Node next; }
-ref struct Box<T> { T value; Box<T> other; }
+ref struct Node { int id; Node? next; }
+ref struct Box<T> { T value; Box<T>? other; }
 
-Node kept = null;
+Node? kept = null;
 void *seen[4]; // raw pointers keep the leaks reachable for LeakSanitizer
 
 Node pair(int id) {
