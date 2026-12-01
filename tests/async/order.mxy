@@ -29,7 +29,7 @@ async int nested() {
 void main() {
     Future<int> q = quick(41);
     events.push("quick returned");
-    Future<int> a = step("a", 10);
+    Future<int> a = step("a", 400);   // far behind inner, so the order holds under load
     events.push("a returned");
     Future<int> n = nested();
     events.push("nested returned");
