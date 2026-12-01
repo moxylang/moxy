@@ -36,7 +36,7 @@ Generics and methods come first because the standard library, the memory work an
 - [x] Generic functions with inference at the call site: `T first<T>(T[] xs)`.
 - [x] Monomorphize: one C function or struct per instantiation, with readable mangled names (`Pair__int__string`).
 - [x] Deduplicate instantiations across files so compile time and binary size stay flat.
-- [ ] Rebuild `T[]`, `map[K, V]`, `Result` and `Future` on generics. Built-ins and user types follow the same rules, and element copy/drop/eq/hash become direct calls instead of witness-table indirection.
+- [x] Rebuild `T[]`, `map[K, V]`, `Result` and `Future` on generics. Built-ins and user types follow the same rules, and element copy/drop/eq/hash become direct calls instead of witness-table indirection. List, slice and map operations are generated per element type with direct copy/drop/eq/hash; rare paths (sort, keys, map for-in, fmt) stay type-erased. nbody went from 3.9x C to about 1.4x.
 
 ### Methods and interfaces
 
@@ -109,14 +109,14 @@ Every M step keeps the self-compile budget (under 100 ms), checked in CI. After 
 Built on generics, interfaces and slices. Each module has tests and runs under the sanitizers.
 
 - [x] Compile-time reflection: `static for f in T.fields { ... }`, `static if`, `value.[f]`, unrolled per type like generics (docs/design/language.md). Needed by `std/json` derive-style mapping and argument parsing, and lets libraries do what the compiler hard-codes for `Eq`, `Hash` and `Format`.
-- [ ] `std/fs`: directories, paths, metadata, walking.
-- [ ] `std/process`: spawn, pipes, exit codes, environment.
+- [x] `std/fs`: directories, paths, metadata, walking. With `std/path` and a typed `IoError`. Windows uses the ANSI code page and is compile-checked only.
+- [x] `std/process`: spawn, pipes, exit codes, environment. Windows is compile-checked only.
 - [ ] `std/net`: TCP, UDP, DNS.
 - [ ] `std/http`: a minimal client and server (grow from `examples/webserver`).
-- [ ] `std/json`: parse and emit, with derive-style struct mapping.
+- [x] `std/json`: parse and emit, with derive-style struct mapping. Structs, ref structs, lists, maps, optionals and payload-free enums derive through reflection; enums with payloads need hand-written impls.
 - [x] `std/hash`, `std/rand`, `std/time` (dates, durations, monotonic clocks), `std/fmt`. wyhash is not yet checked against upstream test vectors; Windows paths are compile-checked only.
-- [ ] `std/sync`: mutex, atomics, channels.
-- [ ] Collections beyond list and map: set, deque, heap, ordered map.
+- [x] `std/sync`: mutex, atomics, channels.
+- [x] Collections beyond list and map: set, deque, heap, ordered map. No user-defined `for`-in yet, so they offer `each()` and `to_list()`.
 
 ## Phase 5: concurrency
 

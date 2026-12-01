@@ -38,10 +38,12 @@
 
 ### Standard library
 
+- `std/fs`, `std/path` and `std/process` with a typed `IoError`; `std/json` with reflection-derived mapping; `std/sync` (`Mutex<T>`, `RwLock<T>`, `Atomic<T>`, `Once`, `WaitGroup`); `Set`, `Deque`, `Heap` and `OrderedMap`.
 - `std/hash` (wyhash, SipHash-1-3, FNV-1a, a `Hasher`), `std/rand` (seedable PRNG, unbiased ranges, shuffle, choice, OS entropy), `std/fmt` (fixed and precision formatting, separators, hex/bin/oct, padding), and a fuller `std/time` (`Duration`, `Instant`, dates and times, ISO 8601, unix timestamps).
 
 ### Memory and runtime
 
+- List, slice and map operations are generated per element type, with direct element copy, release, equality and hashing (n-body went from 3.9x C to about 1.4x).
 - The compiler warns about `ref struct` types that can form a strong reference cycle, naming the path and suggesting `weak`; `strong` on a field silences it.
 - Debug builds report `ref struct` objects still alive at exit, grouped by allocation site (`MOXY_LEAKS=0` turns it off).
 - `unowned` fields: a back-pointer with no weak-count bookkeeping; debug builds panic if it's read after its object is gone.
