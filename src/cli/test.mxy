@@ -164,7 +164,7 @@ static char *compile_captured(const char *path, CompileOpts *co, int *threads, i
 
 /* a test with a .err file must fail to compile with each listed message */
 static int expect_failure(const char *path, const char *errfile, const char *log, char **why) {
-    CompileOpts co = {0, 0, "x.c", 0};
+    CompileOpts co = {0, 0, "x.c", 0, 0};
     char *c = compile_captured(path, &co, NULL, NULL, log);
     char *got = file_read(log);
     char *want = file_read(errfile);
@@ -219,6 +219,7 @@ static Outcome run_one(const char *path, int sanitize, int release, const char *
     char *warnfile = warnings_path(path);
     int want_warn = file_exists(warnfile);
     char *ownfile = xfmt("%.*s.own", (int)(strlen(path) - 4), path);
+    int cycles = cycles_for(dir);
     int want_own = file_exists(ownfile);
     char *missing = NULL;
     if (test_cache && !want_warn && !want_own) {
@@ -232,8 +233,8 @@ static Outcome run_one(const char *path, int sanitize, int release, const char *
         for (int i = 0; i < cc.includes.len; i++) buf_fmt(&extra, "%s\n", cc.includes.items[i]);
         for (int i = 0; i < sources.len; i++) buf_fmt(&extra, "%s\n", sources.items[i]);
         char *parts[] = {MOXY_VERSION_STR, cache_exe_stamp(), release ? "release" : "debug", sanitize ? "asan" : "", (char *)path,
-                         cflags, ldflags, buf_take(&extra)};
-        key = cache_key(parts, 8);
+                         cflags, ldflags, buf_take(&extra), cycles ? "cycles" : ""};
+        key = cache_key(parts, 9);
         Manifest m;
         if (manifest_read(emit_manifest, &m) && manifest_fresh(&m, key) &&
             sscanf(m.meta ? m.meta : "", "threads=%d main=%d", &threads, &has_main) == 2 && (!has_main || file_exists(cpath))) {
@@ -244,7 +245,7 @@ static Outcome run_one(const char *path, int sanitize, int release, const char *
     Outcome result = T_PASS;
     char *c = NULL;
     if (!fresh) {
-        CompileOpts co = {1, 0, cpath, want_own};
+        CompileOpts co = {1, 0, cpath, want_own, cycles};
         if (want_warn) {
             /* a test with a .warn file must compile with each listed warning */
             char *log = xfmt("%s/warnings", tmp);

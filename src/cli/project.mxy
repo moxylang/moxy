@@ -18,6 +18,7 @@ typedef struct {
     char cflags[1024];
     char ldflags[1024];
     char index[512];
+    int cycles; /* build.cycles: the cycle collector, as --cycles */
 } MoxyConf;
 
 static GooseFramework fw;
@@ -55,6 +56,7 @@ static int conf_parse(const char *section, const char *key, const char *val, voi
     else if (strcmp(key, "cflags") == 0) snprintf(m->cflags, sizeof(m->cflags), "%s", val);
     else if (strcmp(key, "ldflags") == 0) snprintf(m->ldflags, sizeof(m->ldflags), "%s", val);
     else if (strcmp(key, "index") == 0) snprintf(m->index, sizeof(m->index), "%s", val);
+    else if (strcmp(key, "cycles") == 0) m->cycles = strcmp(val, "true") == 0 || strcmp(val, "yes") == 0 || strcmp(val, "1") == 0;
     if (loads == 1) pinned = *m;
     return 0;
 }
@@ -67,6 +69,7 @@ static int conf_write(FILE *f, const void *custom, void *ud) {
     fprintf(f, "  cflags: \"%s\"\n", m->cflags);
     if (m->ldflags[0]) fprintf(f, "  ldflags: \"%s\"\n", m->ldflags);
     if (m->index[0]) fprintf(f, "  index: \"%s\"\n", m->index);
+    if (m->cycles) fputs("  cycles: true\n", f);
     return 0;
 }
 
@@ -145,8 +148,8 @@ static char *emit_key(const Config *cfg, int release, const char *entry, const c
     for (int i = 0; i < cfg->source_count; i++) buf_fmt(&dirs, "%s\n", cfg->sources[i]);
     char *parts[] = {MOXY_VERSION_STR, cache_exe_stamp(), release ? "release" : "debug", (char *)entry, (char *)cfg->name,
                      (char *)cfg->type, conf->cc, conf->cflags, conf->ldflags, (char *)flags, buf_take(&dirs),
-                     file_hash_or_empty(config_file), file_hash_or_empty("moxy.lock")};
-    return cache_key(parts, 13);
+                     file_hash_or_empty(config_file), file_hash_or_empty("moxy.lock"), cli_cycles ? "cycles" : ""};
+    return cache_key(parts, 14);
 }
 
 /* the record of the last emit: which program text each input file had */
@@ -222,7 +225,7 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
         if (target) info("Compiling", "%s v%s (%s, %s)", cfg->name, cfg->version, mode, target);
         else info("Compiling", "%s v%s (%s)", cfg->name, cfg->version, mode);
         stage_time(NULL);
-        CompileOpts co = {1, 0, cpath, 0};
+        CompileOpts co = {1, 0, cpath, 0, cli_cycles || conf.cycles};
         int has_main = 0;
         unlink(emit_manifest);
         c = compile_to_c(entry, &co, &threads, &has_main);
@@ -445,6 +448,13 @@ int project_meta(PkgMeta *out) {
     char *text = file_read(MOXY_CONFIG);
     out->has_license = text && (strstr(text, "\nlicense:") || strstr(text, " license:") || strstr(text, "\tlicense:"));
     return 0;
+}
+
+/* build.cycles of the moxy.yaml next to `dir` */
+int project_cycles_for(const char *dir) {
+    Config cfg;
+    if (!conf_near(dir, &cfg)) return 0;
+    return ((MoxyConf *)fw.custom_data)->cycles;
 }
 
 /* build.target of the moxy.yaml next to `dir`, or NULL */

@@ -13,6 +13,7 @@ static void usage(void) {
     printf("  moxy build --target <triple> <file.mxy>   cross-compile (zig cc; also run, test)\n");
     printf("  moxy check [--types] [files|dirs]  type-check without building\n");
     printf("  moxy test [files|dirs] [--sanitize]   run tests (tests/ and *.test.mxy)\n");
+    printf("  --cycles (build, run, test)        collect ref struct cycles at run time\n");
     printf("  moxy fmt [files] [--check]         format source\n");
     printf("  moxy lint [files]                  report unused or shadowed variables\n");
     printf("  moxy doc [paths] [-o dir] [--format html|md]   generate API docs from /// comments\n");
@@ -46,6 +47,22 @@ static int with_member(int argc, char **argv) {
     return -1;
 }
 
+/* --cycles, for every command, before `--` (and before the file `moxy run` runs:
+   what follows it is the program's) */
+static void take_cycles(int *argc, char **argv) {
+    int n = 2, stop = 0, run = strcmp(argv[1], "run") == 0;
+    for (int i = 2; i < *argc; i++) {
+        if (strcmp(argv[i], "--") == 0 || (run && str_ends(argv[i], ".mxy"))) stop = 1;
+        if (!stop && strcmp(argv[i], "--cycles") == 0) {
+            cli_cycles = 1;
+            continue;
+        }
+        argv[n++] = argv[i];
+    }
+    if (n < *argc) argv[n] = NULL;
+    *argc = n;
+}
+
 int main(int argc, char **argv) {
     int first = 1;
     while (first < argc && str_starts(argv[first], "--enable-")) first++;
@@ -58,6 +75,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     const char *cmd = argv[1];
+    take_cycles(&argc, argv);
     if (strcmp(cmd, "--help") == 0 || strcmp(cmd, "-h") == 0 || strcmp(cmd, "help") == 0) {
         usage();
         return 0;

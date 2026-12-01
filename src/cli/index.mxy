@@ -15,7 +15,13 @@ typedef struct {
     int lint;
     const char *c_name;
     int explain; /* record ownership decisions (own_report) */
+    int cycles;  /* the cycle collector (runtime/cycle.h) */
 } CompileOpts;
+
+/* --cycles was given (main strips it from the arguments) */
+extern int cli_cycles;
+/* --cycles, or `cycles: true` in the moxy.yaml next to `dir` */
+int cycles_for(const char *dir);
 
 char *compile_to_c(const char *path, const CompileOpts *o, int *uses_threads, int *has_main);
 int check_file(const char *path, int lint);

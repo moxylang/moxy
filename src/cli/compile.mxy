@@ -11,6 +11,12 @@
 
 static int first_file;
 
+int cli_cycles;
+
+int project_cycles_for(const char *dir);
+
+int cycles_for(const char *dir) { return cli_cycles || project_cycles_for(dir); }
+
 /* directories of the .mxy files in the last compile, so their C headers resolve */
 void source_dirs(StrList *out) {
     for (int i = first_file; i < diag_file_count(); i++) {
@@ -41,7 +47,7 @@ static char *compile_inner(const char *path, const CompileOpts *o, int *uses_thr
     Node *root = parse_program(toks);
     sema_check(root, o->lint);
     diag_check();
-    GenOptions g = {o->line_directives, o->c_name ? o->c_name : "moxy.c", o->explain};
+    GenOptions g = {o->line_directives, o->c_name ? o->c_name : "moxy.c", o->explain, o->cycles};
     char *c = codegen(&g);
     if (uses_threads) *uses_threads = prog.threads;
     if (has_main) *has_main = prog.main != NULL;
