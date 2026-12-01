@@ -17,7 +17,7 @@ void main() {
     for v in bag.items { count += v; }
     assert(count == 18);
 
-    for i, v in[10, 20, 30] {
+    for i, v in [10, 20, 30] {
         if (i == 2) { assert(v == 30); }
     }
 

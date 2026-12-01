@@ -25,7 +25,7 @@ void main() {
 
     // ranges stay inside their bounds and reach both ends
     Rng r = Rng::seeded(7);
-    int counts[6] = {0, 0, 0, 0, 0, 0};
+    int counts[6] = { 0, 0, 0, 0, 0, 0 };
     for (int i = 0; i < 60000; i++) {
         long long d = r.range(1, 7);
         assert(d >= 1 && d <= 6);

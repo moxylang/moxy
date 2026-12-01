@@ -1,0 +1,22 @@
+long wall(int a, int b) {
+    long t = a
+        + b * 3600
+        - b;
+    bool ok = a > 0
+        && b > 0
+        || a == b;
+    u64 x = 0;
+    u64 p = (u64)(uintptr_t)&x;
+    size_t n = (size_t)-1;
+    int *q = (int *)&x;
+    int w = sizeof(int) * 2;
+    int v = (a) - 1;
+    if (a) return [];
+    for i in [1, 2, 3] { print(i); }
+    return [];
+}
+
+void shuffle<T>(Rng *r, T[] *xs) {
+    int *p = (int *)&a;
+    *p = 1;
+}

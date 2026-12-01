@@ -40,6 +40,12 @@ static void declare_enum(Node *n) {
 static void declare_func(Node *fn) {
     Scope *s = scope_of(fn);
     Sym *existing = scope_get(s, fn->name);
+    /* the runtime owns mxy_ names, and a definition or a prototype of one gets no declaration
+       of its own; an extern declaration of a runtime function is fine */
+    int nested = fn->ns && *fn->ns;
+    if ((fn->a || !(fn->flags & F_EXTERN)) && str_starts(nested ? fn->ns : fn->name, "mxy_"))
+        diag_error(fn->loc, "function '%s%s%s': names starting with mxy_ are reserved", nested ? fn->ns : "",
+                   nested ? "::" : "", fn->name);
     vec_push(prog.funcs, fn);
     if (existing && existing->kind == S_FUNC) {
         if (fn->a) {

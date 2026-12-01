@@ -29,6 +29,8 @@ Memory management has its own chapter: [memory.md](memory.md).
 
 **Reserved words**: every C11 keyword, plus `bool`, `true` and `false` (keywords in C23 too). `string` and `null` are the string type and the null pointer, but they can also name a variable, parameter, field or function, as they can in C.
 
+**Reserved names**: names starting with `mxy_` belong to the runtime. A program can't define or declare a function or a global with one, or put one inside a namespace named that way; that is a compile error. An `extern` declaration of a runtime function is allowed. Moxy's own library keeps its private helpers under `std_`.
+
 **Contextual words**: `match`, `in`, `defer`, `await`, `namespace`, `using`, `ref`, `weak`, `unowned`, `strong`, `fn`, `map`, `Result`, `Future`, `chan`, `select`, `Ok`, `Err`, `Some`, `None`, `impl`, `interface`, `dyn`, `self` and `Self` have meaning only in their own syntax. They remain valid identifiers elsewhere, so C code that uses `map`, `in` or `match` as variable names keeps compiling.
 
 **Literals**

@@ -15,6 +15,7 @@ typedef struct {
     int newlines;     /* line breaks before it */
     int angle;        /* 1 opens a type-argument list, 2 closes one */
     int postfix;      /* a `?` or `!` after an operand: T?, x?, x! */
+    int cast;         /* a ')' that closes a cast */
 } FTok;
 
 typedef struct {
@@ -24,6 +25,7 @@ typedef struct {
 } FTokVec;
 
 #include "angle.mxy"
+#include "cast.mxy"
 
 static const char *fmt_ops[] = {
     "<<=", ">>=", "...", "..=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=",
@@ -148,7 +150,7 @@ static int valueish(const FTok *t) {
     if (t->postfix) return 1;
     if (t->kind == F_NUM || t->kind == F_STR || t->kind == F_CHAR) return 1;
     if (t->kind == F_WORD) return !word_in(t, op_words);
-    return is(t, ")") || is(t, "]");
+    return (is(t, ")") && !t->cast) || is(t, "]");
 }
 
 static int expr_starts(const FTok *t) {
@@ -211,6 +213,25 @@ static int binary_op(const char *s) {
     return 0;
 }
 
+/* a line that opens with a binary operator carries on the expression above it */
+static int continues(const FTokVec *v, int i) {
+    const FTok *t = &v->items[i];
+    if (t->kind != F_OP) return 0;
+    const FTok *p = NULL;
+    for (int k = i - 1; k >= 0; k--) {
+        if (v->items[k].kind == F_LCOMMENT || v->items[k].kind == F_BCOMMENT) continue;
+        p = &v->items[k];
+        break;
+    }
+    if (!p || p->kind == F_DIRECTIVE) return 0;
+    if (is(t, "&&") || is(t, "||") || is(t, "|>")) return 1;
+    if (is(t, "+") || is(t, "-") || is(t, "|") || is(t, "^") || is(t, "/") || is(t, "%") || is(t, "==") || is(t, "!=") ||
+        is(t, "<=") || is(t, ">=") || is(t, "<<") || is(t, ">>"))
+        return valueish(p);
+    if (is(t, "*") || is(t, "&") || is(t, "<") || is(t, ">")) return valueish(p) && !is(p, ")");
+    return 0;
+}
+
 typedef struct {
     int generic;
     int ternary;
@@ -219,13 +240,17 @@ typedef struct {
     int depth;
     int closed_fn;   /* the last ')' closed an `fn(` group */
     int fn_arrow;    /* the previous token was a closure type's '->' */
+    int cont;        /* the line continues an expression from the one above */
+    int empty_br;    /* the previous token closed an empty `[]` */
 } LineState;
 
 static int space_between(const FTok *p, const FTok *t, const FTok *n, LineState *ls, const MoxyConfig *cfg,
                          int was_unary) {
     int maybe_unary = t->kind == F_OP && (is(t, "-") || is(t, "+") || is(t, "*") || is(t, "&") || is(t, "!") ||
                                           is(t, "~") || is(t, "++") || is(t, "--"));
-    if (maybe_unary && (!p || !valueish(p)) && !(p && (is(t, "++") || is(t, "--")) && valueish(p)))
+    int eb = ls->empty_br;
+    ls->empty_br = is(t, "]") && p && is(p, "[");
+    if (maybe_unary && !ls->cont && (!p || !valueish(p)) && !(p && (is(t, "++") || is(t, "--")) && valueish(p)))
         ls->unary_prev = 1;
     if (is(t, "(")) {
         if (ls->depth < 32) ls->fnparen[ls->depth] = p && (is(p, "fn") || p->postfix == 2);
@@ -277,7 +302,7 @@ static int space_between(const FTok *p, const FTok *t, const FTok *n, LineState 
         if (p->kind == F_WORD || is(p, ")") || is(p, "]")) return 0;
         return 1;
     }
-    if (is(t, "[")) return !(p->kind == F_WORD || valueish(p));
+    if (is(t, "[")) return !valueish(p);
     if (is(t, "{")) return p->kind == F_WORD && !word_in(p, op_words) && !word_in(p, paren_words) ? t->space_before : 1;
     if (is(t, "}")) return is(p, "{") ? t->space_before : 1;
     if (is(p, "{")) return 1;
@@ -297,7 +322,12 @@ static int space_between(const FTok *p, const FTok *t, const FTok *n, LineState 
     if (is(p, ":")) return 1;
     if (t->kind == F_OP && (is(t, "-") || is(t, "+") || is(t, "*") || is(t, "&") || is(t, "!") || is(t, "~") ||
                             is(t, "++") || is(t, "--"))) {
+        if (is(p, ")") && p->cast) {
+            ls->unary_prev = 1;
+            return 0;
+        }
         int unary = !valueish(p);
+        if (is(t, "*") && is(p, "]") && eb) unary = 1;
         if ((is(t, "*") || is(t, "&")) && (p->kind == F_WORD || is(p, ")"))) {
             int after = n && n->space_before && n->newlines == 0;
             unary = t->space_before && !after;
@@ -319,6 +349,7 @@ char *fmt_source(const char *src, const MoxyConfig *cfg) {
     FTokVec toks = scan(src);
     mark_angles(&toks);
     mark_postfix(&toks);
+    mark_casts(&toks);
     Buf out = {0};
     int depth = 0, parens = 0;
     LineState ls = {0};
@@ -335,6 +366,7 @@ char *fmt_source(const char *src, const MoxyConfig *cfg) {
                 for (int k = 0; k < t->newlines && k < 2; k++) buf_putc(&out, '\n');
             }
             memset(&ls, 0, sizeof(ls));
+            ls.cont = i > 0 && continues(&toks, i);
             prev = NULL;
             if (t->kind == F_DIRECTIVE) {
                 buf_put(&out, t->text);
@@ -342,7 +374,7 @@ char *fmt_source(const char *src, const MoxyConfig *cfg) {
             }
             int d = depth;
             if (is(t, "}")) d--;
-            int extra = parens > 0 && !(is(t, ")") || is(t, "]")) ? 1 : 0;
+            int extra = (parens > 0 && !(is(t, ")") || is(t, "]"))) || ls.cont ? 1 : 0;
             if (d < 0) d = 0;
             for (int k = 0; k < (d + extra) * cfg->indent; k++) buf_putc(&out, ' ');
         }

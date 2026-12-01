@@ -24,14 +24,14 @@ void main() {
     float[] fs = [0.5, 2.0];
     double[] ds = [1.5, 2.5];
     long[] ls = [10000000000];
-    map[string, int] m = {"a": 1, "b": 2};
-    map[int, string] m2 = {1: "x"};
-    map[string, int[]] ml = {"p": [1, 2]};
+    map[string, int] m = { "a": 1, "b": 2 };
+    map[int, string] m2 = { 1: "x" };
+    map[string, int[]] ml = { "p": [1, 2] };
     Shape sh = Shape::Rect(3, 4);
     Shape sc = Shape::Circle(5);
     Shape sd = Shape::Dot;
     Shape[] shapes = [Shape::Rect(1, 2), Shape::Dot];
-    map[string, Tree] mt = {"l": Tree::Leaf(7)};
+    map[string, Tree] mt = { "l": Tree::Leaf(7) };
     Wrapper w = Wrapper{ .t = Tree::Leaf(9), .on = true, .c = 'z', .d = 2.5 };
     geo::Kind k = geo::Kind::Pt(1, 2);
     Result<int> r = half(8);

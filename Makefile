@@ -122,6 +122,7 @@ sanitize:
 test: all
 	./$(BIN) test tests
 	sh tests/doc/run.sh
+	sh tests/fmt/run.sh
 	sh tests/incremental/run.sh
 	sh tests/packages/run.sh $(BIN)
 	@for f in examples/*.mxy; do \

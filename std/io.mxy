@@ -30,6 +30,6 @@ string[] read_lines(string path) {
     Result<string> text = read_file(path);
     match text {
         Ok(s) => return s.lines(),
-        Err(e) => return[],
+        Err(e) => return [],
     }
 }

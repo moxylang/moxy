@@ -191,7 +191,7 @@ void main() {
     assert(DateTime::parse(t.iso()).unwrap() == t);
     assert(DateTime::parse(u.iso()).unwrap() == u);
     string[] bad = ["", "junk", "2026-13-01", "2026-11-30T", "2026-11-30T25:00", "2026-11-30T09:05:00+24:00",
-                    "2026-11-30T09:05:00+1", "2026-11-30T09:05:00+01:6", "2026-11-30T09:05:00Q", "2026-11-30T09:05:00+01:00x", "2026-11-30Tjunk"];
+        "2026-11-30T09:05:00+1", "2026-11-30T09:05:00+01:6", "2026-11-30T09:05:00Q", "2026-11-30T09:05:00+01:00x", "2026-11-30Tjunk"];
     for b in bad { assert(DateTime::parse(b).is_err(), "should not parse: \(b)"); }
 
     // strftime
