@@ -178,7 +178,18 @@ dyn_type   = "dyn" IDENT { "::" IDENT } [ type_args ] ;
 decl_group = specifiers ";"                         (* tag only: struct S; enum E {..}; *)
            | specifiers                             (* see note: definition ending its line *)
            | specifiers declarator block            (* function definition, top level only *)
+           | wrap_macro declarator ( block | ";" )  (* top level only *)
            | specifiers init_decl { "," init_decl } ";" ;
+
+(* Library headers wrap a function's return type in a macro, or put a
+   calling-convention macro before its name. Both are kept and written back
+   in the same place in the generated C:
+     CJSON_PUBLIC(cJSON *) cJSON_Parse(const char *value) { ... }
+     static void * CJSON_CDECL internal_malloc(size_t size) { ... }
+   wrap_macro is read at top level when an IDENT that is not a type is
+   followed by "(", a type, ")", then IDENT "(". A macro type name inside it
+   that only C headers declare is learned from that spelling. *)
+wrap_macro = IDENT "(" specifiers declarator ")" ;
 
 (* A struct, union or enum definition whose closing '}' is the last token
    on its line needs no ';'. If anything else follows on the same line
@@ -231,7 +242,8 @@ type_path  = IDENT { "::" IDENT } [ type_args ] ;   (* type_args: generic types 
                 anywhere in the program, an @type name, or a common C
                 typedef (size_t, int64_t, FILE, pthread_t, ...). An unknown
                 IDENT followed by IDENT, or by "*" IDENT, is also read as
-                a C typedef name.
+                a C typedef name, and so is an IDENT after "const" or
+                "volatile" that is followed by "*" or IDENT.
                 i8 i16 i32 i64 u8 u16 u32 u64 isize usize f32 f64 are type
                 names when followed by IDENT, "*", ")", ",", ">", ">>", "[",
                 "]" or a qualifier, unless the program declares that name
@@ -267,7 +279,12 @@ enumerator  = IDENT [ "=" cond_expr ] ;
 (* ---- 5. Declarators ------------------------------------------------ *)
 
 declarator  = { "*" { qualifier } } direct_decl ;
-direct_decl = ( "(" declarator ")" | [ IDENT [ type_params ] ] ) { decl_suffix } ;
+direct_decl = ( "(" [ IDENT ] declarator ")" | [ [ IDENT ] IDENT [ type_params ] ] ) { decl_suffix } ;
+              (* the optional first IDENT is a calling-convention macro: before
+                 a function's name when IDENT IDENT "(" follows and the first
+                 is not a type name (kept in the generated C), or before the
+                 "*" of a nested declarator, void *(CONV *fn)(int) (dropped:
+                 x86-64 and ARM64, the only targets, ignore conventions) *)
               (* type_params only on a top-level function declaration *)
               (* "(" opens a nested declarator when followed by "*", "(",
                  or IDENT ")" where IDENT is not a type name:
@@ -314,7 +331,15 @@ statement = DIRECTIVE
           | select
           | defer
           | local_decl
+          | macro_loop
           | expr end ;
+
+(* A call to a name that isn't a Moxy function, directly followed by a block,
+   is a C macro that expands to a loop header, as in cJSON's
+     cJSON_ArrayForEach(element, array) { ... }
+   The block is the loop body: break and continue apply to it. When the name
+   is a Moxy function, it is a call statement followed by a block. *)
+macro_loop = IDENT "(" [ arg { "," arg } ] ")" block ;
 
 (* case and default are labels: they do not own the statements after them. *)
 

@@ -1,0 +1,78 @@
+// a C library's source renamed to .mxy: declaration macros from its header,
+// a loop macro, sizeof on string literals and -> on a one-element array
+#include <stdlib.h>
+#include <string.h>
+
+#include "libapi.h"
+
+typedef struct {
+    size_t length;
+    size_t offset;
+} cursor;
+
+static void *LIB_CDECL lib_alloc(size_t size) { return malloc(size); }
+
+typedef struct {
+    void *(LIB_CDECL *allocate)(size_t size);
+} hooks;
+
+LIB_PUBLIC(lib_bool) lib_positive(const lib_item *const item) { return item->value > 0; }
+
+LIB_PUBLIC(lib_item *) lib_last(lib_item *first) {
+    lib_item *it = NULL;
+    lib_item *last = NULL;
+    lib_each(it, first)
+    {
+        last = it;
+    }
+    return last;
+}
+
+int sum_skipping(lib_item *first, int skip, int stop) {
+    lib_item *it = NULL;
+    int total = 0;
+    lib_each(it, first) {
+        string label = "item \(it->value)";
+        if (it->value == skip) continue;
+        if (it->value == stop) break;
+        total += it->value;
+        assert(label.len > 0);
+    }
+    return total;
+}
+
+int calls = 0;
+void tick(int n) { calls += n; }
+
+void main() {
+    // a C string literal is an array: sizeof counts its terminator
+    assert(sizeof("") == 1);
+    assert(sizeof("abc") == 4);
+    assert(strlen("hello") + sizeof("") == 6);
+
+    cursor c[1];
+    c->length = 10;
+    c->offset = 3;
+    assert(c[0].length - c->offset == 7);
+
+    lib_item items[4];
+    for (int i = 0; i < 4; i++) {
+        items[i].value = i + 1;
+        items[i].next = i < 3 ? &items[i + 1] : NULL;
+    }
+    assert(lib_last(&items[0])->value == 4);
+    assert(lib_positive(&items[0]));
+    assert(sum_skipping(&items[0], 2, 4) == 4);
+
+    hooks h = { lib_alloc };
+    void *p = h.allocate(8);
+    assert(p != NULL);
+    free(p);
+
+    // a Moxy function called before a block on its own line is still a call
+    tick(2)
+    {
+        tick(3);
+    }
+    assert(calls == 5);
+}

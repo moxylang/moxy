@@ -48,6 +48,14 @@ static void retain_params(ParamList *params, Buf *b, int indent) {
     }
 }
 
+/* the declarator of a function, with the macros the source put around its name:
+   CJSON_PUBLIC(cJSON *) cJSON_Parse(...), void *CJSON_CDECL internal_malloc(...) */
+static char *fn_head(Node *fn, Type *ret, const char *name, const char *params) {
+    char *d = fn->text ? xfmt("%s %s(%s)", fn->text, name, params) : xfmt("%s(%s)", name, params);
+    if (fn->name2) return xfmt("%s(%s) %s", fn->name2, ctype(ret), d);
+    return cdecl(ret, d);
+}
+
 static void prototype_to(Node *fn, Buf *b);
 
 static void prototype(Node *fn) { prototype_to(fn, &out.protos); }
@@ -73,7 +81,8 @@ static void prototype_to(Node *fn, Buf *b) {
         return;
     }
     char *name = fn == prog.main ? xstrdup("__mxy_main") : xstrdup(s->cname);
-    buf_fmt(b, "%s%s;\n", storage(s->decl ? s->decl : fn), cdecl(ft->base, xfmt("%s(%s)", name, params)));
+    Node *d = s->decl ? s->decl : fn;
+    buf_fmt(b, "%s%s;\n", storage(d), fn_head(d, ft->base, name, params));
 }
 
 static void gen_async_glue(Node *fn) {
@@ -120,7 +129,7 @@ void gen_function(Node *fn) {
     const char *st = s->is_async ? "static " : storage(fn);
     Buf *b = &out.funcs;
     mark_loc(b, fn->loc);
-    buf_fmt(b, "%s%s {\n", st, cdecl(ft->base, xfmt("%s(%s)", name, params)));
+    buf_fmt(b, "%s%s {\n", st, s->is_async ? cdecl(ft->base, xfmt("%s(%s)", name, params)) : fn_head(fn, ft->base, name, params));
     gscopes.len = 0;
     gscope_push(GS_FUNC);
     retain_params(&fn->params, b, 1);

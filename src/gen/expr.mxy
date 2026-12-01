@@ -538,6 +538,8 @@ CExpr gen_expr(Node *n, Ctx *c) {
     }
     case N_SIZEOF: {
         if (n->tref) return bor(xfmt("sizeof(%s)", ctype(n->tref->resolved)));
+        /* sizeof("abc") is the C array's size, 4, not a string pointer's */
+        if (n->a->kind == N_STR) return bor(xfmt("sizeof(%s)", c_string_lit(n->a->text)));
         Ctx throwaway;
         ctx_init(&throwaway, 0);
         unchecked_depth++;

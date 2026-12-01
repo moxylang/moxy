@@ -38,6 +38,15 @@ static void end_expr_stmt(void) {
 
 static Node *expr_stmt(void) {
     Node *e = parse_expr();
+    /* `each(x, list) { ... }`: a call straight before a block is a C macro that
+       expands to a loop header, such as cJSON_ArrayForEach; sema decides */
+    if (e->kind == N_CALL && e->a->kind == N_IDENT && !e->a->tref && at(P_LBRACE)) {
+        Node *loop = mk(N_FOR, e->loc);
+        loop->op = FOR_MACRO;
+        loop->b = e;
+        loop->d = parse_stmt();
+        return loop;
+    }
     Node *s = mk(N_EXPR, e->loc);
     s->a = e;
     end_expr_stmt();

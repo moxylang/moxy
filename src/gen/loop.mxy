@@ -78,7 +78,27 @@ static void gen_do(Node *n, Buf *b, int indent) {
     gscope_pop(b, indent);
 }
 
+/* `each(x, xs) { ... }`: the C macro call is the loop header. Temporaries its
+   arguments need are made once, before the loop, and live until it ends. */
+static void gen_macro_loop(Node *n, Buf *b, int indent) {
+    Ctx c;
+    ctx_init(&c, indent);
+    char *head = gen_expr(n->b, &c).s;
+    put_pre(&c, b, n->loc);
+    gscope_push(GS_LOOP);
+    line_at(b, indent, n->loc, "%s {", head);
+    body_in_loop(n->d, b, indent + 1);
+    raw_line(b, indent, "}");
+    gscope_pop(b, indent);
+    ctx_release(&c, b);
+    ctx_free(&c);
+}
+
 static void gen_for(Node *n, Buf *b, int indent) {
+    if (n->op == FOR_MACRO) {
+        gen_macro_loop(n, b, indent);
+        return;
+    }
     raw_line(b, indent, "{");
     gscope_push(GS_BLOCK);
     int in = indent + 1;

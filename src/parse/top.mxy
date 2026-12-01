@@ -32,7 +32,9 @@ static char *current_cond(void) {
 Node *parse_decl_group(int top) {
     Loc loc = peek()->loc;
     Specs sp;
-    if (!parse_specifiers(&sp)) fail(loc, "expected a declaration");
+    char *wrap = NULL;
+    if (top && decor_wrap_ahead()) sp.base = decor_wrap(&sp, &wrap);
+    else if (!parse_specifiers(&sp)) fail(loc, "expected a declaration");
     Node *group = mk(N_DECLS, loc);
     if (sp.base->kind == TR_TAG && sp.base->def) {
         vec_push(group->list, sp.base->def);
@@ -52,6 +54,7 @@ Node *parse_decl_group(int top) {
         char *name = NULL;
         ParamList fparams = {0};
         Loc nloc = peek()->loc;
+        P.conv = NULL;
         TypeRef *t = parse_declarator(sp.base, &name, &fparams, &nloc);
         if (!name) fail(peek()->loc, "expected a name in declaration, found '%s'", peek()->text);
         if (sp.is_typedef) {
@@ -66,6 +69,8 @@ Node *parse_decl_group(int top) {
             fn->params = fparams;
             fn->tparams = generic_fn_take();
             fn->flags = sp.storage;
+            fn->name2 = wrap;
+            fn->text = P.conv;
             if (t->variadic) fn->op = 1;
             if (at(P_LBRACE)) {
                 if (!top) fail(nloc, "functions cannot be defined inside other functions");
@@ -251,6 +256,7 @@ Node *parse_program(TokenVec toks) {
     conds.len = 0;
     types_reset();
     types_prescan();
+    decor_prescan();
     aliases_prescan();
     chans_prescan();
     generics_prescan();

@@ -442,6 +442,7 @@ int type_implements(Type *t, TypeRef *iface, Loc loc);
 #include "ints.mxy"
 #include "init.mxy"
 #include "lambda.mxy"
+#include "macro.mxy"
 #include "match.mxy"
 #include "method.mxy"
 #include "narrow.mxy"

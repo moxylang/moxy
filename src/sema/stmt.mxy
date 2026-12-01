@@ -308,6 +308,10 @@ void check_stmt(Node *n) {
         break;
     }
     case N_FOR: {
+        if (n->op == FOR_MACRO) {
+            if (check_macro_loop(n)) check_stmt(n);
+            break;
+        }
         warn_empty(n->d, "for");
         scope_push(SC_BLOCK);
         if (n->a) check_stmt(n->a);

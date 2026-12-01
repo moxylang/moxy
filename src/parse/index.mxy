@@ -19,6 +19,7 @@ typedef struct {
     int no_struct_lit; /* disables Type{...} literals (match/for-in heads) */
     int in_arm;        /* parsing a match arm body: ',' ends a statement */
     char *ns;          /* current namespace path */
+    char *conv;        /* a calling convention macro read before the last declarator's name */
 } Parser;
 
 extern Parser P;
@@ -78,6 +79,10 @@ void parse_params(ParamList *out, TypeRefList *types, int *variadic);
 Node *parse_struct_body(Node *s);
 Node *parse_cenum_body(Node *e);
 Node *parse_moxy_enum(void);
+int decor_wrap_ahead(void);
+TypeRef *decor_wrap(Specs *sp, char **wrap);
+int decor_conv_ahead(void);
+void decor_prescan(void);
 int moxy_enum_ahead(void);
 
 /* expr.mxy */
@@ -148,4 +153,5 @@ Node *parse_interface(void);
 #include "top.mxy"
 #include "types.mxy"
 #include "chan.mxy"
+#include "decor.mxy"
 #include "select.mxy"

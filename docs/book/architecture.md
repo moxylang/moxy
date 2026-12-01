@@ -49,6 +49,7 @@ The parser is a recursive-descent parser for C11 declarations and statements plu
 | `generic.mxy` | a prescan for generic names (`struct Name<`, `name<T>(`), type-parameter and type-argument lists (bounds included), and the rule that `<` after any other name is less-than |
 | `impl.mxy` | `impl` and `interface` blocks, a prescan for interface names so `dyn Name` parses anywhere, `dyn` types, and the implicit `self` parameter |
 | `slice.mxy` | `a[i..j]` and the other range forms inside index brackets (`T[..]` types are a suffix in `types.mxy`) |
+| `decor.mxy` | library declaration macros around a function's name (`CJSON_PUBLIC(cJSON *) f(`, `void * CJSON_CDECL f(`), kept on the `N_FUNC` (`name2`, `text`) for code generation; a prescan for type names only those spellings and `const Name *` show |
 
 Each top-level declaration records the preprocessor condition it sits under, for example `defined(DEBUG) && !(X)`, so code generation can reproduce `#if` blocks around everything it emits, even after reordering.
 
@@ -69,6 +70,7 @@ Sema resolves every name and computes a type for every expression.
 | `narrow.mxy` | flow-sensitive narrowing: a stack of facts about which optional locals are non-null, pushed by checks, early exits and non-null stores, killed by assignments; code that may run again first forgets what it assigns. A narrowed read becomes an `N_UNWRAP` that code generation reads as the value |
 | `try.mxy` | postfix `?` on a `Result` (with the error conversion: identity, `Into`, or `Format` to `string`) and on an optional |
 | `generic.mxy`, `infer.mxy` | generics: declarations, the instance cache, type-argument inference and target matching (see below) |
+| `macro.mxy` | `each(x, xs) { ... }`, a C loop macro (an `N_FOR` with op `FOR_MACRO`, the call in `b`): checked as a loop, or turned back into a call and a block when the name is a Moxy function |
 | `cycle.mxy` | the strong reference cycle warning: a graph of `ref struct` types and their strong fields, split into strongly connected components (see [memory.md](memory.md#cycles)) |
 | `iface.mxy` | interfaces: the standard ones (`Eq`, `Ord`, `Hash`, `Format`, `Into`, `Drop`, and `Num`, which has no methods and allows arithmetic on a type parameter) built as if written in Moxy, user interfaces, lookup through namespaces, method signatures with `Self` bound, `dyn` types |
 | `bound.mxy` | which types implement which interfaces (impls, built-in types, structural `Eq`/`Hash`/`Format`), bounds of type parameters, and bound checks at each instantiation |

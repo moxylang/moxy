@@ -183,7 +183,11 @@ static Type *struct_of(Type *t, int arrow, int *is_ptr) {
         *is_ptr = 1;
         return type_unqual(u->base);
     }
-    (void)arrow;
+    /* a->b on an array of structs reads its first element, as in C */
+    if (arrow && u->kind == TY_ARRAY && type_unqual(u->base)->kind == TY_STRUCT) {
+        *is_ptr = 1;
+        return type_unqual(u->base);
+    }
     if (u->kind == TY_STRUCT) return u;
     return NULL;
 }
