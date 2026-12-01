@@ -1,0 +1,24 @@
+// methods that return a Future give the Future: async ones on a ref struct,
+// and pool ones on a shared ref struct
+shared ref struct Meter {
+    long n;
+}
+
+impl Meter {
+    Future<long> add(long v) {
+        lock (self) {
+            self.n += v;
+            return self.n;
+        }
+    }
+
+    static Future<Meter> make() { return Meter{ .n = 10 }; }
+}
+
+void main() {
+    Meter m = await Meter::make();
+    Future<long> a = m.add(5);
+    long got = await a;
+    print(got);
+    lock (m) { print(m.n); }
+}

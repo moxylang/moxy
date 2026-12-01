@@ -1,0 +1,8 @@
+cancelled at once true
+got 1
+got 2
+poll ends, cancelled true
+idle timed out
+idle ends, cancelled true
+watch started sleeper
+sleeper wakes, cancelled true

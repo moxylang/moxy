@@ -106,7 +106,7 @@ int check_crossing(Type *t, Loc loc, const char *how) {
 /* a future's parameters and result cross into and out of the pool's threads */
 void check_async_sig(Node *fn) {
     Sym *s = fn->sym;
-    if (!s || !s->is_async) return;
+    if (!s || !s->is_async || s->is_local) return;
     Type *ft = type_unqual(s->type);
     if (!ft || ft->kind != TY_FUNC) return;
     for (int i = 0; i < fn->params.len && i < ft->params.len; i++) {
@@ -129,8 +129,28 @@ void check_lambda_crossing(Node *arg, const char *fname) {
         Sym *c = n->captures.items[i];
         char *how = xfmt("captured by a lambda passed to future '%s' ('%s')", fname, c->name);
         check_crossing(c->type, arg->loc, how);
+        if (type_local_future(c->type)) {
+            char *ts = type_str(c->type);
+            diag_error(arg->loc, "%s can't be %s: it %s an async call's Future, which stays on the thread that called it", ts,
+                       how, type_unqual(c->type)->kind == TY_FUTURE ? "is" : "holds");
+            diag_hint("await it on this thread and pass the result, or make the receiving function async");
+            free(ts);
+        }
         free(how);
     }
+}
+
+/* an async call's Future stays on the thread that made it: its body runs
+   there and its result is counted for that thread alone. Where the type
+   shows it, crossing is an error; elsewhere the runtime panics as it crosses */
+void check_local_crossing(Node *e, char *how) {
+    if (!e || !type_local_future(e->type)) return;
+    char *ts = type_str(e->type);
+    Type *u = type_unqual(e->type);
+    diag_error(e->loc, "%s can't be %s: it %s an async call's Future, which stays on the thread that called it", ts, how,
+               u->kind == TY_FUTURE ? "is" : "holds");
+    diag_hint("await it on this thread and pass the result, or make the receiving function async");
+    free(ts);
 }
 
 /* a shared ref struct can hold only what may cross threads */

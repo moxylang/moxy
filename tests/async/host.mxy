@@ -1,0 +1,65 @@
+// a host run loop (a GUI toolkit's, say) that owns the main thread: it never
+// awaits, but polls the descriptor from mxy_async_fd and calls
+// mxy_async_run when it turns readable, and async calls make progress
+#include "std/time.mxy"
+#ifndef _WIN32
+#include <poll.h>
+#endif
+
+extern int mxy_async_run();
+extern int mxy_async_fd();
+extern void mxy_async_notify(void(*fn)(void *), void *arg);
+
+static int notified = 0;
+
+void on_ready(void *arg) {
+    (void)arg;
+    __atomic_fetch_add(&notified, 1, __ATOMIC_SEQ_CST);
+}
+
+ref struct Log {
+    string[] lines;
+}
+
+async int job(Log log, int i) {
+    sleep_ms((long)(5 * i));
+    log.lines.push("job \(i)");
+    sleep_ms(2);
+    return i * i;
+}
+
+// the host's wait for its next event, standing in for a GUI's
+void host_wait(int fd) {
+#ifdef _WIN32
+    (void)fd;
+    sleep_ms(1);
+#else
+    struct pollfd p;
+    p.fd = fd;
+    p.events = POLLIN;
+    p.revents = 0;
+    poll(&p, 1, 1000);
+#endif
+}
+
+void main() {
+    Log log = Log{ .lines = [] };
+    mxy_async_notify(on_ready, null);
+    int fd = mxy_async_fd();
+    Future<int>[] fs = [];
+    for i in 1..5 { fs.push(job(log, i)); }
+    int pending = mxy_async_run();
+    int turns = 0;
+    double until = monotonic_ms() + 5000;
+    while (pending > 0 && monotonic_ms() < until) {
+        host_wait(fd);
+        pending = mxy_async_run();
+        turns++;
+    }
+    print("pending", pending);
+    print("several turns", turns > 1);
+    print("notified", __atomic_load_n(&notified, __ATOMIC_SEQ_CST) > 0);
+    for l in log.lines { print(l); }
+    // done already: these awaits don't wait
+    for f in fs { print(await f); }
+}

@@ -1,0 +1,4 @@
+// async marks functions only
+async int count = 0;
+
+void main() {}

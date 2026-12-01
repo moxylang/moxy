@@ -21,7 +21,8 @@ struct Sym {
     int addr_taken;
     int used;
     int captured;
-    int is_async;
+    int is_async;    /* returns a Future: runs on the pool, or with is_local on the calling thread */
+    int is_local;    /* an `async` function: a fiber on the calling thread's loop, no crossing */
     int has_body;
     int resolving;
     int is_self;     /* the implicit receiver of a method */
@@ -153,6 +154,7 @@ enum {
     B_INT_CHECKED,  /* x.checked_add(y) and friends: a T? */
     B_CHAN_SEND, B_CHAN_RECV, B_CHAN_CLOSE,
     B_CANCELLED,    /* cancelled(): the running task's Future was dropped */
+    B_FUT_ALL, B_FUT_RACE, B_FUT_TIMEOUT, /* all(fs), race(fs), f.timeout(ms) (combine.mxy) */
 };
 
 /* how N_SLICE views a list (node->op) */
@@ -229,6 +231,7 @@ int type_holds_refs(Type *t);
 Type *unsendable(Type *t);
 int check_crossing(Type *t, Loc loc, const char *how);
 void check_async_sig(Node *fn);
+void check_local_crossing(Node *e, char *how);
 void check_lambda_crossing(Node *arg, const char *fname);
 void check_shared_fields(void);
 void check_locked_write(Node *target);
@@ -349,6 +352,8 @@ void dyn_reset(void);
 /* chan.mxy: channels and select */
 Type *check_chan_new(Node *n);
 Type *check_chan_method(Node *call, Type *t);
+Type *check_combine(Node *n, const char *name);
+Type *check_future_method(Node *call, Type *t);
 void check_select(Node *n);
 void warn_dropped_future(Node *e);
 
@@ -457,6 +462,7 @@ int type_implements(Type *t, TypeRef *iface, Loc loc);
 #include "bound.mxy"
 #include "call.mxy"
 #include "chan.mxy"
+#include "combine.mxy"
 #include "conform.mxy"
 #include "conv.mxy"
 #include "cycle.mxy"

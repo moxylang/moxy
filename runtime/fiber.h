@@ -22,7 +22,11 @@
    The switch is a few instructions of assembly on x86_64 and arm64 (macOS,
    Linux, the BSDs) and a Win32 fiber on Windows. Without MXY_FIBERS (other
    targets, tcc) a waiting task sleeps its thread, and the pool starts a
-   stand-in, as before. */
+   stand-in, as before.
+
+   A thread outside the pool gets the same machinery the first time it calls
+   an async function (loop.h): its own stack becomes its first context, and
+   its spare contexts run that thread's loop instead of the pool's. */
 #ifdef MXY_THREADS
 typedef struct mxy_future mxy_future;
 static MXY_TLS mxy_future *mxy_cur_task;
@@ -47,6 +51,20 @@ void __sanitizer_start_switch_fiber(void **fake_stack_save, const void *bottom, 
 void __sanitizer_finish_switch_fiber(void *fake_stack_save, const void **bottom_old, size_t *size_old);
 #endif
 
+/* so is ThreadSanitizer: each context is a fiber of its own to it */
+#if defined(__SANITIZE_THREAD__)
+#define MXY_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define MXY_TSAN 1
+#endif
+#endif
+#ifdef MXY_TSAN
+void *__tsan_get_current_fiber(void);
+void *__tsan_create_fiber(unsigned flags);
+void __tsan_switch_to_fiber(void *fiber, unsigned flags);
+#endif
+
 /* reserved address space; pages are only committed as the stack grows */
 #define MXY_FIBER_STACK ((size_t)8 << 20)
 
@@ -62,6 +80,9 @@ typedef struct mxy_ctx {
     mxy_drops sharing;
     const char *why;
     struct mxy_ctx *next;
+#ifdef MXY_TSAN
+    void *tsan;
+#endif
 #ifdef MXY_ASAN
     void *fake;
     const void *bottom;
@@ -79,6 +100,9 @@ struct mxy_fibers {
     mxy_ctx *rhead, *rtail; /* woken contexts waiting to run here */
     void (*loop)(void *);
     void *arg;
+    mxy_future *start;      /* an async call whose body the next spare to run begins (loop.h) */
+    int watched;            /* a host run loop wants to hear of every wakeup (loop.h) */
+    void (*wake)(mxy_fibers *); /* rouses the thread when work arrives; NULL for a pool worker */
 };
 
 MXY_FN void mxy_ctx_entry(mxy_ctx *c);
@@ -183,6 +207,9 @@ MXY_FN mxy_ctx *mxy_ctx_alloc(mxy_fibers *fb) {
     mxy_lock_init(&c->parker.lock);
     mxy_cond_init(&c->parker.cond);
     c->parker.ctx = c;
+#ifdef MXY_TSAN
+    c->tsan = __tsan_create_fiber(0);
+#endif
     return c;
 }
 
@@ -211,6 +238,9 @@ MXY_FN mxy_ctx *mxy_ctx_new(mxy_fibers *fb) {
 /* the worker thread's own stack becomes its first context */
 MXY_FN void mxy_fibers_init(mxy_fibers *fb, void (*loop)(void *), void *arg) {
     mxy_ctx *c = mxy_ctx_alloc(fb);
+#ifdef MXY_TSAN
+    c->tsan = __tsan_get_current_fiber();
+#endif
 #ifdef _WIN32
     c->sp = ConvertThreadToFiberEx(NULL, 1 /* FIBER_FLAG_FLOAT_SWITCH */);
     if (!c->sp) c->parker.ctx = NULL; /* no fiber: this worker parks its thread */
@@ -249,6 +279,9 @@ MXY_FN void mxy_fiber_switch(mxy_fibers *fb, mxy_ctx *to) {
     mxy_my_parker = &to->parker;
 #ifdef MXY_ASAN
     __sanitizer_start_switch_fiber(&me->fake, to->bottom, to->extent);
+#endif
+#ifdef MXY_TSAN
+    __tsan_switch_to_fiber(to->tsan, 0);
 #endif
 #ifdef _WIN32
     SwitchToFiber(to->sp);
@@ -294,32 +327,70 @@ MXY_FN int mxy_fiber_resume(mxy_fibers *fb) {
     return 1;
 }
 
+/* puts c in line to run on its thread: last, or with `first` ahead of the rest */
+MXY_FN void mxy_fiber_queue(mxy_ctx *c, int first) {
+    mxy_fibers *fb = c->home;
+    mxy_lock_take(&fb->rlock);
+    if (first) {
+        c->next = fb->rhead;
+        if (!fb->rtail) fb->rtail = c;
+        __atomic_store_n(&fb->rhead, c, __ATOMIC_SEQ_CST);
+    } else {
+        c->next = NULL;
+        if (fb->rtail) fb->rtail->next = c;
+        else __atomic_store_n(&fb->rhead, c, __ATOMIC_SEQ_CST);
+        fb->rtail = c;
+    }
+    mxy_lock_give(&fb->rlock);
+}
+
 MXY_FN void mxy_fiber_ready(mxy_ctx *c) {
     mxy_fibers *fb = c->home;
-    c->next = NULL;
-    mxy_lock_take(&fb->rlock);
-    if (fb->rtail) fb->rtail->next = c;
-    else __atomic_store_n(&fb->rhead, c, __ATOMIC_SEQ_CST);
-    fb->rtail = c;
-    mxy_lock_give(&fb->rlock);
-    if (__atomic_load_n(&fb->napping, __ATOMIC_SEQ_CST)) mxy_pool_nudge();
+    mxy_fiber_queue(c, 0);
+    if (__atomic_load_n(&fb->napping, __ATOMIC_SEQ_CST) || __atomic_load_n(&fb->watched, __ATOMIC_SEQ_CST)) {
+        if (fb->wake) fb->wake(fb);
+        else mxy_pool_nudge();
+    }
 }
 
 /* timed parks of fibers: one thread keeps the deadlines, in order, and wakes
-   each parker whose time is up */
+   each parker whose time is up. Deadlines mostly arrive in order, so a new
+   one is placed by walking back from the latest */
 typedef struct mxy_timer {
     double at;
     mxy_parker *p;
     int linked;
-    struct mxy_timer *next;
+    struct mxy_timer *next, *prev;
 } mxy_timer;
 
 static struct {
     int state; /* 0 not started, 1 starting, 2 running */
     mxy_lock lock;
     mxy_cond cond;
-    mxy_timer *head;
+    mxy_timer *head, *tail;
 } mxy_timers;
+
+/* with mxy_timers.lock held */
+MXY_FN void mxy_timer_unlink(mxy_timer *t) {
+    if (t->prev) t->prev->next = t->next;
+    else mxy_timers.head = t->next;
+    if (t->next) t->next->prev = t->prev;
+    else mxy_timers.tail = t->prev;
+    t->linked = 0;
+}
+
+/* with mxy_timers.lock held */
+MXY_FN void mxy_timer_link(mxy_timer *t) {
+    mxy_timer *after = mxy_timers.tail;
+    while (after && after->at > t->at) after = after->prev;
+    t->prev = after;
+    t->next = after ? after->next : mxy_timers.head;
+    if (t->next) t->next->prev = t;
+    else mxy_timers.tail = t;
+    if (after) after->next = t;
+    else mxy_timers.head = t;
+    t->linked = 1;
+}
 
 static MXY_THREAD_FN mxy_timer_main(void *arg) {
     (void)arg;
@@ -335,8 +406,7 @@ static MXY_THREAD_FN mxy_timer_main(void *arg) {
             mxy_cond_wait_ms(&mxy_timers.cond, &mxy_timers.lock, (int64_t)left + 1);
             continue;
         }
-        mxy_timers.head = t->next;
-        t->linked = 0;
+        mxy_timer_unlink(t);
         mxy_lock_take(&t->p->lock);
         mxy_park_wake(t->p);
         mxy_lock_give(&t->p->lock);
@@ -379,26 +449,17 @@ MXY_FN void mxy_park(mxy_parker *p) {
 MXY_FN void mxy_park_ms(mxy_parker *p, int64_t ms) {
 #ifdef MXY_FIBERS
     if (p->ctx && !p->holds) {
-        mxy_timer t = {mxy_now_ms() + (double)ms, p, 0, NULL};
+        mxy_timer t = {mxy_now_ms() + (double)ms, p, 0, NULL, NULL};
         mxy_timers_start();
         p->asleep = 1;
         mxy_lock_give(&p->lock);
         mxy_lock_take(&mxy_timers.lock);
-        mxy_timer **at = &mxy_timers.head;
-        while (*at && (*at)->at <= t.at) at = &(*at)->next;
-        t.next = *at;
-        *at = &t;
-        t.linked = 1;
+        mxy_timer_link(&t);
         if (mxy_timers.head == &t) mxy_cond_wake_one(&mxy_timers.cond);
         mxy_lock_give(&mxy_timers.lock);
         mxy_fiber_suspend(p->ctx->home);
         mxy_lock_take(&mxy_timers.lock);
-        if (t.linked)
-            for (at = &mxy_timers.head; *at; at = &(*at)->next)
-                if (*at == &t) {
-                    *at = t.next;
-                    break;
-                }
+        if (t.linked) mxy_timer_unlink(&t);
         mxy_lock_give(&mxy_timers.lock);
         mxy_lock_take(&p->lock);
         return;

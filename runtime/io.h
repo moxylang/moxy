@@ -40,6 +40,13 @@ MXY_FN int mxy_io_park(int *flag, int64_t ms) {
     return r;
 }
 
+/* sleeps the running code for `ms` milliseconds by parking it, so its thread
+   runs other work meanwhile; returns early when it is cancelled */
+MXY_FN void mxy_io_sleep(int64_t ms) {
+    int flag = 0;
+    mxy_io_park(&flag, ms < 0 ? 0 : ms);
+}
+
 /* sets *flag and wakes the parker that waits for it */
 MXY_FN void mxy_io_fire(void *waker, int *flag) {
     mxy_parker *p = (mxy_parker *)waker;

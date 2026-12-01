@@ -29,7 +29,21 @@ double monotonic_ms() {
 #endif
 }
 
+#ifdef MXY_THREADS
+extern bool mxy_io_parks();
+extern void mxy_io_sleep(i64 ms);
+#endif
+
+// sleeps for at least `ms` milliseconds. Code that can park (an async call, a
+// task on the pool, main once it has made an async call) parks instead, so its
+// thread runs other work meanwhile; it then returns early if it is cancelled
 void sleep_ms(long ms) {
+#ifdef MXY_THREADS
+    if (mxy_io_parks()) {
+        mxy_io_sleep((i64)ms);
+        return;
+    }
+#endif
 #ifdef _WIN32
     mxy_win_sleep_ms(ms);
 #else

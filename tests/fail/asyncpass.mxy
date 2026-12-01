@@ -1,0 +1,24 @@
+// an async call's Future stays on its thread: it can't be passed to a pool
+// task, returned from one, sent on a channel or stored in a shared ref struct
+async int load() { return 1; }
+
+Future<int> work(Future<int> f) { return await f; }
+
+Future<Future<int>> make() { return load(); }
+
+shared ref struct Box {
+    Future<int>? f;
+}
+
+void main() {
+    Future<int> f = load();
+    Future<int> r = work(f);
+    auto g = load();
+    chan<Future<int>> c = chan<Future<int>>(1);
+    c.send(g);
+    Box b = Box{ .f = null };
+    lock (b) { b.f = load(); }
+    Future<int>[] fs = [load()];
+    Future<int> w = work(fs[0]);
+    print(await r);
+}

@@ -1,0 +1,18 @@
+// without fibers an async call that waits for its caller can't get it: the
+// caller is still inside the call. Here the wait has a timeout, so the call
+// gives up before the caller sends
+async string listen(chan<string> c) {
+    select {
+        v = c.recv() => return v,
+        timeout(20) => return "timed out",
+    }
+    return "";
+}
+
+void main() {
+    chan<string> c = chan<string>(1);
+    Future<string> f = listen(c);
+    c.send("hello");
+    print(await f);
+    print(c.recv()!);
+}

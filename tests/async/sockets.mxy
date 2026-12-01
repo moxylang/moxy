@@ -1,0 +1,79 @@
+// std/net in async calls on the main thread: a server and 50 clients take
+// turns on one thread, parked on the poller while their sockets aren't
+// ready. No pool starts; the process keeps main, the poller and the timer
+#include "std/net.mxy"
+#include <stdlib.h>
+#include <string.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
+
+int os_threads() {
+#ifdef __APPLE__
+    thread_act_array_t list;
+    mach_msg_type_number_t n = 0;
+    if (task_threads(mach_task_self(), &list, &n) != KERN_SUCCESS) { return -1; }
+    vm_deallocate(mach_task_self(), (vm_address_t)list, n * sizeof(thread_act_t));
+    return (int)n;
+#elif defined(__linux__)
+    FILE *f = fopen("/proc/self/status", "r");
+    if (!f) { return -1; }
+    char line[256];
+    int n = -1;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "Threads:", 8) == 0) { n = atoi(line + 8); }
+    }
+    fclose(f);
+    return n;
+#else
+    return -1;
+#endif
+}
+
+ref struct Stats {
+    int served;
+}
+
+async void handle(TcpStream c, Stats st) {
+    Result<string, NetError> got = c.read(100);
+    if (got.is_err()) { return; }
+    if (c.write_all("echo:" + got.unwrap()).is_err()) { return; }
+    c.close();
+    st.served++;
+}
+
+async void serve(TcpListener l, int n, Stats st) {
+    Future<void>[] handlers = [];
+    for i in 0..n {
+        Result<TcpStream, NetError> c = l.accept();
+        if (c.is_err()) { return; }
+        handlers.push(handle(c.unwrap(), st));
+    }
+    await all(handlers);
+}
+
+async string client(int port, int i) {
+    TcpStream s = TcpStream::connect("127.0.0.1:\(port)").unwrap();
+    s.write_all("\(i)").unwrap();
+    return s.read_all().unwrap();
+}
+
+void main() {
+    TcpListener l = TcpListener::bind("127.0.0.1:0").unwrap();
+    int port = l.local_addr().port;
+    Stats st = Stats{ .served = 0 };
+    Future<void> server = serve(l, 50, st);
+    Future<string>[] clients = [];
+    for i in 0..50 { clients.push(client(port, i)); }
+    string[] replies = await all(clients);
+    int ok = 0;
+    for i in 0..50 {
+        if (replies[i] == "echo:\(i)") { ok++; }
+    }
+    await server;
+    print("replies", ok);
+    print("served", st.served);
+    int threads = os_threads();
+    print("main, poller and timer only", threads < 0 || threads <= 3);
+    if (threads > 3) { print("threads:", threads); }
+}

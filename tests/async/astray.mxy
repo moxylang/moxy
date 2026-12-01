@@ -1,0 +1,17 @@
+// an async call's Future hidden in a list the compiler sees only as
+// Future<int>[]: the runtime stops it as it crosses into a pool task
+#include "std/time.mxy"
+
+async int load() {
+    sleep_ms(1);
+    return 1;
+}
+
+Future<int> first(Future<int>[] fs) { return await fs[0]; }
+
+void main() {
+    Future<int>[] fs = [];
+    fs.push(load());
+    print("before");
+    print(await first(fs));
+}

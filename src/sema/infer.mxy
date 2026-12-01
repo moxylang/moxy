@@ -307,7 +307,8 @@ Type *check_generic_call(Node *n, Sym *s, Type *expected) {
     if (any_abstract(&in) || g->failed) {
         callee->sym = s;
         Type *ret = subst(&in, sig->base, 1, n->loc);
-        return s->is_async ? type_future(ret) : ret;
+        if (s->is_async) return s->is_local ? type_future_local(ret) : type_future(ret);
+        return ret;
     }
     Sym *inst = generic_fn(g, bound_list(&in), n->loc);
     callee->sym = inst;
@@ -316,7 +317,7 @@ Type *check_generic_call(Node *n, Sym *s, Type *expected) {
     if (inst->is_async) {
         n->builtin = B_ASYNC_CALL;
         prog.threads = 1;
-        return type_future(ft->base);
+        return inst->is_local ? type_future_local(ft->base) : type_future(ft->base);
     }
     return ft->base;
 }

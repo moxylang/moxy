@@ -176,6 +176,11 @@ int parse_specifiers(Specs *out) {
                 next();
                 continue;
             }
+            if (!saw && async_qualifier_at(0)) {
+                out->storage |= F_ASYNC;
+                next();
+                continue;
+            }
             if (atomic_qualifier_at(0) && !weak) {
                 weak = F_ATOMIC;
                 next();
@@ -261,6 +266,7 @@ void parse_params(ParamList *out, TypeRefList *types, int *variadic) {
         Loc ploc = peek()->loc;
         if (!parse_specifiers(&sp)) fail(peek()->loc, "expected a parameter type");
         if (sp.storage & F_ATOMIC) fail(ploc, "'atomic' is only allowed on struct fields");
+        if (sp.storage & F_ASYNC) fail(ploc, "'async' marks a function, not a parameter");
         char *name = NULL;
         Loc nameloc = ploc;
         TypeRef *t = parse_declarator(sp.base, &name, NULL, &nameloc);
@@ -364,6 +370,7 @@ Node *parse_struct_body(Node *s) {
         Specs sp;
         Loc loc = peek()->loc;
         if (!parse_specifiers(&sp)) fail(loc, "expected a field declaration");
+        if (sp.storage & F_ASYNC) fail(loc, "'async' marks a function, not a field");
         if (at(P_SEMI)) {
             /* anonymous struct/union member */
             Node *f = node_new(N_FIELD, loc);

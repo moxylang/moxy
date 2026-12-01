@@ -99,10 +99,12 @@ static void dc_add_enumerators(DocCtx *cx, DocItem *it, Node *def) {
 }
 
 static DocItem *dc_func_item(DocCtx *cx, Node *n, Loc loc) {
-    char *ret = doc_tref(n->tref);
+    /* async T f(): the parser wrapped T in a Future; show what was written */
+    int is_async = (n->flags & F_ASYNC) && n->tref && n->tref->kind == TR_FUTURE;
+    char *ret = doc_tref(is_async ? n->tref->inner : n->tref);
     char *tp = doc_tparams(&n->tparams);
     char *ps = doc_params(&n->params, n->op);
-    char *sig = xfmt("%s%s %s%s%s", n->flags & F_STATIC ? "static " : "", ret, n->name, tp, ps);
+    char *sig = xfmt("%s%s%s %s%s%s", n->flags & F_STATIC ? "static " : "", is_async ? "async " : "", ret, n->name, tp, ps);
     free(ret);
     free(tp);
     free(ps);

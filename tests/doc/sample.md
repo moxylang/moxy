@@ -154,3 +154,11 @@ int answer
 
 The answer.
 
+### function `load_point`
+
+```moxy
+async Point load_point(int x)
+```
+
+Makes a point, as an async call.
+

@@ -16,7 +16,10 @@
 
    Dropping the last Future handle cancels the task: one that hasn't started
    never runs, and in one that is running cancelled() turns true and blocking
-   awaits and channel operations return early. */
+   awaits and channel operations return early.
+
+   An async call (loop.h) is a task too, with `home` set: it never enters a
+   queue, runs on the thread that called it, and only that thread may use it. */
 #ifdef MXY_THREADS
 typedef struct mxy_future mxy_future;
 
@@ -40,6 +43,7 @@ struct mxy_future {
     void (*run)(void *args, void *out);
     void (*drop_args)(void *args);
     char *result;
+    const void *home;    /* an async call: the thread it belongs to (loop.h); NULL for a pool task */
 };
 
 /* Chase-Lev deque. Older rings stay alive: a thief may still be reading one */
@@ -138,9 +142,23 @@ static struct {
     mxy_lock qlock;      /* the shared queue, for tasks from outside the pool */
     mxy_future **queue;
     int64_t qhead, qlen, qcap, qcount;
+    int striped;         /* the stripe locks: 0 not made, 1 being made, 2 ready */
     mxy_lock stripes[MXY_STRIPES];
     mxy_worker *workers[MXY_MAX_WORKERS];
 } mxy_pool;
+
+/* the locks every Future uses, made once: async calls need them before (or
+   without) the pool */
+MXY_FN void mxy_pool_locks(void) {
+    if (__atomic_load_n(&mxy_pool.striped, __ATOMIC_ACQUIRE) == 2) return;
+    int s = 0;
+    if (__atomic_compare_exchange_n(&mxy_pool.striped, &s, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        for (int i = 0; i < MXY_STRIPES; i++) mxy_lock_init(&mxy_pool.stripes[i]);
+        __atomic_store_n(&mxy_pool.striped, 2, __ATOMIC_RELEASE);
+        return;
+    }
+    while (__atomic_load_n(&mxy_pool.striped, __ATOMIC_ACQUIRE) != 2) mxy_yield();
+}
 
 static MXY_TLS mxy_worker *mxy_self_worker;
 
@@ -260,6 +278,12 @@ MXY_FN void mxy_task_cancel(mxy_future *f) {
     int s = MXY_TASK_QUEUED;
     if (__atomic_compare_exchange_n(&f->state, &s, MXY_TASK_SKIPPED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         mxy_task_drop_args(f);
+        /* race() and timeout() wait on tasks without claiming them */
+        mxy_lock *l = mxy_task_stripe(f);
+        mxy_lock_take(l);
+        for (mxy_waiter *w = f->waiters; w; w = w->next) mxy_unpark(w->parker);
+        f->waiters = NULL;
+        mxy_lock_give(l);
         return;
     }
     if (s != MXY_TASK_RUNNING) return;
@@ -268,6 +292,10 @@ MXY_FN void mxy_task_cancel(mxy_future *f) {
 }
 
 static MXY_THREAD_FN mxy_worker_main(void *arg);
+MXY_FN void mxy_settle(void);
+#ifdef MXY_FIBERS
+MXY_FN int mxy_fiber_turn(mxy_fibers *fb);
+#endif
 
 MXY_FN int mxy_worker_add(void) {
     int i = __atomic_fetch_add(&mxy_pool.count, 1, __ATOMIC_ACQ_REL);
@@ -300,11 +328,11 @@ MXY_FN void mxy_pool_start(void) {
     mxy_lock_init(&mxy_pool.qlock);
     mxy_cond_init(&mxy_pool.idle);
     mxy_cond_init(&mxy_pool.spare);
-    for (int i = 0; i < MXY_STRIPES; i++) mxy_lock_init(&mxy_pool.stripes[i]);
+    mxy_pool_locks();
     __atomic_store_n(&mxy_pool.active, n, __ATOMIC_SEQ_CST);
     for (int i = 0; i < n; i++)
         if (mxy_worker_add() != 0) __atomic_fetch_sub(&mxy_pool.active, 1, __ATOMIC_SEQ_CST);
-    mxy_leaks_settle = mxy_pool_settle;
+    mxy_leaks_settle = mxy_settle;
     __atomic_store_n(&mxy_pool.state, 2, __ATOMIC_RELEASE);
 }
 
@@ -382,7 +410,7 @@ MXY_FN void mxy_worker_loop(void *arg) {
     mxy_worker *w = (mxy_worker *)arg;
     for (;;) {
 #ifdef MXY_FIBERS
-        if (mxy_fiber_resume(&w->fb)) continue;
+        if (mxy_fiber_turn(&w->fb)) continue;
 #endif
         mxy_future *f = mxy_deque_pop(&w->dq);
         if (!f) f = mxy_queue_pop();

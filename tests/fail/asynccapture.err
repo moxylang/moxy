@@ -1,0 +1,1 @@
+Future<int> can't be captured by a lambda passed to future 'run' ('f'): it is an async call's Future

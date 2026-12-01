@@ -49,6 +49,8 @@ Type *check_lambda(Node *n, Type *expected) {
     ctx->outer = cur_fn;
     ctx->is_lambda = 1;
     Type *want = shape ? shape->base : NULL;
+    int is_async = (n->flags & F_ASYNC) != 0;
+    if (want && is_async) want = type_unqual(want)->kind == TY_FUTURE ? type_unqual(want)->base : NULL;
     if (want && type_is_unknownish(want)) want = NULL;
     ctx->ret = want;
     ctx->infer_ret = want == NULL;
@@ -77,6 +79,10 @@ Type *check_lambda(Node *n, Type *expected) {
     n->id = prog.lambdas.len;
     vec_push(prog.lambdas, n);
     n->flags |= ctx->has_cleanup ? F_BODY : 0;
+    if (is_async) {
+        prog.threads = 1;
+        return type_closure(type_future_local(ctx->ret), params);
+    }
     return type_closure(ctx->ret, params);
 }
 
@@ -97,6 +103,11 @@ void check_function(Node *fn) {
     declare_params(&fn->params, ctx);
     if ((fn->flags & F_SELF) && fn->params.len && fn->params.items[0].sym) fn->params.items[0].sym->is_self = 1;
     check_async_sig(fn);
+    if (sym->is_async && (fn->flags & F_SELF) && ft && ft->params.len && type_unqual(ft->params.items[0])->kind == TY_PTR) {
+        diag_error(fn->loc, "'%s' returns a Future, so its receiver must be a ref struct", fn->name);
+        diag_hint("self of a value type points at the caller's variable, which may be gone before the call finishes; "
+                  "make it a static method that takes the value");
+    }
     check_block_list(&fn->a->list);
     narrow_fn_end(narrowing);
     no_narrow = raw;

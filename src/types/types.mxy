@@ -108,6 +108,19 @@ Type *type_future(Type *inner) {
     return t;
 }
 
+Type *type_future_local(Type *inner) {
+    Type *t = type_future(inner);
+    t->local = 1;
+    return t;
+}
+
+int type_local_future(Type *t) {
+    Type *u = type_unqual(t);
+    while (u && (u->kind == TY_LIST || u->kind == TY_SLICE || u->kind == TY_OPT || u->kind == TY_ARRAY))
+        u = type_unqual(u->base);
+    return u && u->kind == TY_FUTURE && u->local;
+}
+
 Type *type_chan(Type *elem) {
     Type *t = type_new(TY_CHAN);
     t->base = elem;

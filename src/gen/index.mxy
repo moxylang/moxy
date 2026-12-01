@@ -245,6 +245,8 @@ void gen_match(Node *n, Buf *b, int indent);
 /* chan.mxy, select.mxy: channels (runtime/chan.h) */
 CExpr gen_chan_new(Node *n, Ctx *c);
 CExpr gen_chan_method(Node *n, Node *recv, Ctx *c);
+CExpr gen_combine(Node *n, Ctx *c);
+CExpr gen_future_method(Node *n, Node *recv, Ctx *c);
 char *chan_value(Node *v, Type *elem, Ctx *c);
 void gen_chan_loop(Node *n, const char *ch, Buf *b, int indent);
 void gen_select(Node *n, Buf *b, int indent);
@@ -296,6 +298,7 @@ void dyn_gen_reset(void);
 #include "assert.mxy"
 #include "call.mxy"
 #include "chan.mxy"
+#include "combine.mxy"
 #include "codegen.mxy"
 #include "dyn.mxy"
 #include "elem.mxy"

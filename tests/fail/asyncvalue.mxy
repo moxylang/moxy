@@ -1,0 +1,14 @@
+// an async method's receiver must be a reference: a value type's self points
+// at the caller's variable, which may be gone before the call ends
+struct Point {
+    int x;
+}
+
+impl Point {
+    async int later() { return self.x; }
+}
+
+void main() {
+    Point p = Point{ .x = 1 };
+    print(await p.later());
+}

@@ -1,0 +1,4 @@
+Future<int> can't be returned from future 'make': it is an async call's Future, which stays on the thread that called it
+Future<int> can't be passed to future 'work': it is an async call's Future, which stays on the thread that called it
+Future<int> can't be sent on a channel: it is an async call's Future
+Future<int> can't be stored in shared ref struct Box: it is an async call's Future

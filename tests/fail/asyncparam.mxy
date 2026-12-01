@@ -1,0 +1,3 @@
+void take(async int x) {}
+
+void main() {}

@@ -62,6 +62,19 @@ static MethodRef *pick(MethodRef *ms, int n, Type *expected, Node *at, const cha
 
 static int is_ref(Type *u) { return u->kind == TY_STRUCT && u->is_ref; }
 
+/* what a method call gives: a Future when the method is async or returns one */
+static Type *method_result(Node *call, Sym *m, Type *ft, int is_method, const char *name) {
+    if (!m || !m->is_async) return ft->base;
+    prog.threads = 1;
+    if (!is_method) call->builtin = B_ASYNC_CALL;
+    if (m->is_local) return type_future_local(ft->base);
+    for (int i = 0; i < call->list.len; i++) {
+        check_lambda_crossing(call->list.items[i], name);
+        check_local_crossing(call->list.items[i], xfmt("passed to future '%s'", name));
+    }
+    return type_future(ft->base);
+}
+
 Type *check_user_method(Node *call, Type *t, Type *expected) {
     Node *callee = call->a;
     Type *u = type_unqual(t);
@@ -106,7 +119,7 @@ Type *check_user_method(Node *call, Type *t, Type *expected) {
     callee->sym = m->sym;
     callee->type = m->type;
     method_args(call, ft, 1, callee->name);
-    return ft->base;
+    return method_result(call, m->sym, ft, 1, callee->name);
 }
 
 static const char *bound_hint(const char *name) {
@@ -240,7 +253,7 @@ Type *check_static_path(Node *n, Type *expected, int *handled) {
     id->type = m->type;
     method_args(n, ft, 0, mname);
     n->builtin = B_FUNC;
-    return ft->base;
+    return method_result(n, m->sym, ft, 0, mname);
 }
 
 /* a == b and a < b on user types with their own eq() and cmp() */

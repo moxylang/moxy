@@ -391,6 +391,16 @@ static Node *parse_primary(void) {
     }
     case T_IDENT: {
         if (chan_type_at(0)) return parse_chan_new();
+        /* async (x) => ...: a lambda whose call returns a Future */
+        if (strcmp(t->text, "async") == 0 && !types_has("async") && peek_at(1)->kind == P_LPAREN) {
+            int close = match_paren(P.pos + 1);
+            if (close > 0 && P.toks[close + 1].kind == P_FATARROW) {
+                next();
+                Node *lam = parse_lambda();
+                lam->flags |= F_ASYNC;
+                return lam;
+            }
+        }
         next();
         if ((strcmp(t->text, "Ok") == 0 || strcmp(t->text, "Err") == 0) && at(P_LPAREN)) {
             Node *n = mk(t->text[0] == 'O' ? N_OK : N_ERR, t->loc);

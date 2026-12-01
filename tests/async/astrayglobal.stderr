@@ -1,0 +1,2 @@
+panic: await on an async call's Future on a thread other than the one that called it; it stays on that thread (await it there, or make the work a Future function)
+  at tests/async/astrayglobal.mxy:12:29

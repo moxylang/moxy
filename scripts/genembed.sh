@@ -4,7 +4,7 @@ set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/src/embed/data.mxy"
-RUNTIME="core win arith str fmt list slice map leak obj fn dyn thread fiber pool future chan lock io process fault"
+RUNTIME="core win arith str fmt list slice map leak obj fn dyn thread fiber pool loop future chan lock io process fault"
 
 escape() {
     sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/    "/' -e 's/$/\\n"/' "$1"

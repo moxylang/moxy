@@ -281,6 +281,14 @@ int atomic_qualifier_at(int ahead) {
     return is_type_start_at(ahead + 1);
 }
 
+/* `async int f()`: a function qualifier only when a type follows, so a C name
+   `async` keeps working */
+int async_qualifier_at(int ahead) {
+    Token *t = peek_at(ahead);
+    if (t->kind != T_IDENT || strcmp(t->text, "async") != 0 || types_has(t->text)) return 0;
+    return is_type_start_at(ahead + 1);
+}
+
 int is_type_start_at(int ahead) {
     Token *t = peek_at(ahead);
     if (t->kind == K_STRING) return string_type_at(ahead);

@@ -75,3 +75,8 @@ int undocumented(void) {
 
 /// The answer.
 int answer = 42;
+
+/// Makes a point, as an async call.
+async Point load_point(int x) {
+    return Point{ .x = x, .y = 0 };
+}

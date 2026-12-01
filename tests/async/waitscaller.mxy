@@ -1,0 +1,16 @@
+// with fibers the same program gets the caller's value: the async call parks
+// in select, the call returns, and the caller sends
+async string listen(chan<string> c) {
+    select {
+        v = c.recv() => return v,
+        timeout(5000) => return "timed out",
+    }
+    return "";
+}
+
+void main() {
+    chan<string> c = chan<string>(1);
+    Future<string> f = listen(c);
+    c.send("hello");
+    print(await f);
+}

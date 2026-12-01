@@ -1,0 +1,19 @@
+// globals aren't checked as they cross: awaiting an async call's Future on
+// another thread panics there instead
+#include "std/time.mxy"
+
+Future<int> pending = null;
+
+async int load() {
+    sleep_ms(1000);
+    return 1;
+}
+
+Future<int> peek() { return await pending; }
+
+void main() {
+    pending = load();
+    Future<int> p = peek();
+    sleep_ms(500); // a worker takes peek meanwhile
+    print(await p);
+}

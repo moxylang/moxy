@@ -36,3 +36,9 @@ void locked(Account a) {
 void lock() {
     take(mu);
 }
+
+async int fetch(int id){
+    auto f = async(int x)=>x*2;
+    int r = async(id);
+    return await f(r)?;
+}

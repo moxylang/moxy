@@ -98,7 +98,8 @@ static char *share_value(Type *u, const char *e) {
     case TY_MAP: return xfmt("mxy_map_share(%s)", e);
     case TY_CLOSURE: return xfmt("mxy_fn_share(%s)", e);
     case TY_DYN: return xfmt("mxy_dyn_share(%s)", e);
-    case TY_FUTURE: case TY_CHAN: return NULL;
+    case TY_FUTURE: return xfmt("mxy_future_share(%s)", e);
+    case TY_CHAN: return NULL;
     case TY_STRUCT:
         if (u->is_ref) return xfmt("mxy_obj_share(%s)", e);
         break;
