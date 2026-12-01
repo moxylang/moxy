@@ -147,6 +147,9 @@ jobs:
       - name: Build
         run: make -j4
 
+      - name: Self-compile budget (moxy emit src/main.mxy under 2x a C lexer pass over src/)
+        run: bun bench/budget.ts
+
       - name: Benchmarks (fail on a regression above 5%)
         run: bun bench/run.ts --check
 

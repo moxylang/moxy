@@ -1,0 +1,102 @@
+#include "index.mxy"
+
+#include <string.h>
+
+/* printf for the conversions the compiler formats all the time: %s, %c, %%, and %d %i %u
+   with an optional l, ll or z (z only on %u). vsnprintf takes a lock and consults the
+   locale on every call, which made it the largest cost of code generation. Anything else
+   (flags, width, precision, other conversions, a NULL string) is left to vsnprintf, so the
+   output is always what vsnprintf would print. */
+
+static int plain_spec(const char **pp) {
+    const char *p = *pp;
+    int size = 0;
+    if (p[0] == 'l' && p[1] == 'l') size = 2, p += 2;
+    else if (p[0] == 'l') size = 1, p++;
+    else if (p[0] == 'z') size = 3, p++;
+    char c = *p;
+    int ok = c == 'u' || ((c == 'd' || c == 'i') && size != 3) || ((c == 's' || c == 'c' || c == '%') && size == 0);
+    *pp = p;
+    return ok;
+}
+
+/* whether every conversion in fmt is one plain_into handles */
+static int plain_format(const char *fmt) {
+    for (const char *p = fmt; (p = strchr(p, '%')); p++) {
+        p++;
+        if (!plain_spec(&p)) return 0;
+    }
+    return 1;
+}
+
+static void put_unsigned(Buf *b, unsigned long long v) {
+    char digits[24];
+    int n = 0;
+    do {
+        digits[sizeof(digits) - 1 - n++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v);
+    buf_putn(b, digits + sizeof(digits) - n, (size_t)n);
+}
+
+static void put_signed(Buf *b, long long v) {
+    if (v < 0) {
+        buf_putc(b, '-');
+        put_unsigned(b, 0ull - (unsigned long long)v);
+    } else {
+        put_unsigned(b, (unsigned long long)v);
+    }
+}
+
+/* appends fmt to b; 0 when it met a NULL string, having appended part of the result */
+static int plain_into(Buf *b, const char *fmt, va_list ap) {
+    const char *p = fmt;
+    for (;;) {
+        const char *pct = strchr(p, '%');
+        if (!pct) {
+            buf_put(b, p);
+            return 1;
+        }
+        if (pct > p) buf_putn(b, p, (size_t)(pct - p));
+        p = pct + 1;
+        int size = p[0] == 'l' ? (p[1] == 'l' ? 2 : 1) : p[0] == 'z' ? 3 : 0;
+        p += size == 2 ? 2 : size ? 1 : 0;
+        switch (*p) {
+        case 's': {
+            const char *s = va_arg(ap, const char *);
+            if (!s) return 0;
+            buf_put(b, s);
+            break;
+        }
+        case 'c': buf_putc(b, (char)va_arg(ap, int)); break;
+        case '%': buf_putc(b, '%'); break;
+        case 'u':
+            if (size == 0) put_unsigned(b, va_arg(ap, unsigned));
+            else if (size == 1) put_unsigned(b, va_arg(ap, unsigned long));
+            else if (size == 2) put_unsigned(b, va_arg(ap, unsigned long long));
+            else put_unsigned(b, va_arg(ap, size_t));
+            break;
+        default: /* d, i */
+            if (size == 0) put_signed(b, va_arg(ap, int));
+            else if (size == 1) put_signed(b, va_arg(ap, long));
+            else put_signed(b, va_arg(ap, long long));
+            break;
+        }
+        p++;
+    }
+}
+
+/* appends the formatted text to b with plain_into when it can; 0 when the caller must
+   use vsnprintf instead (b is then unchanged) */
+int buf_plain_vfmt(Buf *b, const char *fmt, va_list ap) {
+    if (!plain_format(fmt)) return 0;
+    size_t len = b->len;
+    va_list cp;
+    va_copy(cp, ap);
+    int ok = plain_into(b, fmt, cp);
+    va_end(cp);
+    if (ok) return 1;
+    b->len = len;
+    if (b->data) b->data[len] = '\0';
+    return 0;
+}

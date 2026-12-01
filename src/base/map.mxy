@@ -8,6 +8,8 @@ static unsigned long long strmap_hash(const char *s) {
     return h;
 }
 
+static unsigned long strmap_gen;
+
 static void grow(StrMap *m) {
     StrMap old = *m;
     m->cap = old.cap ? old.cap * 2 : 16;
@@ -33,6 +35,7 @@ void *strmap_get(const StrMap *m, const char *key) {
 
 void strmap_put(StrMap *m, const char *key, void *val) {
     if ((m->len + 1) * 2 > m->cap) grow(m);
+    m->gen = ++strmap_gen;
     unsigned long i = strmap_hash(key) & (unsigned long)(m->cap - 1);
     while (m->keys[i]) {
         if (strcmp(m->keys[i], key) == 0) {

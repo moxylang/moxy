@@ -158,18 +158,65 @@ void declare_tag(const char *name, Sym *sym) { strmap_put(in_body() ? &cur_scope
 
 void tags_reset(void) { strmap_free(&tags); }
 
+/* the first name in slot order at the smallest distance in (0, cap); names whose length
+   differs by `cap` or more cannot be that close, so they skip the distance */
+static const char *closest_in(Scope *s, const char *name, int cap, int *dist) {
+    const char *best = NULL;
+    int n = (int)strlen(name);
+    for (int i = 0; i < s->names.cap; i++) {
+        const char *k = s->names.keys[i];
+        if (!k) continue;
+        int m = (int)strlen(k);
+        if (n - m >= cap || m - n >= cap) continue;
+        Sym *sym = s->names.vals[i];
+        if (sym->kind == S_NS) continue;
+        int d = str_distance(name, k);
+        if (d > 0 && d < cap) {
+            cap = d;
+            best = k;
+        }
+    }
+    *dist = cap;
+    return best;
+}
+
+/* the global scope's answer for a name, kept until the scope changes: unknown C names
+   (printf, memcpy) are looked up thousands of times against thousands of globals */
+typedef struct {
+    Scope *scope;
+    unsigned long gen;
+    const char *best;
+    int dist;
+} Closest;
+
+static StrMap closest_cache;
+
+static const char *closest_global(Scope *s, const char *name, int cap, int *dist) {
+    Closest *c = strmap_get(&closest_cache, name);
+    if (!c) {
+        c = xcalloc(1, sizeof(Closest));
+        strmap_put(&closest_cache, name, c);
+    } else if (c->scope == s && c->gen == s->names.gen) {
+        *dist = c->dist;
+        return c->best;
+    }
+    c->best = closest_in(s, name, cap, &c->dist);
+    c->scope = s;
+    c->gen = s->names.gen;
+    *dist = c->dist;
+    return c->best;
+}
+
+/* the first closest name walking outwards; a scope's own closest name wins only when it
+   beats every inner scope, which is the order a single walk with a shrinking cap gives */
 static void collect_names(Scope *s, const char *name, const char **best, int *best_d) {
+    int cap = *best_d;
     for (; s; s = s->parent) {
-        for (int i = 0; i < s->names.cap; i++) {
-            const char *k = s->names.keys[i];
-            if (!k) continue;
-            Sym *sym = s->names.vals[i];
-            if (sym->kind == S_NS) continue;
-            int d = str_distance(name, k);
-            if (d > 0 && d < *best_d) {
-                *best_d = d;
-                *best = k;
-            }
+        int d;
+        const char *k = s == global_scope ? closest_global(s, name, cap, &d) : closest_in(s, name, cap, &d);
+        if (k && d < *best_d) {
+            *best_d = d;
+            *best = k;
         }
     }
 }

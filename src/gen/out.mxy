@@ -17,16 +17,37 @@ static void indent_to(Buf *b, int indent) {
     for (int i = 0; i < indent; i++) buf_put(b, "    ");
 }
 
+/* each file's path (#line) and display name (locations), escaped for a C string once:
+   every statement names its file */
+static char **escaped_names;
+static int escaped_cap;
+
+static const char *escaped_name(int file, int display) {
+    const SrcFile *f = diag_file(file);
+    if (!f) return NULL;
+    if (2 * file + 1 >= escaped_cap) {
+        int cap = escaped_cap ? escaped_cap : 64;
+        while (2 * file + 1 >= cap) cap *= 2;
+        escaped_names = xrealloc(escaped_names, (size_t)cap * sizeof(char *));
+        memset(escaped_names + escaped_cap, 0, (size_t)(cap - escaped_cap) * sizeof(char *));
+        escaped_cap = cap;
+    }
+    char **slot = &escaped_names[2 * file + display];
+    if (!*slot) {
+        Buf b = {0};
+        for (const char *p = display ? f->display : f->path; *p; p++) {
+            if (*p == '"' || *p == '\\') buf_putc(&b, '\\');
+            buf_putc(&b, *p);
+        }
+        *slot = buf_take(&b);
+    }
+    return *slot;
+}
+
 void mark_loc(Buf *b, Loc loc) {
     if (!gopts->line_directives || loc.line <= 0) return;
-    const SrcFile *f = diag_file(loc.file);
-    if (!f) return;
-    buf_fmt(b, "#line %d \"", loc.line);
-    for (const char *p = f->path; *p; p++) {
-        if (*p == '"' || *p == '\\') buf_putc(b, '\\');
-        buf_putc(b, *p);
-    }
-    buf_put(b, "\"\n");
+    const char *path = escaped_name(loc.file, 0);
+    if (path) buf_fmt(b, "#line %d \"%s\"\n", loc.line, path);
 }
 
 void line_at(Buf *b, int indent, Loc loc, const char *fmt, ...) {
@@ -61,16 +82,8 @@ char *lit_ref(const char *raw) {
 }
 
 char *loc_lit(Loc loc) {
-    const SrcFile *f = diag_file(loc.file);
-    Buf b = {0};
-    buf_putc(&b, '"');
-    const char *path = f ? f->display : "?";
-    for (const char *p = path; *p; p++) {
-        if (*p == '"' || *p == '\\') buf_putc(&b, '\\');
-        buf_putc(&b, *p);
-    }
-    buf_fmt(&b, ":%d:%d\"", loc.line, loc.col);
-    return buf_take(&b);
+    const char *path = escaped_name(loc.file, 1);
+    return xfmt("\"%s:%d:%d\"", path ? path : "?", loc.line, loc.col);
 }
 
 /* "file.mxy:line" for the leak report's allocation sites */
@@ -100,6 +113,10 @@ void out_reset(void) {
                   &out.protos, &out.lits, &out.globals, &out.funcs, &out.init};
     for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) buf_free(all[i]);
     strmap_free(&literals);
+    for (int i = 0; i < escaped_cap; i++) free(escaped_names[i]);
+    free(escaped_names);
+    escaped_names = NULL;
+    escaped_cap = 0;
     lit_counter = 0;
     tmp_counter = 0;
     unchecked_depth = 0;
