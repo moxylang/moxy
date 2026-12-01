@@ -58,6 +58,12 @@ Generics and methods come first because the standard library, the memory work an
 - [x] Fixed-width integer names (`i8`…`i64`, `u8`…`u64`, `usize`) as aliases for `<stdint.h>` types.
 - [x] Checked integer overflow in debug builds, wrapping in release, with explicit `wrapping_add` etc. `checked_*` waits for optionals; it is a compile error with a hint until then.
 
+### Pattern matching
+
+- [ ] Guards: `n if n > 0 =>`.
+- [ ] Several patterns in one arm: `1 | 2 =>`, `Circle(_) | Square(_) =>`.
+- [ ] Nested and struct patterns: `Some(Point{ .x = 0, .y = y }) =>`, enum payloads inside enums, literals inside payloads.
+
 ## Phase 2: memory model
 
 Full design, measurements and rationale: [docs/design/memory.md](docs/design/memory.md). Short version: keep automatic reference counting as the default, make most of it disappear at compile time, and add compiler-checked gates (arena blocks) for the code where allocation speed matters.
@@ -129,12 +135,22 @@ Built on generics, interfaces and slices. Each module has tests and runs under t
 - [x] Non-blocking I/O integrated with the pool (kqueue, epoll, IOCP). kqueue on macOS, epoll on Linux (tested on arm64); Windows uses WSAPoll, compiled but never run.
 - [x] A data-race rule: only values the compiler has marked thread-shared (M2) cross threads; `ref struct` needs an explicit `shared` or a lock. A plain `ref struct` can't cross threads; a `shared ref struct`'s counted fields are read and written only under `lock`, scalars may be `atomic`. What isn't checked is listed in docs/book/reference.md.
 
+Simpler concurrency (decided 2026-12-01, after reviewing JS/Swift async, Elixir and GCD): waiting is `async`, state owned by one thread of control is an `actor`, parallel work is explicit.
+
+- [ ] `async T f()`: runs on the calling thread like a JS promise (synchronously until its first wait, then resumes as a fiber on the same thread). Any value may be passed, including plain `ref struct`s; no crossing checks, no locks. `Future<T>` functions stay the way to run CPU work in parallel.
+- [ ] `await f()?` means `(await f())?`. `await all(fs)`, `await race(fs)`, `f.timeout(ms)`.
+- [ ] `actor` types (Elixir's GenServer, GCD's serial queue): each actor handles one message at a time, in order, on the pool. A `void` method called from outside returns at once (cast); any other returns a `Future` (call). Fields need no lock and no `shared`. Arguments follow the crossing rules; actors themselves cross freely.
+- [ ] Crash isolation: a panic inside an actor message fails that call (its `await` gets an error) instead of ending the program, and the actor keeps serving. Supervisors and restart policies come later, in std.
+- [ ] GCD-style parallel helpers: `parallel for i in 0..n { }`, `xs.par_map(f)`, and `spawn { ... }` returning a `Future`.
+
 ## Phase 6: tooling
 
 - [x] Language server: go-to-definition, references, rename, formatting, inlay types, code actions for the compiler's fix-its.
 - [x] Extensions for VS Code and Neovim, alongside Zed.
 - [~] Debugger pretty-printers for strings, lists, maps and enums (lldb and gdb), on top of the existing `#line` mapping. LLDB works and is tested; GDB is written but untested (no gdb here).
 - [x] `moxy doc`: generated API docs from comments.
+- [ ] `test "name" { ... }` blocks in any file, run by `moxy test` and left out of builds (ExUnit, Zig).
+- [ ] Doctests: examples in doc comments are shown by `moxy doc` and run by `moxy test`.
 - [x] Incremental builds: cache generated C per file and rebuild only what changed. Per project, not per file, since a program is one C translation unit: emit is skipped when inputs are unchanged, and cc when the C is identical.
 - [~] Fast debug builds. A hello-world `moxy run` takes 212 ms, of which 4 ms is Moxy compiling to C and about 90 ms is `cc` re-parsing the embedded runtime; about 120 ms is unexplained. Find and remove the unexplained part, precompile the runtime once per compiler version instead of per build, and evaluate tcc for debug `moxy run`. Target: hello-world `moxy run` under 60 ms. Hello-world `moxy run`: 20 ms with tcc on PATH (optional, auto-detected), 150 ms with cc only (was ~200). About 85 ms of the cc path is macOS checking a newly linked binary on first launch, which moxy can't avoid. The runtime is a cached precompiled header.
 

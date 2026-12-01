@@ -179,3 +179,43 @@ shared ref struct Counter {            // may cross threads
 - Not checked: raw pointers into a shared object used after its lock, a global named by `lock` that another thread reassigns, plain scalar fields read racily, deadlocks. The exact rule is in [Sharing between threads](../book/reference.md#sharing-between-threads).
 - Dropping a `Future` cancels it: `await`, channel operations and `cancelled()` checks in the callee return early.
 - `std/io` and `std/net` operations called inside a future park the task on the pool's event loop (kqueue, epoll, IOCP) instead of blocking the thread.
+
+## Simpler concurrency (decided 2026-12-01)
+
+After comparing JS/TypeScript and Swift async, Elixir's processes and GenServer, and Grand Central Dispatch: waiting is `async`, state owned by one thread of control is an `actor`, and parallelism is explicit.
+
+```c
+async User load(Session s, int id) {          // s is a plain ref struct: fine
+    string body = await http_get("/users/\(id)")?;
+    s.hits += 1;                               // no lock: same thread, no await in between
+    return parse_user(body);
+}
+
+actor Cache {
+    map[string, User] users;
+    void put(string k, User u) { users[k] = u; }      // c.put(...) returns at once
+    User? get(string k) { return users.get(k); }      // await c.get(k)
+}
+
+parallel for i in 0..n { out[i] = work(i); }
+int[] squares = xs.par_map((int x) => x * x);
+Future<int> f = spawn { return heavy(); };
+```
+
+- `async` functions run on the calling thread: synchronously until the first wait, then as a fiber resumed by that thread's loop. They never run alongside other code on their thread, so they take any value and need no locks. Their futures are bound to that thread.
+- `Future<T>` functions, `spawn` and `parallel for` run on the work-stealing pool, with the crossing rules.
+- An `actor` is a reference type with a mailbox. Calls from outside are messages handled one at a time in arrival order (per sender) on the pool; inside its methods, `self`'s fields are accessed directly. A `void` method is a cast (fire and forget, ordered); any other method returns `Future<T>` (a call). Arguments and results cross threads, so they follow the crossing rules; an actor reference itself may cross. Calls from an actor to itself are direct.
+- A panic inside an actor message is caught at the message boundary: the caller's future fails (awaiting it yields the panic as an error, or re-panics in the awaiter if its type can't carry one) and the actor serves the next message. Memory allocated by the failed message may leak and C resources may stay open; the actor's own fields are left as the message left them. Restarting from a fresh state is a std library concern (supervisors), after 1.0.
+- `await f()?` is `(await f())?`. `all`, `race` and `.timeout(ms)` work on both kinds of future.
+
+## Pattern matching additions (decided 2026-12-01)
+
+- Guards: `pattern if cond =>`; the guard sees the pattern's bindings.
+- Alternatives: `p1 | p2 =>`; every alternative binds the same names with the same types.
+- Nested patterns: payloads may hold patterns (`Some(Ok(v))`, `Shape::Rect(0, h)`), and struct patterns `Point{ .x = 0, .y = y }` match fields by name, unlisted fields ignored.
+- Exhaustiveness accounts for guards conservatively (a guarded arm never counts as covering its pattern).
+
+## Tests in source (decided 2026-12-01)
+
+- `test "name" { ... }` at file scope declares a test. `moxy test` runs a file's test blocks (each in isolation, reporting the name on failure); `moxy build`/`run` leave them out entirely. `test` is contextual: only at file scope before a string literal.
+- Doc-comment examples in fenced ```` ```moxy ```` blocks are shown by `moxy doc` and compiled and run by `moxy test`; an example that should not run is fenced ```` ```moxy norun ````.
