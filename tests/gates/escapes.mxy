@@ -1,0 +1,91 @@
+// every way a value can leave a gate: each one is copied out at the store,
+// including stores made by functions that know nothing about the gate
+ref struct Holder {
+    string name;
+    string[] items;
+    map[string, int] counts;
+}
+
+struct Pair {
+    string a;
+    string[] b;
+}
+
+enum Shape {
+    Circle(string label),
+    Square(int side),
+}
+
+interface Named {
+    string name();
+}
+
+struct Tag {
+    string t;
+}
+
+impl Named for Tag {
+    string name() { return self.t; }
+}
+
+string[] glist;
+string gname = "";
+
+// knows nothing about gates: stores into an object it was handed
+void put(Holder h, string s) {
+    h.name = s;
+    h.items.push(s + "?");
+    h.counts[s] = 1;
+}
+
+// stores through a pointer into its caller's variable
+void fill(string *out, string s) {
+    *out = s + s;
+}
+
+void main() {
+    Holder h = Holder{ .name = "", .items = [], .counts = {} };
+    string[][] nested = [];
+    map[string, string[]] m = {};
+    Pair p = Pair{ .a = "", .b = [] };
+    Shape sh = Shape::Square(1);
+    fn(string) -> string f = (string x) => x;
+    dyn Named d = Tag{ .t = "none" };
+    string[] order = ["z"];
+    string appended = "start";
+    string viaptr = "";
+    gate {
+        string a = "alpha";
+        string b = a + "-" + "beta";
+        put(h, b);
+        nested.push(b.split("-"));
+        m[a] = [b, a];
+        m.set("k", [a + "k"]);
+        p.a = b + "!";
+        p.b.push(a);
+        sh = Shape::Circle("c-" + b);
+        string cap = "cap " + a;
+        f = (string x) => cap + ":" + x;
+        d = Tag{ .t = "tag " + b };
+        glist.push("g " + a);
+        gname = "gn " + b;
+        order.insert(0, "first " + a);
+        order[1] = "second " + a;
+        appended = appended + " " + b;
+        fill(&viaptr, a);
+    }
+    print(h.name, "\(h.items)", "\(h.counts)");
+    print("\(nested)");
+    print("\(m)");
+    print(p.a, "\(p.b)");
+    match sh {
+        Shape::Circle(l) => print(l),
+        Shape::Square(s) => print("square \(s)"),
+    }
+    print(f("x"));
+    print(d.name());
+    print("\(glist)", gname);
+    print("\(order)");
+    print(appended);
+    print(viaptr);
+}

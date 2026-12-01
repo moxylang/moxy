@@ -42,7 +42,7 @@ The parser is a recursive-descent parser for C11 declarations and statements plu
 | `state.mxy` | token cursor, and the type-name table: a prescan registers every struct, union and enum tag, typedef and `@type` name, so declarations parse before their types are defined |
 | `types.mxy` | declaration specifiers, C declarators (pointers, arrays, nested function pointers), Moxy types, struct and enum bodies |
 | `expr.mxy` | precedence climbing, casts and compound literals, lambdas, interpolation (sub-lexed), pipes desugared to calls |
-| `stmt.mxy` | statements, `for`-in, `match` arms, `defer`, labels |
+| `stmt.mxy` | statements, `for`-in, `match` arms, `defer`, `lock` and `gate` blocks, labels |
 | `pattern.mxy` | match patterns (`N_PAT`): literals parsed above `\|` so `1 \| 2` is two alternatives, constructor and struct patterns, guards; a `( ... )` just before the arm's `=>` is not a lambda |
 | `top.mxy` | declarations, namespaces, `using`, and conditional directives |
 | `alias.mxy` | the contextual integer names (`i8` ... `u64`, `isize`, `usize`, `f32`, `f64`): a prescan drops a name the program declares as a value; elsewhere it is a type where a type can follow |
@@ -80,6 +80,7 @@ Sema resolves every name and computes a type for every expression.
 | `conform.mxy` | an impl of an interface has every required method, nothing extra, and the declared signatures |
 | `dispatch.mxy` | method calls: user methods, bounded type parameters, standard methods on built-in types, `Type::name` paths, `==` and `<` through `eq()` and `cmp()` |
 | `dyn.mxy` | conversions to `dyn`, calls through the vtable, and the methods each vtable needs |
+| `gate.mxy` | gates: each local's gate depth (`Sym.gate`), the ref struct escape errors (checked when the function's writes are all known), no `goto`, labels or outer `case` labels inside a gate, and `moxy lint`'s copy-out notes |
 | `race.mxy` | the data-race rule: which types may cross threads (no plain `ref struct`, no slice), checked on `Future` parameters and results, `chan<T>(n)`, lambdas passed to futures and the fields of a `shared ref struct`; field writes of a `shared ref struct`, and reads of its counted fields, only inside `lock` on that variable (reads wait for the end of their statement, so a write reports once); `atomic.mxy` checks `atomic` fields |
 | `slice.mxy` | slicing, lists and C arrays converted to `T[..]`, slice methods; how each view of a list is taken (`SL_PLACE` makes the list unique where it is, `SL_VALUE` owns a temporary, `SL_READ` for views only read), decided when the statement is checked |
 
@@ -140,6 +141,8 @@ A `match` becomes an `if`/`else if` chain over a copy of the value. A pattern tu
 
 **Sharing** (`own.mxy` `share_expr`, `helpers.mxy`, `types.mxy`): programs that start threads get a share helper per managed type (`__mxy_sh_T`, the witness's `share` entry, `__mxy_sharef_T` in a ref type's descriptor, a closure's `share`), which marks what a value holds as shared (memory design, layer 2). Future launchers mark their arguments, the pool marks results, channels mark sent values. A statement that writes a managed global is followed by `mxy_global_written`. A `shared ref struct` has a hidden `__lock` field after the header; a `lock` block takes it and its cleanup scope gives it back on every exit. While the block is generated, its variable is in `own_locks`, so a field read through it is lent to a call like any other place rather than retained as one another thread may change. An `atomic` field is a plain C member that every access reaches through an `__atomic` builtin (`atomic.mxy`).
 
+**Gates** (`gate.mxy`; the runtime side is `arena.h` and `gate.h`): a gate block opens a `mxy_gate` on the stack and closes it as a cleanup of the block's scope, so every exit closes it. Programs with gates get `MXY_GATES`, and a store into a slot decides whether the value must be kept for that slot's region (`keep_expr`, deep copies through per-type `__mxy_kp_T` helpers): a local of the current gate needs nothing, a local declared outside it gets the region its gate opened in (`__g1.prev`), a global the heap, and anything else (a field, an element, through a pointer) the region of the slot's memory, found when it runs (`mxy_gate_at`) unless the object is one the function just made. List and map operations on a place outside the current region run with the allocation target switched to it, and keep what they store for the list itself (`mxy_gate_for`). Returns from inside a gate keep the value for the caller. Each decision goes to `gate_report()` (`--explain-gates`). `--gate-stress` makes every function body a gate.
+
 **Functions** (`func.mxy`):
 
 - Lambdas become functions that take their closure as the first argument; captured variables live in an environment struct after the closure header.
@@ -164,6 +167,8 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 | `list.h` | copy-on-write lists, bounds checks, sort, `slice()` copies; a count of the slices viewing each list, so copying (or moving, `mxy_list_moved`) a viewed list copies its storage; `mxy_list_refill` for reuse in place. Generated code uses the per-element-type operations above for the hot paths; these type-erased versions serve the rest and C callers |
 | `slice.h` | `T[..]` views (data pointer, length, element witness, retained owner list or NULL), range checks, string ranges |
 | `map.h` | insertion-ordered hash maps (an entry array plus an open-addressing index); `mxy_map_add` and `mxy_map_missing` are shared with the specialized operations |
+| `arena.h` | gates (programs with `MXY_GATES` only): one reserved span of address space cut into 16 KB slots, a slot table giving the gate of any pointer, chunks per gate with a per-thread cache, the value allocators (`mxy_valloc`, `mxy_vzalloc`, `mxy_vrealloc`, `mxy_vfree`) that follow the thread's allocation target, clean gates that put drops off until something older reaches them, and in debug builds closed memory kept inaccessible for the fault report |
+| `gate.h` | copying values out of a gate for an older region (`mxy_str_keep`, `mxy_list_keep`, `mxy_map_keep`, `mxy_slice_keep`, `mxy_fn_keep`, `mxy_dyn_keep`), and the panic for a `ref struct` that would outlive its gate |
 | `leak.h` | the debug-build leak report: live counts per allocation site (`MXY_SITE`), printed by `mxy_leaks` when `main` returns |
 | `obj.h` | ref objects: a 16-byte header (count word, pointer to a static `mxy_type` descriptor); `weak` and `unowned` fields; marking an object and its fields shared, and the panic for a plain `ref struct` found crossing inside a closure or `dyn` value; `mxy_obj_reuse` (never an object marked shared) |
 | `fn.h` | closures |

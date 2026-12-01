@@ -14,7 +14,7 @@ typedef struct {
     int line_directives;
     int lint;
     const char *c_name;
-    int explain; /* record ownership decisions (own_report) */
+    int explain; /* record ownership and gate decisions (own_report, gate_report) */
     int cycles;  /* the cycle collector (runtime/cycle.h) */
     int tests;   /* keep the root file's test blocks (ast_tests) and generate their runner */
 } CompileOpts;
@@ -23,6 +23,10 @@ typedef struct {
 extern int cli_cycles;
 /* --cycles, or `cycles: true` in the moxy.yaml next to `dir` */
 int cycles_for(const char *dir);
+
+/* --gate-stress (moxy test) or MOXY_GATE_STRESS=1: every function body is a gate (src/gen/gate.mxy) */
+extern int gate_stress_force;
+int gate_stress_on(void);
 
 char *compile_to_c(const char *path, const CompileOpts *o, int *uses_threads, int *has_main);
 int check_file(const char *path, int lint);

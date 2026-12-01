@@ -213,7 +213,14 @@ MXY_FN void mxy_task_run(mxy_future *f) {
     f->outer = outer;
     mxy_cur_task = f;
     __atomic_store_n(&f->runner, mxy_parker_self(), __ATOMIC_SEQ_CST);
+#ifdef MXY_GATES
+    /* a task allocates on the heap, even run in place by an await inside a gate */
+    mxy_gate_state gates = mxy_gate_leave();
+#endif
     f->run(f->args, f->result);
+#ifdef MXY_GATES
+    mxy_gate_resume(gates);
+#endif
     /* the result is read by whoever awaits it, on any thread */
     if (f->vw->size) mxy_vw_share_as(f->vw, f->result, "returned from a future");
     if (mxy_ndirty) mxy_globals_share();

@@ -1,0 +1,20 @@
+// a program with a Drop impl never puts drops off: user code runs on time
+ref struct File {
+    int fd;
+}
+
+impl Drop for File {
+    void drop() { print("closing \(self.fd)"); }
+}
+
+int dirty() { return mxy_gate_top->dirty; }
+
+void main() {
+    gate {
+        print(dirty());
+        {
+            File f = File{ .fd = 3 };
+        }
+        print("after the block");
+    }
+}

@@ -195,7 +195,8 @@ CExpr gen_try(Node *n, Ctx *c) {
         ret = xfmt("((%s){ .ok = 0, .err = %s })", ctype(cur_ret), conv);
     }
     char *r = fresh("ret");
-    raw_line(&c->pre, in, "%s = %s;", cdecl(cur_ret, r), ret);
+    char *kept = gate_open_count() ? gate_keep_return(cur_ret, ret, n->loc) : NULL;
+    raw_line(&c->pre, in, "%s = %s;", cdecl(cur_ret, r), kept ? kept : ret);
     int moved_err = held && is_result && n->op == TRY_SAME;
     for (Ctx *x = c; x; x = x->up)
         for (int i = x->temps.len - 1; i >= 0; i--) {

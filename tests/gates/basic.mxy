@@ -1,0 +1,38 @@
+// gate { ... }: values made inside come from an arena freed at the closing brace;
+// what leaves the block is copied out, what stays is not
+struct Pair {
+    string a;
+    int[] b;
+}
+
+string[] collect(int n) {
+    gate {
+        string[] out = [];
+        for (int i = 0; i < n; i++) {
+            out.push("item \(i)");
+        }
+        return out;
+    }
+}
+
+int gate(int x) { return x + 1; }
+
+void main() {
+    string kept = "";
+    Pair p = Pair{ .a = "x", .b = [] };
+    int count = 0;
+    gate {
+        string s = "hello";
+        for (int i = 0; i < 3; i++) s = s + " world";
+        string local = s + "!";
+        count = local.len();
+        kept = s;
+        p = Pair{ .a = local, .b = [1, 2, 3] };
+    }
+    print(kept);
+    print(p.a, "\(p.b)", count);
+    print("\(collect(3))");
+    // `gate` is still an ordinary name everywhere but in front of a block
+    int g = gate(1);
+    print(g);
+}

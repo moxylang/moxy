@@ -1,0 +1,39 @@
+// nested gates: each has its own arena; a value stored into a variable of an
+// enclosing gate is copied into that gate, not to the heap
+string[] build(int rounds) {
+    string[] all = [];
+    gate {
+        string[] middle = [];
+        for (int r = 0; r < rounds; r++) {
+            gate {
+                string[] words = "a b c".split(" ");
+                string joined = "";
+                for w in words { joined = joined + w + "\(r)"; }
+                middle.push(joined);
+                if (r % 2 == 0) {
+                    gate {
+                        string deep = joined.upper();
+                        middle.push(deep);
+                        all.push(deep + "!");
+                    }
+                }
+            }
+        }
+        all.push(middle.join(","));
+        return all;
+    }
+}
+
+void main() {
+    string[] out = build(4);
+    for s in out { print(s); }
+    long total = 0;
+    for (int i = 0; i < 20000; i++) {
+        gate {
+            string[] parts = [];
+            for (int j = 0; j < 50; j++) parts.push("p\(j)");
+            total += parts.join("").len();
+        }
+    }
+    print(total);
+}

@@ -1,0 +1,45 @@
+// gates under the cycle collector: objects made in a gate are never possible
+// roots and are never walked (their memory goes with the gate), while heap
+// cycles made before, during and after a gate are still found
+#include "std/cycles.mxy"
+
+int freed = 0;
+
+ref struct Node { int id; Node? next; }
+
+impl Drop for Node {
+    void drop() { freed++; }
+}
+
+void pair(int id) {
+    Node a = Node{ .id = id };
+    Node b = Node{ .id = id + 1, .next = a };
+    a.next = b;
+}
+
+int ids(Node n) { return n.id + n.next!.id + n.next!.next!.id; }
+
+void main() {
+    // a heap cycle waiting in the buffer when a gate opens
+    pair(1);
+    Node outside = Node{ .id = 100 };
+    int kept = 0;
+    gate {
+        // cycles in the gate, released in it: enough to pass the collector's
+        // limit, so collections run while the gate is open
+        for (int i = 0; i < 30000; i++) pair(i);
+        Node ring = Node{ .id = 7, .next = Node{ .id = 8 } };
+        ring.next!.next = ring;
+        // a gate object holding a heap one: the heap object stays alive
+        Node holder = Node{ .id = 9, .next = outside };
+        kept = ids(ring) + holder.next!.id;
+        print("in gate:", cycles::collect() >= 2);
+    }
+    // the gate's own cycles were collected as it closed, their Drops run
+    print("kept:", kept, outside.id, "freed:", freed);
+    // a heap cycle after the gate closed
+    pair(50);
+    long long n = cycles::collect();
+    print("after:", n >= 2);
+    print("again:", cycles::collect());
+}

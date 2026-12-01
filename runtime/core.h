@@ -40,6 +40,22 @@ static MXY_TLS const char *mxy_here __attribute__((unused));
 #define MXY_HERE(loc) ((void)0)
 #endif
 
+/* gates (runtime/arena.h): while a gate that holds nothing older than itself
+   is open on any thread, retains look at what they retain, since a reference
+   to something older ends that (mxy_gate_saw); drops of such a gate's values
+   can wait (mxy_gate_skip) */
+#ifdef MXY_GATES
+static int mxy_gates_clean __attribute__((unused));
+MXY_FN void mxy_gate_saw(const void *p);
+MXY_INLINE int mxy_gate_skip(void *p, void (*fn)(void *));
+#define MXY_GATE_SEE(p, immortal) \
+    do { \
+        if (__builtin_expect(__atomic_load_n(&mxy_gates_clean, __ATOMIC_RELAXED) != 0, 0) && !(immortal)) mxy_gate_saw(p); \
+    } while (0)
+#else
+#define MXY_GATE_SEE(p, immortal) ((void)0)
+#endif
+
 /* Reference counts. A count word below zero marks an immortal value (literals,
    statics): it never changes. MXY_RC_SHARED marks a value other threads can
    reach: a channel, or anything that crossed into a future, a channel or a
@@ -51,6 +67,7 @@ static MXY_TLS const char *mxy_here __attribute__((unused));
 
 MXY_INLINE void mxy_rc_inc(int64_t *rc) {
     int64_t c = __atomic_load_n(rc, __ATOMIC_RELAXED);
+    MXY_GATE_SEE(rc, c < 0);
     if (__builtin_expect((uint64_t)c < (uint64_t)MXY_RC_SHARED, 1)) *rc = c + 1;
     else if (c >= 0) __atomic_fetch_add(rc, 1, __ATOMIC_RELAXED);
 }
@@ -157,6 +174,38 @@ MXY_FN void *mxy_realloc(void *p, size_t n) {
     return q;
 }
 
+/* Values (strings, lists, maps, objects, closures, dyn boxes) allocate through
+   these. In a program that uses `gate { }` (runtime/arena.h) they come from the
+   open gate's arena, if any, and a free of gate memory does nothing; otherwise
+   they are the four above. The runtime's own bookkeeping (task queues,
+   channels, worklists) always uses the heap. */
+#ifdef MXY_GATES
+MXY_FN void *mxy_valloc(size_t n);
+MXY_FN void *mxy_vzalloc(size_t n);
+MXY_FN void *mxy_vrealloc(void *p, size_t n);
+MXY_INLINE void mxy_vfree(void *p);
+#else
+#define mxy_valloc mxy_alloc
+#define mxy_vzalloc mxy_zalloc
+#define mxy_vrealloc mxy_realloc
+#define mxy_vfree free
+#endif
+
+/* ref struct objects: values, except under --gate-stress, which keeps them on
+   the heap so every function body can be a gate. An object made there is
+   something older the gate's code holds (runtime/arena.h) */
+#if defined(MXY_GATES) && !defined(MXY_GATE_STRESS)
+#define mxy_oalloc mxy_vzalloc
+#elif defined(MXY_GATES)
+MXY_FN void mxy_gate_adopted(void);
+MXY_FN void *mxy_oalloc(size_t n) {
+    mxy_gate_adopted();
+    return mxy_zalloc(n);
+}
+#else
+#define mxy_oalloc mxy_zalloc
+#endif
+
 /* Releases that end a value's life run through mxy_drop_deep, so freeing a deep
    structure (a million-node ref chain, lists of lists) can't overflow the stack.
    Drops nest as plain calls until they are MXY_DROP_STACK bytes below the
@@ -208,7 +257,12 @@ MXY_INLINE void mxy_deep(mxy_drops *d, void *p, void (*fn)(void *)) {
     else mxy_drop_slow(d, p, fn);
 }
 
-MXY_INLINE void mxy_drop_deep(void *p, void (*fn)(void *)) { mxy_deep(&mxy_dropping, p, fn); }
+MXY_INLINE void mxy_drop_deep(void *p, void (*fn)(void *)) {
+#ifdef MXY_GATES
+    if (__builtin_expect(__atomic_load_n(&mxy_gates_clean, __ATOMIC_RELAXED) != 0, 0) && mxy_gate_skip(p, fn)) return;
+#endif
+    mxy_deep(&mxy_dropping, p, fn);
+}
 
 /* Marking a value shared walks what it holds the same way, on a worklist of
    its own (a Drop that starts a future marks while a drop is running). The

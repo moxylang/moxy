@@ -9,6 +9,8 @@ Each program exists in Moxy (`bench/<name>/main.mxy`), C (`main.c`), Rust (`main
 | `wordcount` | `string[]`, `join`, `split` and `map[string, int]` over 500,000 words |
 | `jsonroundtrip` | a hand-written JSON writer and parser (no whitespace, no escapes, integer numbers), 40 round trips of a 2,000 record document |
 | `listchurn` | build, reverse, sum and drop a 10,000 node `ref struct` list, 400 times |
+| `binarytreesgate` | `binarytrees` with each short-lived tree built and walked inside `gate { }` (`gate.mxy`), against C with a bump arena reset per tree instead of `malloc`/`free` (`arena.c`). Moxy and C only |
+| `jsonroundtripgate` | `jsonroundtrip` with each round inside `gate { }`, against C with a bump arena per round. The program writes its output pieces into a global list, which lives outside every gate, so each piece is copied out to the heap: the cost of keeping a global, measured as written |
 | `selfcompile` | `./build/moxy emit src/main.mxy`. There is no C compiler to compare against, so the C side is a lexer-only pass over `src/` (eight times over, so start-up doesn't dominate). The ratio follows the compiler, not the machine; it is not a claim about how fast a C compiler would be |
 
 ## Running

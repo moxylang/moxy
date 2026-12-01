@@ -1,0 +1,27 @@
+// goto, labels and outer case labels would jump past a gate's start or end
+void main() {
+    int x = 1;
+    gate {
+        if (x) goto out;
+    }
+    gate {
+        inside:
+        x++;
+    }
+    switch (x) {
+        case 1:
+        gate {
+            case 2:
+            x++;
+        }
+        break;
+    }
+    gate {
+        switch (x) {
+            case 3: x++; break;
+            default: break;
+        }
+    }
+    out:
+    return;
+}

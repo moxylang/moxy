@@ -5,6 +5,9 @@
 MXY_FN mxy_future *mxy_future_spawn(const mxy_vw *vw, void *args, void (*run)(void *, void *),
                                     void (*drop_args)(void *)) {
     mxy_pool_start();
+#ifdef MXY_GATES
+    mxy_gate_adopted(); /* the handle is on the heap, held by the code of a gate (runtime/arena.h) */
+#endif
     size_t head = (sizeof(mxy_future) + 15) & ~(size_t)15;
     mxy_future *f = (mxy_future *)mxy_zalloc(head + (vw->size ? vw->size : 1));
     f->refs = 2;

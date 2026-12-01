@@ -71,6 +71,8 @@ static void list_body(Type *e, int op, const char *m, Buf *b) {
     case LO_POP:
         buf_put(b, "    mxy_list *l = *lp;\n");
         buf_put(b, "    if (!l || !l->len) mxy_panic(loc, \"pop from an empty list\");\n");
+        /* the element is as old as the list: an older one ends a clean gate (runtime/arena.h) */
+        if (prog.gates && managed(e)) buf_put(b, "    MXY_GATE_SEE(l, 0);\n");
         buf_fmt(b, "    if (__builtin_expect(!mxy_rc_unique(&l->rc), 0)) l = %s(lp);\n", unique);
         buf_fmt(b, "    return ((%s)l->data)[--l->len];\n", P);
         break;
@@ -89,7 +91,7 @@ static void list_body(Type *e, int op, const char *m, Buf *b) {
         buf_fmt(&out.inst, "MXY_FN void %s(void *p) {\n    mxy_list *l = (mxy_list *)p;\n", finish);
         buf_fmt(&out.inst, "    %s = (%s)l->data;\n", cdecl(type_ptr(e), "d"), P);
         buf_fmt(&out.inst, "    for (int64_t i = 0; i < l->len; i++) %s;\n", drop);
-        buf_put(&out.inst, "    free(l->data);\n    free(l);\n}\n");
+        buf_put(&out.inst, "    mxy_vfree(l->data);\n    mxy_vfree(l);\n}\n");
         buf_fmt(b, "    if (l && mxy_rc_dec(&l->rc)) mxy_drop_deep(l, %s);\n", finish);
         free(drop);
         free(finish);

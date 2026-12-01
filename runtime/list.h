@@ -11,13 +11,13 @@ typedef struct mxy_list {
 #define MXY_AT(l, i) ((l)->data + (size_t)(i) * (l)->vw->size)
 
 MXY_FN mxy_list *mxy_list_new(const mxy_vw *vw, int64_t cap) {
-    mxy_list *l = (mxy_list *)mxy_alloc(sizeof(mxy_list));
+    mxy_list *l = (mxy_list *)mxy_valloc(sizeof(mxy_list));
     l->rc = 1;
     l->views = 0;
     l->len = 0;
     l->cap = cap < 4 ? 4 : cap;
     l->vw = vw;
-    l->data = (char *)mxy_alloc((size_t)l->cap * vw->size);
+    l->data = (char *)mxy_valloc((size_t)l->cap * vw->size);
     return l;
 }
 
@@ -28,6 +28,7 @@ MXY_FN mxy_list *mxy_list_clone(const mxy_list *src, const mxy_vw *vw, int64_t c
 MXY_INLINE mxy_list *mxy_list_retain(mxy_list *l) {
     if (!l) return l;
     int64_t c = __atomic_load_n(&l->rc, __ATOMIC_RELAXED);
+    MXY_GATE_SEE(l, c < 0);
     if (__builtin_expect((uint64_t)c < (uint64_t)MXY_RC_SHARED, 1)) {
         /* unshared: only this thread touches the counts */
         if (__builtin_expect(l->views != 0, 0)) return mxy_list_clone(l, l->vw, l->len);
@@ -43,8 +44,8 @@ MXY_FN void mxy_list_finish(void *p) {
     mxy_list *l = (mxy_list *)p;
     if (l->vw->drop)
         for (int64_t i = 0; i < l->len; i++) l->vw->drop(MXY_AT(l, i));
-    free(l->data);
-    free(l);
+    mxy_vfree(l->data);
+    mxy_vfree(l);
 }
 
 MXY_INLINE void mxy_list_release(mxy_list *l) {
@@ -115,7 +116,7 @@ MXY_FN void mxy_list_reserve(mxy_list *l, int64_t n) {
     if (n <= l->cap) return;
     int64_t cap = l->cap * 2;
     if (cap < n) cap = n;
-    l->data = (char *)mxy_realloc(l->data, (size_t)cap * l->vw->size);
+    l->data = (char *)mxy_vrealloc(l->data, (size_t)cap * l->vw->size);
     l->cap = cap;
 }
 
@@ -156,6 +157,7 @@ MXY_FN void mxy_list_set(mxy_list **lp, const mxy_vw *vw, int64_t i, const void 
 
 MXY_FN void mxy_list_pop(mxy_list **lp, const mxy_vw *vw, void *out, const char *loc) {
     if (!mxy_list_len(*lp)) mxy_panic(loc, "pop from an empty list");
+    MXY_GATE_SEE(*lp, 0); /* the element comes out of the list: as old as it */
     mxy_list_unique(lp, vw);
     mxy_list *l = *lp;
     l->len--;
@@ -177,6 +179,7 @@ MXY_FN void mxy_list_insert(mxy_list **lp, const mxy_vw *vw, int64_t i, const vo
 MXY_FN void mxy_list_remove(mxy_list **lp, const mxy_vw *vw, int64_t i, void *out, const char *loc) {
     int64_t n = mxy_list_len(*lp);
     if (i < 0 || i >= n) mxy_list_oob(i, n, loc);
+    MXY_GATE_SEE(*lp, 0);
     mxy_list_unique(lp, vw);
     mxy_list *l = *lp;
     memcpy(out, MXY_AT(l, i), vw->size);

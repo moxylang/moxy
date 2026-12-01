@@ -1,0 +1,3 @@
+panic: a value from the gate at
+poison.mxy:9:5 was used after the gate closed
+poison.mxy:13:5

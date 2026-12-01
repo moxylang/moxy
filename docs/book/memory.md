@@ -10,6 +10,7 @@ Moxy manages memory automatically. You never call `malloc` or `free` for Moxy va
 - The compiler warns about `ref struct` types that can form a strong cycle, and debug builds list the objects still alive when `main` returns. Programs that would rather not break every cycle by hand can build with `--cycles`, which adds a collector for `ref struct` cycles ([The cycle collector](#the-cycle-collector---cycles)).
 - Closures, futures and `Result<T>` are managed the same way.
 - `defer` runs a statement when the current scope ends (however it ends), for resources Moxy doesn't own, such as files, sockets and locks.
+- `gate { ... }` makes everything inside come from one arena that is freed in one step at the closing brace; values that leave are copied out (see [Gates](#gates)).
 - Plain C is untouched: pointers, `malloc`, arrays and structs of C types behave exactly as they do in C.
 
 ```c
@@ -240,6 +241,7 @@ What it covers:
 - Cycles that close through what a field holds: lists, maps, optionals, enum payloads, value structs, `Result`s, closures (their captures) and `dyn` values.
 - `weak` fields into a collected cycle read as `null` afterwards, as for an object freed by counting. `unowned` fields into it are dead, and debug builds still panic on a read.
 - `Drop`. All objects in a garbage cycle are dropped together, in this order: every `Drop` in the cycle runs first, with all fields intact (a `Drop` may read its peers' strong and `unowned` fields; `weak` references to anything in the cycle already read as `null`); then every field of every object is released, so what only the cycle held is freed after all of the cycle's `Drop`s; then the memory. The order among the cycle's own `Drop`s is the order the collector found them in; don't depend on it. A `Drop` that stores a reference to an object in the cycle somewhere else (resurrecting it) panics: its fields are about to go.
+- **Gates.** An object made in a [gate](#gates) is never in the thread's buffer and never walked by its collections; nothing older can hold one (it is copied out first), so no heap cycle runs through it. A gate keeps its own buffer instead, collected as the gate closes, so the `Drop`s of cycles made in the gate run and what they held from outside the gate is released. In a release build a gate that never held anything older skips that step, since its cycles hold only its own memory, which goes at the closing brace.
 
 What it doesn't cover:
 
@@ -284,6 +286,82 @@ defer fclose(f);
 ```
 
 A deferred statement runs when the enclosing scope ends: at the closing brace, or at any `return`, `break` or `continue` that leaves the scope. Deferred statements run in reverse order, interleaved correctly with releases of managed locals. They can't themselves `return`, `break` or `continue`.
+
+### Gates
+
+A gate is a block whose values all come from one arena, freed in a single step when the block ends. Use one around work that makes a lot of short-lived values and keeps few of them: parsing a request, transforming a document, one frame, one batch.
+
+```c
+string[] titles(string path) {
+    gate {
+        Doc d = parse(read_file(path).unwrap());          // every value parse makes comes from the gate
+        return d.headings.map((Heading h) => h.title);    // copied out to the caller's region
+    }                                                     // the whole arena goes here
+}
+```
+
+`gate` is a keyword only directly in front of `{`; a variable, field or function named `gate` keeps working.
+
+**Inside the block.** Every string, list, map, `ref struct` object, closure and `dyn` box made while the block runs comes from its arena, including the ones made by the functions it calls. Allocation is a pointer bump. Reference counts still run on these values, since copy-on-write needs them, but no memory is freed until the closing brace. While the gate holds nothing from outside itself, the last release of one of its values doesn't even walk what the value holds: that all goes with the arena. A `shared ref struct`, a channel and a future handle are made on the heap, since other threads may hold them.
+
+**Leaving the block.** A value is copied out at the point it leaves, into wherever it is going, with everything it holds that the gate made (a deep copy):
+
+- returned from inside the gate, or from `?`;
+- stored into a variable declared outside the gate, or a field or element of one;
+- stored into a global;
+- stored into an object, list or map that was made outside the gate, by the gate's own code or by any function it calls;
+- stored through a Moxy pointer (`*out = s`);
+- sent on a channel, passed to a future or captured by a closure passed to one (these go to the heap).
+
+Values made outside the gate are never copied: storing one anywhere is the same as without a gate. A value the gate stores into one of its own variables or objects isn't copied either. With nested gates, a value stored into a variable of an enclosing gate is copied into that gate's arena, not to the heap.
+
+The copy is the hidden cost of a gate. It is proportional to the value: one block for a string or a list of plain values ("flat"), a block for every value held for anything deeper ("deep"). `moxy lint` lists every copy the compiler can see, with its class, and `moxy emit --explain-gates file.mxy > /dev/null` prints each decision:
+
+```
+main.mxy:14:9: copies the returned string[] out of the gate (deep)
+main.mxy:29:9: copies the string stored into 'kept' out of the gate (flat)
+main.mxy:33:13: checks at run time where the string stored into 'h' must live (flat)
+main.mxy:41:7: stores into a field of 't', made here (no check)
+```
+
+**Calls.** A function needs nothing special to be called inside a gate. In a program that uses gates, every store into a field, an element of a list or map held elsewhere, a global or through a pointer checks, when it runs, whether the value is younger than the memory it goes into, and copies it out if so. Outside a gate the check is a compare; inside one, two table lookups. Stores into the fields of an object the function itself just made skip it. A program without gates gets none of this code.
+
+**`ref struct` objects** have identity, so they can't be copied out. Returning one made inside the gate, or storing it somewhere outside, is a compile error that names the line:
+
+```
+error: a ref struct Node made inside a gate can't leave it: ref structs have identity and can't be copied out
+  --> main.mxy:16:9
+  = help: move the allocation out of the gate: create it before `gate {` and fill it inside
+```
+
+The compiler counts a value as made outside only when it is read straight from something declared outside the gate (a variable, parameter or global, or a field or element of one), or from a gate-local variable that is never changed and was initialized that way. A function's result counts as made inside, even when the function returns an existing object: call it before the gate instead. When a function called inside the gate stores an object the gate made somewhere older, the run-time check panics with both places:
+
+```
+panic: a ref struct Node made inside the gate at main.mxy:18:5 would outlive it here; it can't be copied out. Make it before the gate opens
+  at main.mxy:12:13
+```
+
+A `weak` or `unowned` reference to an object of the gate follows the same rule.
+
+**Ways out.** The arena is freed at the closing brace and on every `return`, `break`, `continue` and `?` that leaves the block, after the block's own variables and `defer`s. A panic ends the program. `goto`, labels and `case` labels of a switch outside the gate are compile errors inside one, since they would jump past its start or end.
+
+**Threads.** A task never allocates in a gate, not even one run in place by an `await` inside a gate. A task can have gates of its own; when it waits inside one, the worker runs other tasks meanwhile, and the task gets its gate back when it resumes. What crosses into a task, out of one or through a channel is copied to the heap first, so no other thread sees gate memory.
+
+**What isn't checked.**
+
+- C pointers into gate memory. `const char *p = s;` inside a gate, used after it, is a dangling pointer, as with any C pointer to memory that was freed. So is gate memory kept by C code (a C library holding a string it was handed).
+- Moxy values that C code stores somewhere: the checks are in the code Moxy generates.
+- `longjmp` out of a gate skips its closing, as it skips any other cleanup; don't.
+- Memory is not reused inside a gate. A loop that runs many rounds inside one gate keeps everything every round made until the gate closes; put the gate inside the loop instead.
+
+**Debug builds** don't reuse a closed gate's memory right away: its pages are made inaccessible for a while (the most recent 256 MB), so reading through a pointer that escaped panics with the gate's location instead of reading freed memory:
+
+```
+panic: a value from the gate at main.mxy:9:5 was used after the gate closed; it escaped without being copied out
+  at main.mxy:13:5
+```
+
+Release builds reuse the memory at once and don't check. `moxy test --gate-stress` (or `MOXY_GATE_STRESS=1` for any command) makes every function body a gate, with `ref struct` objects on the heap, so a value escape the compiler missed shows up as that panic in the test suite. `make test` runs `tests/memory` and `tests/collections` that way.
 
 ### Where C rules still apply
 
@@ -340,4 +418,4 @@ On macOS, `leaks --atExit -- ./program` gives the same answer as LeakSanitizer.
 ## Future work
 
 - **Fewer retain/release pairs.** Parameters passed owned (+1) where the callee changes them, so a caller's last use can hand over a unique value; reuse across loop rounds (`T t = T{...}` in a loop body), not only in one assignment.
-- **Custom allocators and arenas** for C-heavy code that wants bulk freeing.
+- **Gate parameters and arenas as values.** `string[] tokens(string src) in gate` would let a function allocate its result in its caller's gate instead of copying it out, and an arena held in a variable would serve C-style code that keeps one across calls. Neither exists yet (roadmap M3).

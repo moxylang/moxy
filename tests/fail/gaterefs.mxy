@@ -1,0 +1,44 @@
+// a ref struct has identity: one made inside a gate can't be copied out of it
+ref struct Node {
+    int v;
+    Node? next;
+}
+
+struct Wrap {
+    Node n;
+}
+
+Node[] keep;
+
+Node made() {
+    gate {
+        Node n = Node{ .v = 1 };
+        return n;
+    }
+}
+
+void main() {
+    Node? outer = null;
+    Node[] all = [];
+    Node fromout = Node{ .v = 9 };
+    Wrap w = Wrap{ .n = fromout };
+    gate {
+        Node a = Node{ .v = 2 };
+        outer = a;
+        all.push(Node{ .v = 3 });
+        keep.push(a);
+        fromout.next = a;
+        w = Wrap{ .n = a };
+        // made outside: these may leave
+        outer = fromout;
+        Node b = fromout;
+        all.push(b);
+        all.push(w.n);
+    }
+    gate {
+        // a call's result counts as made inside, even if it is an old object
+        outer = fresh();
+    }
+}
+
+Node fresh() { return Node{ .v = 4 }; }

@@ -1,0 +1,62 @@
+// match on gate values: bindings taken from values made in the gate are copied
+// out where they are stored outside it, and an arm that returns copies out too
+enum Token {
+    Word(string text),
+    Number(int value),
+    Pair(string key, string[] values),
+    End
+}
+
+Token lex(string s) {
+    if (s == "") return Token::End;
+    if (s[0] >= '0' && s[0] <= '9') return Token::Number(s.len());
+    if (s.contains("=")) {
+        string[] kv = s.split("=");
+        return Token::Pair(kv[0], kv[1].split(","));
+    }
+    return Token::Word(s);
+}
+
+string describe(string src) {
+    gate {
+        Token t = lex(src + "");
+        match t {
+            Token::Word(w) if w.len() > 3 => return "long word \(w)",
+            Token::Word(w) => return w,
+            Token::Number(n) => return "number of \(n) digits",
+            Token::Pair(k, vs) => return "\(k): \(vs)",
+            Token::End => return "end",
+        }
+    }
+}
+
+void main() {
+    string[] seen = [];
+    string key = "";
+    string[] values = [];
+    Result<string>? last = null;
+    gate {
+        for s in ["hi", "hello", "42", "k=a,b,c", ""] {
+            Token t = lex(s);
+            match t {
+                Token::Word(w) => seen.push(w),
+                Token::Pair(k, vs) => {
+                    key = k;
+                    values = vs;
+                }
+                Token::Number(_) | Token::End => seen.push("other"),
+            }
+            Result<string> r = Ok("from " + s);
+            match r {
+                Ok(m) if m.len() > 6 => last = r,
+                _ => {}
+            }
+        }
+    }
+    print("\(seen)", key, "\(values)");
+    match last {
+        Some(Ok(m)) => print(m),
+        _ => print("none"),
+    }
+    for s in ["abcd", "ab", "123", "x=1,2", ""] print(describe(s));
+}

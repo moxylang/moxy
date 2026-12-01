@@ -100,8 +100,9 @@ Outcome test_build(Build *b, char **why) {
         for (int i = 0; i < cc.includes.len; i++) buf_fmt(&extra, "%s\n", cc.includes.items[i]);
         for (int i = 0; i < sources.len; i++) buf_fmt(&extra, "%s\n", sources.items[i]);
         char *parts[] = {MOXY_VERSION_STR, cache_exe_stamp(), b->release ? "release" : "debug", b->sanitize ? "asan" : "",
-                         (char *)path, cflags, ldflags, buf_take(&extra), cycles ? "cycles" : ""};
-        key = cache_key(parts, 9);
+                         (char *)path, cflags, ldflags, buf_take(&extra), cycles ? "cycles" : "",
+                         gate_stress_on() ? "gatestress" : ""};
+        key = cache_key(parts, 10);
         Manifest m;
         if (manifest_read(emit_manifest, &m) && manifest_fresh(&m, key) &&
             sscanf(m.meta ? m.meta : "", "threads=%d main=%d tests=%d", &threads, &b->has_main, &ntests) == 3 &&

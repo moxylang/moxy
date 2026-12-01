@@ -1,0 +1,81 @@
+#include <string.h>
+
+// where values live, seen through the runtime: what a gate and the functions it
+// calls make is in the gate, the kinds other threads may hold are on the heap,
+// what leaves is copied to where it goes, and what came from outside isn't copied
+ref struct Node {
+    int v;
+}
+
+shared ref struct Box {
+    int n;
+}
+
+interface Named {
+    string name();
+}
+
+struct Tag {
+    string t;
+}
+
+impl Named for Tag {
+    string name() { return self.t; }
+}
+
+string made(int i) { return "made \(i)"; }
+string[] many() { return ["a" + "b", "c" + "d"]; }
+
+Future<bool> task_has_no_gate() { return mxy_gate_target == NULL; }
+
+// the pointer a managed variable holds (for a dyn, its box), read through its address
+void *held(void *slot) {
+    void *p = NULL;
+    memcpy(&p, slot, sizeof p);
+    return p;
+}
+
+bool in_gate(void *slot) { return mxy_gate_of(held(slot)) != NULL; }
+int depth(void *slot) { return mxy_gate_of(held(slot)) ? mxy_gate_of(held(slot))->depth : 0; }
+
+void main() {
+    string outer = "outside " + "the gate";
+    void *outer_p = held((void *)&outer);
+    string kept = "";
+    string[] middle_list = [];
+    gate {
+        string s = made(1);
+        string[] xs = many();
+        map[string, int] m = { s: 1 };
+        Node n = Node{ .v = 1 };
+        int k = 2;
+        fn(int) -> int f = (int x) => x + k;
+        dyn Named d = Tag{ .t = s };
+        print(in_gate((void *)&s), in_gate((void *)&xs), in_gate((void *)&m), in_gate((void *)&n), in_gate((void *)&f),
+            in_gate((void *)&d));
+        Box b = Box{ .n = 1 };
+        chan<int> c = chan<int>(1);
+        Future<bool> t = task_has_no_gate();
+        print(in_gate((void *)&b), in_gate((void *)&c), in_gate((void *)&t));
+        // run in place by the await, inside the gate: still no gate
+        print(await t);
+        kept = s;
+        print(in_gate((void *)&kept), held((void *)&kept) != held((void *)&s));
+        string same = outer;
+        kept = same;
+        print(held((void *)&kept) == outer_p);
+        gate {
+            string inner = s + "!";
+            middle_list.push(inner);
+            string[] mid = [];
+            gate {
+                mid.push(inner + "?");
+                string first = mid[0];
+                print(depth((void *)&first));
+            }
+        }
+        string m0 = middle_list[0];
+        print(in_gate((void *)&m0));
+    }
+    print(kept, middle_list[0]);
+}

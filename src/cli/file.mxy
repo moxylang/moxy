@@ -19,7 +19,7 @@ typedef struct {
     int target_set;
     const char *file;
     int rest;
-    int explain; /* emit --explain-ownership */
+    int explain; /* emit: 1 --explain-ownership, 2 --explain-gates */
 } FileArgs;
 
 static int parse_args(int argc, char **argv, FileArgs *a, int stop_at_file) {
@@ -30,7 +30,8 @@ static int parse_args(int argc, char **argv, FileArgs *a, int stop_at_file) {
         if (!a->file && (strcmp(s, "--release") == 0 || strcmp(s, "-r") == 0)) a->release = 1;
         else if (!a->file && strcmp(s, "--sanitize") == 0) a->sanitize = 1;
         else if (!a->file && strcmp(s, "--no-lines") == 0) a->lines = 0;
-        else if (!a->file && strcmp(s, "--explain-ownership") == 0) a->explain = 1;
+        else if (!a->file && strcmp(s, "--explain-ownership") == 0) a->explain |= 1;
+        else if (!a->file && strcmp(s, "--explain-gates") == 0) a->explain |= 2;
         else if (!a->file && strcmp(s, "-o") == 0 && i + 1 < argc) a->output = argv[++i];
         else if (!a->file && target_arg(argc, argv, &i, &a->target)) a->target_set = 1;
         else if (!a->file && str_starts(s, "--enable-")) continue; /* accepted for compatibility */
@@ -98,14 +99,15 @@ static int prepare_binary(const FileArgs *a, const char *out, const char *cpath,
 int cmd_emit(int argc, char **argv) {
     FileArgs a;
     if (parse_args(argc, argv, &a, 0) != 0) {
-        fprintf(stderr, "usage: moxy emit <file.mxy> [-o out.c] [--no-lines] [--explain-ownership] [--cycles]\n");
+        fprintf(stderr, "usage: moxy emit <file.mxy> [-o out.c] [--no-lines] [--explain-ownership] [--explain-gates] [--cycles]\n");
         return 1;
     }
     load_add_include_dir(path_dir(a.file));
     CompileOpts co = {a.lines, 0, a.output ? a.output : "moxy.c", a.explain, cycles_for(path_dir(a.file)), 0};
     char *c = compile_to_c(a.file, &co, NULL, NULL);
     if (!c) return 1;
-    if (a.explain) fputs(own_report(), stderr);
+    if (a.explain & 1) fputs(own_report(), stderr);
+    if (a.explain & 2) fputs(gate_report(), stderr);
     if (a.output) return file_write(a.output, c) == 0 ? 0 : 1;
     fputs(c, stdout);
     return 0;

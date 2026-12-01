@@ -1,0 +1,255 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Gates: `gate { ... }` (docs/book/memory.md, "Gates"). Every value made while
+   the block runs comes from an arena that goes at its closing brace, so a value
+   that leaves the block is copied out of it; code generation does the copying
+   (src/gen/gate.mxy). What sema adds:
+
+   - A ref struct has identity and can't be copied. Returning one made inside
+     the gate, or storing it into a variable, global or object from outside
+     the gate, is an error. The check is deliberately simple: a value counts
+     as made outside only when it is read straight from something declared
+     outside the gate (a variable, a parameter, a global, or a field or
+     element of one), or from a gate-local variable that is never changed and
+     was initialized that way. Anything else holding a ref struct (a call's
+     result, a literal) is rejected; the run-time check (runtime/gate.h)
+     covers what callees do with the values they are handed.
+   - goto, labels, and case labels of a switch outside the gate can't appear
+     in its body: they would jump past its opening or its closing.
+   - moxy lint lists the places a value is copied out, with its size class. */
+
+typedef struct {
+    Node *value;
+    int limit; /* gates of the function the value may come from: it must not be younger */
+    Loc loc;
+    FnCtx *fn;
+} GateCheck;
+
+typedef struct {
+    GateCheck *items;
+    int len;
+    int cap;
+} GateChecks;
+
+static GateChecks gate_checks;
+
+static int gate_types_len;
+static Type *gate_types[64];
+
+static int holds_ref_in(Type *t) {
+    Type *u = type_unqual(t);
+    if (!u) return 0;
+    switch (u->kind) {
+    case TY_STRUCT:
+        if (u->is_ref) return 1;
+        break;
+    case TY_LIST: case TY_OPT: case TY_ARRAY: case TY_SLICE:
+        return holds_ref_in(u->base);
+    case TY_MAP:
+        return holds_ref_in(u->key) || holds_ref_in(u->base);
+    case TY_RESULT:
+        return holds_ref_in(u->base) || holds_ref_in(type_err(u));
+    case TY_ENUM:
+        break;
+    default:
+        return 0;
+    }
+    if (!u->decl || !type_is_managed(u)) return 0;
+    for (int i = 0; i < gate_types_len; i++)
+        if (gate_types[i] == u) return 0;
+    if (gate_types_len == 64) return 1;
+    gate_types[gate_types_len++] = u;
+    int found = 0;
+    Node *d = u->decl;
+    for (int i = 0; i < d->list.len && !found; i++) {
+        Node *f = d->list.items[i];
+        if (u->kind == TY_ENUM) {
+            for (int j = 0; j < f->params.len && !found; j++)
+                found = f->params.items[j].type && holds_ref_in(f->params.items[j].type->resolved);
+        } else if (f->kind == N_FIELD && f->type) {
+            found = holds_ref_in(f->type);
+        }
+    }
+    gate_types_len--;
+    return found;
+}
+
+/* t is, or holds, a ref struct (or a weak or unowned reference to one) */
+int gate_holds_ref(Type *t) {
+    gate_types_len = 0;
+    return holds_ref_in(t);
+}
+
+/* how much copying a value of type t out of a gate costs: "flat" is one block
+   (a string, or a list, map or slice of plain values), "deep" a block for
+   every value it holds, "checked" nothing (ref structs, futures and channels
+   are only checked) */
+char *gate_size_class(Type *t) {
+    Type *u = type_unqual(t);
+    if (u && u->kind == TY_OPT && type_opt_ptr(u)) u = type_unqual(u->base);
+    if (!u || !type_is_managed(u)) return "plain";
+    switch (u->kind) {
+    case TY_STRING:
+        return "flat";
+    case TY_LIST: case TY_SLICE:
+        return type_is_managed(u->base) ? "deep" : "flat";
+    case TY_MAP:
+        return type_is_managed(u->key) || type_is_managed(u->base) ? "deep" : "flat";
+    case TY_FUTURE: case TY_CHAN:
+        return "checked";
+    case TY_STRUCT:
+        if (u->is_ref) return "checked";
+        return "deep";
+    default:
+        return "deep";
+    }
+}
+
+/* s is declared in this function outside the innermost `depth` gates, or
+   isn't one of its locals at all (a global, a static, a captured copy) */
+int gate_outer_var(Sym *s, int depth) {
+    if (!s || s->kind != S_VAR) return 0;
+    if (s->global || (s->decl && (s->decl->flags & F_STATIC))) return 1;
+    if (cur_fn && s->owner && s->owner != cur_fn) return 1;
+    return s->gate < depth;
+}
+
+static int made_outside(Node *e, int limit, FnCtx *fn, int hops) {
+    if (!e || hops > 32) return 0;
+    switch (e->kind) {
+    case N_NULL:
+        return 1;
+    case N_CONV: case N_CAST: case N_UNWRAP:
+        return made_outside(e->a, limit, fn, hops + 1);
+    case N_IDENT: {
+        Sym *s = e->sym;
+        if (!s || s->kind != S_VAR) return 0;
+        if (s->global || (s->decl && (s->decl->flags & F_STATIC)) || (s->owner && s->owner != fn)) return 1;
+        if (s->gate <= limit) return 1;
+        if (s->mutated || !s->decl || s->decl->kind != N_VAR) return 0;
+        return made_outside(s->decl->a, limit, fn, hops + 1);
+    }
+    case N_MEMBER:
+        return made_outside(e->a, limit, fn, hops + 1);
+    case N_INDEX: {
+        Type *u = type_unqual(e->a->type);
+        if (!u || (u->kind != TY_LIST && u->kind != TY_MAP && u->kind != TY_ARRAY && u->kind != TY_SLICE)) return 0;
+        return made_outside(e->a, limit, fn, hops + 1);
+    }
+    case N_TERNARY:
+        return made_outside(e->b, limit, fn, hops + 1) && made_outside(e->c, limit, fn, hops + 1);
+    case N_COALESCE:
+        return made_outside(e->a, limit, fn, hops + 1) && made_outside(e->b, limit, fn, hops + 1);
+    default:
+        return 0;
+    }
+}
+
+static void gate_need(Node *value, int limit, Loc loc) {
+    if (!value || !gate_holds_ref(value->type)) return;
+    GateCheck c = {value, limit, loc, cur_fn};
+    vec_push(gate_checks, c);
+}
+
+/* the variable whose storage a place is, through fields and elements of values
+   and through objects: NULL through a pointer or a call */
+static Sym *place_base(Node *n) {
+    while (n) {
+        switch (n->kind) {
+        case N_IDENT:
+            return n->sym;
+        case N_MEMBER: case N_UNWRAP: case N_CONV:
+            n = n->a;
+            continue;
+        case N_INDEX: {
+            Type *u = type_unqual(n->a->type);
+            if (!u || (u->kind != TY_LIST && u->kind != TY_MAP && u->kind != TY_ARRAY && u->kind != TY_SLICE)) return NULL;
+            n = n->a;
+            continue;
+        }
+        default:
+            return NULL;
+        }
+    }
+    return NULL;
+}
+
+/* a value stored into `target` inside a gate: through something from outside
+   the gate it leaves the gate, and a ref struct made inside can't */
+void gate_store(Node *target, Node *value, Loc loc) {
+    if (!cur_fn || !cur_fn->gates || !value) return;
+    Sym *s = place_base(target);
+    if (!gate_outer_var(s, cur_fn->gates)) return;
+    int limit = s->global || (s->decl && (s->decl->flags & F_STATIC)) || (s->owner && s->owner != cur_fn) ? 0 : s->gate;
+    gate_need(value, limit, loc);
+    if (lint_mode && value->kind != N_NULL && type_is_managed(value->type) && strcmp(gate_size_class(value->type), "checked") != 0) {
+        char *ts = type_str(value->type);
+        diag_note(loc, "copy-out: stored into '%s', declared outside the gate (%s, %s)", s->name, ts, gate_size_class(value->type));
+        free(ts);
+    }
+}
+
+void gate_return(Node *value, Loc loc) {
+    if (!cur_fn || !cur_fn->gates || !value) return;
+    gate_need(value, 0, loc);
+    if (lint_mode && value->kind != N_NULL && type_is_managed(value->type) && strcmp(gate_size_class(value->type), "checked") != 0) {
+        char *ts = type_str(value->type);
+        diag_note(loc, "copy-out: returned from inside a gate (%s, %s)", ts, gate_size_class(value->type));
+        free(ts);
+    }
+}
+
+/* goto, a label or a case label inside a gate */
+void gate_jump(Node *n) {
+    if (!cur_fn || !cur_fn->gates) return;
+    if (n->kind == N_CASE || n->kind == N_DEFAULT) {
+        if (cur_fn->switches > cur_fn->gate_switches) return;
+        diag_error(n->loc, "a case label of a switch outside a gate can't be inside the gate");
+        diag_hint("put the whole switch inside the gate, or the gate inside the case");
+        return;
+    }
+    diag_error(n->loc, "%s can't be used inside a gate: it would jump past the gate's start or end",
+               n->kind == N_GOTO ? "goto" : "a label");
+}
+
+void check_gate(Node *n) {
+    prog.gates = 1;
+    if (!cur_fn) return;
+    int saved = cur_fn->gate_switches;
+    cur_fn->gates++;
+    cur_fn->gate_switches = cur_fn->switches;
+    cur_fn->has_cleanup = 1;
+    scope_push(SC_BLOCK);
+    check_block_list(&n->list);
+    pop_checked();
+    cur_fn->gates--;
+    cur_fn->gate_switches = saved;
+}
+
+/* at the end of a function: what it returns or stores from inside its gates,
+   now that every write to its variables is known */
+void gate_flush(void) {
+    int w = 0;
+    for (int i = 0; i < gate_checks.len; i++) {
+        GateCheck c = gate_checks.items[i];
+        if (c.fn != cur_fn) {
+            gate_checks.items[w++] = c;
+            continue;
+        }
+        if (made_outside(c.value, c.limit, c.fn, 0)) continue;
+        Type *t = c.value->type;
+        char *ts = type_str(t);
+        Type *u = type_unqual(t);
+        if (u && u->kind == TY_OPT && type_opt_ptr(u)) u = type_unqual(u->base);
+        if (u && u->kind == TY_STRUCT && u->is_ref)
+            diag_error(c.loc, "a ref struct %s made inside a gate can't leave it: ref structs have identity and can't be copied out", u->name);
+        else
+            diag_error(c.loc, "%s holds ref structs that may be made inside the gate; they can't be copied out", ts);
+        diag_hint("move the allocation out of the gate: create it before `gate {` and fill it inside");
+        free(ts);
+    }
+    gate_checks.len = w;
+}

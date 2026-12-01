@@ -1,0 +1,45 @@
+// gates in test blocks: each block runs in its own process, and a gate in a
+// block copies out what leaves it just as one in main does
+ref struct Log { string[] lines; }
+
+string[] words(string s) {
+    gate {
+        string[] out = [];
+        for w in s.split(" ") out.push(w + "!");
+        return out;
+    }
+}
+
+void main() {
+    print("\(words("a b"))");
+}
+
+test "a gate inside a test block" {
+    Log log = Log{ .lines = [] };
+    string last = "";
+    gate {
+        for (int i = 0; i < 100; i++) {
+            string s = "line \(i)";
+            log.lines.push(s);
+            last = s;
+        }
+    }
+    assert(log.lines.len == 100 && log.lines[99] == "line 99");
+    assert(last == "line 99");
+}
+
+test "a gated function called from a block" {
+    string[] w = words("x y z");
+    assert(w.len == 3 && w[2] == "z!");
+}
+
+test "nested gates in a block" {
+    string kept = "";
+    gate {
+        string a = "outer";
+        gate {
+            kept = a + " inner";
+        }
+    }
+    assert(kept == "outer inner");
+}

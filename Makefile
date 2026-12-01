@@ -124,6 +124,7 @@ test: all
 	./$(BIN) test --filter "(doc)" std
 	sh tests/doc/run.sh
 	sh tests/blocks/run.sh
+	sh tests/gates/run.sh
 	sh tests/fmt/run.sh
 	sh tests/incremental/run.sh
 	sh tests/cache/run.sh

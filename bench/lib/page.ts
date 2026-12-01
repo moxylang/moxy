@@ -12,6 +12,17 @@ const about: Record<string, string> = {
   wordcount: "Build a 500,000 word text, split it, count with a hash table. C: a hand-written open-addressing table. Rust: `HashMap<&str, i64>` (SipHash). Zig: `std.StringHashMap` (Wyhash) on `c_allocator`. Moxy: `map[string, int]`.",
   jsonroundtrip: "Hand-written JSON writer and parser, 40 round trips of a 2,000 record document. C: malloc per node. Rust: an enum of owned `String` and `Vec`. Zig: one `ArenaAllocator` per tree, freed in a single call, which is what Zig code usually does for a tree with one lifetime and is cheaper than the per-node frees in the other versions. Moxy: `ref struct` nodes.",
   listchurn: "Build, reverse, sum and drop a 10,000 node singly linked list, 400 times. C and Zig: one `malloc` and `free` per node. Rust: `Option<Box<Node>>` with an iterative drop. Moxy: `ref struct` nodes.",
+  binarytreesgate: "binarytrees with each short-lived tree inside `gate { }`, against C with a bump arena reset per tree instead of `calloc`/`free`.",
+  jsonroundtripgate: "jsonroundtrip with each round inside `gate { }`, against C with a bump arena per round. The output pieces go into a global list, outside every gate, so each is copied to the heap.",
+};
+
+// a gate variant's sources sit with its program's: gate.mxy and arena.c
+const sources = (name: string): string => {
+  if (name.endsWith("gate")) {
+    const dir = name.slice(0, -"gate".length);
+    return `Sources: [C](${repo}/${dir}/arena.c), [Moxy](${repo}/${dir}/gate.mxy).`;
+  }
+  return `Sources: [C](${repo}/${name}/main.c), [Moxy](${repo}/${name}/main.mxy), [Rust](${repo}/${name}/main.rs), [Zig](${repo}/${name}/main.zig).`;
 };
 
 const ms = (n: number) => (n >= 100 ? n.toFixed(0) : n.toFixed(1));
@@ -33,7 +44,7 @@ const bench = (r: Row): string => {
     "",
     about[r.name] ?? "",
     "",
-    `Sources: [C](${repo}/${r.name}/main.c), [Moxy](${repo}/${r.name}/main.mxy), [Rust](${repo}/${r.name}/main.rs), [Zig](${repo}/${r.name}/main.zig).`,
+    sources(r.name),
     "",
     "| language | time (ms) | vs C | peak RSS (MB) | vs C |",
     "|---|---:|---:|---:|---:|",

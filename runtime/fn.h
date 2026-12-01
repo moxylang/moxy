@@ -1,11 +1,13 @@
 /* moxy runtime: closures. Captured values live after the header; `fn` takes
    the closure itself as its first argument. `share` marks the captured values
-   shared (NULL without captures, or in programs that start no threads). */
+   shared (NULL without captures, or in programs that start no threads); `keep`
+   copies the closure out of a gate (runtime/gate.h; only in programs with gates). */
 typedef struct mxy_fn {
     int64_t rc;
     void *fn;
     void (*drop)(struct mxy_fn *self);
     void (*share)(struct mxy_fn *self);
+    struct mxy_fn *(*keep)(struct mxy_fn *self, void *to, const char *loc);
 } mxy_fn;
 
 MXY_INLINE mxy_fn *mxy_fn_retain(mxy_fn *f) {
@@ -16,7 +18,7 @@ MXY_INLINE mxy_fn *mxy_fn_retain(mxy_fn *f) {
 MXY_FN void mxy_fn_finish(void *p) {
     mxy_fn *f = (mxy_fn *)p;
     if (f->drop) f->drop(f);
-    free(f);
+    mxy_vfree(f);
 }
 
 MXY_INLINE void mxy_fn_release(mxy_fn *f) {

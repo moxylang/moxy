@@ -7,6 +7,7 @@ typedef struct mxy_vt {
     const char *name;
     size_t size;
     void (*share)(const void *self); /* marks what the value holds shared, or NULL */
+    void (*keep)(void *dst, const void *src, void *to, const char *loc); /* a copy fit for `to` (runtime/gate.h), or NULL */
 } mxy_vt;
 
 typedef struct mxy_box {
@@ -25,7 +26,7 @@ MXY_INLINE void *mxy_dyn_data(mxy_dyn d) { return MXY_BOX_DATA(d.p); }
 
 /* takes over the value at src */
 MXY_FN mxy_dyn mxy_dyn_box(const void *src, size_t size, const void *vt) {
-    mxy_box *p = (mxy_box *)mxy_zalloc(sizeof(mxy_box) + (size ? size : 1));
+    mxy_box *p = (mxy_box *)mxy_vzalloc(sizeof(mxy_box) + (size ? size : 1));
     p->rc = 1;
     p->vt = (const mxy_vt *)vt;
     memcpy(MXY_BOX_DATA(p), src, size);
@@ -41,7 +42,7 @@ MXY_INLINE mxy_dyn mxy_dyn_retain(mxy_dyn d) {
 MXY_FN void mxy_dyn_finish(void *q) {
     mxy_box *p = (mxy_box *)q;
     if (p->vt->drop) p->vt->drop(MXY_BOX_DATA(p));
-    free(p);
+    mxy_vfree(p);
 }
 
 MXY_INLINE void mxy_dyn_release(mxy_dyn d) {

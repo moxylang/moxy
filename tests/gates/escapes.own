@@ -1,0 +1,16 @@
+escapes.mxy:36:7: checks at run time where the string stored into 'h' must live (flat)
+escapes.mxy:37:13: allocates for push on 'h' where it lives
+escapes.mxy:43:5: checks at run time where the string stored into a place must live (flat)
+escapes.mxy:61:16: copies the string[] added to 'nested' out of the gate (deep)
+escapes.mxy:62:14: copies the string[] added to 'm' out of the gate (deep)
+escapes.mxy:63:11: copies the string[] added to 'm' out of the gate (deep)
+escapes.mxy:64:11: copies the string stored into 'p' out of the gate (flat)
+escapes.mxy:65:13: copies the string added to 'p' out of the gate (flat)
+escapes.mxy:66:9: copies the Shape stored into 'sh' out of the gate (deep)
+escapes.mxy:68:9: copies the fn(string) -> string stored into 'f' out of the gate (deep)
+escapes.mxy:69:9: copies the dyn Named stored into 'd' out of the gate (deep)
+escapes.mxy:70:15: copies the string added to 'glist' out of the gate (flat)
+escapes.mxy:71:9: copies the string stored into 'gname' out of the gate (flat)
+escapes.mxy:72:15: copies the string added to 'order' out of the gate (flat)
+escapes.mxy:73:18: copies the string added to 'order' out of the gate (flat)
+escapes.mxy:74:9: allocates for an append on 'appended' where it lives

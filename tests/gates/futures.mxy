@@ -1,0 +1,70 @@
+// futures and channels used inside a gate get heap copies of what crosses; a future
+// body can have gates of its own, and a task that waits inside one keeps it
+Future<string> shout(string s, string[] parts) {
+    gate {
+        string out = s.upper();
+        for p in parts { out = out + "+" + p; }
+        return out;
+    }
+}
+
+Future<void> echo(chan<string> in, chan<string> out) {
+    for s in in { out.send(s + "!"); }
+    out.close();
+}
+
+Future<int> total(int[] xs) {
+    int t = 0;
+    for x in xs { t += x; }
+    return t;
+}
+
+void main() {
+    Future<string> later = shout("x", []);
+    string[] results = [];
+    chan<string> a = chan<string>(64);
+    chan<string> b = chan<string>(64);
+    Future<void> e = echo(a, b);
+    for (int round = 0; round < 50; round++) {
+        gate {
+            string word = "w\(round)";
+            string[] parts = word.split("");
+            Future<string> f = shout(word, parts);
+            Future<int> t = total([round, 1, 2]);
+            if (round % 10 == 0) later = shout(word + "late", parts);
+            a.send(word + "-" + parts.join("."));
+            string got = await f;
+            int sum = await t;
+            if (round < 3) results.push(got + " \(sum)");
+        }
+    }
+    a.close();
+    string[] echoed = [];
+    for s in b { echoed.push(s); }
+    await e;
+    print("\(results)");
+    print(echoed.len());
+    print(echoed[49]);
+    print(await later);
+    chan<int> go = chan<int>();
+    Future<string>[] naps = [];
+    for (int i = 0; i < 200; i++) naps.push(nap(go, "n\(i)"));
+    for (int i = 0; i < 200; i++) go.send(1);
+    int ok = 0;
+    for x in naps {
+        string r = await x;
+        if (r.ends_with("-1")) ok++;
+    }
+    print(ok);
+}
+
+// a gate in a task that waits inside it: the worker runs other tasks meanwhile,
+// each with its own gates, and the task finds its gate again when it resumes
+Future<string> nap(chan<int> go, string tag) {
+    gate {
+        string s = tag + "-" + tag.upper();
+        int? v = go.recv();
+        string after = s + "-\(v ?? -1)";
+        return after;
+    }
+}

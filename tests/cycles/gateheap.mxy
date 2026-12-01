@@ -1,0 +1,40 @@
+// gates under the cycle collector, without a Drop: a gate whose cycles hold
+// only gate memory goes in one step; one whose cycles hold heap objects has
+// them collected as it closes, so the heap objects are released
+#include "std/cycles.mxy"
+
+ref struct Item { string name; Item? next; Item? other; }
+
+int clean(int n) {
+    int total = 0;
+    gate {
+        for (int i = 0; i < n; i++) {
+            Item a = Item{ .name = "a\(i)" };
+            Item b = Item{ .name = "b", .next = a };
+            a.next = b;
+            total += a.name.len();
+        }
+    }
+    return total;
+}
+
+int held(Item shared, int n) {
+    int total = 0;
+    gate {
+        for (int i = 0; i < n; i++) {
+            Item a = Item{ .name = "a", .other = shared };
+            Item b = Item{ .name = "b", .next = a };
+            a.next = b;
+            total += a.other!.name.len();
+        }
+    }
+    return total;
+}
+
+void main() {
+    print(clean(20000));
+    Item shared = Item{ .name = "shared" };
+    print(held(shared, 20000));
+    // the gate's cycles let go of `shared` as it closed; nothing is left to collect
+    print(cycles::collect(), shared.name);
+}

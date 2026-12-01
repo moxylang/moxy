@@ -1,0 +1,28 @@
+// `gate` is a keyword only directly before a block; elsewhere it is a name,
+// so C code using it keeps compiling
+struct Door {
+    int gate;
+}
+
+int gate_count = 0;
+
+int gate(int x) {
+    gate_count++;
+    return x * 2;
+}
+
+void main() {
+    int g = gate(2);
+    gate(3);
+    Door d = Door{ .gate = 4 };
+    d.gate += 1;
+    int gates[2] = { 1, 2 };
+    {
+        int gate = 7;
+        gate = gate + gates[1];
+        print(gate);
+    }
+    gate {
+        print(g, d.gate, gate_count);
+    }
+}

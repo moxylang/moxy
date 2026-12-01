@@ -30,6 +30,17 @@
    root whose walk met such a value stays in the buffer if it survives, so the
    cycle is found once the other holder lets go.
 
+   Gates. Nothing older can hold a gate value (escapes are copied out), so no
+   heap cycle runs through a gate object, and a gate object is never one of
+   the thread's roots and is never walked by its collections: one that holds a
+   heap object counts as a reference from outside, which keeps it alive. A
+   gate object that may be held only by a cycle goes in its gate's own buffer
+   instead, and when the gate closes those roots are collected with only that
+   gate's objects walked, so the Drops of cycles made in the gate run and what
+   they hold from outside is released. A gate that held nothing older when it
+   closes in a release build skips that: its drops are skipped too and the
+   memory goes with the gate. Garbage in a gate is never given to free().
+
    A collection: (1) mark gray: from each root still purple, subtract every
    internal reference from the counts of what it reaches. (2) scan: whatever is
    left with references is reached from outside; it and everything it reaches is
@@ -84,6 +95,9 @@ typedef struct {
     int phase;
     int busy;
     int releasing; /* the garbage's fields are being released */
+#ifdef MXY_GATES
+    mxy_gate *scope; /* the gate being collected; NULL: the heap */
+#endif
 } mxy_cycs;
 
 static MXY_TLS mxy_cycs mxy_cycling __attribute__((unused));
@@ -119,6 +133,9 @@ MXY_FN void mxy_cyc_child(void *p) {
     uint64_t c = __atomic_load_n(&o->count, __ATOMIC_RELAXED);
     if (!MXY_OBJ_PLAIN(c) || !o->type->cyc) return;
     mxy_cycs *g = &mxy_cycling;
+#ifdef MXY_GATES
+    if (mxy_gate_in_span(o) ? mxy_gate_of(o) != g->scope : g->scope != NULL) return; /* outside what is collected */
+#endif
     switch (g->phase) {
     case MXY_CYC_MARK:
         if (!(c & MXY_OBJ_STRONG_MASK)) mxy_panic(NULL, "cycle collector: %s has fewer references than fields naming it", o->type->name);
@@ -228,19 +245,16 @@ MXY_FN void mxy_cyc_free(mxy_cycvec *gb) {
         if (o->type->track) mxy_site_died(*mxy_obj_site(o->type, o));
 #endif
         o->count = c -= MXY_OBJ_STRONG;
-        if (c == MXY_OBJ_WEAK) free(o);
+        if (c == MXY_OBJ_WEAK) mxy_vfree(o);
         else mxy_obj_weak_release(o);
     }
 }
 
-/* the number of objects freed */
-MXY_FN int64_t mxy_cyc_collect(void) {
+/* collects `roots` (taken over); survivors that may still be in a cycle go
+   back to `again`, or are let go when it is NULL. The number of objects freed */
+MXY_FN int64_t mxy_cyc_run(mxy_cycvec roots, mxy_cycvec *again) {
     mxy_cycs *g = &mxy_cycling;
-    if (g->busy || !g->roots.len) return 0;
-    g->busy = 1;
     g->walked = 0;
-    mxy_cycvec roots = g->roots;
-    memset(&g->roots, 0, sizeof g->roots);
     /* 1) from each root still purple; the rest leave the buffer. `held` marks
        the roots whose walk met a value held from outside too */
     int64_t n = 0;
@@ -270,11 +284,11 @@ MXY_FN int64_t mxy_cyc_collect(void) {
     mxy_cyc_free(&gb);
     for (int64_t i = 0; i < n; i++) {
         mxy_obj *o = roots.items[i];
-        if (held[i] && MXY_OBJ_PLAIN(__atomic_load_n(&o->count, __ATOMIC_RELAXED)) &&
+        if (again && held[i] && MXY_OBJ_PLAIN(__atomic_load_n(&o->count, __ATOMIC_RELAXED)) &&
             !(*mxy_cyc_state(o) & (MXY_CYC_DEAD | MXY_CYC_BUFFERED))) {
             /* buffered again with the weak reference it has */
             *mxy_cyc_state(o) = MXY_CYC_BUFFERED | MXY_CYC_PURPLE;
-            mxy_cyc_push(&g->roots, o);
+            mxy_cyc_push(again, o);
         } else {
             mxy_obj_weak_release(o);
         }
@@ -282,10 +296,56 @@ MXY_FN int64_t mxy_cyc_collect(void) {
     free(held);
     free(roots.items);
     free(gb.items);
-    g->limit = live > MXY_CYC_MIN ? live : MXY_CYC_MIN;
-    g->busy = 0;
+    if (again) g->limit = live > MXY_CYC_MIN ? live : MXY_CYC_MIN;
     return freed;
 }
+
+MXY_FN int64_t mxy_cyc_collect(void) {
+    mxy_cycs *g = &mxy_cycling;
+    if (g->busy || !g->roots.len) return 0;
+    g->busy = 1;
+    mxy_cycvec roots = g->roots;
+    memset(&g->roots, 0, sizeof g->roots);
+    int64_t n = mxy_cyc_run(roots, &g->roots);
+    g->busy = 0;
+    return n;
+}
+
+#ifdef MXY_GATES
+/* the gate is closing: its own roots. While it held nothing older (release
+   builds), all its cycles hold is its memory */
+MXY_FN void mxy_cyc_gate(mxy_gate *gt) {
+    mxy_cycvec *v = (mxy_cycvec *)gt->cycroots;
+    if (!v) return;
+    gt->cycroots = NULL;
+    mxy_cycs *g = &mxy_cycling;
+    if (!gt->dirty) {
+        free(v->items);
+        free(v);
+        return;
+    }
+    /* a Drop run by a heap collection can close a gate: what that collection is
+       in the middle of stays as it was */
+    int busy = g->busy, releasing = g->releasing, phase = g->phase;
+    mxy_gate *scope = g->scope;
+    int64_t walked = g->walked;
+    g->releasing = 0;
+    g->busy = 1;
+    g->scope = gt;
+    /* a Drop that runs here may release more of the gate's objects into a new buffer */
+    while (v) {
+        mxy_cyc_run(*v, NULL);
+        free(v);
+        v = (mxy_cycvec *)gt->cycroots;
+        gt->cycroots = NULL;
+    }
+    g->scope = scope;
+    g->walked = walked;
+    g->phase = phase;
+    g->releasing = releasing;
+    g->busy = busy;
+}
+#endif
 
 /* a release left o with strong references: it may be held only by a cycle now */
 MXY_FN void mxy_cyc_kept(mxy_obj *o) {
@@ -297,6 +357,14 @@ MXY_FN void mxy_cyc_kept(mxy_obj *o) {
     }
     *s = MXY_CYC_BUFFERED | MXY_CYC_PURPLE;
     o->count += MXY_OBJ_WEAK;
+#ifdef MXY_GATES
+    if (mxy_gate_in_span(o)) {
+        mxy_gate *gt = mxy_gate_of(o);
+        if (!gt->cycroots) gt->cycroots = mxy_zalloc(sizeof(mxy_cycvec));
+        mxy_cyc_push((mxy_cycvec *)gt->cycroots, o);
+        return;
+    }
+#endif
     mxy_cyc_push(&mxy_cycling.roots, o);
 }
 

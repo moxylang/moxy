@@ -1,0 +1,40 @@
+// a function without gates that fills in an object it just made needs no check
+// on those stores: the object lives wherever the function's values do. Stores
+// into objects it was handed are checked when they run
+ref struct Tree {
+    Tree? left;
+    Tree? right;
+    string label;
+}
+
+Tree make(int depth) {
+    Tree t = Tree{};
+    if (depth > 0) {
+        t.left = make(depth - 1);
+        t.right = make(depth - 1);
+    }
+    t.label = "d\(depth)";
+    return t;
+}
+
+void relabel(Tree t, string s) {
+    t.label = s;
+}
+
+long count(Tree t) {
+    if (t.left == null) return 1;
+    return 1 + count(t.left!) + count(t.right!);
+}
+
+void main() {
+    long total = 0;
+    Tree keep = make(2);
+    for (int i = 0; i < 100; i++) {
+        gate {
+            Tree t = make(4);
+            relabel(keep, "kept \(i)");
+            total += count(t);
+        }
+    }
+    print(total, keep.label);
+}

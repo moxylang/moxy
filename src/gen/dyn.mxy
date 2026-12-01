@@ -79,6 +79,16 @@ static char *vtable(Type *dyn, Type *from) {
         share = xfmt("__mxy_dynshare_%s__%s", i->cname, tm);
         buf_fmt(b, "static void %s(const void *p) { mxy_vw_share(%s, p); }\n", share, vw);
     }
+    char *keep = xstrdup("NULL");
+    if (prog.gates) {
+        /* a copy of the boxed value for an older region (runtime/gate.h mxy_dyn_keep) */
+        free(keep);
+        keep = xfmt("__mxy_dynkeep_%s__%s", i->cname, tm);
+        char *r = retain_of(f, xfmt("(*(const %s *)src)", T));
+        char *k = keep_expr(f, r, "(mxy_gate *)to", "loc");
+        buf_fmt(b, "static void %s(void *dst, const void *src, void *to, const char *loc) {\n", keep);
+        buf_fmt(b, "    (void)to;\n    (void)loc;\n    *(%s *)dst = %s;\n}\n", T, k ? k : r);
+    }
     Buf entries = {0};
     for (int k = 0; k < i->decl->list.len; k++) {
         Node *m = i->decl->list.items[k];
@@ -107,9 +117,10 @@ static char *vtable(Type *dyn, Type *from) {
         free(thunk);
     }
     char *tname = type_str(f);
-    buf_fmt(b, "static const mxy_vt_%s %s = {{%s, __mxy_dynfmt_%s__%s, \"%s\", sizeof(%s), %s}%s};\n", i->cname, name, drop,
-            i->cname, tm, tname, T, share, buf_str(&entries));
+    buf_fmt(b, "static const mxy_vt_%s %s = {{%s, __mxy_dynfmt_%s__%s, \"%s\", sizeof(%s), %s, %s}%s};\n", i->cname, name,
+            drop, i->cname, tm, tname, T, share, keep, buf_str(&entries));
     free(share);
+    free(keep);
     buf_free(&entries);
     free(tname);
     free(tm);

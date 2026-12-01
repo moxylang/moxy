@@ -10,6 +10,9 @@ CExpr gen_chan_new(Node *n, Ctx *c) {
 char *chan_value(Node *v, Type *elem, Ctx *c) {
     char *e = consume(c, gen_init(v, elem, c), elem);
     if (e[0] == '{') e = xfmt("(%s)%s", ctype(elem), e);
+    /* a value sent from inside a gate goes to another thread: copied to the heap */
+    char *k = prog.gates ? keep_expr(elem, e, "NULL", loc_lit(v->loc)) : NULL;
+    if (k) e = k;
     char *t = fresh("s");
     raw_line(&c->pre, c->indent, "%s = %s;", cdecl(elem, t), e);
     return t;
