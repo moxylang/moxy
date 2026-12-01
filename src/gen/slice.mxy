@@ -67,6 +67,8 @@ CExpr gen_slice(Node *n, Ctx *c) {
         char *r = fresh("s");
         raw_line(&c->pre, c->indent, "mxy_slice %s = mxy_slice_list(&%s, %s, %s, %s, %s, %s);", r, place, vw, a, b, mode, loc);
         gate_op_end(c, was);
+        /* the view holds a list from outside the gate (runtime/arena.h) */
+        raw_line(&c->pre, c->indent, "MXY_GATE_SEE(%s.owner, !%s.owner);", r, r);
         return owned_expr(r);
     }
     }

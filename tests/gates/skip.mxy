@@ -1,0 +1,64 @@
+// while a gate holds nothing from outside itself, a release that ends one of
+// its values puts the drop off (all it holds goes with the gate); the first
+// reference to something older makes the gate replay those drops and run the
+// rest as usual. A literal is older but immortal, so it doesn't count
+ref struct Node {
+    Node? next;
+    string name;
+}
+
+string[] keep = ["on " + "the heap"];
+
+int dirty() { return mxy_gate_top->dirty; }
+long put_off() { return (long)mxy_gate_top->nskipped; }
+
+void main() {
+    gate {
+        print(dirty(), put_off());
+        {
+            Node a = Node{ .name = "x" + "y" };
+            Node b = Node{ .next = a, .name = "z" + "w" };
+        }
+        print(dirty(), put_off());
+        string[] lits = ["a literal"];
+        print(dirty());
+        string[] mine = [keep[0]];
+        print(dirty(), put_off(), mine[0]);
+    }
+    gate {
+        Node c = Node{ .name = "c" };
+        print(dirty());
+        // a value from the heap stored into the gate's object through a callee
+        set_name(c, keep[0]);
+        print(dirty(), c.name);
+    }
+    trees();
+}
+
+void set_name(Node n, string s) {
+    n.name = s;
+}
+
+// binary-trees: a tree built and walked inside the gate holds only the gate's
+// values, so the gate stays clean and the whole tree goes without being walked
+Node make(int depth) {
+    Node t = Node{ .name = "n" };
+    if (depth > 0) t.next = make(depth - 1);
+    return t;
+}
+
+long walk(Node? t) {
+    long n = 0;
+    while (t != null) {
+        n++;
+        t = t!.next;
+    }
+    return n;
+}
+
+void trees() {
+    gate {
+        long total = walk(make(20));
+        print(total, dirty());
+    }
+}

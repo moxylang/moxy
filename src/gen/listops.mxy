@@ -71,6 +71,8 @@ static void list_body(Type *e, int op, const char *m, Buf *b) {
     case LO_POP:
         buf_put(b, "    mxy_list *l = *lp;\n");
         buf_put(b, "    if (!l || !l->len) mxy_panic(loc, \"pop from an empty list\");\n");
+        /* the element is as old as the list: an older one ends a clean gate (runtime/arena.h) */
+        if (prog.gates && managed(e)) buf_put(b, "    MXY_GATE_SEE(l, 0);\n");
         buf_fmt(b, "    if (__builtin_expect(!mxy_rc_unique(&l->rc), 0)) l = %s(lp);\n", unique);
         buf_fmt(b, "    return ((%s)l->data)[--l->len];\n", P);
         break;

@@ -32,7 +32,8 @@ MXY_FN mxy_str mxy_str_keep_out(mxy_str s, mxy_gate *to) {
 
 MXY_INLINE mxy_str mxy_str_keep(mxy_str s, mxy_gate *to, const char *loc) {
     (void)loc;
-    return !s || mxy_gate_fits(s, to) ? s : mxy_str_keep_out(s, to);
+    /* a literal is immortal: older than any gate, and nothing to release */
+    return !s || MXY_STRHDR(s)->rc < 0 || mxy_gate_holds(s, to) ? s : mxy_str_keep_out(s, to);
 }
 
 MXY_FN void mxy_keepp_str(void *p, mxy_gate *to, const char *loc) { *(mxy_str *)p = mxy_str_keep(*(mxy_str *)p, to, loc); }
@@ -52,7 +53,7 @@ MXY_FN mxy_list *mxy_list_keep_out(mxy_list *l, mxy_gate *to, mxy_keepf keep, co
 
 /* keep: how to keep one element, or NULL when its elements are plain values */
 MXY_INLINE mxy_list *mxy_list_keep(mxy_list *l, mxy_gate *to, mxy_keepf keep, const char *loc) {
-    return !l || mxy_gate_fits(l, to) ? l : mxy_list_keep_out(l, to, keep, loc);
+    return !l || mxy_gate_holds(l, to) ? l : mxy_list_keep_out(l, to, keep, loc);
 }
 
 MXY_FN mxy_map *mxy_map_keep_out(mxy_map *m, mxy_gate *to, mxy_keepf kkeep, mxy_keepf vkeep, const char *loc) {
@@ -69,7 +70,7 @@ MXY_FN mxy_map *mxy_map_keep_out(mxy_map *m, mxy_gate *to, mxy_keepf kkeep, mxy_
 }
 
 MXY_INLINE mxy_map *mxy_map_keep(mxy_map *m, mxy_gate *to, mxy_keepf kkeep, mxy_keepf vkeep, const char *loc) {
-    return !m || mxy_gate_fits(m, to) ? m : mxy_map_keep_out(m, to, kkeep, vkeep, loc);
+    return !m || mxy_gate_holds(m, to) ? m : mxy_map_keep_out(m, to, kkeep, vkeep, loc);
 }
 
 /* a view of a gate's list leaving it: the elements it sees, copied into a list of their own */
@@ -89,7 +90,9 @@ MXY_FN mxy_slice mxy_slice_keep_out(mxy_slice s, mxy_gate *to, mxy_keepf keep, c
 }
 
 MXY_INLINE mxy_slice mxy_slice_keep(mxy_slice s, mxy_gate *to, mxy_keepf keep, const char *loc) {
-    if (mxy_gate_fits(s.data, to) && (!s.owner || mxy_gate_fits(s.owner, to))) return s;
+    if (!s.owner || mxy_gate_holds(s.owner, to)) {
+        if (!s.data || mxy_gate_fits(s.data, to)) return s;
+    }
     return mxy_slice_keep_out(s, to, keep, loc);
 }
 
@@ -101,7 +104,7 @@ MXY_FN MXY_NORETURN void mxy_obj_escape(const void *o, const char *loc) {
 
 /* strong, weak and unowned references alike */
 MXY_INLINE void *mxy_obj_keep(void *o, mxy_gate *to, const char *loc) {
-    if (o && !mxy_gate_fits(o, to)) mxy_obj_escape(o, loc);
+    if (o && !(((mxy_obj *)o)->count & MXY_OBJ_IMMORTAL) && !mxy_gate_holds(o, to)) mxy_obj_escape(o, loc);
     return o;
 }
 
@@ -113,7 +116,7 @@ MXY_FN mxy_fn *mxy_fn_keep_out(mxy_fn *f, mxy_gate *to, const char *loc) {
 }
 
 MXY_INLINE mxy_fn *mxy_fn_keep(mxy_fn *f, mxy_gate *to, const char *loc) {
-    return !f || mxy_gate_fits(f, to) ? f : mxy_fn_keep_out(f, to, loc);
+    return !f || f->rc < 0 || mxy_gate_holds(f, to) ? f : mxy_fn_keep_out(f, to, loc);
 }
 
 MXY_FN void mxy_keepp_fn(void *p, mxy_gate *to, const char *loc) { *(mxy_fn **)p = mxy_fn_keep(*(mxy_fn **)p, to, loc); }
@@ -133,7 +136,7 @@ MXY_FN mxy_dyn mxy_dyn_keep_out(mxy_dyn d, mxy_gate *to, const char *loc) {
 }
 
 MXY_INLINE mxy_dyn mxy_dyn_keep(mxy_dyn d, mxy_gate *to, const char *loc) {
-    return !d.p || mxy_gate_fits(d.p, to) ? d : mxy_dyn_keep_out(d, to, loc);
+    return !d.p || mxy_gate_holds(d.p, to) ? d : mxy_dyn_keep_out(d, to, loc);
 }
 
 MXY_FN void mxy_keepp_dyn(void *p, mxy_gate *to, const char *loc) { *(mxy_dyn *)p = mxy_dyn_keep(*(mxy_dyn *)p, to, loc); }

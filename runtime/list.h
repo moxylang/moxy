@@ -28,6 +28,7 @@ MXY_FN mxy_list *mxy_list_clone(const mxy_list *src, const mxy_vw *vw, int64_t c
 MXY_INLINE mxy_list *mxy_list_retain(mxy_list *l) {
     if (!l) return l;
     int64_t c = __atomic_load_n(&l->rc, __ATOMIC_RELAXED);
+    MXY_GATE_SEE(l, c < 0);
     if (__builtin_expect((uint64_t)c < (uint64_t)MXY_RC_SHARED, 1)) {
         /* unshared: only this thread touches the counts */
         if (__builtin_expect(l->views != 0, 0)) return mxy_list_clone(l, l->vw, l->len);
@@ -156,6 +157,7 @@ MXY_FN void mxy_list_set(mxy_list **lp, const mxy_vw *vw, int64_t i, const void 
 
 MXY_FN void mxy_list_pop(mxy_list **lp, const mxy_vw *vw, void *out, const char *loc) {
     if (!mxy_list_len(*lp)) mxy_panic(loc, "pop from an empty list");
+    MXY_GATE_SEE(*lp, 0); /* the element comes out of the list: as old as it */
     mxy_list_unique(lp, vw);
     mxy_list *l = *lp;
     l->len--;
@@ -177,6 +179,7 @@ MXY_FN void mxy_list_insert(mxy_list **lp, const mxy_vw *vw, int64_t i, const vo
 MXY_FN void mxy_list_remove(mxy_list **lp, const mxy_vw *vw, int64_t i, void *out, const char *loc) {
     int64_t n = mxy_list_len(*lp);
     if (i < 0 || i >= n) mxy_list_oob(i, n, loc);
+    MXY_GATE_SEE(*lp, 0);
     mxy_list_unique(lp, vw);
     mxy_list *l = *lp;
     memcpy(out, MXY_AT(l, i), vw->size);

@@ -199,6 +199,8 @@ static CExpr gen_list_method(Node *n, Node *recv, Ctx *c) {
         else
             raw_line(&c->pre, c->indent, "mxy_list_remove(&%s, %s, %s, &%s, %s);", l, vw, idx, r, loc);
         gate_op_end(c, was);
+        /* taken out of a list that lives outside the gate: as old as the list (runtime/arena.h) */
+        if (was && managed(elem)) raw_line(&c->pre, c->indent, "MXY_GATE_SEE(%s, 0);", l);
         return own(r);
     }
     case B_LIST_CLEAR: return bor(xfmt("mxy_list_clear(&%s)", gen_lvalue(recv, c)));
@@ -462,6 +464,7 @@ CExpr gen_member(Node *n, Ctx *c) {
     char *access = member_access(n, c);
     if (n->flags & F_WEAK) {
         Type *ft = held(n->type);
+        if (prog.gates) return own(xfmt("((%s *)mxy_gate_seen(mxy_obj_weak_load(%s)))", ft->cname, access));
         return own(xfmt("((%s *)mxy_obj_weak_load(%s))", ft->cname, access));
     }
     /* an unowned field is a plain pointer; debug builds check its object is alive */

@@ -238,6 +238,8 @@ CExpr gen_ref_lit(Node *n, Type *u, Ctx *c, const char *slot) {
     char *o = fresh("o");
     char *site = site_lit(n->loc);
     char *alloc = xfmt("(%s *)mxy_obj_new(&__mxy_type_%s, MXY_SITE(%s))", u->cname, u->cname, site);
+    /* a shared ref struct is made on the heap, even inside a gate (runtime/arena.h) */
+    if (prog.gates && u->is_shared) raw_line(&c->pre, c->indent, "mxy_gate_adopted();");
     if (!slot) raw_line(&c->pre, c->indent, "%s *%s = %s;", u->cname, o, alloc);
     Buf sets = {0};
     int pos = 0;

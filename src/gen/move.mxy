@@ -128,6 +128,8 @@ int move_claim(CExpr *e, Type *t) {
             if (!move_pointer(o.id->type) || !type_eq(own_repr(t), own_repr(o.id->type))) return 0;
             e->s = xfmt("((%s)mxy_take(&%s))", ctype(o.id->type), o.text);
             if (own_repr(o.id->type)->kind == TY_LIST) e->s = xfmt("mxy_list_moved(%s)", e->s);
+            /* from an object older than the code's gate: no longer clean (runtime/arena.h) */
+            if (prog.gates && gate_place(o.id, o.text)) e->s = xfmt("(mxy_gate_adopted(), %s)", e->s);
             own_note(o.id->loc, "moves field '%s' out (it is overwritten next)", o.id->name);
             e->owned = 1;
             return 1;
@@ -149,6 +151,7 @@ int move_claim(CExpr *e, Type *t) {
             return 0;
         }
         if (list) e->s = xfmt("mxy_list_moved(%s)", e->s);
+        if (prog.gates && gate_place(o.id, s->cname)) e->s = xfmt("(mxy_gate_adopted(), %s)", e->s);
         e->owned = 1;
         return 1;
     }

@@ -419,7 +419,7 @@ Sym *std_method(Type *t, int which, Loc site) {
 
 void impl_attach(Type *t) {
     Type *u = type_unqual(t);
-    if (impl_find(u, std_iface(STD_DROP), NULL, NULL)) u->drops = 1;
+    if (impl_find(u, std_iface(STD_DROP), NULL, NULL)) u->drops = prog.drops = 1;
 }
 
 /* fill in the standard methods of every user type; returns how many types it visited */

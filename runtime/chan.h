@@ -56,6 +56,9 @@ typedef struct mxy_case {
 
 MXY_FN mxy_chan *mxy_chan_new(const mxy_vw *vw, int64_t cap, const char *loc) {
     if (cap < 0) mxy_panic(loc, "channel capacity %lld is negative", (long long)cap);
+#ifdef MXY_GATES
+    mxy_gate_adopted(); /* made on the heap, held by the code of a gate (runtime/arena.h) */
+#endif
     mxy_chan *c = (mxy_chan *)mxy_zalloc(sizeof(mxy_chan));
     c->rc = 1 | MXY_RC_SHARED; /* made to cross threads: counted with atomics from the start */
     c->vw = vw;
@@ -210,6 +213,11 @@ MXY_FN int mxy_select(mxy_case *cs, int n, int has_default, int64_t timeout_ms, 
     int m = mxy_sel_order(cs, n, chans);
     for (int i = 0; i < n; i++)
         if (cs[i].send && cs[i].ch) mxy_vw_share_as(cs[i].vw, cs[i].elem, "sent on a channel");
+#ifdef MXY_GATES
+    /* a received value was made by another thread, on the heap (runtime/arena.h) */
+    for (int i = 0; i < n; i++)
+        if (!cs[i].send && cs[i].ch) mxy_gate_adopted();
+#endif
     if (mxy_ndirty) mxy_globals_share();
     if (!m && !has_default && timeout_ms < 0) mxy_panic(loc, "select has no channel to wait on");
     double deadline = timeout_ms > 0 ? mxy_now_ms() + (double)timeout_ms : 0;

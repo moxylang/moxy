@@ -183,6 +183,7 @@ typedef struct {
     Node *main;
     int threads;
     int gates;           /* uses gate { ... } (runtime/arena.h is compiled in) */
+    int drops;           /* some type has a Drop impl, so gates never put drops off */
     /* statements that write managed globals (flag F_GLOBALS) and the globals,
        pairwise: code generation has them marked shared afterwards */
     NodeList written_at;

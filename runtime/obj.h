@@ -67,6 +67,7 @@ MXY_FN void *mxy_obj_new(const mxy_type *t, mxy_site *site) {
 
 MXY_INLINE void mxy_obj_count_add(mxy_obj *o, uint64_t n) {
     uint64_t c = __atomic_load_n(&o->count, __ATOMIC_RELAXED);
+    MXY_GATE_SEE(o, c & MXY_OBJ_IMMORTAL);
     if (__builtin_expect(MXY_OBJ_PLAIN(c), 1)) o->count = c + n;
     else if (!(c & MXY_OBJ_IMMORTAL)) __atomic_fetch_add(&o->count, n, __ATOMIC_RELAXED);
 }

@@ -18,6 +18,22 @@
    them) and drops run, so whatever a gate value holds from outside the gate is
    released; only the memory is never freed block by block.
 
+   A gate is clean while nothing in it holds a reference to anything older
+   (the heap, an enclosing gate). The last release of a clean gate's value
+   then needn't drop what the value holds: all of it is the gate's and goes
+   with it, so mxy_drop_deep logs the drop instead of running it
+   (mxy_gate_skip). The first time something older may be stored into the gate
+   it turns dirty (mxy_gate_flip) and replays the logged drops, so counts are
+   exact from then on. What may store something older: a retain of an older
+   value while the gate is the allocation target (mxy_gate_saw, from the
+   retain functions), a keep into the gate of an older value (mxy_gate_holds),
+   a pop from an older list, and, from generated code, a move out of a
+   variable or field declared outside the gate, a weak reference loaded, and
+   values that are made on the heap (channels, futures, shared ref structs,
+   channel receives). At close, release builds forget the log; debug builds
+   replay it, so the leak report counts every object. A program with a Drop
+   impl never skips (MXY_GATE_NOSKIP), so user code always runs.
+
    Debug builds don't reuse a closed gate's memory at once: its pages are made
    inaccessible and its slots point at a record of the gate, so a pointer that
    escaped by mistake faults when it is read (reported by runtime/fault.h with
@@ -73,6 +89,9 @@ typedef struct mxy_gate {
     int depth;              /* 1 + up's; the heap is 0. -1: the record of a closed gate (debug) */
     int pieces;             /* debug record: chunks still inaccessible */
     const char *loc;        /* the gate's place in the source */
+    int dirty;              /* may hold a reference to something older: drops run */
+    mxy_dropjob *skipped;   /* drops put off while clean */
+    int64_t nskipped, capskipped;
 } mxy_gate;
 
 static MXY_TLS mxy_gate *mxy_gate_top __attribute__((unused));    /* innermost open gate */
@@ -345,10 +364,18 @@ MXY_INLINE void *mxy_gate_bump(mxy_gate *g, size_t n) {
    the room check of string appends; mxy_vzalloc (objects, never resized) doesn't */
 MXY_INLINE size_t mxy_gate_size(const void *p) { return *(const size_t *)((const char *)p - 16); }
 
+MXY_FN void mxy_gate_adopted(void);
+
+/* the span is used up: a heap block among the gate's values */
+__attribute__((noinline, cold)) static void *mxy_gate_heap(mxy_gate *g, size_t n, int zero) {
+    if (g) mxy_gate_adopted();
+    return zero ? mxy_zalloc(n) : mxy_alloc(n);
+}
+
 MXY_FN void *mxy_valloc(size_t n) {
     mxy_gate *g = mxy_gate_target;
     char *p = g ? (char *)mxy_gate_bump(g, n + 16) : NULL;
-    if (!p) return mxy_alloc(n);
+    if (__builtin_expect(!p, 0)) return mxy_gate_heap(g, n, 0);
     *(size_t *)p = n;
     return p + 16;
 }
@@ -356,7 +383,7 @@ MXY_FN void *mxy_valloc(size_t n) {
 MXY_FN void *mxy_vzalloc(size_t n) {
     mxy_gate *g = mxy_gate_target;
     void *p = g ? mxy_gate_bump(g, n ? n : 1) : NULL;
-    if (!p) return mxy_zalloc(n);
+    if (__builtin_expect(!p, 0)) return mxy_gate_heap(g, n, 1);
     return memset(p, 0, n);
 }
 
@@ -390,6 +417,73 @@ MXY_INLINE void mxy_vfree(void *p) {
     free(p);
 }
 
+/* the gate may hold something older from now on: the drops it put off run */
+MXY_FN void mxy_gate_flip(mxy_gate *g) {
+    g->dirty = 1;
+    __atomic_fetch_sub(&mxy_gates_clean, 1, __ATOMIC_RELAXED);
+    mxy_dropjob *jobs = g->skipped;
+    int64_t n = g->nskipped;
+    g->skipped = NULL;
+    g->nskipped = g->capskipped = 0;
+    for (int64_t i = 0; i < n; i++) mxy_drop_deep(jobs[i].p, jobs[i].fn);
+    free(jobs);
+}
+
+/* a retain of p while the allocation target is a clean gate */
+MXY_FN void mxy_gate_saw(const void *p) {
+    mxy_gate *t = mxy_gate_target;
+    if (t && !t->dirty && mxy_gate_depth(mxy_gate_of(p)) < t->depth) mxy_gate_flip(t);
+}
+
+/* something older reaches the code running in the allocation target */
+MXY_FN void mxy_gate_adopted(void) {
+    mxy_gate *t = mxy_gate_target;
+    if (t && !t->dirty) mxy_gate_flip(t);
+}
+
+/* a pointer generated code got from somewhere older: as mxy_gate_saw */
+MXY_INLINE void *mxy_gate_seen(void *p) {
+    MXY_GATE_SEE(p, !p);
+    return p;
+}
+
+/* p (not NULL, not immortal) may be stored where `to` lives: it is at least as
+   old. One strictly older makes `to` hold something older */
+MXY_INLINE int mxy_gate_holds(const void *p, mxy_gate *to) {
+    int d = mxy_gate_depth(mxy_gate_of(p)), td = mxy_gate_depth(to);
+    if (d > td) return 0;
+    if (__builtin_expect(d < td && !to->dirty, 0)) mxy_gate_flip(to);
+    return 1;
+}
+
+/* the drop of p, in a clean gate, put off. The log is drained (and refilled by
+   what that drops) at a million entries, which bounds it and the counts it
+   leaves too high */
+MXY_FN int mxy_gate_put_off(mxy_gate *g, void *p, void (*fn)(void *)) {
+    if (g->nskipped == g->capskipped) {
+        if (g->capskipped >= ((int64_t)1 << 20)) {
+            mxy_dropjob *jobs = g->skipped;
+            int64_t n = g->nskipped;
+            g->skipped = NULL;
+            g->nskipped = g->capskipped = 0;
+            for (int64_t i = 0; i < n; i++) jobs[i].fn(jobs[i].p);
+            free(jobs);
+        }
+        if (g->nskipped == g->capskipped) {
+            g->capskipped = g->capskipped ? g->capskipped * 2 : 256;
+            g->skipped = (mxy_dropjob *)mxy_realloc(g->skipped, (size_t)g->capskipped * sizeof(mxy_dropjob));
+        }
+    }
+    g->skipped[g->nskipped++] = (mxy_dropjob){p, fn};
+    return 1;
+}
+
+MXY_INLINE int mxy_gate_skip(void *p, void (*fn)(void *)) {
+    if (!mxy_gate_in_span(p)) return 0;
+    mxy_gate *g = mxy_gate_of(p);
+    return g && !g->dirty && mxy_gate_put_off(g, p, fn);
+}
+
 MXY_FN void mxy_gate_open(mxy_gate *g, const char *loc) {
     g->top = g->end = NULL;
     g->chunks = NULL;
@@ -398,11 +492,28 @@ MXY_FN void mxy_gate_open(mxy_gate *g, const char *loc) {
     g->depth = g->up ? g->up->depth + 1 : 1;
     g->pieces = 0;
     g->loc = loc;
+    g->skipped = NULL;
+    g->nskipped = g->capskipped = 0;
+#ifdef MXY_GATE_NOSKIP
+    g->dirty = 1;
+#else
+    g->dirty = 0;
+    __atomic_fetch_add(&mxy_gates_clean, 1, __ATOMIC_RELAXED);
+#endif
     mxy_gate_top = mxy_gate_target = g;
 }
 
 MXY_FN void mxy_gate_close(mxy_gate *g) {
     if (mxy_gate_top != g) mxy_panic(g->loc, "gates closed out of order");
+    if (!g->dirty) {
+#if MXY_DEBUG
+        mxy_gate_flip(g); /* the drops run after all, so the leak report sees every object go */
+#else
+        free(g->skipped);
+        g->skipped = NULL;
+        __atomic_fetch_sub(&mxy_gates_clean, 1, __ATOMIC_RELAXED);
+#endif
+    }
 #if MXY_DEBUG
     mxy_gate_bury(g);
 #else
