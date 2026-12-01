@@ -791,8 +791,8 @@ static Type *check_inner(Node **slot, Type *expected) {
     case N_SPAWN: return check_spawn(n, expected);
     case N_LAMBDA: return check_lambda(n, expected);
     case N_RANGE:
-        diag_error(n->loc, "ranges are only valid in for-in loops");
-        return ty_unknown;
+        /* the parser makes a range only in a for-in head, which checks it itself */
+        diag_ice("a range outside a for-in loop reached the type checker");
     case N_CONV: return n->type;
     case N_TRY: return check_try(n);
     case N_UNWRAP: return check_unwrap(n);

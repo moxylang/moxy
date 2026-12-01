@@ -37,7 +37,7 @@ static const DiagCode diag_codes[] = {
     {"E0204", "expected a field declaration"},
     {"E0205", "expected a function call after '|>'"},
     {"E0206", "lambda parameters need names"},
-    {"E0207", "unterminated '\\(' in string interpolation"},
+    {"E0207", NULL}, /* unterminated '\(' in string interpolation: the lexer reports E0102 first */
     {"E0208", "unexpected %s in interpolation"},
     {"E0209", "unexpected end of file in expression"},
     {"E0210", "unexpected '%s' in expression"},
@@ -152,7 +152,7 @@ static const DiagCode diag_codes[] = {
     {"E0435", "'%s' is not a struct defined in Moxy"},
     {"E0436", "cannot infer the type of this initializer"},
     {"E0437", "await needs a Future, found %s"},
-    {"E0438", "ranges are only valid in for-in loops"},
+    {"E0438", NULL}, /* ranges are only valid in for-in loops: only a for-in head can make one */
     {"E0439", "unexpected expression"},
     {"E0440", "unexpected initializer for a struct"},
     {"E0440", "unexpected initializer for an array"},

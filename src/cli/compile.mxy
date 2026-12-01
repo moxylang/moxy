@@ -57,6 +57,8 @@ static char *compile_inner(const char *path, const CompileOpts *o, int *uses_thr
     diag_check();
     GenOptions g = {o->line_directives, o->c_name ? o->c_name : "moxy.c", o->explain, o->cycles, gate_stress_on()};
     char *c = codegen(&g);
+    /* code generation reports a few errors of its own (E0901) */
+    diag_check();
     if (uses_threads) *uses_threads = prog.threads;
     if (has_main) *has_main = prog.main != NULL;
     return c;
