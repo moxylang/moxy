@@ -1,0 +1,369 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* Which values a match covers. Patterns are checked against the arms above them with
+   the usefulness algorithm (Maranget, "Warnings for pattern matching"): an arm that
+   matches nothing new is unreachable, and a match is exhaustive when `_` would match
+   nothing new. Enums, Result, optionals, bool and structs have a finite set of
+   constructors; any other type is open, and only `_` or a binding covers it. */
+
+typedef struct {
+    NodeList *items;
+    int len;
+    int cap;
+} CvRows;
+
+typedef struct {
+    char **items;
+    int len;
+    int cap;
+} CvStrs;
+
+/* a struct's fields in declaration order, the slots a struct pattern fills */
+int pat_slots(Type *s) {
+    Type *u = type_unqual(s);
+    int k = 0;
+    for (int i = 0; i < u->decl->list.len; i++) {
+        Node *f = u->decl->list.items[i];
+        if (f->kind == N_FIELD && f->name) k++;
+    }
+    return k;
+}
+
+Node *pat_slot(Type *s, int slot) {
+    Type *u = type_unqual(s);
+    int k = 0;
+    for (int i = 0; i < u->decl->list.len; i++) {
+        Node *f = u->decl->list.items[i];
+        if (f->kind != N_FIELD || !f->name) continue;
+        if (k++ == slot) return f;
+    }
+    return NULL;
+}
+
+/* how many constructors t has; 0 when its values are open (integers, strings, ...) */
+int pat_ctors(Type *t) {
+    Type *u = type_unqual(t);
+    switch (u->kind) {
+    case TY_ENUM: return u->decl ? u->decl->list.len : 0;
+    case TY_RESULT: case TY_OPT: case TY_BOOL: return 2;
+    case TY_STRUCT: return u->decl && !u->is_union ? 1 : 0;
+    default: return 0;
+    }
+}
+
+int pat_arity(Type *t, int c) {
+    Type *u = type_unqual(t);
+    switch (u->kind) {
+    case TY_ENUM: return ((Node *)u->decl->list.items[c])->params.len;
+    case TY_RESULT: return 1;
+    case TY_OPT: return c == 0;
+    case TY_STRUCT: return pat_slots(u);
+    default: return 0;
+    }
+}
+
+/* the type of constructor c's i-th value */
+Type *pat_sub(Type *t, int c, int i) {
+    Type *u = type_unqual(t);
+    switch (u->kind) {
+    case TY_ENUM: return ((Node *)u->decl->list.items[c])->params.items[i].type->resolved;
+    case TY_RESULT: return c == 0 ? u->base : type_err(u);
+    case TY_OPT: return u->base;
+    case TY_STRUCT: return pat_slot(u, i)->type;
+    default: return ty_unknown;
+    }
+}
+
+static int cv_wild(Node *p) { return !p || p->op == PK_WILD || p->op == PK_BIND; }
+
+/* the constructor p names: >= 0 for a finite type, -1 for a wildcard, -2 for a literal */
+static int cv_head(Node *p) {
+    if (cv_wild(p)) return -1;
+    if (p->op == PK_CTOR) return p->builtin;
+    if (p->op == PK_STRUCT) return 0;
+    return -2;
+}
+
+/* two literals are the same constructor when their keys match (sema sets text) */
+static int cv_same(Node *p, int c, Node *lit) {
+    int h = cv_head(p);
+    if (h != c) return 0;
+    if (c != -2) return 1;
+    return p->text && lit->text && strcmp(p->text, lit->text) == 0;
+}
+
+static Node *cv_sub(Node *p, int i) {
+    if (p->op == PK_CTOR) return i < p->list.len ? p->list.items[i] : NULL;
+    if (p->op == PK_STRUCT)
+        for (int k = 0; k < p->list.len; k++)
+            if (p->list.items[k]->op == i) return p->list.items[k]->a;
+    return NULL;
+}
+
+static NodeList cv_rest(NodeList *row, int from, int pad) {
+    NodeList out = {0};
+    for (int i = 0; i < pad; i++) vec_push(out, NULL);
+    for (int i = from; i < row->len; i++) vec_push(out, row->items[i]);
+    return out;
+}
+
+/* rows whose first pattern is an alternative become one row per alternative */
+static CvRows cv_expand(CvRows *P) {
+    CvRows out = {0};
+    for (int r = 0; r < P->len; r++) {
+        NodeList *row = &P->items[r];
+        Node *h = row->items[0];
+        if (!h || h->op != PK_OR) {
+            vec_push(out, *row);
+            continue;
+        }
+        CvRows alts = {0};
+        for (int k = 0; k < h->list.len; k++) {
+            NodeList alt = cv_rest(row, 0, 0);
+            alt.items[0] = h->list.items[k];
+            vec_push(alts, alt);
+        }
+        CvRows more = cv_expand(&alts);
+        for (int k = 0; k < more.len; k++) vec_push(out, more.items[k]);
+    }
+    return out;
+}
+
+/* the rows that match constructor c (or literal lit), with its values spread out */
+static CvRows cv_specialize(CvRows *P, int c, Node *lit, int arity) {
+    CvRows out = {0};
+    for (int r = 0; r < P->len; r++) {
+        NodeList *row = &P->items[r];
+        Node *h = row->items[0];
+        if (cv_wild(h)) {
+            vec_push(out, cv_rest(row, 1, arity));
+        } else if (cv_same(h, c, lit)) {
+            NodeList nr = cv_rest(row, 1, arity);
+            for (int i = 0; i < arity; i++) nr.items[i] = cv_sub(h, i);
+            vec_push(out, nr);
+        }
+    }
+    return out;
+}
+
+/* the rows that match whatever constructor no row names */
+static CvRows cv_defaults(CvRows *P) {
+    CvRows out = {0};
+    for (int r = 0; r < P->len; r++)
+        if (cv_wild(P->items[r].items[0])) vec_push(out, cv_rest(&P->items[r], 1, 0));
+    return out;
+}
+
+static Type **cv_types(Type *t, int c, int arity, Type **rest, int n) {
+    Type **out = xcalloc((size_t)(arity + n) + 1, sizeof(Type *));
+    for (int i = 0; i < arity; i++) out[i] = pat_sub(t, c, i);
+    for (int i = 0; i < n; i++) out[arity + i] = rest[i];
+    return out;
+}
+
+/* every constructor of t heads some row */
+static int cv_complete(CvRows *P, Type *t) {
+    int n = pat_ctors(t);
+    if (!n) return 0;
+    int *seen = xcalloc((size_t)n, sizeof(int));
+    int got = 0;
+    for (int r = 0; r < P->len; r++) {
+        int h = cv_head(P->items[r].items[0]);
+        if (h >= 0 && h < n && !seen[h]) {
+            seen[h] = 1;
+            got++;
+        }
+    }
+    free(seen);
+    return got == n;
+}
+
+/* q matches a value no row of P matches */
+static int cv_useful(CvRows *P, Type **ts, int n, NodeList *q) {
+    if (n == 0) return P->len == 0;
+    Node *h = q->items[0];
+    if (h && h->op == PK_OR) {
+        for (int k = 0; k < h->list.len; k++) {
+            NodeList alt = cv_rest(q, 0, 0);
+            alt.items[0] = h->list.items[k];
+            if (cv_useful(P, ts, n, &alt)) return 1;
+        }
+        return 0;
+    }
+    CvRows E = cv_expand(P);
+    Type *t = ts[0];
+    int c = cv_head(h);
+    if (c != -1) {
+        int arity = c >= 0 ? pat_arity(t, c) : 0;
+        CvRows S = cv_specialize(&E, c, h, arity);
+        CvRows Q = {0};
+        vec_push(Q, *q);
+        CvRows SQ = cv_specialize(&Q, c, h, arity);
+        return cv_useful(&S, cv_types(t, c, arity, ts + 1, n - 1), arity + n - 1, &SQ.items[0]);
+    }
+    if (cv_complete(&E, t)) {
+        for (int k = 0; k < pat_ctors(t); k++) {
+            int arity = pat_arity(t, k);
+            CvRows S = cv_specialize(&E, k, NULL, arity);
+            NodeList sq = cv_rest(q, 1, arity);
+            if (cv_useful(&S, cv_types(t, k, arity, ts + 1, n - 1), arity + n - 1, &sq)) return 1;
+        }
+        return 0;
+    }
+    CvRows D = cv_defaults(&E);
+    NodeList rest = cv_rest(q, 1, 0);
+    return cv_useful(&D, ts + 1, n - 1, &rest);
+}
+
+/* constructor c of t written as a pattern, with its values */
+static char *cv_render(Type *t, int c, char **subs) {
+    Type *u = type_unqual(t);
+    int arity = pat_arity(t, c);
+    int specific = 0;
+    for (int i = 0; i < arity; i++)
+        if (strcmp(subs[i], "_") != 0) specific = 1;
+    Buf b = {0};
+    switch (u->kind) {
+    case TY_ENUM:
+        buf_fmt(&b, "%s::%s", u->name, ((Node *)u->decl->list.items[c])->name);
+        break;
+    case TY_RESULT:
+        buf_put(&b, c == 0 ? "Ok" : "Err");
+        specific = 1;
+        break;
+    case TY_OPT:
+        buf_put(&b, c == 0 ? "Some" : "None");
+        specific = c == 0;
+        break;
+    case TY_BOOL:
+        buf_put(&b, c ? "true" : "false");
+        break;
+    case TY_STRUCT:
+        if (!specific) return xstrdup("_");
+        buf_fmt(&b, "%s{ ", u->name);
+        for (int i = 0, k = 0; i < arity; i++) {
+            if (strcmp(subs[i], "_") == 0) continue;
+            buf_fmt(&b, "%s.%s = %s", k++ ? ", " : "", pat_slot(u, i)->name, subs[i]);
+        }
+        buf_put(&b, " }");
+        return buf_take(&b);
+    default:
+        return xstrdup("_");
+    }
+    if (specific && arity) {
+        buf_putc(&b, '(');
+        for (int i = 0; i < arity; i++) buf_fmt(&b, "%s%s", i ? ", " : "", subs[i]);
+        buf_putc(&b, ')');
+    }
+    return buf_take(&b);
+}
+
+/* a list of values (one per column) that no row of P matches, or 0 when P covers all */
+static int cv_witness(CvRows *P, Type **ts, int n, CvStrs *out) {
+    if (n == 0) return P->len == 0;
+    CvRows E = cv_expand(P);
+    Type *t = ts[0];
+    int nc = pat_ctors(t);
+    if (cv_complete(&E, t)) {
+        for (int k = 0; k < nc; k++) {
+            int arity = pat_arity(t, k);
+            CvRows S = cv_specialize(&E, k, NULL, arity);
+            CvStrs w = {0};
+            if (!cv_witness(&S, cv_types(t, k, arity, ts + 1, n - 1), arity + n - 1, &w)) continue;
+            vec_push(*out, cv_render(t, k, w.items));
+            for (int i = arity; i < w.len; i++) vec_push(*out, w.items[i]);
+            return 1;
+        }
+        return 0;
+    }
+    CvRows D = cv_defaults(&E);
+    CvStrs w = {0};
+    if (!cv_witness(&D, ts + 1, n - 1, &w)) return 0;
+    char *first = xstrdup("_");
+    int any = 0;
+    for (int r = 0; r < E.len; r++)
+        if (cv_head(E.items[r].items[0]) >= 0) any = 1;
+    if (nc && any) {
+        for (int k = 0; k < nc; k++) {
+            int named = 0;
+            for (int r = 0; r < E.len && !named; r++) named = cv_head(E.items[r].items[0]) == k;
+            if (named) continue;
+            CvStrs blank = {0};
+            for (int i = 0; i < pat_arity(t, k); i++) vec_push(blank, xstrdup("_"));
+            first = cv_render(t, k, blank.items);
+            break;
+        }
+    }
+    vec_push(*out, first);
+    for (int i = 0; i < w.len; i++) vec_push(*out, w.items[i]);
+    return 1;
+}
+
+static NodeList cv_row(Node *p) {
+    NodeList row = {0};
+    vec_push(row, p);
+    return row;
+}
+
+/* The arms of a match, checked in order: errors for arms (and alternatives) that can
+   never run, and for values no arm matches. A guarded arm never covers anything. */
+void match_cover(Node *n, Type *t) {
+    CvRows P = {0};
+    int guards = 0;
+    for (int i = 0; i < n->list.len; i++) {
+        Node *arm = n->list.items[i];
+        Node *p = arm->c;
+        NodeList q = cv_row(p);
+        if (!cv_useful(&P, &t, 1, &q)) {
+            diag_error(arm->loc, "unreachable match arm: the arms above already match every value it does");
+            diag_hint("remove it, or move it above the arm that covers it");
+        } else if (p->op == PK_OR) {
+            CvRows seen = {0};
+            for (int r = 0; r < P.len; r++) vec_push(seen, P.items[r]);
+            for (int k = 0; k < p->list.len; k++) {
+                Node *alt = p->list.items[k];
+                NodeList qa = cv_row(alt);
+                if (!cv_useful(&seen, &t, 1, &qa))
+                    diag_error(alt->loc, "this alternative never matches: earlier patterns cover it");
+                vec_push(seen, qa);
+            }
+        }
+        if (arm->b) guards = 1;
+        else vec_push(P, q);
+    }
+    CvStrs missing = {0};
+    int nc = pat_ctors(t);
+    if (nc) {
+        CvRows E = cv_expand(&P);
+        for (int k = 0; k < nc; k++) {
+            int arity = pat_arity(t, k);
+            CvRows S = cv_specialize(&E, k, NULL, arity);
+            CvStrs w = {0};
+            if (cv_witness(&S, cv_types(t, k, arity, NULL, 0), arity, &w)) vec_push(missing, cv_render(t, k, w.items));
+        }
+    } else {
+        CvStrs w = {0};
+        if (cv_witness(&P, &t, 1, &w)) {
+            Type *u = type_unqual(t);
+            diag_error(n->loc, "match on %s needs a '_ =>' arm", u->kind == TY_STRING ? "strings" : "this value");
+            if (guards) diag_hint("a guarded arm never counts as covering its pattern");
+        }
+        return;
+    }
+    if (!missing.len) return;
+    if (missing.len == 1 && strcmp(missing.items[0], "_") == 0) {
+        char *ts = type_str(t);
+        diag_error(n->loc, "match on %s needs a '_ =>' arm", ts);
+        free(ts);
+        if (guards) diag_hint("a guarded arm never counts as covering its pattern");
+        return;
+    }
+    Buf b = {0};
+    for (int i = 0; i < missing.len; i++) buf_fmt(&b, "%s%s", i ? ", " : "", missing.items[i]);
+    diag_error(n->loc, "match is not exhaustive; missing %s", buf_str(&b));
+    diag_hint(guards ? "add the missing arms or a '_ =>' arm; a guarded arm never counts as covering its pattern"
+                     : "add the missing arms or a '_ =>' arm");
+    buf_free(&b);
+}

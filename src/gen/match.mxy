@@ -2,9 +2,30 @@
 
 #include "index.mxy"
 
-static void gen_bind(Node *id, const char *value, Buf *b, int indent, Loc loc) {
-    Sym *s = id->sym;
-    if (!s) return;
+/* A match becomes an if/else chain over a copy of the value, `m`. Each arm's pattern
+   turns into a condition on m (tags, flags and comparisons joined with &&) and its
+   bindings into declarations of the parts of m they name. A guard joins the arm's
+   condition, reading the bindings straight out of m; a guard that needs statements of
+   its own runs into a flag first. */
+
+typedef struct {
+    Sym **syms;
+    char **values;
+    int len;
+    int cap;
+} PatVals;
+
+static void pv_push(PatVals *v, Sym *s, char *value) {
+    if (v->len >= v->cap) {
+        v->cap = v->cap ? v->cap * 2 : 8;
+        v->syms = xrealloc(v->syms, (size_t)v->cap * sizeof(Sym *));
+        v->values = xrealloc(v->values, (size_t)v->cap * sizeof(char *));
+    }
+    v->syms[v->len] = s;
+    v->values[v->len++] = value;
+}
+
+static void gen_bind(Sym *s, const char *value, Buf *b, int indent, Loc loc) {
     if (managed(s->type) && s->mutated) {
         line_at(b, indent, loc, "%s = %s;", cdecl(s->type, s->cname), retain_of(s->type, value));
         add_cleanup_var(s->cname, s->type, s);
@@ -14,39 +35,152 @@ static void gen_bind(Node *id, const char *value, Buf *b, int indent, Loc loc) {
     }
 }
 
-static char *arm_cond(Node *arm, Type *st, const char *m, Ctx *c) {
-    Type *u = type_unqual(st);
-    if (u->kind == TY_ENUM) {
-        char *variant = xfmt("%s_%s", u->cname, arm->d ? arm->d->name : "?");
-        return u->simple ? xfmt("%s == %s", m, variant) : xfmt("%s.tag == %s", m, variant);
-    }
-    if (u->kind == TY_RESULT) return xfmt(arm->op == 0 ? "%s.ok" : "!%s.ok", m);
-    if (u->kind == TY_OPT) {
-        if (type_opt_ptr(u)) return xfmt(arm->op == 0 ? "%s != NULL" : "%s == NULL", m);
-        return xfmt(arm->op == 0 ? "%s.some" : "!%s.some", m);
-    }
-    char *v = gen_value(arm->b, c);
-    if (u->kind == TY_STRING) return xfmt("mxy_str_eq(%s, %s)", m, v);
-    return xfmt("%s == (%s)", m, v);
-}
+/* an operand that needs no parentheses next to == or ?: */
+static int pt_simple(const char *s) { return !strpbrk(s, " ?:|&<>=+*/%^!~,"); }
 
-static void arm_bindings(Node *arm, Type *st, const char *m, Buf *b, int indent) {
-    Type *u = type_unqual(st);
-    if (u->kind == TY_ENUM && arm->d) {
-        for (int i = 0; i < arm->list.len && i < arm->d->params.len; i++) {
-            char *v = xfmt("%s.%s.%s", m, arm->d->name, arm->d->params.items[i].name);
-            gen_bind(arm->list.items[i], v, b, indent, arm->loc);
-        }
-    } else if (u->kind == TY_RESULT && arm->list.len) {
-        gen_bind(arm->list.items[0], xfmt(arm->op == 0 ? "%s.val" : "%s.err", m), b, indent, arm->loc);
-    } else if (u->kind == TY_OPT && arm->op == 0 && arm->list.len) {
-        gen_bind(arm->list.items[0], type_opt_ptr(u) ? xstrdup(m) : xfmt("%s.val", m), b, indent, arm->loc);
-    }
-}
-
-static int exhaustive_kind(Type *t) {
+/* constructor c's value i, inside the value at path */
+static char *pt_path(Type *t, int c, int i, const char *path) {
     Type *u = type_unqual(t);
-    return u->kind == TY_ENUM || u->kind == TY_RESULT || u->kind == TY_BOOL || u->kind == TY_OPT;
+    switch (u->kind) {
+    case TY_ENUM: {
+        Node *v = u->decl->list.items[c];
+        return xfmt("%s.%s.%s", path, v->name, v->params.items[i].name);
+    }
+    case TY_RESULT: return xfmt(c == 0 ? "%s.val" : "%s.err", path);
+    case TY_OPT: return type_opt_ptr(u) ? xstrdup(path) : xfmt("%s.val", path);
+    case TY_STRUCT: return xfmt(u->is_ref ? "%s->%s" : "%s.%s", path, pat_slot(u, i)->name);
+    default: return xstrdup(path);
+    }
+}
+
+/* the value at path was built by constructor c */
+static char *pt_ctor_test(Type *t, int c, const char *path) {
+    Type *u = type_unqual(t);
+    switch (u->kind) {
+    case TY_ENUM: {
+        Node *v = u->decl->list.items[c];
+        return u->simple ? xfmt("%s == %s_%s", path, u->cname, v->name) : xfmt("%s.tag == %s_%s", path, u->cname, v->name);
+    }
+    case TY_RESULT: return xfmt(c == 0 ? "%s.ok" : "!%s.ok", path);
+    case TY_OPT:
+        if (type_opt_ptr(u)) return xfmt(c == 0 ? "%s != NULL" : "%s == NULL", path);
+        return xfmt(c == 0 ? "%s.some" : "!%s.some", path);
+    case TY_BOOL: return c ? xstrdup(path) : xfmt("!%s", path);
+    default: return NULL;
+    }
+}
+
+/* an operand of && that binds looser than it */
+static char *pt_group(char *s) { return strstr(s, "||") || strchr(s, '?') ? xfmt("(%s)", s) : s; }
+
+/* a && b, either may be NULL (always true) */
+static char *pt_and(char *a, char *b) {
+    if (!a) return b;
+    if (!b) return a;
+    return xfmt("%s && %s", pt_group(a), pt_group(b));
+}
+
+static char *pt_test(Node *p, Type *t, const char *path, Ctx *c);
+
+static char *pt_subs_test(Node *p, Type *t, const char *path, Ctx *c) {
+    char *cond = NULL;
+    if (p->op == PK_CTOR)
+        for (int i = 0; i < p->list.len && i < pat_arity(t, p->builtin); i++)
+            cond = pt_and(cond, pt_test(p->list.items[i], pat_sub(t, p->builtin, i), pt_path(t, p->builtin, i, path), c));
+    if (p->op == PK_STRUCT)
+        for (int i = 0; i < p->list.len; i++) {
+            Node *d = p->list.items[i];
+            cond = pt_and(cond, pt_test(d->a, pat_sub(t, 0, d->op), pt_path(t, 0, d->op, path), c));
+        }
+    return cond;
+}
+
+/* the condition under which p matches the value at path, or NULL when it always does */
+static char *pt_test(Node *p, Type *t, const char *path, Ctx *c) {
+    switch (p->op) {
+    case PK_CTOR:
+        return pt_and(pt_ctor_test(t, p->builtin, path), pt_subs_test(p, t, path, c));
+    case PK_STRUCT:
+        return pt_subs_test(p, t, path, c);
+    case PK_LIT: {
+        char *v = gen_value(p->a, c);
+        if (type_unqual(t)->kind == TY_STRING) return xfmt("mxy_str_eq(%s, %s)", path, v);
+        return xfmt("%s == %s", path, pt_simple(v) ? v : xfmt("(%s)", v));
+    }
+    case PK_OR: {
+        Buf b = {0};
+        for (int k = 0; k < p->list.len; k++) {
+            char *alt = pt_test(p->list.items[k], t, path, c);
+            if (!alt) {
+                buf_free(&b);
+                return NULL;
+            }
+            buf_fmt(&b, "%s%s", k ? " || " : "", strstr(alt, "&&") ? xfmt("(%s)", alt) : alt);
+        }
+        return buf_take(&b);
+    }
+    default:
+        return NULL;
+    }
+}
+
+static void pt_binds(Node *p, Type *t, const char *path, Ctx *c, PatVals *out) {
+    switch (p->op) {
+    case PK_BIND:
+        if (p->sym) pv_push(out, p->sym, xstrdup(path));
+        break;
+    case PK_CTOR:
+        for (int i = 0; i < p->list.len && i < pat_arity(t, p->builtin); i++)
+            pt_binds(p->list.items[i], pat_sub(t, p->builtin, i), pt_path(t, p->builtin, i, path), c, out);
+        break;
+    case PK_STRUCT:
+        for (int i = 0; i < p->list.len; i++) {
+            Node *d = p->list.items[i];
+            pt_binds(d->a, pat_sub(t, 0, d->op), pt_path(t, 0, d->op, path), c, out);
+        }
+        break;
+    case PK_OR: {
+        /* each binding takes its value from whichever alternative matched:
+           t0 ? v0 : t1 ? v1 : v2 */
+        int n = p->list.len;
+        PatVals *alts = xcalloc((size_t)n, sizeof(PatVals));
+        char **tests = xcalloc((size_t)n, sizeof(char *));
+        for (int k = 0; k < n; k++) {
+            pt_binds(p->list.items[k], t, path, c, &alts[k]);
+            if (alts[0].len) tests[k] = pt_test(p->list.items[k], t, path, c);
+        }
+        for (int i = 0; i < alts[0].len; i++) {
+            Sym *s = alts[0].syms[i];
+            char *value = NULL;
+            for (int k = n - 1; k >= 0; k--) {
+                char *v = NULL;
+                for (int j = 0; j < alts[k].len; j++)
+                    if (alts[k].syms[j] == s) v = alts[k].values[j];
+                if (!v) continue;
+                if (!pt_simple(v)) v = xfmt("(%s)", v);
+                value = !value || !tests[k] ? v : xfmt("%s ? %s : %s", tests[k], v, value);
+            }
+            pv_push(out, s, value);
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+/* the guard's code, with each binding read from where the pattern found it */
+static char *pt_guard(Node *guard, PatVals *vals, Ctx *c) {
+    char **saved = xcalloc((size_t)vals->len + 1, sizeof(char *));
+    for (int i = 0; i < vals->len; i++) {
+        saved[i] = vals->syms[i]->cname;
+        const char *v = vals->values[i];
+        vals->syms[i]->cname = pt_simple(v) ? xstrdup(v) : xfmt("(%s)", v);
+    }
+    char *cond = cond_text(guard, gen_value(guard, c));
+    for (int i = 0; i < vals->len; i++) vals->syms[i]->cname = saved[i];
+    free(saved);
+    return cond;
 }
 
 /* `match *self` in a method that never writes through self reads the receiver in place.
@@ -56,6 +190,8 @@ static int self_in_place(Node *e) {
     Node *id = e->a;
     return id->kind == N_IDENT && id->sym && id->sym->is_self && !id->sym->mutated;
 }
+
+static int ctx_busy(Ctx *c) { return c->pre.len || c->temps.len; }
 
 void gen_match(Node *n, Buf *b, int indent) {
     Type *st = n->a->type;
@@ -81,34 +217,56 @@ void gen_match(Node *n, Buf *b, int indent) {
     ctx_release(&c, b);
     ctx_free(&c);
     if (owned) add_cleanup_var(m, st, NULL);
-    int opened = 0;
+    int opened = 0, nested = 0;
     for (int i = 0; i < n->list.len; i++) {
         Node *arm = n->list.items[i];
-        int wildcard = arm->name && strcmp(arm->name, "_") == 0;
-        /* sema proved the match exhaustive, so the final arm needs no test */
-        int last = i == n->list.len - 1;
-        if (last && !wildcard && exhaustive_kind(st)) wildcard = 2;
-        if (wildcard) {
-            if (opened) raw_line(b, in, "} else {");
-            else raw_line(b, in, "{");
+        /* sema proved the match exhaustive, so the last unguarded arm needs no test */
+        int last = i == n->list.len - 1 && !arm->b;
+        int base = in + (opened ? 1 : 0);
+        Ctx pc, gc;
+        ctx_init(&pc, base);
+        char *test = last ? NULL : pt_test(arm->c, st, m, &pc);
+        ctx_init(&gc, base + (test ? 1 : 0));
+        PatVals vals = {0};
+        pt_binds(arm->c, st, m, &pc, &vals);
+        char *guard = arm->b ? pt_guard(arm->b, &vals, &gc) : NULL;
+        if (!ctx_busy(&pc) && !ctx_busy(&gc)) {
+            char *cond = pt_and(test, guard);
+            if (!cond) raw_line(b, in, opened ? "} else {" : "{");
+            else line_at(b, in, arm->loc, opened ? "} else if (%s) {" : "if (%s) {", cond);
+            last = !cond;
         } else {
-            Ctx pc;
-            ctx_init(&pc, in);
-            char *cond = arm_cond(arm, st, m, &pc);
+            if (opened) {
+                raw_line(b, in, "} else {");
+                nested++;
+            }
+            in = base;
+            char *flag = fresh("g");
+            line_at(b, in, arm->loc, "bool %s = 0;", flag);
             if (pc.pre.len) buf_put(b, buf_str(&pc.pre));
-            ctx_free(&pc);
-            line_at(b, in, arm->loc, opened ? "} else if (%s) {" : "if (%s) {", cond);
+            int deeper = test ? 1 : 0;
+            if (test) line_at(b, in, arm->loc, "if (%s) {", test);
+            if (gc.pre.len) buf_put(b, buf_str(&gc.pre));
+            line_at(b, in + deeper, arm->loc, "%s = %s;", flag, guard ? xfmt("(%s) ? 1 : 0", guard) : "1");
+            ctx_release(&gc, b);
+            if (test) raw_line(b, in, "}");
+            ctx_release(&pc, b);
+            line_at(b, in, arm->loc, "if (%s) {", flag);
+            last = 0;
         }
+        ctx_free(&pc);
+        ctx_free(&gc);
         opened = 1;
         gscope_push(GS_BLOCK);
-        arm_bindings(arm, st, m, b, in + 1);
+        for (int k = 0; k < vals.len; k++) gen_bind(vals.syms[k], vals.values[k], b, in + 1, arm->loc);
         Node *body = arm->a;
         if (body->kind == N_BLOCK) gen_block_body(&body->list, b, in + 1);
         else gen_stmt(body, b, in + 1);
         gscope_pop(b, in + 1);
-        if (wildcard == 1) break;
+        if (last) break;
     }
     if (opened) raw_line(b, in, "}");
-    gscope_pop(b, in);
+    for (; nested > 0; nested--) raw_line(b, --in, "}");
+    gscope_pop(b, indent + 1);
     raw_line(b, indent, "}");
 }

@@ -154,7 +154,7 @@ static int lv_match(Node *s, int out, int straight, int later) {
     int arms = out;
     for (int i = 0; i < s->list.len; i++) {
         Node *arm = s->list.items[i];
-        if (lv_stmt(arm->a, pinned || out, 0, 0) || reads(arm->b)) arms = 1;
+        if (lv_stmt(arm->a, pinned || out, 0, 0) || reads(arm->b) || reads(arm->c)) arms = 1;
     }
     if (!pinned) consider(s, s->a, !arms, straight, later || own_count(s, lv_x) > own_count(s->a, lv_x), 0);
     return reads(s->a) || arms;
