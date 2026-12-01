@@ -45,8 +45,8 @@ enum Event { Click(int x, int y), Key(string name), Quit }
 impl ToJson for Event {
     Json to_value() {
         match *self {
-            Click(x, y) => return Json::Obj({"click": Json::Arr([json_of(x), json_of(y)])}),
-            Key(name) => return Json::Obj({"key": json_of(name)}),
+            Click(x, y) => return Json::Obj({ "click": Json::Arr([json_of(x), json_of(y)]) }),
+            Key(name) => return Json::Obj({ "key": json_of(name) }),
             Quit => return Json::Str("quit"),
         }
     }
@@ -100,7 +100,7 @@ struct Package { string name; Version version; Event[] events; }
 
 void main() {
     Shape s = Shape{ .name = "tri", .outline = [Point{ .x = 0, .y = 0 }, Point{ .x = 4, .y = 0 }, Point{ .x = 0, .y = 3 }],
-                     .color = Color::Blue, .weight = 2.5, .tags = {"sides": 3, "corners": 3} };
+        .color = Color::Blue, .weight = 2.5, .tags = { "sides": 3, "corners": 3 } };
     string text = to_json(s);
     print(text);
     print(to_json_pretty(Point{ .x = 1, .y = -1 }));
@@ -115,7 +115,7 @@ void main() {
 
     // ref structs, linked and nested
     Tree tree = Tree{ .name = "root", .nodes = [Node{ .label = "a" }, Node{ .label = "b", .next = Node{ .label = "b2" } }],
-                      .subtrees = [Tree{ .name = "leaf" }] };
+        .subtrees = [Tree{ .name = "leaf" }] };
     string tt = to_json(tree);
     print(tt);
     Tree t2 = from_json<Tree>(tt).unwrap();
@@ -123,7 +123,7 @@ void main() {
 
     // every integer width, with range checks
     Ints n = Ints{ .a = -128, .b = 255, .c = -32768, .d = 65535, .e = -2147483647 - 1, .f = 4294967295u, .g = -9223372036854775807LL - 1,
-                   .h = 9223372036854775807ULL, .i = 5, .j = 7, .k = 0.5 };
+        .h = 9223372036854775807ULL, .i = 5, .j = 7, .k = 0.5 };
     string nt = to_json(n);
     print(nt);
     Ints n2 = from_json<Ints>(nt).unwrap();

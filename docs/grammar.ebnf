@@ -222,9 +222,11 @@ qualifier  = "const" | "volatile" | "restrict" ;
 
 type_ref   = type_path | moxy_type | dyn_type | reflect_type ;
 
-reflect_type = IDENT "." "type" ;
-             (* only when IDENT is the variable of an enclosing static for:
-                f.type tmp = v.[f];  (f.type)0  sizeof(f.type) *)
+reflect_type = IDENT "." ( "type" | "elem" | "key" | "value" ) ;
+             (* "type" only when IDENT is the variable of an enclosing static for:
+                f.type tmp = v.[f];  (f.type)0  sizeof(f.type)
+                "elem", "key" and "value" only when IDENT is a type parameter in scope:
+                T.elem x = ...;  json_decode<T.elem>(j)  *)
 
 type_path  = IDENT { "::" IDENT } [ type_args ] ;   (* type_args: generic types only *)
              (* a known type name: a struct/union/enum tag or typedef seen
@@ -371,8 +373,11 @@ static_cond = expr ;
 
 (* Reflection properties are ordinary member accesses on a type or a
    static for variable, resolved by sema: T.name T.fields T.variants,
-   xs.len, f.name f.index f.type, c.name c.index c.fields. A generic
-   instance can be the base: Pair<int, string>.fields. *)
+   xs.len, f.name f.index f.type, c.name c.index c.fields, and the kind
+   queries T.is_struct T.is_enum T.is_simple T.is_list T.is_map
+   T.is_optional T.is_bool T.is_int T.is_unsigned T.is_float (0 or 1) and the
+   types T.elem T.key T.value. A generic instance can be the base:
+   Pair<int, string>.fields. *)
 
 
 (* ---- 7. match ------------------------------------------------------ *)

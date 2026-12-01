@@ -20,3 +20,8 @@ void shuffle<T>(Rng *r, T[] *xs) {
     int *p = (int *)&a;
     *p = 1;
 }
+
+int probe<T>(T xs) {
+    static if (T.is_list) { T.elem e; return first_of<T.elem>(xs) + second<f.type>(e); }
+    return 0;
+}

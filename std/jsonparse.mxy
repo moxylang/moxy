@@ -228,7 +228,8 @@ impl JsonParser {
             // accumulate as a negative number so -9223372036854775808 fits
             long long acc = 0;
             bool fits = true;
-            for i in (neg ? 1 : 0)..text.len {
+            long first = neg ? 1 : 0;
+            for i in first..text.len {
                 int dg = (int)text[i] - '0';
                 if (acc < (-9223372036854775807LL - 1 + dg) / 10) {
                     fits = false;
