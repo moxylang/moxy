@@ -1,0 +1,20 @@
+// `await f()?` is `(await f())?`, as Swift's `try await f()`; so is `!`
+Future<Result<int>> half(int v) {
+    if (v % 2 != 0) { return Err("odd"); }
+    return Ok(v / 2);
+}
+
+Future<int?> maybe(int v) { return v < 0 ? null : v; }
+
+Result<int> quarter(int v) {
+    int h = await half(v)?;
+    return Ok(await half(h)?);
+}
+
+void main() {
+    print(quarter(8).unwrap());
+    print(quarter(6).is_err());
+    print(await maybe(3)!);
+    Future<int?> f = maybe(4);
+    print(await(f)! + 1);
+}
