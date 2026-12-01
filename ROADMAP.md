@@ -90,7 +90,7 @@ Full design, measurements and rationale: [docs/design/memory.md](docs/design/mem
 - [x] Static cycle check: warn when a `ref struct` type can reach itself through strong fields only, with a fix-it suggesting `weak`. One million two-node cycles leak 130 MB silently today. A field marked `strong` silences it; 0 warnings across the repo's own 15 `ref struct` types.
 - [x] Debug-build leak report at exit: every live `ref struct` with its allocation site. Costs about 35% time and 40% memory on binary-trees in debug builds; release is unchanged.
 - [x] `unowned` references for back-pointers that are known to outlive their holder, checked in debug builds.
-- [ ] Optional cycle collector (`--cycles`, trial deletion on `ref struct` only) if real programs still need it after the static check. Not before.
+- [x] Optional cycle collector (`--cycles`, trial deletion on `ref struct` only) if real programs still need it after the static check. Not before. Opt-in, with no change to programs built without it (same object code). A million two-node cycles: 63 MB leaked without, 3.9 MB peak with. Costs 16% on binarytrees and 23% on listchurn with the flag; shared objects are never collected. See docs/book/memory.md.
 
 ### Checkpoint
 

@@ -7,7 +7,7 @@ Moxy manages memory automatically. You never call `malloc` or `free` for Moxy va
 - `string`, `T[]` (lists) and `map[K, V]` are **values**. Assigning or passing one gives the other side its own copy, the way an `int` works. Copies are cheap because they share storage until one side writes (copy-on-write).
 - `ref struct` types are **shared objects**. Every variable that holds one points at the same object, and the object is freed when the last reference disappears.
 - `weak` fields point at a ref object without keeping it alive. Use them for back-pointers (parent, owner, delegate) so cycles can't keep objects alive forever. `unowned` fields do the same with no counting at all, for back-pointers whose object always outlives the holder.
-- The compiler warns about `ref struct` types that can form a strong cycle, and debug builds list the objects still alive when `main` returns.
+- The compiler warns about `ref struct` types that can form a strong cycle, and debug builds list the objects still alive when `main` returns. Programs that would rather not break every cycle by hand can build with `--cycles`, which adds a collector for `ref struct` cycles ([The cycle collector](#the-cycle-collector---cycles)).
 - Closures, futures and `Result<T>` are managed the same way.
 - `defer` runs a statement when the current scope ends (however it ends), for resources Moxy doesn't own, such as files, sockets and locks.
 - Plain C is untouched: pointers, `malloc`, arrays and structs of C types behave exactly as they do in C.
@@ -72,7 +72,7 @@ Moxy follows Swift's model: **automatic reference counting with value semantics 
 The trade-offs are honest ones:
 
 - Retain and release cost an increment and a decrement, atomic ones for values that crossed a thread boundary (about 14 ns a pair against 2 to 5 ns on an M1 Max). The compiler skips them for borrowed values (parameters that aren't modified, loop variables, temporaries consumed in place), moves a variable at its last use instead of copying it, and reuses memory it holds alone ([What the compiler removes](#what-the-compiler-removes)); the remaining cost is small next to the allocation it protects.
-- A strong reference cycle between `ref struct` objects leaks unless one side is `weak` or `unowned`. There's no cycle collector; the compiler warns about the likely cycles and debug builds report what leaked ([Cycles](#cycles)).
+- A strong reference cycle between `ref struct` objects leaks unless one side is `weak` or `unowned`. By default there's no cycle collector; the compiler warns about the likely cycles and debug builds report what leaked. `--cycles` turns on an opt-in collector for the programs that want one ([Cycles](#cycles)).
 - Writing to a shared list copies it once. That's the price of value semantics, and you can avoid it by keeping one owner.
 
 ## The rules
@@ -148,7 +148,7 @@ Strings are immutable. Operations that "change" a string return a new one. The o
 
 ### Cycles
 
-Reference counting can't free objects that hold each other: a parent that owns its children and children that point strongly back at the parent keep each other's counts above zero forever. One million two-node cycles leak 130 MB without a word. Moxy has three tools for this.
+Reference counting can't free objects that hold each other: a parent that owns its children and children that point strongly back at the parent keep each other's counts above zero forever. One million two-node cycles leak about 63 MB (release build) without a word. Moxy has three tools for this, and an opt-in collector for when they aren't enough.
 
 #### The cycle warning
 
@@ -214,6 +214,50 @@ panic: read through a dead unowned reference
 A generation check was the alternative: it needs a word in every object's header (the header is 16 bytes and full) or a side table, and the memory still can't be reused while a stale pointer might be read. The tombstone reuses the weak count the header already has and costs nothing in release builds. In release builds a dead `unowned` read is a use-after-free, as in C, so test in debug.
 
 `unowned` is only allowed in `ref struct`s.
+
+#### The cycle collector (`--cycles`)
+
+```sh
+moxy run --cycles app.mxy
+moxy build --cycles app.mxy
+moxy test --cycles tests
+```
+
+or, for a project, in `moxy.yaml`:
+
+```yaml
+build:
+  cycles: true
+```
+
+With `--cycles`, objects that only hold each other are found and freed while the program runs. It is for programs whose object graphs are cyclic by nature and where finding every back-pointer is more trouble than it is worth: UI trees whose views point at their window and whose handlers capture the view they belong to, observers that hold the thing they observe, graphs. Without the flag nothing changes: the generated program compiles to the same machine code as before, byte for byte.
+
+How it works. It is synchronous trial deletion (Bacon and Rajan, 2001) over `ref struct` objects only. When a release leaves an object with references, that object may now be held only by a cycle, so it goes in a buffer of possible roots. When the buffer reaches 10,000 entries (or the number of live objects the last collection looked at, if that is larger) the next `ref struct` allocation runs a collection: it subtracts every reference the buffered objects and what they reach hold on each other; whatever still has references left is reached from outside and stays; the rest is garbage. A collection also runs when `main` returns, before the leak report, and on a worker thread when a task ends. `cycles::collect()` from `std/cycles.mxy` runs one now and returns how many objects it freed.
+
+What it covers:
+
+- Cycles of any length and shape between `ref struct` objects, including an object that holds itself.
+- Cycles that close through what a field holds: lists, maps, optionals, enum payloads, value structs, `Result`s, closures (their captures) and `dyn` values.
+- `weak` fields into a collected cycle read as `null` afterwards, as for an object freed by counting. `unowned` fields into it are dead, and debug builds still panic on a read.
+- `Drop`. All objects in a garbage cycle are dropped together, in this order: every `Drop` in the cycle runs first, with all fields intact (a `Drop` may read its peers' strong and `unowned` fields; `weak` references to anything in the cycle already read as `null`); then every field of every object is released, so what only the cycle held is freed after all of the cycle's `Drop`s; then the memory. The order among the cycle's own `Drop`s is the order the collector found them in; don't depend on it. A `Drop` that stores a reference to an object in the cycle somewhere else (resurrecting it) panics: its fields are about to go.
+
+What it doesn't cover:
+
+- **Objects other threads can reach.** A `shared ref struct` that crossed into a task, and everything reachable from it, is never collected: another thread could change its counts during a collection. Cycles of shared objects still need `weak` or breaking by hand. Each thread collects only the objects it made and buffered.
+- **A list, map or closure held twice.** The collector looks into a list, map, closure or `dyn` value only when the object holds it alone. If another variable holds the same list too, what's in it counts as reachable from outside, which is the safe answer; the object is looked at again at later collections, and the cycle is freed once the other holder lets go. Two objects in the same cycle sharing one list (a copy that was never written) keep that cycle forever.
+- **Channels and futures** are not looked into, so a cycle that closes through a value waiting in a channel or a future's result is not found.
+- **Types the compiler proves can't cycle** are never looked at: a type that can't reach itself through strong fields and holds no closure or `dyn` value. Their objects carry no extra word and are never buffered.
+- **Garbage another thread still has buffered when `main` returns** (a worker in the middle of a task) is not collected, and the leak report may list it. Workers collect when each task ends.
+
+What it costs. Objects of types that can be part of a cycle carry one more word after their fields (their colour and whether they are buffered); the 16-byte header doesn't change. A release that leaves such an object with references costs a check and, the first time, a buffer append and a weak reference. Collections walk what the buffered objects reach. Measured on an M1 Max under load (load average 10 to 16), `moxy build --release`:
+
+| | without `--cycles` | with `--cycles` |
+|---|---|---|
+| binary-trees (depth 16) | 158 ms, 9.8 MB peak | 183 ms (+16%), 13.9 MB peak |
+| list churn (10,000 nodes x 400) | 102 ms, 2.1 MB | 125 ms (+23%), 2.7 MB |
+| 1,000,000 two-node cycles | 25 ms, 63 MB peak, all leaked | 103 ms, 3.9 MB peak, all freed |
+
+Both benchmarks are worst cases: every object is a candidate (a `Node` that holds a `Node` can form a ring) and nothing in them is ever cyclic. The `weak` fix stays the cheaper one; `--cycles` is for when it isn't practical.
 
 ### Closures
 
@@ -296,5 +340,4 @@ On macOS, `leaks --atExit -- ./program` gives the same answer as LeakSanitizer.
 ## Future work
 
 - **Fewer retain/release pairs.** Parameters passed owned (+1) where the callee changes them, so a caller's last use can hand over a unique value; reuse across loop rounds (`T t = T{...}` in a loop body), not only in one assignment.
-- **Optional cycle collection** for `ref struct` objects (as in Nim's ORC), for programs that would rather not think about `weak`, if the cycle warning turns out not to be enough.
 - **Custom allocators and arenas** for C-heavy code that wants bulk freeing.

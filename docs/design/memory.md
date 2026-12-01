@@ -1,6 +1,6 @@
 # Memory model design
 
-Status: proposal, 2026-11-30. The user-facing rules live in [docs/book/memory.md](../book/memory.md); this page is about where they go next and why.
+Status: proposal, 2026-11-30; the cycle collector (the last item under [Cycles](#cycles)) shipped 2026-12-01 as `--cycles`. The user-facing rules live in [docs/book/memory.md](../book/memory.md); this page is about where they go next and why.
 
 ## Goal
 
@@ -116,6 +116,18 @@ No collector by default. Instead:
 - **Debug leak report:** debug builds track live `ref struct`s and print any still alive at exit, with their allocation sites.
 - **`unowned`:** a back-pointer with no weak-count bookkeeping, checked in debug builds.
 - **Collector last:** an opt-in trial-deletion pass over `ref struct`s only (`--cycles`), built only if real programs still need it after the warning.
+
+  Built (runtime/cycle.h). Decisions, and why:
+
+  - *Zero cost without the flag.* The collector is appended to the runtime only under `--cycles`; the hooks elsewhere in the runtime are `#ifdef MXY_CYCLES`. Without the flag every program compiles to the same object code as before (checked on the benchmarks and 87 test programs, `-O0` and `-O2`).
+  - *Header unchanged.* The 16-byte header has no free bits, and the debugger reads it. Per-object state (colour, buffered) is a word after the fields, and after the allocation site in debug builds, present only on types that can be in a cycle. A side table would cost a hash lookup on every buffered release.
+  - *Candidates.* A type is one when it can reach itself through strong fields (one-way recursion counts: a `Node` with a `Node? next` can form a ring) or holds a closure or `dyn` value anywhere, since what those capture is out of sight. The descriptor gets a pointer to a `mxy_cyc` (field release and `Drop` apart); other types are never buffered.
+  - *Children come from the share helpers.* Marking a value shared already walks every value shape (lists, maps, optionals, enums, value structs, closures, `dyn`). Under `--cycles` those helpers are generated even without threads, and a thread-local visitor turns marking into looking: `mxy_rc_mark` reports instead of marking, `mxy_obj_share` hands the object to the collector, weak and unowned fields are skipped. A container held more than once is not looked into (it may be held from outside); the root is kept for the next collection.
+  - *When.* Never inside a release: between a release and the store after it a field can name an object it no longer counts. At a `ref struct` allocation once the buffer passes its limit (10,000, raised to the live objects the last collection walked), when `main` returns, when a pool task ends, and on `cycles::collect()`.
+  - *Freeing.* Garbage is held, its internal counts restored, then every `Drop` runs with all fields intact, then every field is released, then memory is freed (or tombstoned for weak references). Weak loads of garbage return null from the moment it is found. A `Drop` that resurrects garbage panics.
+  - *Threads.* Only unshared objects are candidates, buffers are thread-local, and a shared object counts as an outside reference. Shared cycles are not collected.
+
+  Measured (release, M1 Max, load average 10 to 16): binary-trees 158 to 183 ms (+16%), list churn 102 to 125 ms (+23%), peak memory +42% and +29% (the extra word); a million two-node cycles 63 MB leaked without, 3.9 MB peak with.
 
 ## Order and checkpoints
 

@@ -796,6 +796,10 @@ Node? p = n.parent;
 if (p != null) { print(p.name); }
 ```
 
+### Cycle collection
+
+`--cycles` on `moxy build`, `moxy run`, `moxy test` and `moxy emit`, or `cycles: true` under `build:` in `moxy.yaml`, builds the program with a collector for `ref struct` cycles. Without it the program is compiled exactly as before. `std/cycles.mxy` has `cycles::collect()` (collect this thread's garbage cycles now; returns how many objects were freed) and `cycles::enabled()`; without the collector they return 0 and `false`. What it covers, the order it runs `Drop` in, and what it costs: [Memory management](memory.md#the-cycle-collector---cycles).
+
 ### Non-optional `ref struct`
 
 A `Node` is never null. Fields of `ref struct` type that aren't optional must be set in the struct literal, and a `Node` variable needs a value. In the 0.4 release, a non-optional `ref struct` that may be null is a warning, not yet an error, reported at the declaration that should be optional, with a fix-it (also offered by the language server) that adds the `?`:
@@ -1409,6 +1413,7 @@ Include with `#include "std/<module>.mxy"`.
 | `std/http.mxy` | `HttpServer` with routes and a task per connection, `http_serve`, `http_get`, `http_post`, `http_request`, `HttpRequest`, `HttpResponse`, `HttpError` (see [std/http](#stdhttp)) |
 | `std/test.mxy` | `assert_eq_int`, `assert_eq_float`, `assert_eq_str`, `assert_true`, `assert_false` |
 | `std/debug.mxy` | `todo`, `unreachable` |
+| `std/cycles.mxy` | `namespace cycles`: `collect`, `enabled`, for programs built with `--cycles` (see [Cycle collection](#cycle-collection)) |
 
 ### std/hash
 

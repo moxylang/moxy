@@ -210,7 +210,7 @@ Node leaf = Node{ .name = "leaf", .parent = root };
 root.children.push(leaf);
 ```
 
-`ref struct` objects are shared and freed when the last reference goes. `weak` references break cycles.
+`ref struct` objects are shared and freed when the last reference goes. `weak` references break cycles; `--cycles` (or `cycles: true` under `build:` in `moxy.yaml`) adds a collector for the cycles you'd rather not break by hand ([docs/book/memory.md](docs/book/memory.md#the-cycle-collector---cycles)).
 
 ### Cleanup and concurrency
 
@@ -272,9 +272,9 @@ dependencies:
 | `moxy search [words]` | search the package index by name, description and keywords |
 | `moxy publish [--index-dir dir]` | check the project and write its index entry (you open the pull request) |
 | `moxy remove <name>`, `moxy update` | remove or refresh dependencies |
-| `moxy build [--release] [--target t]` | build `src/main.mxy` (bin) or `src/lib.mxy` (lib) |
-| `moxy run [--release] [-- args]` | build and run |
-| `moxy test [--target t]` | run `tests/` (only built, not run, for a target this machine can't run) |
+| `moxy build [--release] [--cycles] [--target t]` | build `src/main.mxy` (bin) or `src/lib.mxy` (lib) |
+| `moxy run [--release] [--cycles] [-- args]` | build and run |
+| `moxy test [--cycles] [--target t]` | run `tests/` (only built, not run, for a target this machine can't run) |
 | `moxy clean [--cache] [--dry-run]` | remove `build/`; `--cache` also empties `~/.cache/moxy`; `--dry-run` shows what would go and its size |
 | `moxy install [--prefix dir]`, `moxy task <name>` | housekeeping |
 
@@ -299,7 +299,7 @@ A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). Libr
 | `name.stderr` | standard error must contain each listed line (with `name.code`, checks a failed `assert` or a panic) |
 | `name.fix` | `moxy fix` must print exactly this diff and these suggestions, and the fixed program must pass the same checks |
 
-`moxy test --sanitize` runs the tests under AddressSanitizer and UndefinedBehaviorSanitizer. On Linux it also runs LeakSanitizer.
+`moxy test --sanitize` runs the tests under AddressSanitizer and UndefinedBehaviorSanitizer. On Linux it also runs LeakSanitizer. `moxy test --cycles` builds them with the cycle collector.
 
 ## Tooling
 
