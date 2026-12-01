@@ -1,0 +1,21 @@
+// a ref object returned from a future belongs to whoever awaited it. The
+// worker lets go of the finished task an instant after waking main, so the
+// exit report waits for it instead of listing the object as a leak
+#include <unistd.h>
+
+shared ref struct Box {
+    int n;
+    string name;
+}
+
+Future<Box> make(int n) {
+    return Box{ .n = n, .name = "b\(n)" };
+}
+
+void main() {
+    dup2(1, 2); // the report goes to stderr; show it with the output
+    putenv("MOXY_THREADS=1");
+    Future<Box> f = make(7);
+    Box b = await f;
+    print(b.n, b.name);
+}
