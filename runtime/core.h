@@ -11,6 +11,27 @@
 #include <pthread.h>
 #endif
 
+/* tcc (the fast path of `moxy run`, src/cli/tcc.mxy) has the generic __atomic
+   builtins and the _n forms in its <stdatomic.h>, but not every _n form the
+   runtime uses: these fill the gap with the generic ones */
+#ifdef __TINYC__
+#include <stdatomic.h>
+#ifndef __atomic_exchange_n
+#define __atomic_exchange_n(ptr, val, order) \
+    ({ \
+        __typeof__(*(ptr)) __mxy_v = (val), __mxy_r; \
+        __atomic_exchange((ptr), &__mxy_v, &__mxy_r, (order)); \
+        __mxy_r; \
+    })
+#endif
+#ifndef __atomic_add_fetch
+#define __atomic_add_fetch(ptr, val, order) (__atomic_fetch_add((ptr), (val), (order)) + (val))
+#endif
+#ifndef __atomic_sub_fetch
+#define __atomic_sub_fetch(ptr, val, order) (__atomic_fetch_sub((ptr), (val), (order)) - (val))
+#endif
+#endif
+
 #define MXY_FN static __attribute__((unused))
 #define MXY_INLINE static inline __attribute__((unused))
 #define MXY_NORETURN __attribute__((noreturn))
