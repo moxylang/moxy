@@ -557,7 +557,13 @@ static Type *check_list_lit(Node *n, Type *expected) {
             return type_list(ty_unknown);
         }
         elem = check_expr(&n->list.items[0], NULL);
-        if (type_unqual(elem)->kind == TY_NULL) elem = ty_unknown;
+        int kind = type_unqual(elem)->kind;
+        if (kind == TY_NULL || kind == TY_UNKNOWN) {
+            diag_error(n->loc, "cannot infer the element type of a list from %s",
+                       kind == TY_NULL ? "null" : "a C value of unknown type");
+            diag_hint("give the list a type, e.g. int[] xs = [...];");
+            return type_list(ty_unknown);
+        }
     }
     for (int i = 0; i < n->list.len; i++) {
         check_init(&n->list.items[i], elem);
