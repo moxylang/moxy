@@ -55,7 +55,7 @@ GOOSE_OBJS  = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/obj/goose/%.o) $(YAML_SRC:$(GOOS
 HGOOSE_LIB  = $(BUILD)/host/libgoose.a
 HGOOSE_OBJS = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o) $(YAML_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o)
 
-.PHONY: all clean install uninstall test check-goose sanitize verify seed bench playground playground-test windows
+.PHONY: all clean install uninstall test check-goose sanitize verify seed bench budget soak playground playground-test windows
 
 all: check-goose $(BIN)
 
@@ -165,6 +165,19 @@ BENCHFLAGS ?=
 
 bench: all
 	bun bench/run.ts $(BENCHFLAGS)
+
+# resource budgets (bench/budget.json): compiler memory and self-compile time,
+# binary and runtime sizes, idle memory and threads, the cache on disk. Run
+# after `make test` for a meaningful cache size; `bun bench/budget.ts --update`
+# records new limits
+budget: all
+	bun bench/budget.ts
+
+# soak runs of bench/soak/*.mxy: `make soak SOAKMIN=240` for four hours
+SOAKMIN ?= 2
+
+soak: all
+	bun bench/soak.ts --minutes $(SOAKMIN)
 
 # the browser playground: the compiler's source -> C pipeline built to wasm32-wasi
 # with zig cc, plus the page around it (playground/dist)

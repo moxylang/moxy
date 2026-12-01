@@ -1,0 +1,104 @@
+{
+  "darwin": {
+    "note": "Apple M1 Max, macOS 27, Apple clang; after make test",
+    "emitRatio": {
+      "current": 1.56,
+      "limit": 2
+    },
+    "emitWall": {
+      "current": 220,
+      "limit": null
+    },
+    "emitCpu": {
+      "current": 100,
+      "limit": null
+    },
+    "compilerRss": {
+      "current": 105283584,
+      "limit": 131604480
+    },
+    "helloBinary": {
+      "current": 50880,
+      "limit": 58512
+    },
+    "serverBinary": {
+      "current": 173424,
+      "limit": 199438
+    },
+    "runtimeC": {
+      "current": 254662,
+      "limit": 280129
+    },
+    "helloRss": {
+      "current": 1802240,
+      "limit": 2703360
+    },
+    "helloThreads": {
+      "current": 1,
+      "limit": 1
+    },
+    "serverRss": {
+      "current": 2179072,
+      "limit": 3268608
+    },
+    "serverThreads": {
+      "current": 2,
+      "limit": 3
+    },
+    "cacheBytes": {
+      "current": 22253568,
+      "limit": 50331648
+    }
+  },
+  "linux": {
+    "note": "arm64 Debian 13 VM, gcc 14, 4 CPUs; binaries with 25% headroom since CI runs x86_64 Ubuntu; cache not measured there",
+    "emitRatio": {
+      "current": null,
+      "limit": 2
+    },
+    "emitWall": {
+      "current": 500,
+      "limit": null
+    },
+    "emitCpu": {
+      "current": 250,
+      "limit": null
+    },
+    "compilerRss": {
+      "current": 114819072,
+      "limit": 143523840
+    },
+    "helloBinary": {
+      "current": 67760,
+      "limit": 84700
+    },
+    "serverBinary": {
+      "current": 203240,
+      "limit": 254050
+    },
+    "runtimeC": {
+      "current": 254609,
+      "limit": 280070
+    },
+    "helloRss": {
+      "current": 1175552,
+      "limit": 1763328
+    },
+    "helloThreads": {
+      "current": 1,
+      "limit": 1
+    },
+    "serverRss": {
+      "current": 1646592,
+      "limit": 2469888
+    },
+    "serverThreads": {
+      "current": 1,
+      "limit": 3
+    },
+    "cacheBytes": {
+      "current": null,
+      "limit": 50331648
+    }
+  }
+}

@@ -1,0 +1,10 @@
+// the budget's hello world: its binary size, the C it emits (nearly all of it
+// the runtime), and what it holds while idle
+#include <stdio.h>
+#include <unistd.h>
+
+void main() {
+    print("hello");
+    fflush(stdout);
+    sleep(60);
+}

@@ -1,0 +1,13 @@
+// the budget's async server: std/http serving one route, measured for binary
+// size, and for memory and threads while it waits for connections
+#include "std/http.mxy"
+#include <stdio.h>
+
+void main() {
+    HttpServer srv = HttpServer::bind("127.0.0.1:0").unwrap();
+    srv.get("/", (HttpRequest r) => HttpResponse::text(200, "hello\n"));
+    Future<int> running = http_serve(srv);
+    print("listening on", srv.local_addr().port);
+    fflush(stdout);
+    await running;
+}

@@ -40,6 +40,16 @@ jobs:
       - name: Formatting
         run: ./build/moxy fmt --check tests examples std tools bench
 
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install time
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y time
+
+      # after the tests, so the cache they leave is what gets measured
+      - name: Resource budgets (bench/budget.json)
+        run: make budget
+
   # C for the Windows job's first stage. bootstrap/moxy.c predates the Windows
   # port (it includes <sys/wait.h> and calls fork), so the Windows build starts
   # from the C that src/ compiles to on Linux; that C has the _WIN32 paths.
@@ -151,9 +161,6 @@ jobs:
 
       - name: Build
         run: make -j4
-
-      - name: Self-compile budget (moxy emit src/main.mxy under 2x a C lexer pass over src/)
-        run: bun bench/budget.ts
 
       - name: Benchmarks (fail on a regression above 5%)
         run: bun bench/run.ts --check

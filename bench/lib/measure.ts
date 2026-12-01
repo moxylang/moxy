@@ -1,11 +1,11 @@
-// Run a command under /usr/bin/time and report wall milliseconds and peak RSS.
+// Run a command under /usr/bin/time and report wall and CPU milliseconds and peak RSS.
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
 const mac = process.platform === "darwin";
 
-export type Sample = { ms: number; rss: number; stdout: string; code: number };
+export type Sample = { ms: number; cpu: number; rss: number; stdout: string; code: number };
 
 export const median = (xs: number[]): number => {
   const s = [...xs].sort((a, b) => a - b);
@@ -23,6 +23,17 @@ const parseRss = (err: string): number => {
   return m ? Number(m[1]) * 1024 : 0;
 };
 
+// user plus system milliseconds
+const parseCpu = (err: string): number => {
+  if (mac) {
+    const m = err.match(/([\d.]+)\s+user\s+([\d.]+)\s+sys/);
+    return m ? (Number(m[1]) + Number(m[2])) * 1000 : 0;
+  }
+  const u = err.match(/User time \(seconds\):\s*([\d.]+)/);
+  const s = err.match(/System time \(seconds\):\s*([\d.]+)/);
+  return u && s ? (Number(u[1]) + Number(s[1])) * 1000 : 0;
+};
+
 export const once = async (cmd: string[]): Promise<Sample> => {
   const wrap = ["/usr/bin/time", mac ? "-l" : "-v", ...cmd];
   const t0 = performance.now();
@@ -33,10 +44,10 @@ export const once = async (cmd: string[]): Promise<Sample> => {
     p.exited,
   ]);
   const ms = performance.now() - t0;
-  return { ms, rss: parseRss(stderr), stdout, code };
+  return { ms, cpu: parseCpu(stderr), rss: parseRss(stderr), stdout, code };
 };
 
-export type Timing = { ms: number; rss: number; stdout: string };
+export type Timing = { ms: number; cpu: number; rss: number; stdout: string };
 
 // One unmeasured warm-up run, then `runs` measured ones. Median of each.
 export const measure = async (cmd: string[], runs: number): Promise<Timing> => {
@@ -44,13 +55,15 @@ export const measure = async (cmd: string[], runs: number): Promise<Timing> => {
   if (warm.code !== 0) throw new Error(`${cmd.join(" ")} exited ${warm.code}`);
   const times: number[] = [];
   const rss: number[] = [];
+  const cpu: number[] = [];
   for (let i = 0; i < runs; i++) {
     const s = await once(cmd);
     if (s.code !== 0) throw new Error(`${cmd.join(" ")} exited ${s.code}`);
     times.push(s.ms);
     rss.push(s.rss);
+    cpu.push(s.cpu);
   }
-  return { ms: median(times), rss: median(rss), stdout: warm.stdout };
+  return { ms: median(times), cpu: median(cpu), rss: median(rss), stdout: warm.stdout };
 };
 
 export const build = async (cmd: string[], out: string | null): Promise<void> => {
