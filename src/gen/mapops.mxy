@@ -1,0 +1,128 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* map[K, V] operations specialized per key and value type (mxy_map_find__str,
+   mxy_map_set__str__int): keys are hashed and compared with direct calls, and keys
+   and values are copied and dropped directly. They use the runtime's mxy_map and its
+   entry layout (MXY_KEY, MXY_VAL); copying a shared map, removal, keys(), values()
+   and printing stay type-erased. */
+
+static const char *map_bases[] = {"mxy_map_find", "mxy_map_has", "mxy_map_get", "mxy_map_lookup",
+                                  "mxy_map_get_mut", "mxy_map_set", "mxy_map_release"};
+
+/* find and has depend on the key alone */
+static int key_only(int op) { return op == MO_FIND || op == MO_HAS; }
+
+static void map_body(Type *k, Type *v, int op, const char *m, Buf *b) {
+    char *kvw = vw_of(k), *vvw = vw_of(v);
+    char *PK = ctype(type_ptr(k)), *PV = ctype(type_ptr(v));
+    char *find = op == MO_FIND ? NULL : map_op(k, v, MO_FIND);
+    char *hash = elem_hash(k, "key");
+    switch (op) {
+    case MO_FIND: {
+        char *eq = elem_eq(k, "MXY_KEY(m, slot)", "key");
+        buf_put(b, "    if (!m) return -1;\n    int64_t mask = m->icap - 1;\n");
+        buf_put(b, "    for (int64_t i = (int64_t)(h & (uint64_t)mask);; i = (i + 1) & mask) {\n");
+        buf_put(b, "        int64_t slot = m->index[i];\n        if (slot == -1) return -1;\n");
+        buf_fmt(b, "        if (slot >= 0 && MXY_ENTRY(m, slot)->hash == h && %s) return slot;\n    }\n", eq);
+        free(eq);
+        break;
+    }
+    case MO_HAS: buf_fmt(b, "    return %s(m, key, %s) >= 0;\n", find, hash); break;
+    case MO_GET: case MO_LOOKUP:
+        buf_fmt(b, "    int64_t slot = %s(m, key, %s);\n", find, hash);
+        if (op == MO_GET) {
+            buf_fmt(b, "    if (__builtin_expect(slot < 0, 0)) mxy_map_missing(%s, key, loc);\n", kvw);
+            buf_fmt(b, "    return (%s)MXY_VAL(m, slot);\n", PV);
+        } else {
+            buf_fmt(b, "    return slot < 0 ? NULL : (%s)MXY_VAL(m, slot);\n", PV);
+        }
+        break;
+    case MO_GET_MUT:
+        buf_fmt(b, "    uint64_t h = %s;\n    int64_t slot = %s(*mp, key, h);\n", hash, find);
+        buf_fmt(b, "    if (__builtin_expect(slot < 0, 0)) mxy_map_missing(%s, key, loc);\n", kvw);
+        buf_put(b, "    if (__builtin_expect(mxy_rc_load(&(*mp)->rc) != 1, 0)) {\n");
+        buf_fmt(b, "        mxy_map_unique(mp, %s, %s);\n        slot = %s(*mp, key, h);\n    }\n", kvw, vvw, find);
+        buf_fmt(b, "    return (%s)MXY_VAL(*mp, slot);\n", PV);
+        break;
+    case MO_SET: {
+        char *kval = xfmt("*(%s)key", PK);
+        buf_fmt(b, "    if (__builtin_expect(!*mp || mxy_rc_load(&(*mp)->rc) != 1, 0)) mxy_map_unique(mp, %s, %s);\n", kvw, vvw);
+        buf_fmt(b, "    mxy_map *m = *mp;\n    uint64_t h = %s;\n    int64_t slot = %s(m, key, h);\n", hash, find);
+        buf_put(b, "    if (slot >= 0) {\n");
+        if (managed(k)) buf_fmt(b, "        if (kmove) %s;\n", release_expr(k, kval));
+        buf_fmt(b, "        %s = (%s)MXY_VAL(m, slot);\n", cdecl(type_ptr(v), "old"), PV);
+        if (managed(v)) buf_fmt(b, "        %s = *old;\n        *old = val;\n        %s;\n", cdecl(v, "prev"), release_expr(v, "prev"));
+        else buf_put(b, "        *old = val;\n");
+        buf_put(b, "        return;\n    }\n    slot = mxy_map_add(m, h);\n");
+        if (managed(k)) buf_fmt(b, "    *(%s)MXY_KEY(m, slot) = kmove ? %s : %s;\n", PK, kval, retain_of(k, kval));
+        else buf_fmt(b, "    *(%s)MXY_KEY(m, slot) = %s;\n", PK, kval);
+        buf_fmt(b, "    *(%s)MXY_VAL(m, slot) = val;\n", PV);
+        free(kval);
+        break;
+    }
+    case MO_RELEASE: {
+        /* drops what each live entry holds, then the storage, through mxy_drop_deep */
+        char *finish = xfmt("mxy_map_finish__%s", m);
+        Buf f = {0};
+        buf_fmt(&f, "MXY_FN void %s(void *p) {\n    mxy_map *m = (mxy_map *)p;\n", finish);
+        buf_put(&f, "    for (int64_t s = 0; s < m->count; s++) {\n        if (!MXY_ENTRY(m, s)->live) continue;\n");
+        if (managed(k)) buf_fmt(&f, "        %s;\n", release_expr(k, xfmt("*(%s)MXY_KEY(m, s)", PK)));
+        if (managed(v)) buf_fmt(&f, "        %s;\n", release_expr(v, xfmt("*(%s)MXY_VAL(m, s)", PV)));
+        buf_put(&f, "    }\n    mxy_map_free(m);\n}\n");
+        buf_put(&out.inst, buf_str(&f));
+        buf_free(&f);
+        buf_fmt(b, "    if (m && mxy_rc_dec(&m->rc)) mxy_drop_deep(m, %s);\n", finish);
+        free(finish);
+        break;
+    }
+    default:
+        break;
+    }
+    free(hash);
+    free(kvw);
+    free(vvw);
+}
+
+static char *map_sig(Type *k, Type *v, int op, const char *name) {
+    switch (op) {
+    case MO_FIND: return xfmt("MXY_INLINE int64_t %s(const mxy_map *m, const void *key, uint64_t h)", name);
+    case MO_HAS: return xfmt("MXY_INLINE bool %s(const mxy_map *m, const void *key)", name);
+    case MO_GET: return elem_op_sig("MXY_INLINE", type_ptr(v), name, "const mxy_map *m, const void *key, const char *loc");
+    case MO_LOOKUP: return elem_op_sig("MXY_INLINE", type_ptr(v), name, "const mxy_map *m, const void *key");
+    case MO_GET_MUT: return elem_op_sig("MXY_INLINE", type_ptr(v), name, "mxy_map **mp, const void *key, const char *loc");
+    case MO_SET: {
+        char *val = cdecl(v, "val");
+        char *params = xfmt("mxy_map **mp, const void *key, %s%s", val, managed(k) ? ", int kmove" : "");
+        char *r = elem_op_sig("MXY_INLINE", NULL, name, params);
+        free(val);
+        free(params);
+        return r;
+    }
+    case MO_RELEASE: return xfmt("MXY_INLINE void %s(mxy_map *m)", name);
+    default: return NULL;
+    }
+}
+
+/* the specialized `op` for map[k, v] (find and has: for keys k), written on first use;
+   returns its name */
+char *map_op(Type *key, Type *val, int op) {
+    Type *k = type_unqual(key), *v = type_unqual(val);
+    char *km = type_mangle(k), *vm = type_mangle(v);
+    char *m = key_only(op) ? xstrdup(km) : xfmt("%s__%s", km, vm);
+    int first = 0;
+    char *name = elem_op_name(map_bases[op], m, &first);
+    if (first) {
+        Buf b = {0};
+        map_body(k, v, op, m, &b);
+        char *sig = map_sig(k, v, op, name);
+        elem_op_emit(sig, buf_str(&b));
+        free(sig);
+        buf_free(&b);
+    }
+    free(km);
+    free(vm);
+    free(m);
+    return name;
+}

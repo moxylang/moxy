@@ -46,6 +46,7 @@ char *codegen(const GenOptions *opts) {
     gopts = opts;
     out_reset();
     helpers_reset();
+    elem_ops_reset();
     types_reset_gen();
     func_reset();
     dyn_gen_reset();
@@ -89,6 +90,10 @@ char *codegen(const GenOptions *opts) {
     buf_put(&all, "\n/* helpers */\n");
     buf_put(&all, buf_str(&out.hproto));
     buf_put(&all, buf_str(&out.helpers));
+    if (out.inst.len) {
+        buf_put(&all, "\n/* list, map and slice operations */\n");
+        buf_put(&all, buf_str(&out.inst));
+    }
     buf_put(&all, "\n/* declarations */\n");
     buf_put(&all, buf_str(&out.protos));
     buf_put(&all, buf_str(&out.globals));

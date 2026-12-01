@@ -71,6 +71,7 @@ typedef struct {
     Buf types;      /* struct / enum definitions */
     Buf hproto;     /* helper prototypes */
     Buf helpers;    /* helper definitions */
+    Buf inst;       /* list, map and slice operations specialized per element type */
     Buf protos;     /* function prototypes */
     Buf lits;       /* string literals */
     Buf globals;    /* global variables */
@@ -119,6 +120,23 @@ void ctx_release(Ctx *c, Buf *b);
 void ctx_free(Ctx *c);
 char *result_name(Type *t);
 char *struct_helpers(Type *t);
+
+/* helpers.mxy: which eq and hash functions a type's generated witness has */
+enum { HO_MADE = 1, HO_EQ = 2, HO_HASH = 4, HO_REF = 8 };
+int helper_ops(const char *m);
+
+/* elem.mxy, listops.mxy, mapops.mxy: element operations as direct calls, and list,
+   slice and map operations specialized per element type */
+enum { LO_AT, LO_AT_MUT, LO_UNIQUE, LO_CLONE, LO_SET, LO_PUSH, LO_POP, LO_RELEASE, LO_INDEX_OF, LO_SLICE_AT };
+enum { MO_FIND, MO_HAS, MO_GET, MO_LOOKUP, MO_GET_MUT, MO_SET, MO_RELEASE };
+char *elem_eq(Type *t, const char *a, const char *b);
+char *elem_hash(Type *t, const char *p);
+void elem_ops_reset(void);
+char *elem_op_name(const char *base, const char *m, int *first);
+void elem_op_emit(const char *sig, const char *body);
+char *elem_op_sig(const char *storage, Type *ret, const char *name, const char *params);
+char *list_op(Type *elem, int op);
+char *map_op(Type *key, Type *val, int op);
 
 /* types.mxy */
 void emit_types(void);
@@ -233,13 +251,16 @@ void dyn_gen_reset(void);
 #include "chan.mxy"
 #include "codegen.mxy"
 #include "dyn.mxy"
+#include "elem.mxy"
 #include "expr.mxy"
 #include "func.mxy"
 #include "header.mxy"
 #include "helpers.mxy"
+#include "listops.mxy"
 #include "loop.mxy"
 #include "lvalue.mxy"
 #include "macros.mxy"
+#include "mapops.mxy"
 #include "match.mxy"
 #include "method.mxy"
 #include "opt.mxy"

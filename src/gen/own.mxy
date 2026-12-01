@@ -48,9 +48,13 @@ char *release_expr(Type *t, const char *e) {
     Type *u = repr(t);
     switch (u->kind) {
     case TY_STRING: return xfmt("mxy_str_release(%s)", e);
-    case TY_LIST: return xfmt("mxy_list_release(%s)", e);
+    case TY_LIST:
+        if (managed(u->base)) return xfmt("%s(%s)", list_op(u->base, LO_RELEASE), e);
+        return xfmt("mxy_list_release(%s)", e);
     case TY_SLICE: return xfmt("mxy_slice_release(%s)", e);
-    case TY_MAP: return xfmt("mxy_map_release(%s)", e);
+    case TY_MAP:
+        if (managed(u->key) || managed(u->base)) return xfmt("%s(%s)", map_op(u->key, u->base, MO_RELEASE), e);
+        return xfmt("mxy_map_release(%s)", e);
     case TY_CLOSURE: return xfmt("mxy_fn_release(%s)", e);
     case TY_FUTURE: return xfmt("mxy_future_release(%s)", e);
     case TY_CHAN: return xfmt("mxy_chan_release(%s)", e);

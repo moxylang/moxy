@@ -125,9 +125,9 @@ static CExpr gen_list_lit(NodeList *items, Type *lt, Ctx *c) {
     Type *elem = type_unqual(lt)->base;
     if (!items->len) return own(xstrdup("NULL"));
     Buf b = {0};
-    char *et = ctype(elem);
+    char *at = ctype(type_array(elem, -1));
     char *vw = vw_of(elem);
-    buf_fmt(&b, "mxy_list_from(%s, %d, (%s[]){", vw, items->len, et);
+    buf_fmt(&b, "mxy_list_from(%s, %d, (%s){", vw, items->len, at);
     for (int i = 0; i < items->len; i++) {
         CExpr e = gen_init(items->items[i], elem, c);
         char *v = consume(c, e, elem);
@@ -141,14 +141,15 @@ static CExpr gen_map_lit(Node *list, Type *mt, Ctx *c) {
     Type *u = type_unqual(mt);
     char *m = fresh("m");
     raw_line(&c->pre, c->indent, "mxy_map *%s = NULL;", m);
-    char *kvw = vw_of(u->key), *vvw = vw_of(u->base);
+    char *set = map_op(u->key, u->base, MO_SET);
+    const char *kmove = managed(u->key) ? ", 1" : "";
     for (int i = 0; i < list->list.len; i++) {
         Node *kv = list->list.items[i];
         char *k = consume(c, gen_init(kv->a, u->key, c), u->key);
         char *v = consume(c, gen_init(kv->b, u->base, c), u->base);
         char *kt = hoist(c, k, u->key, 0);
         char *vt = hoist(c, v, u->base, 0);
-        raw_line(&c->pre, c->indent, "mxy_map_set(&%s, %s, %s, &%s, &%s, 1, 1);", m, kvw, vvw, kt, vt);
+        raw_line(&c->pre, c->indent, "%s(&%s, &%s, %s%s);", set, m, kt, vt, kmove);
     }
     return own(m);
 }
@@ -377,8 +378,8 @@ static CExpr gen_binary(Node *n, Ctx *c) {
     case B_VAL_EQ: {
         char *a = gen_borrow(n->a, c), *b = gen_borrow(n->b, c);
         char *ta = hoist(c, a, n->a->type, 0), *tb = hoist(c, b, n->b->type, 0);
-        char *vw = vw_of(n->a->type);
-        return bor(xfmt("(%smxy_vw_eq(%s, &%s, &%s))", n->op == P_NE ? "!" : "", vw, ta, tb));
+        char *pa = xfmt("&%s", ta), *pb = xfmt("&%s", tb);
+        return bor(xfmt("(%s%s)", n->op == P_NE ? "!" : "", elem_eq(n->a->type, pa, pb)));
     }
     case B_LIST_CONCAT: {
         char *a = gen_borrow(n->a, c), *b = gen_borrow(n->b, c);
@@ -404,16 +405,13 @@ static CExpr gen_index(Node *n, Ctx *c) {
     if (u->kind == TY_LIST) {
         char *l = gen_borrow(n->a, c);
         char *i = gen_value(n->b, c);
-        char *et = ctype(u->base);
-        return bor(xfmt("(*(%s *)mxy_list_at(%s, %s, %s))", et, l, i, loc));
+        return bor(xfmt("(*%s(%s, %s, %s))", list_op(u->base, LO_AT), l, i, loc));
     }
     if (u->kind == TY_MAP) {
         char *m = gen_borrow(n->a, c);
         char *k = gen_consume(n->b, c);
         char *kt = hoist(c, k, u->key, 1);
-        char *vt = ctype(u->base);
-        char *kvw = vw_of(u->key);
-        return bor(xfmt("(*(%s *)mxy_map_get(%s, %s, &%s, %s))", vt, m, kvw, kt, loc));
+        return bor(xfmt("(*%s(%s, &%s, %s))", map_op(u->key, u->base, MO_GET), m, kt, loc));
     }
     if (u->kind == TY_STRING) {
         char *s = gen_borrow(n->a, c);

@@ -1,0 +1,139 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* T[] and T[..] operations specialized per element type (mxy_list_push__int,
+   mxy_list_at__Point): the stride is sizeof(T), element copies and drops are direct
+   calls, and plain values are assigned and never dropped. They work on the runtime's
+   mxy_list and mxy_slice, so lists stay one C type for C callers and the debugger;
+   rare paths (sort, insert, remove, concat, printing) keep the runtime's type-erased
+   versions. */
+
+static const char *list_bases[] = {"mxy_list_at", "mxy_list_at_mut", "mxy_list_unique", "mxy_list_clone",
+                                   "mxy_list_set", "mxy_list_push", "mxy_list_pop", "mxy_list_release",
+                                   "mxy_list_index_of", "mxy_slice_at"};
+
+/* `T *`, for casts */
+static char *ptr_of(Type *e) { return ctype(type_ptr(e)); }
+
+static void list_body(Type *e, int op, const char *m, Buf *b) {
+    char *P = ptr_of(e), *T = ctype(e), *vw = vw_of(e);
+    char *unique = op == LO_AT_MUT || op == LO_PUSH || op == LO_POP ? list_op(e, LO_UNIQUE) : NULL;
+    switch (op) {
+    case LO_AT:
+        buf_put(b, "    if (__builtin_expect(!l || (uint64_t)i >= (uint64_t)l->len, 0)) mxy_list_oob(i, mxy_list_len(l), loc);\n");
+        buf_fmt(b, "    return (%s)l->data + i;\n", P);
+        break;
+    case LO_SLICE_AT:
+        buf_put(b, "    if (__builtin_expect((uint64_t)i >= (uint64_t)s.len, 0)) mxy_slice_oob(i, s.len, loc);\n");
+        buf_fmt(b, "    return (%s)s.data + i;\n", P);
+        break;
+    case LO_AT_MUT:
+        buf_put(b, "    mxy_list *l = *lp;\n");
+        buf_put(b, "    if (__builtin_expect(!l || (uint64_t)i >= (uint64_t)l->len, 0)) mxy_list_oob(i, mxy_list_len(l), loc);\n");
+        buf_fmt(b, "    if (__builtin_expect(l->rc != 1, 0)) l = %s(lp);\n", unique);
+        buf_fmt(b, "    return (%s)l->data + i;\n", P);
+        break;
+    case LO_CLONE:
+        buf_fmt(b, "    mxy_list *l = mxy_list_new(%s, cap);\n    int64_t n = mxy_list_len(src);\n", vw);
+        if (managed(e)) {
+            char *copy = retain_of(e, "s[i]");
+            buf_fmt(b, "    %s = (%s)(src ? src->data : NULL);\n", cdecl(type_ptr(e), "s"), P);
+            buf_fmt(b, "    %s = (%s)l->data;\n", cdecl(type_ptr(e), "d"), P);
+            buf_fmt(b, "    for (int64_t i = 0; i < n; i++) d[i] = %s;\n", copy);
+            free(copy);
+        } else {
+            buf_fmt(b, "    if (n) memcpy(l->data, src->data, (size_t)n * sizeof(%s));\n", T);
+        }
+        buf_put(b, "    l->len = n;\n    return l;\n");
+        break;
+    case LO_UNIQUE:
+        buf_put(b, "    mxy_list *l = *lp;\n");
+        buf_fmt(b, "    if (!l) return *lp = mxy_list_new(%s, 4);\n", vw);
+        buf_put(b, "    if (l->rc == 1 || l->rc < 0) return l;\n");
+        buf_fmt(b, "    mxy_list *c = %s(l, l->cap);\n", list_op(e, LO_CLONE));
+        buf_put(b, "    mxy_list_release(l);\n    return *lp = c;\n");
+        break;
+    case LO_SET: {
+        buf_fmt(b, "    %s = %s(lp, i, loc);\n", cdecl(type_ptr(e), "slot"), list_op(e, LO_AT_MUT));
+        buf_fmt(b, "    %s = *slot;\n    *slot = v;\n", cdecl(e, "old"));
+        if (managed(e)) buf_fmt(b, "    %s;\n", release_expr(e, "old"));
+        else buf_put(b, "    (void)old;\n");
+        break;
+    }
+    case LO_PUSH:
+        buf_put(b, "    mxy_list *l = *lp;\n");
+        buf_put(b, "    if (__builtin_expect(!l || l->rc != 1 || l->len == l->cap, 0)) {\n");
+        buf_fmt(b, "        l = %s(lp);\n        mxy_list_reserve(l, l->len + 1);\n    }\n", unique);
+        buf_fmt(b, "    ((%s)l->data)[l->len++] = v;\n", P);
+        break;
+    case LO_POP:
+        buf_put(b, "    mxy_list *l = *lp;\n");
+        buf_put(b, "    if (!l || !l->len) mxy_panic(loc, \"pop from an empty list\");\n");
+        buf_fmt(b, "    if (__builtin_expect(l->rc != 1, 0)) l = %s(lp);\n", unique);
+        buf_fmt(b, "    return ((%s)l->data)[--l->len];\n", P);
+        break;
+    case LO_INDEX_OF: {
+        char *eq = elem_eq(e, xfmt("(%s)l->data + i", P), "x");
+        buf_put(b, "    int64_t n = mxy_list_len(l);\n    for (int64_t i = 0; i < n; i++)\n");
+        buf_fmt(b, "        if (%s) return i;\n    return -1;\n", eq);
+        free(eq);
+        break;
+    }
+    case LO_RELEASE: {
+        /* the drop of each element, then the storage; runs through mxy_drop_deep like
+           mxy_list_release, so long chains of lists can't overflow the stack */
+        char *finish = xfmt("mxy_list_finish__%s", m);
+        char *drop = release_expr(e, "d[i]");
+        buf_fmt(&out.inst, "MXY_FN void %s(void *p) {\n    mxy_list *l = (mxy_list *)p;\n", finish);
+        buf_fmt(&out.inst, "    %s = (%s)l->data;\n", cdecl(type_ptr(e), "d"), P);
+        buf_fmt(&out.inst, "    for (int64_t i = 0; i < l->len; i++) %s;\n", drop);
+        buf_put(&out.inst, "    free(l->data);\n    free(l);\n}\n");
+        buf_fmt(b, "    if (l && mxy_rc_dec(&l->rc)) mxy_drop_deep(l, %s);\n", finish);
+        free(drop);
+        free(finish);
+        break;
+    }
+    default:
+        break;
+    }
+    free(vw);
+}
+
+static char *list_sig(Type *e, int op, const char *name) {
+    char *v = cdecl(e, "v");
+    char *r = NULL;
+    switch (op) {
+    case LO_AT: r = elem_op_sig("MXY_INLINE", type_ptr(e), name, "const mxy_list *l, int64_t i, const char *loc"); break;
+    case LO_SLICE_AT: r = elem_op_sig("MXY_INLINE", type_ptr(e), name, "mxy_slice s, int64_t i, const char *loc"); break;
+    case LO_AT_MUT: r = elem_op_sig("MXY_INLINE", type_ptr(e), name, "mxy_list **lp, int64_t i, const char *loc"); break;
+    case LO_CLONE: r = xfmt("MXY_FN mxy_list *%s(const mxy_list *src, int64_t cap)", name); break;
+    case LO_UNIQUE: r = xfmt("MXY_FN mxy_list *%s(mxy_list **lp)", name); break;
+    case LO_SET: r = elem_op_sig("MXY_INLINE", NULL, name, xfmt("mxy_list **lp, int64_t i, %s, const char *loc", v)); break;
+    case LO_PUSH: r = elem_op_sig("MXY_INLINE", NULL, name, xfmt("mxy_list **lp, %s", v)); break;
+    case LO_POP: r = elem_op_sig("MXY_INLINE", e, name, "mxy_list **lp, const char *loc"); break;
+    case LO_INDEX_OF: r = xfmt("MXY_FN int64_t %s(const mxy_list *l, const void *x)", name); break;
+    case LO_RELEASE: r = xfmt("MXY_INLINE void %s(mxy_list *l)", name); break;
+    default: break;
+    }
+    free(v);
+    return r;
+}
+
+/* the specialized `op` for lists of e, written on first use; returns its name */
+char *list_op(Type *elem, int op) {
+    Type *e = type_unqual(elem);
+    char *m = type_mangle(e);
+    int first = 0;
+    char *name = elem_op_name(list_bases[op], m, &first);
+    if (first) {
+        Buf b = {0};
+        list_body(e, op, m, &b);
+        char *sig = list_sig(e, op, name);
+        elem_op_emit(sig, buf_str(&b));
+        free(sig);
+        buf_free(&b);
+    }
+    free(m);
+    return name;
+}

@@ -46,6 +46,13 @@ MXY_INLINE mxy_map *mxy_map_retain(mxy_map *m) {
     return m;
 }
 
+/* frees a map's storage once its keys and values are dropped */
+MXY_FN void mxy_map_free(mxy_map *m) {
+    free(m->entries);
+    free(m->index);
+    free(m);
+}
+
 MXY_FN void mxy_map_finish(void *p) {
     mxy_map *m = (mxy_map *)p;
     for (int64_t i = 0; i < m->count; i++) {
@@ -53,9 +60,7 @@ MXY_FN void mxy_map_finish(void *p) {
         mxy_vw_drop(m->kvw, MXY_KEY(m, i));
         mxy_vw_drop(m->vvw, MXY_VAL(m, i));
     }
-    free(m->entries);
-    free(m->index);
-    free(m);
+    mxy_map_free(m);
 }
 
 MXY_FN void mxy_map_release(mxy_map *m) {
@@ -131,6 +136,19 @@ MXY_FN void mxy_map_unique(mxy_map **mp, const mxy_vw *kvw, const mxy_vw *vvw) {
     *mp = c;
 }
 
+/* a new live entry for hash h, its key and value still to be stored; returns its slot */
+MXY_FN int64_t mxy_map_add(mxy_map *m, uint64_t h) {
+    mxy_map_grow(m);
+    int64_t slot = m->count++;
+    MXY_ENTRY(m, slot)->hash = h;
+    MXY_ENTRY(m, slot)->live = 1;
+    m->len++;
+    int64_t i = (int64_t)(h & (uint64_t)(m->icap - 1));
+    while (m->index[i] >= 0) i = (i + 1) & (m->icap - 1);
+    m->index[i] = slot;
+    return slot;
+}
+
 MXY_FN void mxy_map_set(mxy_map **mp, const mxy_vw *kvw, const mxy_vw *vvw, const void *key, const void *val,
                         int kmove, int vmove) {
     mxy_map_unique(mp, kvw, vvw);
@@ -144,27 +162,22 @@ MXY_FN void mxy_map_set(mxy_map **mp, const mxy_vw *kvw, const mxy_vw *vvw, cons
         else mxy_vw_copy(vvw, MXY_VAL(m, slot), val);
         return;
     }
-    mxy_map_grow(m);
-    slot = m->count++;
-    MXY_ENTRY(m, slot)->hash = h;
-    MXY_ENTRY(m, slot)->live = 1;
+    slot = mxy_map_add(m, h);
     if (kmove) memcpy(MXY_KEY(m, slot), key, kvw->size);
     else mxy_vw_copy(kvw, MXY_KEY(m, slot), key);
     if (vmove) memcpy(MXY_VAL(m, slot), val, vvw->size);
     else mxy_vw_copy(vvw, MXY_VAL(m, slot), val);
-    m->len++;
-    int64_t i = (int64_t)(h & (uint64_t)(m->icap - 1));
-    while (m->index[i] >= 0) i = (i + 1) & (m->icap - 1);
-    m->index[i] = slot;
+}
+
+MXY_FN MXY_NORETURN void mxy_map_missing(const mxy_vw *kvw, const void *key, const char *loc) {
+    mxy_buf b = {0};
+    mxy_vw_fmt(kvw, &b, key, 1);
+    mxy_panic(loc, "key %s not found in map", b.data ? b.data : "");
 }
 
 MXY_FN void *mxy_map_get(const mxy_map *m, const mxy_vw *kvw, const void *key, const char *loc) {
     int64_t slot = mxy_map_find(m, key, mxy_vw_hash(kvw, key));
-    if (slot < 0) {
-        mxy_buf b = {0};
-        mxy_vw_fmt(kvw, &b, key, 1);
-        mxy_panic(loc, "key %s not found in map", b.data ? b.data : "");
-    }
+    if (slot < 0) mxy_map_missing(kvw, key, loc);
     return MXY_VAL(m, slot);
 }
 
