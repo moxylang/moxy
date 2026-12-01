@@ -1,0 +1,9 @@
+struct P { int x; }
+
+void nothing() {}
+
+impl Format for P {
+    void format(Buf *b) { b.put(nothing()); }
+}
+
+void main() {}

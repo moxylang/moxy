@@ -1,0 +1,5 @@
+enum Shape { Circle(double r), None }
+
+void main() {
+    Shape s = Shape::Circle;
+}

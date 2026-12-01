@@ -1,0 +1,6 @@
+struct Point { int x; int y; }
+
+impl Point {
+    int z;
+    int sum() { return self.x + self.y; }
+}

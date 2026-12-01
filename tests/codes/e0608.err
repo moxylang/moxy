@@ -1,0 +1,1 @@
+error[E0608]: 'Box' is declared again under another #if condition; generic declarations can't vary by #if yet

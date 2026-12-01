@@ -1,0 +1,1 @@
+error[E0218]: an impl block holds methods only; fields belong in the type

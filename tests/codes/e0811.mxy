@@ -1,0 +1,10 @@
+Result<void> save() {
+    return Ok();
+}
+
+void main() {
+    match save() {
+        Ok(v) => print("saved"),
+        Err(e) => print(e),
+    }
+}

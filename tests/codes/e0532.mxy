@@ -1,0 +1,8 @@
+struct P { int x; }
+
+void main() {
+    P p = P{ 1 };
+    int n = p->x;
+    P *q = &p;
+    int m = q.x;
+}

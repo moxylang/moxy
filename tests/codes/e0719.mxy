@@ -1,0 +1,5 @@
+struct Point { int x; int y; }
+
+void main() {
+    static if (Point == Point.fields.len) { print(1); }
+}

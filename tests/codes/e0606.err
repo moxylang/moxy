@@ -1,0 +1,1 @@
+error[E0606]: initializer: cannot make a dyn Shape from a C value of unknown type

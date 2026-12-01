@@ -1,0 +1,6 @@
+int compute() { return 42; }
+
+void main() {
+    int n = await compute();
+    print(n);
+}

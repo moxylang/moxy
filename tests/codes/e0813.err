@@ -1,0 +1,3 @@
+error[E0813]: Some binds one value
+error[E0813]: None binds nothing
+error[E0813]: patterns for an optional are Some(value), None and _

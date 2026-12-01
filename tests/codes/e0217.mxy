@@ -1,0 +1,4 @@
+interface Named {
+    string name();
+    int id;
+}

@@ -1,0 +1,1 @@
+error[E0722]: a type is not a condition; compare it, as in f.type == int

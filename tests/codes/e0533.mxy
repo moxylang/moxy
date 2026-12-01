@@ -1,0 +1,8 @@
+struct Op { fn(int) -> int run; }
+
+int twice(int x) { return x * 2; }
+
+void main() {
+    Op op = Op{ twice };
+    int n = op.run(1, 2);
+}

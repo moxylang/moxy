@@ -1,0 +1,1 @@
+error[E0703]: Number is a union; .fields covers structs and ref structs

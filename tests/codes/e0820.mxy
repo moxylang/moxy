@@ -1,0 +1,11 @@
+shared ref struct Counter {
+    int n;
+}
+
+void main() {
+    Counter c = Counter{ .n = 0 };
+    match c {
+        Counter{ .n = 0 } => print("zero"),
+        _ => print("more"),
+    }
+}

@@ -1,0 +1,9 @@
+void main() {
+    int n = 1;
+    if (n > 0) {
+        break;
+    }
+    if (n > 1) {
+        continue;
+    }
+}

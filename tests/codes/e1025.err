@@ -1,0 +1,1 @@
+error[E1025]: lock needs an object, found an optional; check it for null first

@@ -1,0 +1,3 @@
+void main() {
+    map[string, int] ages = { "ann", 31 };
+}

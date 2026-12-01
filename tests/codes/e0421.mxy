@@ -1,0 +1,4 @@
+void main() {
+    string s = "cat";
+    s[0] = 'b';
+}

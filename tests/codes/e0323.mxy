@@ -1,0 +1,5 @@
+int size() { return 4; }
+
+void main() {
+    int buf[size()];
+}

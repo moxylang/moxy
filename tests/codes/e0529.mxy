@@ -1,0 +1,7 @@
+struct P { int x; }
+
+void main() {
+    fn(int) -> P wrap = (int x) => P{ x };
+    int[] xs = [1, 2, 3];
+    int[] ys = xs.filter(wrap);
+}

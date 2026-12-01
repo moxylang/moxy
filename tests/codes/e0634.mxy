@@ -1,0 +1,5 @@
+struct P { int x; }
+impl P {
+    static int get(P self) { return self.x; }
+}
+void main() {}

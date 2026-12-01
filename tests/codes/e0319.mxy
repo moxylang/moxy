@@ -1,0 +1,6 @@
+typedef Celsius Temp;
+typedef Temp Celsius;
+
+void main() {
+    Temp t = 0;
+}

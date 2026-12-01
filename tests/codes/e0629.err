@@ -1,0 +1,1 @@
+error[E0629]: a generic impl must be for a generic struct or enum, as in impl<T> Box<T>

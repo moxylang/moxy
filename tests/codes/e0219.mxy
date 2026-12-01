@@ -1,0 +1,7 @@
+struct Point { int x; int y; }
+
+void show<T>(T v) {
+    static for f of T.fields {
+        print(f.name);
+    }
+}

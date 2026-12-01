@@ -1,0 +1,7 @@
+struct P { int x; }
+
+impl Format for P {
+    void format(Buf *b) { b.put("x", self.x); }
+}
+
+void main() {}

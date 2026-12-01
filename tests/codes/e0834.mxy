@@ -1,0 +1,8 @@
+int pick(bool b) {
+    if (b) return;
+    return 1;
+}
+
+void main() {
+    print(pick(true));
+}

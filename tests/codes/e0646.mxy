@@ -1,0 +1,4 @@
+Result<int> parse(string s) { return s == "" ? Err("empty") : Ok(1); }
+void main() {
+    auto f = (string s) => { int n = parse(s)?; return Ok(n + 1); };
+}

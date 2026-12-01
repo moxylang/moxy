@@ -1,0 +1,10 @@
+enum Color { Red, Green }
+enum Shape { Circle, Square }
+
+void main() {
+    Shape s = Shape::Circle;
+    match s {
+        Color::Red => print("red"),
+        _ => print("other"),
+    }
+}

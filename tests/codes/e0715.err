@@ -1,0 +1,1 @@
+error[E0715]: 'c' is a variant; v.[f] needs a struct field

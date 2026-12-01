@@ -1,0 +1,6 @@
+void main() {
+    chan<int> c = chan<int>(1);
+    select {
+        v = c.send(1) => print("sent"),
+    }
+}

@@ -1,0 +1,16 @@
+void main() {
+    int? n = 3;
+    match n {
+        Some(a, b) => print(a),
+        None(x) => print("none"),
+        _ => print("other"),
+    }
+    match n {
+        Some => print("some"),
+        _ => print("other"),
+    }
+    match n {
+        Ok(v) => print(v),
+        _ => print("other"),
+    }
+}
