@@ -1,0 +1,2 @@
+splitloop.mxy:7:16: splits in place (a piece the loop keeps no reference to lends its buffer to the next)
+splitloop.mxy:26:19: splits in place (a piece the loop keeps no reference to lends its buffer to the next)

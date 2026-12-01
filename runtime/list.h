@@ -275,6 +275,26 @@ MXY_FN mxy_str mxy_list_join(const mxy_list *l, mxy_str sep) {
     return mxy_str_from_buf(&b);
 }
 
+/* join for string elements: measures first, then copies once into the result */
+MXY_FN mxy_str mxy_list_join_str(const mxy_list *l, mxy_str sep) {
+    int64_t n = mxy_list_len(l), ls = mxy_str_len(sep), total = 0;
+    const mxy_str *d = n ? (const mxy_str *)l->data : NULL;
+    for (int64_t i = 0; i < n; i++) total += d[i] ? mxy_str_len(d[i]) : 4;
+    if (n > 1) total += ls * (n - 1);
+    char *s = mxy_str_alloc(total), *p = s;
+    for (int64_t i = 0; i < n; i++) {
+        if (i && ls) {
+            memcpy(p, sep, (size_t)ls);
+            p += ls;
+        }
+        const char *e = d[i] ? d[i] : "null";
+        int64_t le = d[i] ? mxy_str_len(d[i]) : 4;
+        if (le) memcpy(p, e, (size_t)le);
+        p += le;
+    }
+    return s;
+}
+
 MXY_FN void mxy_copy_list(void *dst, const void *src) { *(mxy_list **)dst = mxy_list_retain(*(mxy_list *const *)src); }
 MXY_FN void mxy_drop_list(void *p) { mxy_list_release(*(mxy_list **)p); }
 MXY_FN bool mxy_eq_list(const void *a, const void *b) { return mxy_list_eq(*(mxy_list *const *)a, *(mxy_list *const *)b); }
@@ -312,7 +332,14 @@ MXY_FN mxy_list *mxy_str_split(mxy_str s, mxy_str sep) {
         }
         return out;
     }
-    for (int64_t i = 0; i + m <= n;) {
+    if (m == 1 && n) {
+        for (const char *p; (p = (const char *)memchr(s + start, sep[0], (size_t)(n - start)));) {
+            mxy_str part = mxy_str_fromn(s + start, p - (s + start));
+            mxy_list_push(&out, &mxy_vw_str, &part, 1);
+            start = p - s + 1;
+        }
+    }
+    for (int64_t i = start; m > 1 && i + m <= n;) {
         if (memcmp(s + i, sep, (size_t)m) == 0) {
             mxy_str part = mxy_str_fromn(s + start, i - start);
             mxy_list_push(&out, &mxy_vw_str, &part, 1);

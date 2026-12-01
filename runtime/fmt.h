@@ -63,16 +63,28 @@ MXY_FN void mxy_fmt_quoted(mxy_buf *b, const char *s, int64_t n, char q) {
 /* typed formatters (by value) used by print and interpolation */
 MXY_FN void mxy_fmtv_bool(mxy_buf *b, int v) { mxy_buf_puts(b, v ? "true" : "false"); }
 MXY_FN void mxy_fmtv_char(mxy_buf *b, char v) { mxy_buf_putc(b, v); }
-MXY_FN void mxy_fmtv_schar(mxy_buf *b, signed char v) { mxy_buf_printf(b, "%d", (int)v); }
-MXY_FN void mxy_fmtv_uchar(mxy_buf *b, unsigned char v) { mxy_buf_printf(b, "%u", (unsigned)v); }
-MXY_FN void mxy_fmtv_short(mxy_buf *b, short v) { mxy_buf_printf(b, "%d", (int)v); }
-MXY_FN void mxy_fmtv_ushort(mxy_buf *b, unsigned short v) { mxy_buf_printf(b, "%u", (unsigned)v); }
-MXY_FN void mxy_fmtv_int(mxy_buf *b, int v) { mxy_buf_printf(b, "%d", v); }
-MXY_FN void mxy_fmtv_uint(mxy_buf *b, unsigned v) { mxy_buf_printf(b, "%u", v); }
-MXY_FN void mxy_fmtv_long(mxy_buf *b, long v) { mxy_buf_printf(b, "%ld", v); }
-MXY_FN void mxy_fmtv_ulong(mxy_buf *b, unsigned long v) { mxy_buf_printf(b, "%lu", v); }
-MXY_FN void mxy_fmtv_llong(mxy_buf *b, long long v) { mxy_buf_printf(b, "%lld", v); }
-MXY_FN void mxy_fmtv_ullong(mxy_buf *b, unsigned long long v) { mxy_buf_printf(b, "%llu", v); }
+/* decimal digits without printf: vsnprintf runs twice per call through mxy_buf_printf
+   and takes a locale lock, which made it the top cost of string interpolation */
+MXY_FN void mxy_fmt_u64(mxy_buf *b, unsigned long long v, int neg) {
+    char t[24];
+    char *p = t + sizeof t;
+    do *--p = (char)('0' + v % 10); while ((v /= 10));
+    if (neg) *--p = '-';
+    mxy_buf_put(b, p, (int64_t)(t + sizeof t - p));
+}
+MXY_INLINE void mxy_fmt_i64(mxy_buf *b, long long v) {
+    mxy_fmt_u64(b, v < 0 ? 0ull - (unsigned long long)v : (unsigned long long)v, v < 0);
+}
+MXY_FN void mxy_fmtv_schar(mxy_buf *b, signed char v) { mxy_fmt_i64(b, v); }
+MXY_FN void mxy_fmtv_uchar(mxy_buf *b, unsigned char v) { mxy_fmt_u64(b, v, 0); }
+MXY_FN void mxy_fmtv_short(mxy_buf *b, short v) { mxy_fmt_i64(b, v); }
+MXY_FN void mxy_fmtv_ushort(mxy_buf *b, unsigned short v) { mxy_fmt_u64(b, v, 0); }
+MXY_FN void mxy_fmtv_int(mxy_buf *b, int v) { mxy_fmt_i64(b, v); }
+MXY_FN void mxy_fmtv_uint(mxy_buf *b, unsigned v) { mxy_fmt_u64(b, v, 0); }
+MXY_FN void mxy_fmtv_long(mxy_buf *b, long v) { mxy_fmt_i64(b, v); }
+MXY_FN void mxy_fmtv_ulong(mxy_buf *b, unsigned long v) { mxy_fmt_u64(b, v, 0); }
+MXY_FN void mxy_fmtv_llong(mxy_buf *b, long long v) { mxy_fmt_i64(b, v); }
+MXY_FN void mxy_fmtv_ullong(mxy_buf *b, unsigned long long v) { mxy_fmt_u64(b, v, 0); }
 MXY_FN void mxy_fmtv_float(mxy_buf *b, float v) { mxy_fmt_float(b, v); }
 MXY_FN void mxy_fmtv_double(mxy_buf *b, double v) { mxy_fmt_double(b, v); }
 MXY_FN void mxy_fmtv_ldouble(mxy_buf *b, long double v) { mxy_fmt_double(b, (double)v); }
@@ -97,9 +109,7 @@ MXY_FN void mxy_fmtv_ptr(mxy_buf *b, const void *v) {
 
 MXY_FN void mxy_buf_flush(mxy_buf *b, FILE *f) {
     if (b->len) fwrite(b->data, 1, (size_t)b->len, f);
-    free(b->data);
-    b->data = NULL;
-    b->len = b->cap = 0;
+    mxy_buf_drop(b);
 }
 
 #define MXY_PRIM_VW(NAME, T, FMTEXPR)                                                     \

@@ -151,7 +151,7 @@ int helper_ops(const char *m);
 /* elem.mxy, listops.mxy, mapops.mxy: element operations as direct calls, and list,
    slice and map operations specialized per element type */
 enum { LO_AT, LO_AT_MUT, LO_UNIQUE, LO_CLONE, LO_SET, LO_PUSH, LO_POP, LO_RELEASE, LO_INDEX_OF, LO_SLICE_AT };
-enum { MO_FIND, MO_HAS, MO_GET, MO_LOOKUP, MO_GET_MUT, MO_SET, MO_RELEASE };
+enum { MO_FIND, MO_HAS, MO_GET, MO_LOOKUP, MO_GET_MUT, MO_SET, MO_RELEASE, MO_UPSERT };
 char *elem_eq(Type *t, const char *a, const char *b);
 char *elem_hash(Type *t, const char *p);
 void elem_ops_reset(void);
@@ -199,6 +199,9 @@ char *lend(Node *a, CExpr e, Type *t, int writes, Ctx *c);
 
 /* arith.mxy: checked integer arithmetic (runtime/arith.h) */
 extern int unchecked_depth;
+/* `m[k] = m.get_or(k, d) + x`: the get_or call, and the C value that stands for it */
+extern Node *upsert_call;
+extern char *upsert_value;
 char *arith_binary(Node *n, const char *a, const char *b);
 char *float_mod(Node *n, const char *a, const char *b);
 char *arith_assign(Node *n, const char *lv, const char *v);

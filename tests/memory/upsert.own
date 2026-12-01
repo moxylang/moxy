@@ -1,0 +1,8 @@
+upsert.mxy:10:19: updates 'counts[...]' with one lookup
+upsert.mxy:19:24: updates a map entry with one lookup
+!upsert.mxy:27:
+upsert.mxy:29:15: updates 'sq[...]' with one lookup
+upsert.mxy:34:15: updates 'counts[...]' with one lookup
+!upsert.mxy:40:
+!upsert.mxy:41:
+!upsert.mxy:42:

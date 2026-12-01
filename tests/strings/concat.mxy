@@ -1,0 +1,34 @@
+// a + b + c on strings is built in one allocation; join on strings copies once
+ref struct Box { string text; }
+
+string tag(string s) { return "<" + s + ">"; }
+
+void main() {
+    string a = "ab";
+    string n = null;
+    Box box = Box{ .text = "boxed" };
+    string s = "[" + a + "|" + n + "|" + box.text + "]";
+    assert(s == "[ab||boxed]");
+    string t = a + ("-" + (a + "-")) + a;
+    assert(t == "ab-ab-ab");
+    string e = "" + "" + "";
+    assert(e == "" && e.len == 0);
+    string twice = a + a + a;
+    assert(twice == "ababab" && a == "ab");
+    print(tag(tag(a)) + "!" + tag(""));
+
+    string[] parts = ["x", "", "yz", n];
+    print(parts.join(", "));
+    print(parts.join(""));
+    string[] none = [];
+    assert(none.join(", ") == "");
+    string[] one = ["solo"];
+    assert(one.join(", ") == "solo");
+    string[] words = [];
+    for i in 0..1000 { words.push("w\(i)"); }
+    string all = words.join(" ");
+    assert(all.len == 10 * 2 + 90 * 3 + 900 * 4 + 999);
+    assert(all.starts_with("w0 w1 ") && all.ends_with(" w999"));
+    int[] xs = [1, 2, 3];
+    print(xs.join("+"));
+}
