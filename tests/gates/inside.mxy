@@ -46,13 +46,13 @@ void main() {
     gate {
         string s = made(1);
         string[] xs = many();
-        map[string, int] m = {s: 1};
+        map[string, int] m = { s: 1 };
         Node n = Node{ .v = 1 };
         int k = 2;
         fn(int) -> int f = (int x) => x + k;
         dyn Named d = Tag{ .t = s };
         print(in_gate((void *)&s), in_gate((void *)&xs), in_gate((void *)&m), in_gate((void *)&n), in_gate((void *)&f),
-              in_gate((void *)&d));
+            in_gate((void *)&d));
         Box b = Box{ .n = 1 };
         chan<int> c = chan<int>(1);
         Future<bool> t = task_has_no_gate();

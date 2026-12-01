@@ -207,11 +207,13 @@ static CExpr gen_list_method(Node *n, Node *recv, Ctx *c) {
     case B_LIST_REVERSE: case B_LIST_SORT: {
         char *l = gen_lvalue(recv, c);
         const char *f = n->builtin == B_LIST_SORT ? "mxy_list_sort" : "mxy_list_reverse";
+        /* only the copy on write allocates: the list is made unique where it lives, and
+           the sort (whose comparisons are user code) runs as usual */
         char *was = gate_op_begin(c, recv, l, n->loc, n->builtin == B_LIST_SORT ? "sort" : "reverse");
         if (!was) return bor(xfmt("%s(&%s, %s)", f, l, vw));
-        raw_line(&c->pre, c->indent, "%s(&%s, %s);", f, l, vw);
+        raw_line(&c->pre, c->indent, "if (mxy_list_len(%s) > 1) mxy_list_unique(&%s, %s);", l, l, vw);
         gate_op_end(c, was);
-        return bor(xstrdup("((void)0)"));
+        return bor(xfmt("%s(&%s, %s)", f, l, vw));
     }
     case B_LIST_CONTAINS: case B_LIST_INDEX_OF: {
         char *l = gen_borrow(recv, c);
