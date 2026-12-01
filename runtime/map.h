@@ -58,7 +58,7 @@ MXY_FN void mxy_map_finish(void *p) {
     free(m);
 }
 
-MXY_FN void mxy_map_release(mxy_map *m) {
+MXY_INLINE void mxy_map_release(mxy_map *m) {
     if (m && mxy_rc_dec(&m->rc)) mxy_drop_deep(m, mxy_map_finish);
 }
 
@@ -125,7 +125,7 @@ MXY_FN void mxy_map_unique(mxy_map **mp, const mxy_vw *kvw, const mxy_vw *vvw) {
         *mp = mxy_map_new(kvw, vvw, 8);
         return;
     }
-    if (mxy_rc_load(&(*mp)->rc) == 1) return;
+    if (mxy_rc_unique(&(*mp)->rc)) return;
     mxy_map *c = mxy_map_clone(*mp);
     mxy_map_release(*mp);
     *mp = c;
@@ -250,7 +250,19 @@ MXY_FN void mxy_fmtp_map(mxy_buf *b, const void *p, int nested) {
     (void)nested;
     mxy_map_fmt(b, *(mxy_map *const *)p);
 }
-static const mxy_vw mxy_vw_map __attribute__((unused)) = {sizeof(mxy_map *), mxy_copy_map, mxy_drop_map, mxy_eq_map, NULL, NULL, mxy_fmtp_map, "map"};
+MXY_FN void mxy_map_share_items(void *p) {
+    mxy_map *m = (mxy_map *)p;
+    for (int64_t i = 0; i < m->count; i++) {
+        if (!MXY_ENTRY(m, i)->live) continue;
+        mxy_vw_share(m->kvw, MXY_KEY(m, i));
+        mxy_vw_share(m->vvw, MXY_VAL(m, i));
+    }
+}
+MXY_FN void mxy_map_share(mxy_map *m) {
+    if (m && mxy_rc_mark(&m->rc) && (m->kvw->share || m->vvw->share)) mxy_share_deep(m, mxy_map_share_items);
+}
+MXY_FN void mxy_share_map(const void *p) { mxy_map_share(*(mxy_map *const *)p); }
+static const mxy_vw mxy_vw_map __attribute__((unused)) = {sizeof(mxy_map *), mxy_copy_map, mxy_drop_map, mxy_eq_map, NULL, NULL, mxy_fmtp_map, "map", mxy_share_map};
 
 MXY_FN void *mxy_map_get_mut(mxy_map **mp, const mxy_vw *kvw, const mxy_vw *vvw, const void *key, const char *loc) {
     if (!mxy_map_has(*mp, kvw, key)) mxy_map_get(*mp, kvw, key, loc);

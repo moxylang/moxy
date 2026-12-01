@@ -67,6 +67,65 @@ char *release_expr(Type *t, const char *e) {
     return r;
 }
 
+/* marks what a value holds as shared with other threads (runtime/core.h); NULL
+   when nothing in it is counted per thread. Only programs that start threads
+   have the helpers this calls */
+char *share_expr(Type *t, const char *e) {
+    Type *u = repr(t);
+    if (!managed(u)) return NULL;
+    switch (u->kind) {
+    case TY_STRING: return xfmt("mxy_str_share(%s)", e);
+    case TY_LIST: return xfmt("mxy_list_share(%s)", e);
+    case TY_SLICE: return xfmt("mxy_slice_share(%s)", e);
+    case TY_MAP: return xfmt("mxy_map_share(%s)", e);
+    case TY_CLOSURE: return xfmt("mxy_fn_share(%s)", e);
+    case TY_DYN: return xfmt("mxy_dyn_share(%s)", e);
+    case TY_FUTURE: case TY_CHAN: return NULL;
+    case TY_STRUCT:
+        if (u->is_ref) return xfmt("mxy_obj_share(%s)", e);
+        break;
+    case TY_ARRAY: return NULL;
+    default:
+        break;
+    }
+    char *h = struct_helpers(u);
+    char *r = xfmt("__mxy_sh_%s(%s)", h, e);
+    free(h);
+    return r;
+}
+
+void share_into(Buf *b, int indent, Type *t, const char *e) {
+    Type *u = type_unqual(t);
+    if (!managed(u)) return;
+    if (u->kind == TY_ARRAY) {
+        char *i = fresh("i");
+        char *len = u->len >= 0 ? xfmt("%ld", u->len) : xfmt("(long)(sizeof(%s) / sizeof(%s[0]))", e, e);
+        char *elem = xfmt("%s[%s]", e, i);
+        char *sh = share_expr(u->base, elem);
+        if (sh) raw_line(b, indent, "for (long %s = 0; %s < %s; %s++) %s;", i, i, len, i, sh);
+        free(i);
+        free(len);
+        free(elem);
+        free(sh);
+        return;
+    }
+    char *sh = share_expr(u, e);
+    if (sh) raw_line(b, indent, "%s;", sh);
+    free(sh);
+}
+
+/* a managed global was written: marked shared at the thread's next crossing */
+void global_written(Buf *b, int indent, Sym *g) {
+    Type *u = type_unqual(g->type);
+    if (u->kind == TY_ARRAY) {
+        share_into(b, indent, u, g->cname);
+        return;
+    }
+    char *vw = vw_of(u);
+    raw_line(b, indent, "mxy_global_written((void *)&%s, %s);", g->cname, vw);
+    free(vw);
+}
+
 void release_into(Buf *b, int indent, Type *t, const char *e) {
     Type *u = type_unqual(t);
     if (!managed(u)) return;

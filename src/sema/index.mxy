@@ -106,6 +106,7 @@ struct FnCtx {
     int in_defer;
     int has_cleanup;
     int has_goto;
+    SymList locks;   /* variables of the lock (x) { ... } blocks around the statement being checked */
 };
 
 /* conversions recorded on N_CONV (node->op) */
@@ -176,6 +177,10 @@ typedef struct {
     NodeList ifaces;     /* N_INTERFACE */
     Node *main;
     int threads;
+    /* statements that write managed globals (flag F_GLOBALS) and the globals,
+       pairwise: code generation has them marked shared afterwards */
+    NodeList written_at;
+    SymList written;
 } Program;
 
 extern Program prog;
@@ -214,6 +219,17 @@ void complete_struct(Node *decl);
 const char *refqual_name(int flags);
 /* cycle.mxy: warn about ref struct types that can hold themselves through strong fields */
 void check_cycles(void);
+/* race.mxy: the data-race rule */
+Type *unsendable(Type *t);
+int check_crossing(Type *t, Loc loc, const char *how);
+void check_async_sig(Node *fn);
+void check_lambda_crossing(Node *arg, const char *fname);
+void check_shared_fields(void);
+void check_locked_write(Node *target);
+void check_lock_target(Node *target);
+void check_lock(Node *n);
+void note_global_write(Sym *s);
+Node *stmt_swap(Node *n);
 void generic_selves(TypeList *out);
 int is_struct_alias(Sym *s);
 Type *define_cenum(Node *decl);
@@ -447,6 +463,7 @@ int type_implements(Type *t, TypeRef *iface, Loc loc);
 #include "narrow.mxy"
 #include "opt.mxy"
 #include "reflect.mxy"
+#include "race.mxy"
 #include "resolve.mxy"
 #include "slice.mxy"
 #include "scope.mxy"

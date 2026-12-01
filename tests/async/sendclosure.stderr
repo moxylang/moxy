@@ -1,0 +1,1 @@
+panic: a plain ref struct Node crossed into another thread (passed to future run); declare it `shared ref struct Node`

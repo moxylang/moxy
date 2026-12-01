@@ -238,6 +238,8 @@ Fields that hold a `ref struct` take one of three qualifiers:
 
 The compiler warns when `ref struct` types can hold each other in a loop of strong fields (`strong reference cycle: Child.owner -> Parent.kids -> Child`), and debug builds list the objects still alive when `main` returns. Both are described in [the memory chapter](memory.md#cycles).
 
+A plain `ref struct` stays on the thread that uses it. One that tasks share is declared `shared ref struct`, and its fields are written inside `lock (x) { ... }`. See [Sharing between threads](#sharing-between-threads).
+
 ### Enums
 
 A Moxy enum has no `=` values and no trailing `;`. Variants can carry data:
@@ -997,9 +999,59 @@ print(await a + await b);
 - Each worker keeps its own queue of the tasks it started and takes the newest; idle workers steal the oldest from the others. Tasks started outside the pool (from `main`) go to a shared queue.
 - `await` on a task no thread has picked up yet runs it right there, on the awaiting thread. On a task that's running elsewhere, the thread sleeps, and if it is a pool worker another thread takes its place until it wakes. Futures that await futures, nested deeper than the pool is wide, can't deadlock the pool.
 - Arguments are copied into the task when it's created.
-- Reference counts are atomic, so managed values can be shared between tasks.
+- What may be passed to a task, returned from one or sent on a channel is checked at compile time: see [Sharing between threads](#sharing-between-threads).
 - The program exits when `main` returns, whether or not tasks are still running.
 - Programs that use futures or channels link with `-lpthread` automatically. On Windows they use Win32 threads, SRW locks and condition variables instead; MinGW gcc builds of them are linked with `-static` so the program doesn't need `libwinpthread-1.dll`.
+
+### Sharing between threads
+
+Values cross from one thread to another in three ways: as a `Future` function's arguments, as its result, and through a channel. Each crossing is checked when the program compiles.
+
+- Strings, lists, maps, structs, enums, optionals, `Result`s and closures are values. They cross freely; a list or map changed after crossing is copied first (copy-on-write), so no thread sees another's change.
+- A plain `ref struct` can't cross: its fields are written without any lock. `Future<int> count(Node n)`, `Future<Node> make()`, `chan<Node>(1)`, and a struct or list holding a `Node` are all errors that name the crossing.
+- A `shared ref struct` can cross, and its fields can only be written inside `lock (x) { ... }`, where `x` is a variable holding that object (`self` in a method).
+- A slice (`T[..]`) can't cross: it views storage the sending thread keeps using. Copy it with `.to_list()`.
+- A `shared ref struct` can hold only fields that may cross.
+
+```c
+shared ref struct Account {
+    long balance;
+    string[] history;
+}
+
+Future<void> deposit(Account a, long amount) {
+    lock (a) {
+        a.balance += amount;
+        a.history.push("deposit \(amount)");
+    }
+}
+
+Account acct = Account{ .balance = 0, .history = [] };
+Future<void> d1 = deposit(acct, 10);
+Future<void> d2 = deposit(acct, 20);
+await d1;
+await d2;
+lock (acct) { print(acct.balance); }   // 30
+```
+
+`lock (x) { ... }`:
+
+- Each object gets a mutex the first time it is locked. Every way out of the block unlocks it, as with `defer`: the end of the block, `return`, `break`, `continue`, and `?`.
+- A thread may lock an object it already holds, so a locked method can call another one on `self`.
+- Two tasks locking two objects in opposite orders can deadlock, as with any mutex.
+- Writing a field outside a lock is an error, and so are taking its address (`&a.balance`), calling a mutating method on it (`a.history.push(x)`), and calling a method of a struct field that receives it by address. Assigning the locked variable inside its own block is an error.
+- Reading a field doesn't need the lock. A field that another thread may be writing at the same time must be read inside `lock` too; the compiler does not check this.
+- In a program that starts no threads, `lock` does nothing.
+
+What the compiler can't see is checked as the value crosses: a closure or `dyn` value that holds a plain `ref struct` panics when it is passed to a task, returned from one or sent (`a plain ref struct Node crossed into another thread (passed to future run)`).
+
+Globals are reachable from every thread. A managed global written on one thread is safe to read from another after the writer's next crossing: starting a task, a channel send or close, the end of a task, or leaving a `lock`. Reading a global while another thread writes it is a data race, as in C, and a plain `ref struct` in a global is not checked.
+
+#### Reference counts across threads
+
+Reference counts are plain increments and decrements until a value crosses a thread boundary. At the crossing it is marked shared, together with everything it holds, and from then on its counts are atomic. A value is marked once and stays shared; marking stops at values already marked, so a structure handed to tasks again and again is walked only the first time, and the walk is never deeper than the C stack allows. Channels are shared from the start. A shared list or map that is changed is copied first, so the copy (counted plainly again) is what changes.
+
+An unshared retain and release pair costs about 2 to 5 ns; an atomic pair costs about 14 ns (Apple M1 Max).
 
 ### Cancellation
 

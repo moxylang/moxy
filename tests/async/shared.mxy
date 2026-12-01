@@ -1,0 +1,70 @@
+// a shared ref struct crosses into futures; its fields change under lock
+shared ref struct Counter {
+    long n;
+    string[] log;
+}
+
+struct Item {
+    string name;
+    int[] scores;
+}
+
+string[] names = [];
+
+Future<long> bump(Counter c, int times, string tag) {
+    for i in 0..times {
+        lock (c) {
+            c.n++;
+            if (i == 0) { c.log.push(tag); }
+        }
+    }
+    return times;
+}
+
+Future<int> total(Item[] items, map[string, int] weights) {
+    int sum = 0;
+    for it in items {
+        for s in it.scores { sum += s * (weights.has(it.name) ? weights[it.name] : 1); }
+    }
+    return sum;
+}
+
+Future<string> pick(int i) {
+    return names[i % names.len];
+}
+
+Future<int> apply(fn(int) -> int f, int x) {
+    return f(x);
+}
+
+void main() {
+    putenv("MOXY_THREADS=4");
+    Counter c = Counter{ .n = 0, .log = [] };
+    Future<long>[] fs = [];
+    for i in 0..8 { fs.push(bump(c, 1000, "t\(i)")); }
+    long done = 0;
+    for f in fs { done += await f; }
+    lock (c) {
+        print(c.n, done, c.log.len);
+    }
+
+    Item[] items = [];
+    for i in 0..50 { items.push(Item{ .name = "i\(i % 5)", .scores = [i, i + 1] }); }
+    map[string, int] w = { "i0": 2, "i1": 3 };
+    Future<int> a = total(items, w);
+    Future<int> b = total(items, w);
+    items.push(Item{ .name = "late", .scores = [1000] });
+    print(await a, await b, items.len);
+
+    names = ["ann", "bob", "cy"];
+    Future<string>[] ps = [];
+    for i in 0..30 { ps.push(pick(i)); }
+    string all = "";
+    for p in ps { all = all + (await p); }
+    print(all.len);
+
+    int base = 40;
+    string tag = "k";
+    Future<int> r = apply((int x) => x + base + tag.len, 1);
+    print(await r);
+}

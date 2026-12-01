@@ -1,0 +1,60 @@
+ref struct Node {
+    int v;
+}
+
+shared ref struct Account {
+    long balance;
+    string[] history;
+}
+
+shared ref struct Holder {
+    Node first;
+}
+
+struct Wrap {
+    Node[] nodes;
+}
+
+Future<int> count(Node n) {
+    return n.v;
+}
+
+Future<Node> make() {
+    return Node{ .v = 1 };
+}
+
+Future<int> wrapped(Wrap w) {
+    return w.nodes.len;
+}
+
+Future<int> viewed(int[..] xs) {
+    return xs.len;
+}
+
+Future<int> run(fn() -> int f) {
+    return f();
+}
+
+void deposit(Account a, long amount) {
+    a.balance += amount;
+    a.history.push("deposit");
+    lock (a) {
+        a = Account{ .balance = 0, .history = [] };
+    }
+}
+
+void main() {
+    chan<Node> c = chan<Node>(1);
+    Account acct = Account{ .balance = 0, .history = [] };
+    acct.balance = 5;
+    lock (acct) {
+        acct.balance = 6;
+    }
+    Node n = Node{ .v = 2 };
+    lock (n) {
+        n.v = 3;
+    }
+    Future<int> f = run(() => n.v);
+    lock (Account{ .balance = 1, .history = [] }) {
+    }
+}

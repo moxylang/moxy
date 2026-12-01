@@ -1,0 +1,36 @@
+// globals any thread can read: written by main, changed in place, then read by futures
+string[] words = [];
+map[string, int] counts = {};
+string banner = "start";
+
+Future<int> count_words(int from) {
+    int n = 0;
+    for i in from..words.len {
+        n += counts[words[i]];
+    }
+    return n + banner.len;
+}
+
+void fill(int n) {
+    for i in 0..n {
+        string w = "w\(i % 7)";
+        words.push(w);
+        counts[w] = (counts.has(w) ? counts[w] : 0) + 1;
+    }
+}
+
+void main() {
+    putenv("MOXY_THREADS=4");
+    fill(70);
+    banner = banner + "!";
+    Future<int>[] fs = [];
+    for i in 0..20 { fs.push(count_words(i)); }
+    long total = 0;
+    for f in fs { total += await f; }
+    print(total);
+    words.push("w0");
+    counts["w0"] += 1;
+    Future<int> g = count_words(68);
+    Future<int> h = count_words(69);
+    print(await g, await h, words.len);
+}

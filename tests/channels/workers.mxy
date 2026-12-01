@@ -1,5 +1,5 @@
 // fan out jobs to workers over one channel and collect results from another
-ref struct Job {
+shared ref struct Job {
     int id;
     string name;
 }

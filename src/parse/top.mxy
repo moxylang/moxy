@@ -214,7 +214,11 @@ static void parse_top_one(NodeList *out, const char *ns) {
         add_decl(out, parse_interface(), ns, start);
         return;
     }
-    int is_ref = 0;
+    int is_ref = 0, is_shared = 0;
+    if (at_word("shared") && word_at(1, "ref") && peek_at(2)->kind == K_STRUCT) {
+        next();
+        is_shared = 1;
+    }
     if (at_word("ref") && peek_at(1)->kind == K_STRUCT) {
         next();
         is_ref = 1;
@@ -232,6 +236,7 @@ static void parse_top_one(NodeList *out, const char *ns) {
     for (int i = 0; i < group->list.len; i++) {
         Node *d = group->list.items[i];
         if (is_ref && d->kind == N_STRUCT) d->flags |= F_REF;
+        if (is_shared && d->kind == N_STRUCT) d->flags |= F_SHARED;
         add_decl(out, d, ns, start);
     }
     free(group->list.items);

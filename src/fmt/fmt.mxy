@@ -16,6 +16,7 @@ typedef struct {
     int angle;        /* 1 opens a type-argument list, 2 closes one */
     int postfix;      /* a `?` or `!` after an operand: T?, x?, x! */
     int cast;         /* a ')' that closes a cast */
+    int keyword;      /* a contextual word acting as a keyword before '(': lock */
 } FTok;
 
 typedef struct {
@@ -26,6 +27,7 @@ typedef struct {
 
 #include "angle.mxy"
 #include "cast.mxy"
+#include "lock.mxy"
 
 static const char *fmt_ops[] = {
     "<<=", ">>=", "...", "..=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=",
@@ -33,7 +35,7 @@ static const char *fmt_ops[] = {
 };
 
 static void push(FTokVec *v, FKind k, const char *s, size_t n, int sp, int nl) {
-    FTok t = {k, xstrndup(s, n), sp, nl, 0, 0, 0};
+    FTok t = {k, xstrndup(s, n), sp, nl, 0, 0, 0, 0};
     vec_push(*v, t);
 }
 
@@ -127,7 +129,7 @@ static FTokVec scan(const char *src) {
         nl = 0;
         bol = 0;
     }
-    FTok end = {F_OP, xstrdup(""), 0, nl, 0, 0, 0};
+    FTok end = {F_OP, xstrdup(""), 0, nl, 0, 0, 0, 0};
     vec_push(out, end);
     out.len--;
     return out;
@@ -298,7 +300,7 @@ static int space_between(const FTok *p, const FTok *t, const FTok *n, LineState 
     }
     if (is(t, "(")) {
         if (p->postfix) return 0;
-        if (word_in(p, paren_words)) return cfg->space_after_keyword;
+        if (word_in(p, paren_words) || p->keyword) return cfg->space_after_keyword;
         if (p->kind == F_WORD || is(p, ")") || is(p, "]")) return 0;
         return 1;
     }
@@ -350,6 +352,7 @@ char *fmt_source(const char *src, const MoxyConfig *cfg) {
     mark_angles(&toks);
     mark_postfix(&toks);
     mark_casts(&toks);
+    mark_locks(&toks);
     Buf out = {0};
     int depth = 0, parens = 0;
     LineState ls = {0};

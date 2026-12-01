@@ -57,7 +57,7 @@ typedef struct mxy_case {
 MXY_FN mxy_chan *mxy_chan_new(const mxy_vw *vw, int64_t cap, const char *loc) {
     if (cap < 0) mxy_panic(loc, "channel capacity %lld is negative", (long long)cap);
     mxy_chan *c = (mxy_chan *)mxy_zalloc(sizeof(mxy_chan));
-    c->rc = 1;
+    c->rc = 1 | MXY_RC_SHARED; /* made to cross threads: counted with atomics from the start */
     c->vw = vw;
     c->cap = cap;
     if (cap) c->buf = (char *)mxy_alloc((size_t)cap * vw->size);
@@ -208,6 +208,9 @@ MXY_FN int mxy_select(mxy_case *cs, int n, int has_default, int64_t timeout_ms, 
     mxy_chan **chans = n <= 8 ? few : (mxy_chan **)mxy_alloc((size_t)n * sizeof(mxy_chan *));
     mxy_cwait *ws = n <= 8 ? fw : (mxy_cwait *)mxy_alloc((size_t)n * sizeof(mxy_cwait));
     int m = mxy_sel_order(cs, n, chans);
+    for (int i = 0; i < n; i++)
+        if (cs[i].send && cs[i].ch) mxy_vw_share_as(cs[i].vw, cs[i].elem, "sent on a channel");
+    if (mxy_ndirty) mxy_globals_share();
     if (!m && !has_default && timeout_ms < 0) mxy_panic(loc, "select has no channel to wait on");
     double deadline = timeout_ms > 0 ? mxy_now_ms() + (double)timeout_ms : 0;
     int result = -1;
@@ -312,6 +315,7 @@ MXY_FN int mxy_chan_recv(mxy_chan *c, void *elem, const char *loc) {
 /* wakes every waiter; values already buffered can still be received */
 MXY_FN void mxy_chan_close(mxy_chan *c, const char *loc) {
     if (!c) mxy_panic(loc, "close of a null channel");
+    if (mxy_ndirty) mxy_globals_share();
     mxy_lock_take(&c->lock);
     if (!c->closed) {
         c->closed = 1;
@@ -330,7 +334,7 @@ MXY_FN void mxy_chan_close(mxy_chan *c, const char *loc) {
 
 MXY_FN void mxy_copy_chan(void *dst, const void *src) { *(mxy_chan **)dst = mxy_chan_retain(*(mxy_chan *const *)src); }
 MXY_FN void mxy_drop_chan(void *p) { mxy_chan_release(*(mxy_chan **)p); }
-static const mxy_vw mxy_vw_chan __attribute__((unused)) = {sizeof(mxy_chan *), mxy_copy_chan, mxy_drop_chan, mxy_eq_ptr, mxy_hash_ptr, NULL, NULL, "chan"};
+static const mxy_vw mxy_vw_chan __attribute__((unused)) = {sizeof(mxy_chan *), mxy_copy_chan, mxy_drop_chan, mxy_eq_ptr, mxy_hash_ptr, NULL, NULL, "chan", NULL};
 #else
 typedef struct mxy_chan mxy_chan;
 #endif

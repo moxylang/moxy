@@ -9,7 +9,7 @@ Future<void> words(chan<string> c) {
     c.close();
 }
 
-ref struct Box {
+shared ref struct Box {
     int n;
 }
 
@@ -42,7 +42,8 @@ void main() {
     cs[1].send(42);
     print(cs[1].recv() ?? 0);
 
-    // a ref struct T? is the pointer itself: null once the channel is closed
+    // a ref struct T? is the pointer itself: null once the channel is closed. Only
+    // a shared ref struct may go on a channel
     chan<Box> boxes = chan<Box>(1);
     boxes.send(Box{ .n = 5 });
     boxes.close();

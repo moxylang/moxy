@@ -20,3 +20,10 @@ void shuffle<T>(Rng *r, T[] *xs) {
     int *p = (int *) &a;
     *p = 1;
 }
+
+void locked(Account a) {
+    lock(a){
+        a.n++;
+    }
+    lock(mu);
+}

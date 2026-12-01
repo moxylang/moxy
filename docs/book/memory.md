@@ -67,11 +67,11 @@ Moxy follows Swift's model: **automatic reference counting with value semantics 
 - **It's predictable.** Memory is released at the end of the scope that owns it, in reverse declaration order, with no pauses.
 - **It's hard to misuse.** Values copy like `int`, so passing a list to a function can't change it behind your back. Bounds are checked, and a missing map key is a clear error, not garbage.
 - **Cycles only happen where you asked for sharing.** Values can't form cycles: a list containing itself is impossible because putting it in copies it. Only `ref struct` objects can form cycles, and `weak` fields are the tool for that.
-- **It's thread-safe.** Reference counts are atomic, so values can be passed to `Future` functions freely.
+- **It's thread-safe where values cross.** Values passed to `Future` functions, returned from them or sent on channels are marked shared and counted with atomics from then on; everything else is counted with plain increments. A plain `ref struct` can't cross at all, and a `shared ref struct` is written under `lock` ([Sharing between threads](reference.md#sharing-between-threads)).
 
 The trade-offs are honest ones:
 
-- Retain and release cost an atomic increment and decrement. The compiler already skips them for borrowed values (parameters that aren't modified, loop variables, temporaries consumed in place), and the remaining cost is small next to the allocation it protects.
+- Retain and release cost an increment and a decrement, atomic ones for values that crossed a thread boundary (about 14 ns a pair against 2 to 5 ns on an M1 Max). The compiler already skips them for borrowed values (parameters that aren't modified, loop variables, temporaries consumed in place), and the remaining cost is small next to the allocation it protects.
 - A strong reference cycle between `ref struct` objects leaks unless one side is `weak` or `unowned`. There's no cycle collector; the compiler warns about the likely cycles and debug builds report what leaked ([Cycles](#cycles)).
 - Writing to a shared list copies it once. That's the price of value semantics, and you can avoid it by keeping one owner.
 
@@ -229,6 +229,8 @@ A `Future<T>` call becomes a task on the thread pool. The arguments are retained
 
 A channel is reference counted like a future handle. `send` moves its value into the channel, and `recv` moves it out to the receiver; a value that is never delivered (the channel was closed, or the task cancelled) is released by the send. Values still buffered when the last reference to the channel goes are released with it.
 
+Arguments, results and sent values are marked shared as they cross, with everything they hold, and are counted with atomics from then on (a value marked once stays shared). Marking stops at values already marked, so each value is walked once in its life, and it uses a worklist rather than the C stack. A shared list or map is copied before it is changed, even when this is its last reference, so a thread that was handed it never sees it change. Globals any thread may read are marked when the thread that wrote them next crosses: it starts a task, sends on or closes a channel, finishes a task or leaves a `lock`.
+
 ### `defer`
 
 ```c
@@ -259,6 +261,6 @@ On macOS, `leaks --atExit -- ./program` gives the same answer as LeakSanitizer.
 
 ## Future work
 
-- **Fewer retain/release pairs.** Borrow analysis across calls, Perceus-style reuse of uniquely owned storage, and non-atomic counts for values that never cross a thread boundary.
+- **Fewer retain/release pairs.** Borrow analysis across calls and Perceus-style reuse of uniquely owned storage.
 - **Optional cycle collection** for `ref struct` objects (as in Nim's ORC), for programs that would rather not think about `weak`, if the cycle warning turns out not to be enough.
 - **Custom allocators and arenas** for C-heavy code that wants bulk freeing.

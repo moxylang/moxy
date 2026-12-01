@@ -115,7 +115,7 @@ MXY_FN void mxy_buf_flush(mxy_buf *b, FILE *f) {
         FMTEXPR;                                                                           \
     }                                                                                      \
     static const mxy_vw mxy_vw_##NAME __attribute__((unused)) = {                          \
-        sizeof(T), NULL, NULL, mxy_eq_##NAME, mxy_hash_##NAME, mxy_cmp_##NAME, mxy_fmtp_##NAME, #NAME};
+        sizeof(T), NULL, NULL, mxy_eq_##NAME, mxy_hash_##NAME, mxy_cmp_##NAME, mxy_fmtp_##NAME, #NAME, NULL};
 
 MXY_PRIM_VW(bool, bool, mxy_fmtv_bool(b, v))
 MXY_PRIM_VW(char, char, if (nested) mxy_fmt_quoted(b, &v, 1, '\''); else mxy_buf_putc(b, v))
@@ -159,7 +159,7 @@ MXY_FN void mxy_fmtp_ptr(mxy_buf *b, const void *p, int nested) {
     (void)nested;
     mxy_fmtv_ptr(b, *(void *const *)p);
 }
-static const mxy_vw mxy_vw_ptr __attribute__((unused)) = {sizeof(void *), NULL, NULL, mxy_eq_ptr, mxy_hash_ptr, mxy_cmp_ptr, mxy_fmtp_ptr, "pointer"};
+static const mxy_vw mxy_vw_ptr __attribute__((unused)) = {sizeof(void *), NULL, NULL, mxy_eq_ptr, mxy_hash_ptr, mxy_cmp_ptr, mxy_fmtp_ptr, "pointer", NULL};
 
 MXY_FN void mxy_copy_str(void *dst, const void *src) { *(mxy_str *)dst = mxy_str_retain(*(const mxy_str *)src); }
 MXY_FN void mxy_drop_str(void *p) { mxy_str_release(*(mxy_str *)p); }
@@ -174,7 +174,8 @@ MXY_FN void mxy_fmtp_str(mxy_buf *b, const void *p, int nested) {
     if (nested && s) mxy_fmt_quoted(b, s, mxy_str_len(s), '"');
     else mxy_fmtv_str(b, s);
 }
-static const mxy_vw mxy_vw_str __attribute__((unused)) = {sizeof(mxy_str), mxy_copy_str, mxy_drop_str, mxy_eq_str, mxy_hash_str, mxy_cmp_str, mxy_fmtp_str, "string"};
+MXY_FN void mxy_share_strp(const void *p) { mxy_str_share(*(const mxy_str *)p); }
+static const mxy_vw mxy_vw_str __attribute__((unused)) = {sizeof(mxy_str), mxy_copy_str, mxy_drop_str, mxy_eq_str, mxy_hash_str, mxy_cmp_str, mxy_fmtp_str, "string", mxy_share_strp};
 
 MXY_FN mxy_str mxy_str_of(const mxy_vw *vw, const void *p) {
     mxy_buf b = {0};
