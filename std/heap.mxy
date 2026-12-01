@@ -16,6 +16,15 @@
 // `into_sorted` gives a sorted list. It prints as Heap[...] in heap order.
 // There is no for-in over user types: use `each`, `to_list` or `into_sorted`.
 
+/// A priority queue.
+///
+/// ```moxy
+/// Heap<int> h = Heap<int>::min();
+/// h.push(5);
+/// h.push(1);
+/// h.push(3);
+/// assert(h.peek()! == 1 && h.pop()! == 1 && h.pop()! == 3);
+/// ```
 struct Heap<T> {
     T[] items;
     bool desc;

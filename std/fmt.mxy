@@ -141,7 +141,15 @@ string fmt_thousands(long long n, string sep) {
 
 // ---- floats ----
 
-// `x` with exactly `prec` digits after the point
+/// `x` with exactly `prec` digits after the point.
+///
+/// ```moxy
+/// assert(fmt_fixed(3.14159, 2) == "3.14");
+/// assert(fmt_thousands(1234567, ",") == "1,234,567");
+/// assert(fmt_hex(255) == "ff" && (255).hex() == "ff");
+/// assert("ab".pad_start(5, '.') == "...ab");
+/// print("total: \(fmt_aligned(fixed(2.5, 2), 6, Align::Right))") // prints: total:   2.50
+/// ```
 string fmt_fixed(double x, int prec) {
     if (prec < 0) { prec = 0; }
     if (prec > 340) { prec = 340; }

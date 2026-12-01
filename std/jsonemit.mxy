@@ -89,6 +89,13 @@ void json_write(Json v, string *out, int indent, int depth) {
     }
 }
 
+/// Compact JSON text.
+///
+/// ```moxy
+/// Json j = Json::Obj({"a": Json::Arr([Json::Int(1), Json::Num(2.5), Json::Null])});
+/// print(json_emit(j)) // prints: {"a":[1,2.5,null]}
+/// print(j) // prints: {"a":[1,2.5,null]}
+/// ```
 string json_emit(Json v) {
     string out = "";
     json_write(v, &out, 0, 0);

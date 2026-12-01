@@ -17,6 +17,15 @@
 #include "std/duration.mxy"
 #include "std/date.mxy"
 
+/// A wall-clock date and time and its offset from UTC in seconds.
+///
+/// ```moxy
+/// DateTime t = DateTime::from_unix(1700000000);
+/// print(t) // prints: 2023-11-14T22:13:20Z
+/// DateTime u = DateTime::parse("2026-11-30T09:05:00+01:00").unwrap();
+/// print(u.to_utc()) // prints: 2026-11-30T08:05:00Z
+/// print(u.strftime("%a %d %b %Y %H:%M")) // prints: Mon 30 Nov 2026 09:05
+/// ```
 struct DateTime { Date date; Time time; int offset; }
 
 // seconds east of UTC of the machine's time zone at the instant `unix_secs`

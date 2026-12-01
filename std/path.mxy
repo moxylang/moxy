@@ -60,7 +60,15 @@ long path_name_start(string p, long end) {
     return i;
 }
 
-// joins two paths with one separator; an absolute `b` replaces `a`
+/// Joins two paths with one separator; an absolute `b` replaces `a`.
+///
+/// ```moxy
+/// assert(path_join("a", "b.txt") == "a" + PATH_SEP_STR + "b.txt");
+/// assert(path_join("a", "/b") == "/b");
+/// assert(path_parent("/a/b.txt") == "/a");
+/// assert(path_extension("x.tar.gz") == "gz");
+/// assert(path_normalize("a/./b/../c") == "a" + PATH_SEP_STR + "c");
+/// ```
 string path_join(string a, string b) {
     if (a.len == 0) { return b; }
     if (b.len == 0) { return a; }

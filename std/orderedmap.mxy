@@ -22,6 +22,18 @@ struct Entry<K, V> {
     V value;
 }
 
+/// A map kept sorted by key.
+///
+/// ```moxy
+/// OrderedMap<string, int> m = OrderedMap<string, int>::new();
+/// m.set("b", 2);
+/// m.set("a", 1);
+/// m.set("c", 3);
+/// assert(m.get("a")! == 1 && m.get_or("z", 0) == 0);
+/// assert(m.remove("b") && !m.remove("b"));
+/// m.each((string k, int v) => print(k, v)) // prints: a 1
+/// // prints: c 3
+/// ```
 struct OrderedMap<K: Ord, V> {
     K[] keys_;
     V[] vals_;

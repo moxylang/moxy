@@ -44,6 +44,14 @@ const char *time_month_names[] = { "January", "February", "March", "April", "May
 
 // ---- Date ----
 
+/// A calendar date with no time zone.
+///
+/// ```moxy
+/// Date d = Date::new(2026, 11, 30).unwrap();
+/// print(d, d.weekday(), d.add_days(1), d.add_months(3)) // prints: 2026-11-30 1 2026-12-01 2027-02-28
+/// Time t = Time::new(9, 5, 0).unwrap();
+/// print(t) // prints: 09:05:00
+/// ```
 struct Date { int year; int month; int day; }
 
 impl Date {

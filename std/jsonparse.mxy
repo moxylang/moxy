@@ -329,6 +329,16 @@ string fmt_hex_byte(int c) {
 }
 
 // parses one JSON value; anything but whitespace after it is an error
+/// Parses one JSON value; an error names the line and column.
+///
+/// ```moxy
+/// Json j = json_parse("{\"a\": [1, 2.5, null]}").unwrap();
+/// assert(j.get("a")!.at(1)!.as_num()! == 2.5);
+/// match json_parse("{\"a\": tru}") {
+///     Ok(v) => panic("parsed \(v)"),
+///     Err(e) => print(e), // prints: line 1, column 7: unexpected character 't', expected a value
+/// }
+/// ```
 Result<Json, JsonError> json_parse(string text) {
     JsonParser p = JsonParser{ .src = text, .pos = 0 };
     Json v = p.value(0)?;

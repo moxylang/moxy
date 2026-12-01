@@ -10,6 +10,17 @@
 // It prints as [0, 1], and compares by contents when T has Eq. There is no
 // for-in over user types: use `each` or `to_list`.
 
+/// A double-ended queue.
+///
+/// ```moxy
+/// Deque<int> d = Deque<int>::new();
+/// d.push_back(1);
+/// d.push_front(0);
+/// assert(d.at(1) == 1);
+/// print(d) // prints: [0, 1]
+/// int? a = d.pop_front();
+/// assert(a! == 0 && d.len() == 1);
+/// ```
 struct Deque<T> {
     T?[] buf;
     long head;
