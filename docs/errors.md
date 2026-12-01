@@ -294,6 +294,10 @@ These protect the automatic memory management (see [memory.md](book/memory.md)):
 | `unions cannot hold managed values like strings, lists or maps` | a union can't know which member to release; use an `enum` with payloads |
 | warning `'<function>' uses goto together with managed values or defer; goto skips automatic cleanup` | `goto` jumps don't release values or run `defer` |
 | warning `strong reference cycle: Child.owner -> Parent.kids -> Child` (+ help `make it weak: weak Parent owner;`) | `ref struct` types that can hold each other in a loop through strong fields; make the back-pointer `weak` or `unowned`, or mark the field `strong` to keep it. The rule is in [memory.md](book/memory.md#cycles) |
+| `a ref struct <T> made inside a gate can't leave it: ref structs have identity and can't be copied out` (+ help `move the allocation out of the gate: create it before \`gate {\` and fill it inside`) | a `ref struct` that may have been made inside `gate { }` is returned, or stored into a variable, global or object declared outside the gate. Values count as made outside only when read straight from something declared outside (a variable, parameter, global, or a field or element of one), or from a gate-local variable that is never changed and was initialized that way; a call's result or a literal counts as made inside. See [Gates](book/memory.md#gates) |
+| `<type> holds ref structs that may be made inside the gate; they can't be copied out` (+ the same help) | the same, for a value holding `ref struct`s (a list of them, a struct with one as a field) |
+| `goto can't be used inside a gate: it would jump past the gate's start or end`, `a label can't be used inside a gate: ...` | a jump into or out of a gate would skip opening or closing its arena; use `break`, `continue` or `return` |
+| `a case label of a switch outside a gate can't be inside the gate` (+ help) | the switch would jump into the gate's body; put the whole switch inside the gate, or the gate inside the case |
 
 ## Threads
 
@@ -362,6 +366,9 @@ panic: index 10 out of range for list of length 3
 | `out of memory` | allocation failed |
 | `out of memory for a task stack`, `cannot create a fiber for a task` | a worker couldn't get another stack to run on while a task waits (address space or, on Windows, fiber creation exhausted) |
 | `cannot start the timer thread` | the first timed wait inside a task (`select` with `timeout`, a socket timeout) couldn't start the thread that keeps deadlines |
+| `a ref struct <T> made inside the gate at <file:line:col> would outlive it here; it can't be copied out. Make it before the gate opens` | a function called inside a gate stored an object the gate made (or a `weak` or `unowned` reference to one) somewhere older: an object from outside, a global, a list or map held there. The compiler rejects the cases it sees in the gate's own body; this is the check on everything else. The same message names `a closure` or `a dyn value` when one of those can't be copied |
+| `a value from the gate at <file:line:col> was used after the gate closed; it escaped without being copied out` | debug builds only: a pointer into a closed gate's memory was read (or stored, or freed). The compiler copies every escape it knows about, so this is a C pointer kept past the gate, or a bug in the compiler |
+| `gates closed out of order` | a gate's closing found another gate still open inside it; the compiler never generates that, so something jumped out of a gate without closing it |
 | `<message>` | `panic("message")` |
 
 In debug builds a program whose `main` returns with `ref struct` objects still alive lists them on stderr, grouped by where they were made, and `moxy test` fails the test:

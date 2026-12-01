@@ -35,7 +35,7 @@ keyword = "auto" | "break" | "case" | "char" | "const" | "continue"
    positions named by the rules below, so they remain usable as variable
    and function names:
      match in await defer namespace using ref shared weak unowned strong atomic fn
-     map Result Future chan select lock Ok Err Some None impl interface dyn
+     map Result Future chan select lock gate Ok Err Some None impl interface dyn
      self Self,
      "type" after '@', "timeout" in a select arm, and "_" / "default" /
      "else" in patterns.
@@ -336,6 +336,7 @@ statement = DIRECTIVE
           | select
           | defer
           | lock
+          | gate
           | local_decl
           | macro_loop
           | expr end ;
@@ -383,6 +384,12 @@ lock      = "lock" "(" expr ")" block ;
             (* recognized when the ")" closing the parenthesis after "lock"
                is followed by "{", so a call statement lock(x); is still C.
                expr names a variable holding a shared ref struct *)
+
+gate      = "gate" block ;
+            (* recognized when "gate" is directly followed by "{" and isn't a
+               type name; anywhere else gate is an ordinary name. The block
+               can't contain goto, a label, or a case or default label of a
+               switch outside it *)
 
 
 (* ---- 6a. Compile-time reflection ----------------------------------- *)

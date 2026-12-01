@@ -1,6 +1,6 @@
 # Memory model design
 
-Status: proposal, 2026-11-30. The user-facing rules live in [docs/book/memory.md](../book/memory.md); this page is about where they go next and why.
+Status: proposal, 2026-11-30. M1, M2 and M3's gates are built (M3: [what was built](#what-was-built-m3-2026-12-01)). The user-facing rules live in [docs/book/memory.md](../book/memory.md); this page is about where they go next and why.
 
 ## Goal
 
@@ -108,6 +108,39 @@ Arenas exist in Zig, Odin and C, but unchecked: a pointer out of the arena dangl
 
 The C arena result (34 ms against 171 ms for malloc) is roughly the ceiling for parse-transform-discard work: request handlers, compilers, game frames, batch jobs.
 
+#### What was built (M3, 2026-12-01)
+
+Gate blocks, escape checking, debug poisoning and the explain and lint output are in; `in gate` parameters and arenas as values are not. The user-facing rules are in [docs/book/memory.md](../book/memory.md#gates). Where the build differs from the proposal above, and why:
+
+**Counting is not switched off.** The proposal had retain and release on gate objects compile to nothing. That doesn't hold up: a list, map or string decides whether it may change in place from its count (copy-on-write), so a gate list without counts can't tell it is shared; and a gate object may hold values from outside the gate (a string read from a parameter, an object from a global), whose counts only its drop gives back. So counts on gate values work as on the heap, and what goes is the rest:
+
+- No gate block is ever freed one at a time: `free` of gate memory does nothing, and the arena goes at the closing brace.
+- While a gate holds nothing from outside itself (it is *clean*), the last release of one of its values doesn't drop what the value holds either: it is all the gate's and goes with it. The drop is logged instead. The first time something older may reach the gate's values, the gate turns *dirty* and replays the log, so every count is exact again, and from then on drops run as usual. What may bring something older in: a retain of an older value while the gate is the allocation target (checked in the retain functions, behind one global flag that says whether any clean gate is open), a keep of an older value into the gate, a pop or slice of an older list, a move out of a variable or field declared outside the gate, a `weak` load, a receive, and the values that are always made on the heap (channels, futures, `shared ref struct`, and objects under `--gate-stress`). Immortal values (string literals, static closures) don't count. A program with a `Drop` impl never skips, so user code runs when it always did. At close, a clean gate's log is dropped in release builds and replayed in debug builds, where the leak report needs every object to go.
+
+Binary-trees, the case gates are for, never turns dirty: 79 ms with drops walked, 47 to 48 ms with them skipped (C: 134 ms with malloc, 31 ms with an arena; Moxy without the gate: 158 ms; medians of 25 interleaved runs at load average 19). A gate that turns dirty early pays the checks and gets nothing from skipping: gated jsonroundtrip went from 96 to 101 ms when skipping went in (C: 101 ms with malloc, 45 ms with an arena; Moxy without the gate: 124 ms). Its rounds turn dirty at once because `parse` stores the heap string it is given into a global, and the retain for that store can't tell the holder is the heap; its output pieces are copied to the heap because they go into a global list.
+
+**Regions.** All arenas live in one span of address space reserved at start-up (64 GB on 64-bit systems, nothing committed until used), cut into 16 KB slots, and a table maps each slot to the gate that owns it. Finding the gate of any pointer, interior pointers included, is a subtraction, a compare and a load, so the run-time checks below are cheap, and outside a gate they are a compare. Each gate has a chain of chunks that double from 16 KB up to 4 MB; closed chunks go to a per-thread cache (8 MB) and then to a shared free list. Values allocate through `mxy_valloc` and friends, which follow a thread-local allocation target; the runtime's own memory (task queues, channels, fibers) always uses the heap.
+
+**Where values go.** Gates nest per thread, and a gate's depth is one more than the gate open around it; the heap is depth 0. A value may be stored only where it lives at least as long: in its own region or a deeper one. Storing it somewhere older copies it there (*keep*): to the heap, or into an enclosing gate. Keep is deep, but stops at anything old enough, which by the same rule holds nothing younger.
+
+**The rule across calls.** Functions called inside a gate allocate in it, without being compiled for it. That makes escape checking a question about every store in the program, not just the gate's block. A static answer was the first option: summarize which functions store into memory they didn't make, and run those with the gate switched off. It fails the common case of handing a parser state object made in the gate to helper functions that fill it in, since nothing static says the object is the gate's, and objects reachable from it may not be. So the check is dynamic where it has to be:
+
+- in the gate's own block, a store into a variable declared outside the gate copies into that variable's region, known statically (`__g1.prev`), and so does a `return` (the caller's region);
+- in every function of a program that uses gates, a store into a field, an element, a global or through a pointer is checked when it runs, against the region of the memory being written; outside a gate this is a compare;
+- a store into a field of an object the function made itself, at the current depth, and never replaced, is not checked: it lives where the function's values do (binary-trees' `make()` has no checks);
+- list and map operations on a place outside the current region (`outer.push(x)`, a copy-on-write of a list held in an older object) run with the allocation target switched to that region, and what they store is kept for the region of the list or map itself;
+- `x = T{...}` reuses the object `x` holds only when it is in the region a new one would go to.
+
+What this doesn't cover is C: a pointer into gate memory, or a Moxy value that C code keeps. Those are the program's own business, as with any C pointer.
+
+**`ref struct` escapes.** An object can't be copied, so it can't leave. In the gate's own block the compiler rejects a return or an outside store of a value that may hold one, unless it is read straight from something declared outside the gate: deliberately conservative, since a call's result counts as made inside. Everywhere else the run-time check panics with the gate's location and the store's.
+
+**Futures and threads.** Starting a future inside a gate is allowed: its arguments, and what a closure passed to it captures, are copied to the heap at the launch, as channel sends are. A task never allocates in a gate, not even one an `await` runs in place inside a gate. A task may open gates of its own; a fiber switch carries the gate state with the task, so a task that parks inside a gate gets it back on resume while other tasks run on its worker. Results come back on the heap.
+
+**Debug poisoning.** A closed gate's chunks are made inaccessible (`mprotect`, `VirtualProtect`) and their slots point at a record of the gate; the most recent 256 MB stay that way before the memory is reused. A read through an escaped pointer faults, and the fault handler reports the gate's location and the current statement. Keeps and frees of such a pointer are caught too. Loads are not otherwise checked: page protection is the check. Release builds reuse closed memory at once.
+
+**Shaking out missed escapes.** `--gate-stress` makes every function body a gate (with `ref struct` objects on the heap, so returning one stays legal), and runs the program in debug, so any value that escapes without being copied reads protected memory. `make test` runs `tests/memory` and `tests/collections` that way; the whole suite passes except `tests/memory/sharedreuse` (it checks that a list handed to a future becomes shared, and under stress the future gets a copy) and the gate tests themselves (whose expectations are about their own gates). Drop skipping was checked by building the suite in release with stress, with and without skipping, and comparing macOS `leaks` reports; that found two missed cases (objects made on the heap under stress, pops from outer lists), both fixed, but `leaks` treats any stale pointer as a reference, so it can miss more.
+
 ### Cycles
 
 No collector by default. Instead:
@@ -129,7 +162,8 @@ No collector by default. Instead:
 
 ## Risks
 
-- **Escape checking misses a path.** A missed escape is a use-after-free. Mitigation: debug builds poison freed arenas and check every gate pointer on load; the whole test suite runs with that on.
+- **Escape checking misses a path.** A missed escape is a use-after-free. Mitigation: debug builds make closed gates' memory inaccessible, so a read through an escaped pointer faults and is reported with the gate; `--gate-stress` runs code with every function body a gate (in `make test` for the memory and collection tests). Not checked on every load in software: page protection is the check.
+- **Skipping drops misses an older reference.** A gate that stays clean while one of its values holds something older leaks that value's count (a leak, not a use-after-free). Mitigation: the triggers are listed above; checked by comparing leak reports with skipping on and off.
 - **Deep copies on escape are a hidden cost.** Mitigation: `moxy lint` reports every copy-out with its size class, and `--explain-gates` prints them.
 - **The shared bit is set too eagerly.** Marking a large structure shared walks all of it. Mitigation: mark lazily, at the first retain from the other thread.
 - **Compile time.** All analyses are per function and linear. The self-compile budget (under 100 ms) is checked in CI.

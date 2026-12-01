@@ -51,6 +51,9 @@
 
 ### Memory and runtime
 
+- `gate { ... }`: every value made while the block runs, by it or by the functions it calls, comes from an arena freed in one step at the closing brace and on every `return`, `break`, `continue` and `?` out of it. A value that leaves (returned, stored into a variable, global, object, list or map from outside, sent on a channel, passed to a future) is copied out deep at that point, into wherever it goes. A `ref struct` made inside a gate can't leave it: a compile error where the compiler sees it, a panic naming both places where a callee does it. Programs without gates are unchanged. See [Gates](book/memory.md#gates).
+- `moxy emit --explain-gates` prints each gate decision; `moxy lint` lists copy-outs with their size class; `moxy test --gate-stress` (or `MOXY_GATE_STRESS=1`) makes every function body a gate to shake out missed escapes. Debug builds make a closed gate's memory inaccessible, so a pointer that escaped panics with the gate's location when read.
+- Gated binary-trees runs in about a third of the time of the same program without the gate; `bench/` has gated binarytrees and jsonroundtrip against C versions with a bump arena.
 - Ownership inference: a variable's last use moves instead of retaining, dead retain/release pairs are removed, a released value's memory is reused by a same-sized allocation, and arguments are lent across calls when the callee doesn't write them.
 - Integers in interpolation and `string()` are formatted without `printf`, into a stack buffer; `a + b + c` and `join` allocate once; `for w in s.split(sep)` doesn't build the list; `m[k] = m.get_or(k, d) + x` looks the key up once. wordcount went from 2.9x C to 1.2x, jsonroundtrip from 1.7x to 1.2x.
 - Fixed: `xs[i] = f()` stored into freed memory when `f()` grew `xs`.

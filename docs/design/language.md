@@ -152,6 +152,25 @@ static for c in Shape.variants { print(c.name, c.fields.len); }
 - `static if (cond)` takes a compile-time condition: integer constants, `f.type == int`, `T: Iface`, `&&`, `||`, `!`. The branch not taken is parsed but not type-checked, so it may use operations the type doesn't support.
 - Nothing exists at run time: no type objects, no tables.
 
+## Gates (Phase 2, M3)
+
+```c
+string[] titles(string path) {
+    gate {
+        Doc d = parse(read_file(path).unwrap());   // every value made here comes from the gate's arena
+        return d.headings.map((Heading h) => h.title);   // copied out to the caller's region
+    }   // the arena goes here, in one step
+}
+```
+
+- `gate` is contextual: it is a keyword only directly before `{` at statement position. A variable, field or function named `gate` keeps working, and `gate(x);` is still a call.
+- Every managed value made while the block runs, in this function or any it calls, comes from a bump arena owned by the block: strings, lists, maps, `ref struct` objects, closures and `dyn` boxes. A `shared ref struct`, a channel and a future handle are always made on the heap.
+- The arena is freed at the closing brace and on every way out of the block: `return`, `break`, `continue`, `?`. A panic ends the process. `goto`, labels and a case label of a switch outside the gate are errors inside one.
+- A value that leaves is copied out where it leaves (returned, stored into a variable declared outside the gate, a global, an object, list or map from outside, sent on a channel, passed to a future), with everything it holds that the gate owns. Nested gates each have an arena, and a value stored into a variable of an enclosing gate is copied into that gate.
+- A `ref struct` has identity and can't be copied: one made inside a gate that a return or a store would carry out is a compile error, and the run-time check panics with both locations when a callee does it. `weak` and `unowned` references follow the same rule.
+- `moxy emit --explain-gates` prints each decision; `moxy lint` lists copy-outs with their size class.
+- Not in this step: `in gate` parameters and arenas as values (roadmap M3, items 3 and 4).
+
 ## Concurrency (Phase 5)
 
 ```c
