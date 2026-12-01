@@ -9,4 +9,9 @@ const char *embed_runtime(void);
 /* the cycle collector (runtime/cycle.h), appended to the runtime under --cycles */
 const char *embed_runtime_cycles(void);
 
+/* the docs/errors.md entry of an error code, or NULL, for moxy explain */
+const char *embed_explain(const char *code);
+const char *embed_explain_code(int index);
+int embed_explain_count(void);
+
 #include "data.mxy"
