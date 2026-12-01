@@ -109,7 +109,7 @@ char *sym_ref(Sym *s) {
 }
 
 void out_reset(void) {
-    Buf *all[] = {&out.head, &out.directives, &out.fwd, &out.types, &out.hproto, &out.helpers,
+    Buf *all[] = {&out.head, &out.directives, &out.fwd, &out.types, &out.hproto, &out.helpers, &out.inst,
                   &out.protos, &out.lits, &out.globals, &out.funcs, &out.init};
     for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) buf_free(all[i]);
     strmap_free(&literals);

@@ -40,7 +40,7 @@ Needs Bun, `cc`, and `/usr/bin/time`, plus `rustc` and `zig` (0.14) for `--langs
 - RSS is peak resident memory, the median over the same runs.
 - The same table lands in `bench/results.json` (ignored by git).
 
-Loss numbers are published as they are. `nbody` and `listchurn` are the slowest because list indexing is bounds-checked and copy-on-write, and every `ref struct` node pays for a 40 byte header and a retain/release. Those are what Phase 2 of the roadmap goes after.
+Loss numbers are published as they are. `listchurn` is the slowest: it uses no lists, and every node step is several atomic retains and releases of `ref struct` objects, which Phase 2 of the roadmap goes after. `nbody` was close behind (3.9x C) while each `b[i].vx -= ...` called an out-of-line, type-erased `mxy_list_at_mut` that read the element size from the list's value witness; with list operations specialized per element type (`mxy_list_at_mut__Body`, inlined, stride `sizeof(Body)`) it is about 1.4x. What remains there is a bounds check and a uniqueness check per access.
 
 ## The regression check
 

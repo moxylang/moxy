@@ -194,15 +194,11 @@ static void gen_forin(Node *n, Buf *b, int indent) {
     case TY_LIST:
         line_at(b, in, n->loc, "for (int64_t %s = 0; %s < mxy_list_len(%s); %s++) {", i, i, snap, i);
         gscope_push(GS_BLOCK);
-        if (v2) {
-            line_at(b, in + 1, n->loc, "long %s = (long)%s;", v1->cname, i);
-            bind_elem(v2, xfmt("*(%s *)MXY_AT(%s, %s)", ctype(ct->base), snap, i), b, in + 1, n->loc);
-        } else {
-            bind_elem(v1, xfmt("*(%s *)MXY_AT(%s, %s)", ctype(ct->base), snap, i), b, in + 1, n->loc);
-        }
+        if (v2) line_at(b, in + 1, n->loc, "long %s = (long)%s;", v1->cname, i);
+        bind_elem(v2 ? v2 : v1, xfmt("((%s)%s->data)[%s]", ctype(type_ptr(ct->base)), snap, i), b, in + 1, n->loc);
         break;
     case TY_SLICE: {
-        char *elem = xfmt("((%s *)%s.data)[%s]", ctype(ct->base), snap, i);
+        char *elem = xfmt("((%s)%s.data)[%s]", ctype(type_ptr(ct->base)), snap, i);
         line_at(b, in, n->loc, "for (int64_t %s = 0; %s < %s.len; %s++) {", i, i, snap, i);
         gscope_push(GS_BLOCK);
         if (v2) line_at(b, in + 1, n->loc, "long %s = (long)%s;", v1->cname, i);

@@ -94,6 +94,7 @@ runtime (embedded from runtime/*.h)
 string literals (immortal static objects)
 type forward declarations, then definitions in dependency order
 value witnesses and copy/release helpers
+list, map and slice operations specialized per element type
 prototypes and globals
 glue: closure thunks, lambda environments, async launchers, main wrapper
 program: functions with #line directives
@@ -113,7 +114,9 @@ Functions are generated first and type definitions last, so every type a functio
 
 **Optionals** (`opt.mxy`): a `T?` for a `ref struct`, closure or pointer is the pointer itself; any other `T?` is a `struct mxy_opt_T { bool some; T val; }`. `??`, `?.`, `?` and `!` on a tagged optional are lowered into the statement's prelude (a temporary, a test, then the value); `?` releases the statement's temporaries and every scope, running `defer`s, as `return` does. `x!` on a pointer optional is `mxy_unwrap(x, loc, name)`, which panics on `NULL`.
 
-**Types and helpers** (`types.mxy`, `helpers.mxy`): user structs, tagged enums, optionals and `Result<T, E>` structs are emitted in dependency order. Every type that is stored in a collection or printed gets a *value witness*, a table of copy, drop, equality, hash, compare and format functions. That lets one runtime implementation of lists and maps serve every element type.
+**Types and helpers** (`types.mxy`, `helpers.mxy`): user structs, tagged enums, optionals and `Result<T, E>` structs are emitted in dependency order. Every type that is stored in a collection or printed gets a *value witness*, a table of copy, drop, equality, hash, compare and format functions, which the runtime's type-erased list and map code (sorting, printing, insert and remove, copying a shared map) and C callers use. A generated struct's, enum's, `Result`'s or optional's own `eq` and `hash` call their fields' functions directly.
+
+**Specialized collections** (`elem.mxy`, `listops.mxy`, `mapops.mxy`): the hot list, slice and map operations are written per element type, on first use: `mxy_list_at__Point`, `mxy_list_at_mut__Point`, `mxy_list_push__str`, `mxy_list_pop__T`, `mxy_list_set__T`, `mxy_list_index_of__T`, `mxy_list_unique__T` and `mxy_list_clone__T` (copy-on-write), `mxy_list_release__T`, `mxy_slice_at__T`, and `mxy_map_find__K`, `mxy_map_has__K`, `mxy_map_get__K__V`, `mxy_map_lookup__K__V`, `mxy_map_get_mut__K__V`, `mxy_map_set__K__V`, `mxy_map_release__K__V`. They work on the runtime's `mxy_list`, `mxy_slice` and `mxy_map` (which still carry their witnesses, for the debugger formatters and the type-erased paths), index with `sizeof(T)`, copy and drop elements with `retain_of`/`release_expr` (nothing at all for plain values), and compare and hash with the function the witness holds (`elem_eq`, `elem_hash`), so a key hashed by `mxy_map_set__str__int` is found by the runtime's `mxy_map_remove`. Values are passed to them owned; a borrowed value is retained first. Prototypes go with the helpers' (a struct's release helper can call `mxy_list_release__T`) and bodies in their own section after them. `release_expr` uses the specialized release for lists and maps whose elements need dropping.
 
 **Methods** (`method.mxy`, `dyn.mxy`): a method call is a plain call with the receiver first (`Point_len(&p)`; a receiver that isn't a variable is stored in a temporary first). A user type's `eq`, `hash`, `cmp`, `format` and `drop` methods go into its value witness and release helper, so lists, maps, printing and releases use them. Each `dyn` interface gets a vtable struct (`mxy_vt_Shape`), and each interface and type a static vtable of thunks that take the boxed value as `void *`.
 
@@ -140,9 +143,9 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 | `arith.h` | checked integer arithmetic (`MXY_ADD`, `MXY_SET`, ...), plain operators when optimized; `wrapping_` and `saturating_` methods |
 | `str.h` | strings: header `{rc, len}` before the bytes; literals have rc −1 (immortal) |
 | `fmt.h` | printing and value witnesses for builtin types; `MXY_FMT_ANY` uses `_Generic` for C values of unknown type |
-| `list.h` | copy-on-write lists, bounds checks, sort, `slice()` copies; a count of the slices viewing each list, so copying a viewed list copies its storage |
+| `list.h` | copy-on-write lists, bounds checks, sort, `slice()` copies; a count of the slices viewing each list, so copying a viewed list copies its storage. Generated code uses the per-element-type operations above for the hot paths; these type-erased versions serve the rest and C callers |
 | `slice.h` | `T[..]` views (data pointer, length, element witness, retained owner list or NULL), range checks, string ranges |
-| `map.h` | insertion-ordered hash maps (an entry array plus an open-addressing index) |
+| `map.h` | insertion-ordered hash maps (an entry array plus an open-addressing index); `mxy_map_add` and `mxy_map_missing` are shared with the specialized operations |
 | `leak.h` | the debug-build leak report: live counts per allocation site (`MXY_SITE`), printed by `mxy_leaks` when `main` returns |
 | `obj.h` | ref objects: a 16-byte header (count word, pointer to a static `mxy_type` descriptor); `weak` and `unowned` fields |
 | `fn.h` | closures |

@@ -1,0 +1,121 @@
+// list, map and slice operations are specialized per element type; these exercise
+// their copy-on-write, ownership and hashing paths against the type-erased runtime
+// (remove, ==, keys, sort and printing still go through the value witness)
+struct Tag {
+    string name;
+    int n;
+}
+
+enum Shape {
+    Circle(double r),
+    Label(string text),
+    Empty,
+}
+
+typedef int(*unary)(int);
+
+int twice(int x) { return x * 2; }
+int inc(int x) { return x + 1; }
+
+// the parameter is a copy: writes must not reach the caller's list
+void scribble(string[] xs) {
+    xs[0] = "changed";
+    xs.push("more");
+    string last = xs.pop();
+    assert(last == "more");
+}
+
+void lists() {
+    string[] a = ["x", "y"];
+    string[] b = a;
+    b[0] = "z\(1)";
+    b.push("w");
+    assert(a.len == 2 && a[0] == "x");
+    assert(b.len == 3 && b[0] == "z1" && b[2] == "w");
+    scribble(a);
+    assert(a[0] == "x" && a.len == 2);
+
+    string s = "kept";
+    a.push(s);
+    a[1] = s;
+    assert(s == "kept" && a[1] == "kept" && a[2] == "kept");
+    a[0] = a[0];
+    assert(a[0] == "x");
+
+    string[] c = a;
+    string p = c.pop();
+    assert(p == "kept" && c.len == 2 && a.len == 3);
+    assert(a.contains("kept") && a.index_of("y") == -1 && a.first() == "x" && a.last() == "kept");
+
+    Tag[] tags = [Tag{ .name = "a", .n = 1 }];
+    Tag[] more = tags;
+    more.push(Tag{ .name = "b\(2)", .n = 2 });
+    more[0].n = 10;
+    assert(tags.len == 1 && tags[0].n == 1);
+    assert(more.contains(Tag{ .name = "b2", .n = 2 }) && !more.contains(Tag{ .name = "a", .n = 1 }));
+
+    string[][] grid = [["a"], ["b", "c"]];
+    string[][] g2 = grid;
+    g2[1].push("d");
+    assert(grid[1].len == 2 && g2[1].len == 3);
+
+    int[] nums = [3, 1, 2];
+    int[] sorted = nums;
+    sorted.sort();
+    assert(nums[0] == 3 && sorted[0] == 1);
+    assert(nums.map((int x) => x * 10)[2] == 20 && nums.filter((int x) => x > 1).len == 2);
+
+    unary[] fns = [twice, inc];
+    fns.push(twice);
+    assert(fns[0](5) == 10 && fns[1](5) == 6 && fns.len == 3);
+
+    Shape[] shapes = [Shape::Circle(1.5), Shape::Label("hi"), Shape::Empty];
+    assert(shapes.contains(Shape::Label("hi")) && !shapes.contains(Shape::Label("ho")));
+    print(shapes);
+}
+
+void maps() {
+    map[string, string[]] groups = {};
+    for i in 0..6 {
+        string k = i % 2 == 0 ? "even" : "odd";
+        if (!groups.has(k)) { groups[k] = []; }
+        groups[k].push("n\(i)");
+    }
+    map[string, string[]] copy = groups;
+    copy["even"].push("extra");
+    copy["new\(1)"] = ["x"];
+    assert(groups["even"].len == 3 && copy["even"].len == 4 && !groups.has("new1"));
+    groups["odd"] = groups["odd"];
+    assert(groups["odd"].join(",") == "n1,n3,n5");
+
+    map[Tag, int] byTag = {};
+    byTag[Tag{ .name = "t\(1)", .n = 1 }] = 1;
+    byTag[Tag{ .name = "t1", .n = 1 }] = 2;
+    assert(byTag.len == 1 && byTag[Tag{ .name = "t1", .n = 1 }] == 2);
+    assert(byTag.remove(Tag{ .name = "t1", .n = 1 }) && byTag.len == 0);
+
+    map[Shape, string] names = { Shape::Label("a"): "label", Shape::Empty: "empty" };
+    map[Shape, string] same = { Shape::Empty: "empty", Shape::Label("a"): "label" };
+    assert(names == same && names.get_or(Shape::Circle(2.0), "none") == "none");
+    assert(names.remove(Shape::Label("a")) && names.len == 1 && names != same);
+
+    map[int?, string] opts = {};
+    opts[null] = "none";
+    opts[3] = "three";
+    assert(opts[null] == "none" && opts[3] == "three" && opts.keys().len == 2);
+    print(opts);
+}
+
+void slices() {
+    Tag[] tags = [Tag{ .name = "a", .n = 1 }, Tag{ .name = "b", .n = 2 }];
+    Tag[..] view = tags[0..2];
+    view[1].n = 20;
+    assert(tags[1].n == 20 && view[0].name == "a");
+}
+
+void main() {
+    lists();
+    maps();
+    slices();
+    print("ok");
+}

@@ -26,14 +26,13 @@ char *gen_lvalue(Node *n, Ctx *c) {
         if (u->kind == TY_LIST) {
             char *l = gen_lvalue(n->a, c);
             char *i = gen_value(n->b, c);
-            return xfmt("(*(%s *)mxy_list_at_mut(&%s, %s, %s, %s))", ctype(u->base), l, vw_of(u->base), i, loc);
+            return xfmt("(*%s(&%s, %s, %s))", list_op(u->base, LO_AT_MUT), l, i, loc);
         }
         if (u->kind == TY_SLICE) return slice_elem(n, c);
         if (u->kind == TY_MAP) {
             char *m = gen_lvalue(n->a, c);
             char *k = key_temp(n->b, u->key, c);
-            return xfmt("(*(%s *)mxy_map_get_mut(&%s, %s, %s, &%s, %s))", ctype(u->base), m, vw_of(u->key),
-                        vw_of(u->base), k, loc);
+            return xfmt("(*%s(&%s, &%s, %s))", map_op(u->key, u->base, MO_GET_MUT), m, k, loc);
         }
         return xfmt("%s[%s]", gen_value(n->a, c), gen_value(n->b, c));
     }
@@ -122,10 +121,12 @@ static CExpr assign_index(Node *n, Ctx *c) {
         char *kt = hoist(c, k.s, u->key, 0);
         CExpr v = gen_init(n->b, u->base, c);
         if (v.s[0] == '{') v.s = xfmt("(%s)%s", ctype(u->base), v.s);
-        int vm = v.owned && managed(u->base);
+        int vm = v.owned || !managed(u->base);
         char *vt = hoist(c, v.s, u->base, 0);
-        raw_line(&c->pre, c->indent, "mxy_map_set(&%s, %s, %s, &%s, &%s, %d, %d);", m, vw_of(u->key), vw_of(u->base),
-                 kt, vt, km, vm);
+        char *set = map_op(u->key, u->base, MO_SET);
+        char *val = vm ? vt : retain_of(u->base, vt);
+        if (managed(u->key)) raw_line(&c->pre, c->indent, "%s(&%s, &%s, %s, %d);", set, m, kt, val, km);
+        else raw_line(&c->pre, c->indent, "%s(&%s, &%s, %s);", set, m, kt, val);
         return bor(vt);
     }
     Type *elem = u->base;
@@ -133,12 +134,10 @@ static CExpr assign_index(Node *n, Ctx *c) {
     char *i = gen_value(target->b, c);
     CExpr v = gen_init(n->b, elem, c);
     if (v.s[0] == '{') v.s = xfmt("(%s)%s", ctype(elem), v.s);
-    if (!managed(elem)) {
-        return bor(xfmt("((*(%s *)mxy_list_at_mut(&%s, %s, %s, %s)) = %s)", ctype(elem), l, vw_of(elem), i, loc, v.s));
-    }
-    int move = v.owned;
+    if (!managed(elem)) return bor(xfmt("((*%s(&%s, %s, %s)) = %s)", list_op(elem, LO_AT_MUT), l, i, loc, v.s));
     char *vt = hoist(c, v.s, elem, 0);
-    raw_line(&c->pre, c->indent, "mxy_list_set(&%s, %s, %s, &%s, %d, %s);", l, vw_of(elem), i, vt, move, loc);
+    char *val = v.owned ? vt : retain_of(elem, vt);
+    raw_line(&c->pre, c->indent, "%s(&%s, %s, %s, %s);", list_op(elem, LO_SET), l, i, val, loc);
     return bor(vt);
 }
 

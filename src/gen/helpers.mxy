@@ -190,9 +190,12 @@ static void gen_struct_value(Type *u, const char *m, Buf *b) {
             for (int i = 0; i < u->decl->list.len; i++) {
                 Node *f = u->decl->list.items[i];
                 if (f->kind != N_FIELD) continue;
-                char *vw = vw_of(f->type);
-                buf_fmt(b, "    if (!mxy_vw_eq(%s, &x->%s, &y->%s)) return false;\n", vw, f->name, f->name);
-                free(vw);
+                char *xa = xfmt("&x->%s", f->name), *ya = xfmt("&y->%s", f->name);
+                char *eq = elem_eq(f->type, xa, ya);
+                buf_fmt(b, "    if (!%s) return false;\n", eq);
+                free(eq);
+                free(xa);
+                free(ya);
             }
             buf_put(b, "    (void)x; (void)y;\n    return true;\n}\n");
         }
@@ -206,9 +209,11 @@ static void gen_struct_value(Type *u, const char *m, Buf *b) {
             for (int i = 0; i < u->decl->list.len; i++) {
                 Node *f = u->decl->list.items[i];
                 if (f->kind != N_FIELD) continue;
-                char *vw = vw_of(f->type);
-                buf_fmt(b, "    h = h * 31 + mxy_vw_hash(%s, &x->%s);\n", vw, f->name);
-                free(vw);
+                char *xa = xfmt("&x->%s", f->name);
+                char *hash = elem_hash(f->type, xa);
+                buf_fmt(b, "    h = h * 31 + %s;\n", hash);
+                free(hash);
+                free(xa);
             }
             buf_put(b, "    (void)x;\n    return h;\n}\n");
         }
@@ -223,24 +228,28 @@ static void gen_struct_value(Type *u, const char *m, Buf *b) {
             cmp ? xfmt("__mxy_vwcmp_%s", m) : "NULL", m, u->name);
 }
 
-/* a C switch over the variants of an enum, one line per payload field */
-static void each_payload(Type *u, Buf *b, const char *line) {
+/* a C switch over the variants of an enum, one line per payload field: its equality
+   test (`hash` 0) or its hash folded into h */
+static void each_payload(Type *u, Buf *b, int hash) {
     const char *T = u->cname;
     for (int i = 0; i < u->decl->list.len; i++) {
         Node *v = u->decl->list.items[i];
         buf_fmt(b, "    case %s_%s:\n", T, v->name);
         for (int j = 0; j < v->params.len; j++) {
-            char *vw = vw_of(v->params.items[j].type->resolved);
-            char *f = xfmt("%s.%s", v->name, v->params.items[j].name);
-            buf_put(b, "        ");
-            for (const char *p = line; *p; p++) {
-                if (*p == '@') buf_put(b, vw);
-                else if (*p == '$') buf_put(b, f);
-                else buf_putc(b, *p);
+            Type *ft = v->params.items[j].type->resolved;
+            char *xa = xfmt("&x->%s.%s", v->name, v->params.items[j].name);
+            if (hash) {
+                char *e = elem_hash(ft, xa);
+                buf_fmt(b, "        h = h * 31 + %s;\n", e);
+                free(e);
+            } else {
+                char *ya = xfmt("&y->%s.%s", v->name, v->params.items[j].name);
+                char *e = elem_eq(ft, xa, ya);
+                buf_fmt(b, "        if (!%s) return false;\n", e);
+                free(e);
+                free(ya);
             }
-            buf_put(b, "\n");
-            free(vw);
-            free(f);
+            free(xa);
         }
         buf_put(b, "        break;\n");
     }
@@ -255,7 +264,7 @@ static void enum_eq(Type *u, const char *m, Buf *b) {
         return;
     }
     buf_put(b, "    if (x->tag != y->tag) return false;\n    switch (x->tag) {\n");
-    each_payload(u, b, "if (!mxy_vw_eq(@, &x->$, &y->$)) return false;");
+    each_payload(u, b, 0);
     buf_put(b, "    }\n    return true;\n}\n");
 }
 
@@ -267,7 +276,7 @@ static void enum_hash(Type *u, const char *m, Buf *b) {
         return;
     }
     buf_put(b, "    uint64_t h = mxy_hash_u64((uint64_t)x->tag);\n    switch (x->tag) {\n");
-    each_payload(u, b, "h = h * 31 + mxy_vw_hash(@, &x->$);");
+    each_payload(u, b, 1);
     buf_put(b, "    }\n    return h;\n}\n");
 }
 
@@ -375,15 +384,28 @@ static void gen_result(Type *u, const char *m, Buf *b) {
     buf_put(b, "    (void)v;\n}\n");
     char *vw = has_val ? vw_of(inner) : NULL;
     char *evw = vw_of(et);
+    char *erreq = elem_eq(et, "&x->err", "&y->err"), *errhash = elem_hash(et, "&x->err");
     buf_fmt(b, "static bool __mxy_vweq_%s(const void *a, const void *b) {\n", m);
     buf_fmt(b, "    const %s *x = (const %s *)a, *y = (const %s *)b;\n", T, T, T);
     buf_put(b, "    if (x->ok != y->ok) return false;\n");
-    if (has_val) buf_fmt(b, "    if (x->ok) return mxy_vw_eq(%s, &x->val, &y->val);\n", vw);
-    else buf_put(b, "    if (x->ok) return true;\n");
-    buf_fmt(b, "    return mxy_vw_eq(%s, &x->err, &y->err);\n}\n", evw);
+    if (has_val) {
+        char *e = elem_eq(inner, "&x->val", "&y->val");
+        buf_fmt(b, "    if (x->ok) return %s;\n", e);
+        free(e);
+    } else {
+        buf_put(b, "    if (x->ok) return true;\n");
+    }
+    buf_fmt(b, "    return %s;\n}\n", erreq);
     buf_fmt(b, "static uint64_t __mxy_vwhash_%s(const void *p) {\n    const %s *x = (const %s *)p;\n", m, T, T);
-    if (has_val) buf_fmt(b, "    return x->ok ? mxy_vw_hash(%s, &x->val) : mxy_vw_hash(%s, &x->err);\n}\n", vw, evw);
-    else buf_fmt(b, "    return x->ok ? 1 : mxy_vw_hash(%s, &x->err);\n}\n", evw);
+    if (has_val) {
+        char *e = elem_hash(inner, "&x->val");
+        buf_fmt(b, "    return x->ok ? %s : %s;\n}\n", e, errhash);
+        free(e);
+    } else {
+        buf_fmt(b, "    return x->ok ? 1 : %s;\n}\n", errhash);
+    }
+    free(erreq);
+    free(errhash);
     buf_fmt(b, "static void __mxy_vwfmt_%s(mxy_buf *b, const void *p, int nested) {\n", m);
     buf_fmt(b, "    const %s *x = (const %s *)p;\n    (void)nested;\n", T, T);
     if (has_val)
@@ -415,11 +437,14 @@ static void gen_opt(Type *u, const char *m, Buf *b) {
         free(r);
     }
     char *vw = vw_of(inner);
+    char *eq = elem_eq(inner, "&x->val", "&y->val"), *hash = elem_hash(inner, "&x->val");
     buf_fmt(b, "static bool __mxy_vweq_%s(const void *a, const void *b) {\n", m);
     buf_fmt(b, "    const %s *x = (const %s *)a, *y = (const %s *)b;\n", T, T, T);
-    buf_fmt(b, "    if (x->some != y->some) return false;\n    return !x->some || mxy_vw_eq(%s, &x->val, &y->val);\n}\n", vw);
+    buf_fmt(b, "    if (x->some != y->some) return false;\n    return !x->some || %s;\n}\n", eq);
     buf_fmt(b, "static uint64_t __mxy_vwhash_%s(const void *p) {\n    const %s *x = (const %s *)p;\n", m, T, T);
-    buf_fmt(b, "    return x->some ? mxy_vw_hash(%s, &x->val) : 0;\n}\n", vw);
+    buf_fmt(b, "    return x->some ? %s : 0;\n}\n", hash);
+    free(eq);
+    free(hash);
     buf_fmt(b, "static void __mxy_vwfmt_%s(mxy_buf *b, const void *p, int nested) {\n", m);
     buf_fmt(b, "    const %s *x = (const %s *)p;\n", T, T);
     buf_fmt(b, "    if (x->some) mxy_vw_fmt(%s, b, &x->val, nested);\n    else mxy_buf_puts(b, \"null\");\n}\n", vw);
@@ -447,15 +472,32 @@ static void gen_opaque(Type *u, const char *m, Buf *b) {
     free(name);
 }
 
+/* which of eq and hash a type's witness has as generated functions (HO_EQ, HO_HASH),
+   and HO_REF for a ref struct, whose missing ones compare and hash the pointer */
+int helper_ops(const char *m) { return (int)(intptr_t)strmap_get(&made, m); }
+
+/* eq and hash are declared up front: other helpers and the specialized list and map
+   operations call them directly */
+static void proto_ops(const char *m, int ops) {
+    if (ops & HO_EQ) buf_fmt(&out.hproto, "static bool __mxy_vweq_%s(const void *a, const void *b);\n", m);
+    if (ops & HO_HASH) buf_fmt(&out.hproto, "static uint64_t __mxy_vwhash_%s(const void *p);\n", m);
+}
+
 /* ensure the copy/release/witness helpers exist for a value type; returns its mangled name */
 char *struct_helpers(Type *t) {
     Type *u = type_unqual(t);
     char *m = type_mangle(u);
     if (strmap_get(&made, m)) return m;
-    strmap_put(&made, m, (void *)1);
+    int ref = u->kind == TY_STRUCT && u->is_ref;
+    int generated = (u->kind == TY_STRUCT && u->decl) || (u->kind == TY_ENUM && u->decl) || u->kind == TY_RESULT ||
+                    u->kind == TY_OPT;
+    int ops = ref ? HO_MADE | HO_REF | (u->std[STD_EQ] ? HO_EQ : 0) | (u->std[STD_HASH] ? HO_HASH : 0)
+                  : HO_MADE | (generated ? HO_EQ | HO_HASH : 0);
+    strmap_put(&made, m, (void *)(intptr_t)ops);
     need_type(u);
+    proto_ops(m, ops);
     Buf b = {0};
-    if (u->kind == TY_STRUCT && u->is_ref) {
+    if (ref) {
         gen_ref_value(u, m, &b);
         buf_put(&out.helpers, buf_str(&b));
         buf_free(&b);
@@ -466,7 +508,7 @@ char *struct_helpers(Type *t) {
     if (is_managed) {
         buf_fmt(&out.hproto, "static %s __mxy_cp_%s(%s v);\nstatic void __mxy_rl_%s(%s v);\n", T, m, T, m, T);
     }
-    if (u->kind == TY_STRUCT && u->decl && !u->is_ref) gen_struct_value(u, m, &b);
+    if (u->kind == TY_STRUCT && u->decl) gen_struct_value(u, m, &b);
     else if (u->kind == TY_ENUM && u->decl) gen_enum(u, m, &b);
     else if (u->kind == TY_RESULT) gen_result(u, m, &b);
     else if (u->kind == TY_OPT) gen_opt(u, m, &b);

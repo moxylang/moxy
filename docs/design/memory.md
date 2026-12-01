@@ -27,7 +27,7 @@ What those numbers say:
 - **The header is too big.** Every `ref struct` carries 40 bytes (strong count, weak count, `drop`, `fmt`, name). The node is 16 bytes. That's why peak memory is double C's.
 - **Atomics are paid everywhere** even though only values passed to a `Future` ever cross a thread.
 - **Release recurses**, so a long chain kills the program.
-- **Collections go through a witness table**: every element copy, drop, compare and hash is an indirect call (`runtime/list.h`, `runtime/map.h`).
+- **Collections go through a witness table**: every element copy, drop, compare and hash is an indirect call (`runtime/list.h`, `runtime/map.h`). Since fixed: the hot list, slice and map operations are generated per element type with direct calls (`src/gen/listops.mxy`, `mapops.mxy`); the witness remains for sorting, printing and the other rare paths.
 - **Cycles leak silently.** `weak` exists, but nothing tells you that you needed it.
 
 All of these are fixable without changing what users write.

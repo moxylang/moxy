@@ -386,6 +386,8 @@ A name in a generic declaration that looks like a type parameter (`U`, `K2`) but
 
 Each distinct set of type arguments gets its own C struct, enum or function, named after the generic and its arguments: `Pair<int, string>` is `struct Pair__int__string`, `first<long>` is `first__long`, and `Option<char *>` is `Option__pchar` (pointers spell `p`, `const` spells `c`, lists `list_`, namespaces prefix as usual: `geo__Vec__double`). Instances are made once per program, however many files use them, and only for the arguments actually used. Instance functions are `static`. Generic declarations can't be repeated under different `#if` conditions yet.
 
+Lists, maps and slices follow the same rule. Each element type used gets its own static functions for the operations the program performs: `xs.push(p)` on a `Point[]` calls `mxy_list_push__Point`, `xs[i]` calls `mxy_list_at__Point`, and `counts[w]` on a `map[string, int]` calls `mxy_map_get__str__int`. Inside them, copying, dropping, comparing and hashing an element are direct calls (or a plain assignment, for elements that hold nothing to release), and an element's address is computed with `sizeof`. Only the operations a program uses are written. Sorting, printing, `insert`, `remove`, `slice`, `+`, `keys()` and `values()` are shared by every element type and reach the element's operations through its value witness, as does copying a map that is shared. `Result<T, E>` is a plain C struct per instance (`mxy_res_int`). A `Future<T>` keeps its result's witness, since the pool that runs the task doesn't know `T`.
+
 ## Methods and interfaces
 
 ### Methods
