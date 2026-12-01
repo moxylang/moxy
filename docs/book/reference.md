@@ -1220,7 +1220,7 @@ A struct holding a C enum tag and a union, switched on by its tag, is reported a
 
 - The compiler runs directly, without a shell. Flags that need a shell to mean what they say (quotes, `$`, backticks, globs) send the build back through `sh` as before.
 - On macOS, `cc` and `clang` in `/usr/bin` are resolved through `xcrun` once and cached, and the real compiler is run with the environment `xcrun` would give it.
-- The runtime at the top of every generated file is compiled once into a precompiled header, and the rest of the file is compiled from `name.body.c` next to the generated C. Headers are kept in `~/.cache/moxy` (`$XDG_CACHE_HOME/moxy`, or `$MOXY_CACHE`) for each compiler, flag set and Moxy version. If the compiler rejects a cached header, the build retries the whole file and drops it.
+- The runtime at the top of every generated file is compiled once into a precompiled header, and the rest of the file is compiled from `name.body.c` next to the generated C. Headers are kept in `~/.cache/moxy/pch` (`$XDG_CACHE_HOME/moxy`, or `$MOXY_CACHE`) for each compiler, flag set and Moxy version, about 2 MB each; only the 8 most recently used are kept (see [Disk use](#disk-use)). If the compiler rejects a cached header, the build retries the whole file and drops it.
 - `moxy run` and `moxy test` build throwaway binaries without debug info (with it under `--sanitize`), which on macOS also skips `dsymutil`.
 - `moxy run` uses [tcc](https://bellard.org/tcc/) when one is on `PATH` (or named by `MOXY_TCC`; `MOXY_TCC=0` turns it off): it compiles and runs the program in memory, with no link step. Programs that start threads, builds with extra C sources or custom flags, and an explicit `CC` stay with `cc`. A file tcc can't compile, including one that calls an undeclared function, goes to `cc`, which reports the errors. tcc's warnings are not shown; `moxy build` shows `cc`'s.
 
@@ -1270,9 +1270,32 @@ What is documented: functions (with type parameters), structs, `ref struct`s, un
 - **Emit.** After a successful emit, the cache records every `.mxy` file that went into the program with a hash of its contents. The record is valid only for the same compiler binary, build mode, `moxy.yaml` and `moxy.lock` contents, include paths and `-I`/`cflags`/`ldflags`. When it still matches, the compiler does not read the sources again.
 - **C compile.** The C compiler is run with `-MMD -MF`, and the files it read (the generated C, your `.c` sources, and every header outside the system ones) are recorded with their hashes. `cc` runs again only when one of them or the command line changed, so editing a comment that leaves the generated C byte-identical emits but does not compile, and editing a C header compiles but does not emit.
 - **Output.** `Fresh` means nothing ran, `Unchanged` means the emit ran but the C compile did not, `Finished` means the artifact was rebuilt. Libraries cache each object separately and re-archive only when one changed.
-- **Tests.** `moxy test` in a project keeps each test's emitted C and binary under `cache/tests`, so unchanged tests are run without being rebuilt. Tests are always executed.
+- **Tests.** `moxy test` in a project keeps each test's emitted C and binary in a directory per test under `cache/tests`, so unchanged tests are run without being rebuilt. Tests are always executed. After each run, the entries of tests that no longer exist are removed, and then the least recently used until the rest fit in 256 MB (`MOXY_TEST_CACHE_MB`).
 
-Hashes are 64-bit FNV-1a over file contents: they catch edits, not adversaries. A C compiler that does not accept `-MMD -MF` (gcc and clang do) cannot be used with `build`. `moxy clean` removes the cache with the rest of `build/`. Single-file commands (`moxy run file.mxy`, `moxy build file.mxy`) and tests run outside a project are not cached.
+Hashes are 64-bit FNV-1a over file contents: they catch edits, not adversaries. A C compiler that does not accept `-MMD -MF` (gcc and clang do) cannot be used with `build`. `moxy clean` removes the cache with the rest of `build/`. A build that did any work also removes files that a renamed project or a deleted C source left in `build/gen`, the step records and `obj/`. Single-file commands (`moxy run file.mxy`, `moxy build file.mxy`) and tests run outside a project are not cached.
+
+## Disk use
+
+Moxy keeps its footprint small and bounded: every cache it writes has a cap, and nothing grows with the number of builds.
+
+| Where | What | Cap |
+|---|---|---|
+| `build/` in a project | generated C, objects, binaries, step records, one directory per build mode and `--target` | what the current configuration produces; stale files are pruned after each build that did work |
+| `build/<mode>/cache/tests` | each project test's C and binary, about 200 KB per test | tests that still exist, then 256 MB, least recently used first (`MOXY_TEST_CACHE_MB`) |
+| `~/.cache/moxy/pch` | precompiled runtimes for debug builds, about 2 MB each | the 8 most recently used (`MOXY_PCH_KEEP`) |
+| `~/.cache/moxy/xcrun*` | the macOS compiler lookup | one line per compiler name |
+| `~/.cache/moxy/index*` | a shallow clone of each package index used | one per index URL |
+| `$TMPDIR/moxy<pid>.*` | scratch for `moxy run`, single-file `build` and `test` | removed when the command ends, including on errors and on SIGINT, SIGTERM or SIGHUP; one left by a killed or crashed process is removed the next time a precompiled runtime is built, or by `moxy clean --cache` |
+
+The user cache is `$MOXY_CACHE`, else `$XDG_CACHE_HOME/moxy`, else `~/.cache/moxy`. Eviction only runs when something new is written (a new precompiled runtime, the end of a test run, a build that did work), so a build that finds everything fresh pays nothing for it. An entry is removed by renaming it aside and then deleting it, and entries used in the last minute are never evicted, so concurrent builds sharing a cache see whole entries or none; a build whose precompiled runtime disappears under it retries without one.
+
+```
+moxy clean                 remove build/ (and each workspace member's), show the cache size
+moxy clean --cache         also empty the user cache and remove stale temporary directories
+moxy clean --dry-run       list what would be removed and how big it is, remove nothing
+```
+
+`moxy clean --cache` removes only the entries Moxy writes (`pch`, `xcrun*`, `index*`), so a `MOXY_CACHE` pointing at a shared directory is safe.
 
 ## Targets and platforms
 

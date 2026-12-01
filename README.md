@@ -275,11 +275,14 @@ dependencies:
 | `moxy build [--release] [--target t]` | build `src/main.mxy` (bin) or `src/lib.mxy` (lib) |
 | `moxy run [--release] [-- args]` | build and run |
 | `moxy test [--target t]` | run `tests/` (only built, not run, for a target this machine can't run) |
-| `moxy clean`, `moxy install [--prefix dir]`, `moxy task <name>` | housekeeping |
+| `moxy clean [--cache] [--dry-run]` | remove `build/`; `--cache` also empties `~/.cache/moxy`; `--dry-run` shows what would go and its size |
+| `moxy install [--prefix dir]`, `moxy task <name>` | housekeeping |
 
 A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). Libraries build to `build/<mode>/lib<name>.a`, along with a C header (`<name>.h`) so plain C programs can call them too.
 
 **Package index.** The index is a git repository of JSON entries (`packages/<name>.json`) pointing at each package's own repository and tags; see [docs/design/packages.md](docs/design/packages.md). Set another one with `MOXY_INDEX` or `index:` under `build:` in `moxy.yaml`. The default, `github.com/moxylang/index`, has not been created yet, so for now `moxy search` and `moxy add <name>` need `MOXY_INDEX` to point at an index you host.
+
+**Disk use.** Every cache Moxy keeps is capped: 8 precompiled runtimes (about 2 MB each) in `~/.cache/moxy`, 256 MB of cached test binaries per project, and temporary directories removed even when a command fails or is interrupted. See [Disk use](docs/book/reference.md#disk-use).
 
 **Workspaces.** A root `moxy.yaml` with `workspace: members: [...]` builds every member in dependency order. `moxy build -p member` builds one member.
 
