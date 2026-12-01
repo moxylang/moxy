@@ -31,7 +31,7 @@ shared ref struct HttpServer {
     int max_headers; // header lines (431)
     long max_body; // body bytes (413)
     int idle_ms; // a kept-alive connection waits this long for its next request
-    int stopping[1]; // set once by stop(), through the atomic builtins
+    atomic int stopping; // set once by stop()
 }
 
 impl HttpServer {
@@ -69,11 +69,11 @@ impl HttpServer {
         lock (self) { self.idle_ms = ms; }
     }
 
-    bool is_stopping() { return __atomic_load_n(self.stopping, __ATOMIC_ACQUIRE) != 0; }
+    bool is_stopping() { return self.stopping != 0; }
 
     // stops accepting and closes open connections; http_serve then returns
     void stop() {
-        __atomic_store_n(self.stopping, 1, __ATOMIC_RELEASE);
+        self.stopping = 1;
         self.listener.close();
     }
 }

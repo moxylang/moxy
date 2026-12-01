@@ -92,7 +92,7 @@ typedef enum {
     N_VAR,         /* name, tref, a = init | NULL, flags */
     N_TYPEDEF,     /* name, tref */
     N_STRUCT,      /* name (tag, may be NULL), list = N_FIELD | N_DIRECTIVE, flags F_UNION F_REF F_SHARED F_BODY */
-    N_FIELD,       /* name (may be NULL), tref, a = bit width, flags F_WEAK, F_UNOWNED, F_STRONG */
+    N_FIELD,       /* name (may be NULL), tref, a = bit width, flags F_WEAK, F_UNOWNED, F_STRONG, F_ATOMIC */
     N_ENUM,        /* moxy enum: name, list = N_VARIANT */
     N_VARIANT,     /* name, params = payload fields */
     N_CENUM,       /* C enum: name (may be NULL), list = N_ENUMERATOR, flags F_BODY */
@@ -207,6 +207,7 @@ enum {
     F_GLOBALS = 1 << 23,  /* statement: writes managed globals (Program.written) */
     F_MOVE = 1 << 24,     /* N_IDENT: the variable's value is dead after this read, so storing it may move it */
     F_MOVEFREE = 1 << 25, /* N_IDENT with F_MOVE: nothing in its scope runs after without it, so a move drops its release */
+    F_ATOMIC = 1 << 26,   /* field of a shared ref struct: read and written with atomic operations, no lock */
 };
 
 /* select arms (N_SELARM op) */
@@ -217,6 +218,7 @@ enum { FOR_PLAIN, FOR_MACRO };
 
 /* the field qualifiers weak, unowned and strong */
 #define F_REFQUAL (F_WEAK | F_UNOWNED | F_STRONG)
+#define F_FIELDQUAL (F_REFQUAL | F_ATOMIC)
 
 struct Node {
     NodeKind kind;

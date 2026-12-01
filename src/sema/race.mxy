@@ -177,7 +177,7 @@ void check_locked_write(Node *target) {
                 n = n->a;
                 continue;
             }
-            if (!bt->is_shared) return;
+            if (!bt->is_shared || (n->flags & F_ATOMIC)) return;
             Sym *s = locked_name(n->a);
             if (is_locked(s)) return;
             diag_error(n->loc, "field '%s' of shared ref struct %s is written outside a lock", n->name, bt->name);

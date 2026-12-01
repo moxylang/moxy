@@ -10,33 +10,33 @@
 // when the last reference goes, or at close(), which also wakes every
 // operation waiting on it with NetError::Closed. Timeouts are in
 // milliseconds, 0 for none. The descriptor and the closed and busy counts
-// change only through atomic builtins, so they are one-element arrays that
-// the builtins reach without `&self.fd`, which needs `lock (self)`.
+// are `atomic` fields: read and written without a lock, and handed by
+// address to the helpers in netsys.mxy, which use the atomic builtins.
 
 extern string mxy_str_fromn(const char *p, i64 n);
 
 shared ref struct TcpListener {
-    long long fd[1];
-    int closed[1];
-    int busy[1];
+    atomic long long fd;
+    atomic int closed;
+    atomic int busy;
     SockAddr local;
 }
 
 shared ref struct TcpStream {
-    long long fd[1];
-    int closed[1];
-    int busy[1];
+    atomic long long fd;
+    atomic int closed;
+    atomic int busy;
     int read_ms;
     int write_ms;
     SockAddr peer;
 }
 
 impl Drop for TcpListener {
-    void drop() { std_net_release(self.fd); }
+    void drop() { std_net_release(&self.fd); }
 }
 
 impl Drop for TcpStream {
-    void drop() { std_net_release(self.fd); }
+    void drop() { std_net_release(&self.fd); }
 }
 
 Result<TcpListener, NetError> std_tcp_listen(SockAddr a, int backlog) {
@@ -54,7 +54,7 @@ Result<TcpListener, NetError> std_tcp_listen(SockAddr a, int backlog) {
         return Err(e);
     }
     TcpListener l = TcpListener{ .local = std_sa_of(fd, false) };
-    __atomic_store_n(l.fd, fd, __ATOMIC_RELAXED);
+    l.fd = fd;
     return Ok(l);
 }
 
@@ -69,7 +69,7 @@ Result<TcpStream, NetError> std_tcp_connect(SockAddr a, int ms) {
     long long fd = std_net_socket(a.ip.v6 ? AF_INET6 : AF_INET, SOCK_STREAM);
     if (fd < 0) { return Err(std_net_last()); }
     TcpStream s = TcpStream{ .read_ms = 0, .write_ms = 0, .peer = a };
-    __atomic_store_n(s.fd, fd, __ATOMIC_RELAXED);
+    s.fd = fd;
     struct sockaddr_storage ss;
     int len = std_sa_fill(a, &ss);
     if (connect(fd, (struct sockaddr *)&ss, len) == 0) { return Ok(s); }
@@ -77,7 +77,7 @@ Result<TcpStream, NetError> std_tcp_connect(SockAddr a, int ms) {
     if (!std_net_pending(e)) { return Err(std_net_error(e)); }
     double deadline = std_net_deadline(ms);
     for (;;) {
-        int r = std_net_wait(fd, 2, deadline, s.closed);
+        int r = std_net_wait(fd, 2, deadline, &s.closed);
         if (r != STD_NET_READY) { return Err(std_net_wait_error(r)); }
         int err = std_net_sockerr(fd);
         if (err == 0 && std_tcp_connected(fd)) { return Ok(s); }
@@ -87,16 +87,16 @@ Result<TcpStream, NetError> std_tcp_connect(SockAddr a, int ms) {
 
 Result<int, NetError> std_tcp_send(TcpStream s, const char *p, long len) {
     if (len <= 0) { return Ok(0); }
-    if (!std_net_enter(s.busy, s.closed)) { return Err(NetError::Closed); }
-    defer std_net_leave(s.busy, s.closed, s.fd);
+    if (!std_net_enter(&s.busy, &s.closed)) { return Err(NetError::Closed); }
+    defer std_net_leave(&s.busy, &s.closed, &s.fd);
     int n = len > 1073741824 ? 1073741824 : (int)len;
     double deadline = std_net_deadline(s.write_ms);
     for (;;) {
-        long sent = (long)send(s.fd[0], p, n, STD_NET_SEND_FLAGS);
+        long sent = (long)send(s.fd, p, n, STD_NET_SEND_FLAGS);
         if (sent >= 0) { return Ok((int)sent); }
         int e = std_net_errno();
         if (!std_net_again(e)) { return Err(std_net_error(e)); }
-        int r = std_net_wait(s.fd[0], 2, deadline, s.closed);
+        int r = std_net_wait(s.fd, 2, deadline, &s.closed);
         if (r != STD_NET_READY) { return Err(std_net_wait_error(r)); }
     }
 }
@@ -120,34 +120,34 @@ impl TcpListener {
     Result<TcpStream, NetError> accept() { return self.accept_timeout(0); }
 
     Result<TcpStream, NetError> accept_timeout(int ms) {
-        if (!std_net_enter(self.busy, self.closed)) { return Err(NetError::Closed); }
-        defer std_net_leave(self.busy, self.closed, self.fd);
+        if (!std_net_enter(&self.busy, &self.closed)) { return Err(NetError::Closed); }
+        defer std_net_leave(&self.busy, &self.closed, &self.fd);
         double deadline = std_net_deadline(ms);
         for (;;) {
             struct sockaddr_storage ss;
             socklen_t len = sizeof(ss);
-            long long c = (long long)accept(self.fd[0], (struct sockaddr *)&ss, &len);
+            long long c = (long long)accept(self.fd, (struct sockaddr *)&ss, &len);
             if (c >= 0) {
                 std_net_setup(c);
                 SockAddr peer = std_sa_read((const struct sockaddr *)&ss);
                 TcpStream s = TcpStream{ .read_ms = 0, .write_ms = 0, .peer = peer };
-                __atomic_store_n(s.fd, c, __ATOMIC_RELAXED);
+                s.fd = c;
                 return Ok(s);
             }
             int e = std_net_errno();
             if (std_net_aborted(e)) { continue; }
             if (!std_net_again(e)) { return Err(std_net_error(e)); }
-            int r = std_net_wait(self.fd[0], 1, deadline, self.closed);
+            int r = std_net_wait(self.fd, 1, deadline, &self.closed);
             if (r != STD_NET_READY) { return Err(std_net_wait_error(r)); }
         }
     }
 
     SockAddr local_addr() { return self.local; }
 
-    bool is_closed() { return __atomic_load_n(self.closed, __ATOMIC_ACQUIRE) != 0; }
+    bool is_closed() { return self.closed != 0; }
 
     // stops listening; a waiting accept() fails with NetError::Closed
-    void close() { std_net_close(self.fd, self.busy, self.closed); }
+    void close() { std_net_close(&self.fd, &self.busy, &self.closed); }
 }
 
 impl TcpStream {
@@ -177,8 +177,8 @@ impl TcpStream {
     // up to max bytes, waiting for at least one; "" once the peer has finished sending
     Result<string, NetError> read(int max) {
         if (max <= 0) { return Ok(""); }
-        if (!std_net_enter(self.busy, self.closed)) { return Err(NetError::Closed); }
-        defer std_net_leave(self.busy, self.closed, self.fd);
+        if (!std_net_enter(&self.busy, &self.closed)) { return Err(NetError::Closed); }
+        defer std_net_leave(&self.busy, &self.closed, &self.fd);
         char small[4096];
         char *buf = max <= 4096 ? small : (char *)malloc((size_t)max);
         defer {
@@ -186,11 +186,11 @@ impl TcpStream {
         }
         double deadline = std_net_deadline(self.read_ms);
         for (;;) {
-            long n = (long)recv(self.fd[0], buf, max, 0);
+            long n = (long)recv(self.fd, buf, max, 0);
             if (n >= 0) { return Ok(mxy_str_fromn(buf, n)); }
             int e = std_net_errno();
             if (!std_net_again(e)) { return Err(std_net_error(e)); }
-            int r = std_net_wait(self.fd[0], 1, deadline, self.closed);
+            int r = std_net_wait(self.fd, 1, deadline, &self.closed);
             if (r != STD_NET_READY) { return Err(std_net_wait_error(r)); }
         }
     }
@@ -241,22 +241,22 @@ impl TcpStream {
     // Nagle's algorithm off (true) or on
     void set_nodelay(bool on) {
         int v = on ? 1 : 0;
-        setsockopt(self.fd[0], IPPROTO_TCP, TCP_NODELAY, (const char *)&v, sizeof(v));
+        setsockopt(self.fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&v, sizeof(v));
     }
 
     // no more writes: the peer's reads see the end of the stream
     void shutdown_write() {
-        if (!std_net_enter(self.busy, self.closed)) { return; }
-        std_net_shutdown(self.fd[0], false, true);
-        std_net_leave(self.busy, self.closed, self.fd);
+        if (!std_net_enter(&self.busy, &self.closed)) { return; }
+        std_net_shutdown(self.fd, false, true);
+        std_net_leave(&self.busy, &self.closed, &self.fd);
     }
 
     SockAddr peer_addr() { return self.peer; }
 
-    SockAddr local_addr() { return std_sa_of(self.fd[0], false); }
+    SockAddr local_addr() { return std_sa_of(self.fd, false); }
 
-    bool is_closed() { return __atomic_load_n(self.closed, __ATOMIC_ACQUIRE) != 0; }
+    bool is_closed() { return self.closed != 0; }
 
     // closes the stream; waiting reads and writes fail with NetError::Closed
-    void close() { std_net_close(self.fd, self.busy, self.closed); }
+    void close() { std_net_close(&self.fd, &self.busy, &self.closed); }
 }

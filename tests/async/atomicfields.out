@@ -1,0 +1,7 @@
+40000 255 40000 true worker
+40000 7 8 8 9
+false 9
+true 1
+-2147483648
+Stats { hits: 1, flags: 255, big: 40000, done: true, edge: -2147483648, name: "printed" }
+6

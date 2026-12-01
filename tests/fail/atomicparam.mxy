@@ -1,0 +1,6 @@
+// `atomic` qualifies struct fields only
+void count(atomic int n) {}
+
+void main() {
+    count(1);
+}

@@ -1,0 +1,66 @@
+// atomic fields of a shared ref struct are read and written by many tasks
+// without a lock; each access is one atomic operation, so no update is lost
+shared ref struct Stats {
+    atomic long hits;
+    atomic int flags;
+    atomic u64 big;
+    atomic bool done;
+    atomic int edge;
+    string name;
+}
+
+shared ref struct Slot {
+    atomic const char *label;
+}
+
+Future<void> work(Stats s, Slot slot, int rounds, int bit) {
+    for i in 0..rounds {
+        s.hits += 2;
+        s.hits -= 1;
+        s.hits++;
+        ++s.hits;
+        s.hits--;
+        --s.hits;
+        s.big += 1;
+        s.flags |= bit;
+        s.flags ^= 0;
+        s.flags &= -1;
+        long seen = s.hits;
+        if (seen < 0) { print("lost"); }
+    }
+    s.done = true;
+    slot.label = "worker";
+}
+
+// an atomic field's address is a plain pointer for the builtins
+bool claim(Stats s) {
+    long want = 0;
+    return __atomic_compare_exchange_n(&s.hits, &want, 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+}
+
+void main() {
+    putenv("MOXY_THREADS=4");
+    Stats s = Stats{ .name = "stats" };
+    Slot slot = Slot{ .label = "none" };
+    Future<void>[] fs = [];
+    for i in 0..8 { fs.push(work(s, slot, 5000, 1 << i)); }
+    for f in fs { await f; }
+    print(s.hits, s.flags, s.big, s.done, string(slot.label));
+    long before = s.hits;
+    long after = (s.hits = 7);
+    long pre = ++s.hits;
+    long post = s.hits++;
+    print(before, after, pre, post, s.hits);
+    print(claim(s), s.hits);
+    s.hits = 0;
+    print(claim(s), s.hits);
+    // atomic arithmetic wraps, with no overflow check even in debug builds
+    s.edge = 2147483647;
+    s.edge += 1;
+    print(s.edge);
+    lock (s) { s.name = "printed"; }
+    print(s);
+    int atomic = 3;
+    atomic = atomic * 2;
+    print(atomic);
+}

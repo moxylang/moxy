@@ -7,28 +7,27 @@
 // Calls that arrive while the first is still running wait for it, so when
 // run() returns the work is done. If the closure calls run() on its own
 // Once it waits for itself forever. A Once is a `shared ref struct`: share it
-// by passing it around. `state` is a one-element array so the atomic builtins
-// can reach it outside `lock (self)`.
+// by passing it around. `state` is `atomic`, so it is read without a lock.
 #include "std/syncraw.mxy"
 
 shared ref struct Once {
-    int state[1];
+    atomic int state;
     void *raw;
 }
 
 impl Once {
     static Self new() { return Self{ .raw = mxysync_mutex_new() }; }
 
-    bool done() { return __atomic_load_n(self.state, __ATOMIC_ACQUIRE) == 1; }
+    bool done() { return self.state == 1; }
 
     // runs `f` unless some call already has; true when this call ran it
     bool run(fn() f) {
         if (self.done()) return false;
         mxysync_mutex_lock(self.raw);
         defer mxysync_mutex_unlock(self.raw);
-        if (__atomic_load_n(self.state, __ATOMIC_RELAXED) == 1) return false;
+        if (self.state == 1) return false;
         f();
-        __atomic_store_n(self.state, 1, __ATOMIC_RELEASE);
+        self.state = 1;
         return true;
     }
 }

@@ -1,0 +1,50 @@
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* `atomic long n;` in a shared ref struct: a field every thread reads and
+   writes without the lock, each access one atomic operation (src/gen/atomic.mxy).
+   It holds an integer, a bool or a C pointer: what the atomic builtins take. */
+
+static int atomic_scalar(Type *t) {
+    Type *u = type_unqual(t);
+    if (!u) return 0;
+    if (u->kind == TY_PARAM || u->kind == TY_PTR) return 1;
+    if (u->kind == TY_NAMED) return int_named_sign(u->cname) >= 0;
+    return type_is_integer(u);
+}
+
+void check_atomic_field(Type *owner, Node *f) {
+    if (!owner->is_ref || !owner->is_shared) {
+        diag_error(f->loc, "atomic fields are only allowed in shared ref structs");
+        diag_hint("other threads can't reach a field of a plain struct or ref struct; drop `atomic`");
+        return;
+    }
+    if (f->a) {
+        diag_error(f->loc, "an atomic field can't have a bit width");
+        return;
+    }
+    if (atomic_scalar(f->type)) return;
+    char *ts = type_str(f->type);
+    diag_error(f->loc, "atomic fields hold an integer, bool or C pointer, found %s", ts);
+    if (type_is_managed(f->type)) diag_hint("make it a plain field and use it inside lock (x) { ... }");
+    free(ts);
+}
+
+/* x.n = v, x.n += v, ++x.n ...: each one atomic operation, so only the ones the
+   builtins have: = for any atomic field, and + - & | ^ ++ -- for other integers */
+void check_atomic_update(Node *target, int op) {
+    while (target && target->kind == N_CONV) target = target->a;
+    if (!target || target->kind != N_MEMBER || !(target->flags & F_ATOMIC) || op == P_ASSIGN) return;
+    Type *u = type_unqual(target->type);
+    int plain = u && (u->kind == TY_PTR || u->kind == TY_BOOL);
+    switch (op) {
+    case P_PLUSEQ: case P_MINUSEQ: case P_AMPEQ: case P_PIPEEQ: case P_CARETEQ: case P_INC: case P_DEC:
+        if (!plain) return;
+        break;
+    default:
+        break;
+    }
+    diag_error(target->loc, "'%s' on atomic field '%s' is not one atomic operation", tok_spell((TokKind)op), target->name);
+    if (plain) diag_hint("an atomic bool or pointer is only read and assigned; swap it with __atomic_compare_exchange_n(&x.%s, ...)", target->name);
+    else diag_hint("atomic fields take =, +=, -=, &=, |=, ^=, ++ and --; for others loop on __atomic_compare_exchange_n(&x.%s, ...)", target->name);
+}

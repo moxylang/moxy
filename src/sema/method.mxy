@@ -240,7 +240,7 @@ Type *check_member(Node **slot) {
             diag_error(n->loc, "%s has no field '%s'", s->name, n->name);
             return ty_unknown;
         }
-        n->flags |= f->flags & (F_WEAK | F_UNOWNED);
+        n->flags |= f->flags & (F_WEAK | F_UNOWNED | F_ATOMIC);
         n->lvalue = 1;
         /* the object behind a weak field may be gone */
         if (f->flags & F_WEAK) return type_opt(ft);

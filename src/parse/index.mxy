@@ -46,6 +46,7 @@ void types_prescan(void);
 int is_type_name(Token *t);
 int is_type_start_at(int ahead);
 int ref_qualifier(Token *t);
+int atomic_qualifier_at(int ahead);
 int is_decl_start(void);
 
 /* alias.mxy: i8..u64, isize, usize, f32, f64 as contextual type names */

@@ -146,6 +146,7 @@ static CExpr assign_index(Node *n, Ctx *c) {
 CExpr gen_assign(Node *n, Ctx *c) {
     Node *target = n->a;
     Type *t = target->type;
+    if (is_atomic_place(target)) return gen_atomic_assign(n, c);
     if (n->op == P_ASSIGN) {
         if (target->kind == N_INDEX) {
             Type *u = type_unqual(target->a->type);

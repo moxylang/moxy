@@ -1,0 +1,39 @@
+#include "index.mxy"
+
+/* atomic fields (src/sema/atomic.mxy): the field is a plain C member and every
+   access from Moxy is one __atomic builtin, sequentially consistent. Taking its
+   address gives the plain pointer the builtins take. Arithmetic wraps. */
+
+int is_atomic_place(Node *n) {
+    while (n && n->kind == N_CONV) n = n->a;
+    return n && n->kind == N_MEMBER && (n->flags & F_ATOMIC);
+}
+
+char *atomic_load(const char *place) { return xfmt("__atomic_load_n(&%s, __ATOMIC_SEQ_CST)", place); }
+
+static const char *fetch_op(int op) {
+    switch (op) {
+    case P_PLUSEQ: case P_INC: return "add";
+    case P_MINUSEQ: case P_DEC: return "sub";
+    case P_AMPEQ: return "and";
+    case P_PIPEEQ: return "or";
+    default: return "xor";
+    }
+}
+
+/* x.n = v is a store, and its value is v; x.n += v is the new value */
+CExpr gen_atomic_assign(Node *n, Ctx *c) {
+    char *lv = gen_lvalue(n->a, c);
+    char *v = gen_value(n->b, c);
+    if (n->op != P_ASSIGN) return bor(xfmt("__atomic_%s_fetch(&%s, %s, __ATOMIC_SEQ_CST)", fetch_op(n->op), lv, v));
+    char *t = hoist(c, v, n->a->type, 0);
+    raw_line(&c->pre, c->indent, "__atomic_store_n(&%s, %s, __ATOMIC_SEQ_CST);", lv, t);
+    return bor(t);
+}
+
+/* ++x.n is the new value, x.n++ the old one */
+CExpr gen_atomic_step(Node *n, Ctx *c) {
+    char *lv = gen_lvalue(n->a, c);
+    if (n->kind == N_POSTFIX) return bor(xfmt("__atomic_fetch_%s(&%s, 1, __ATOMIC_SEQ_CST)", fetch_op(n->op), lv));
+    return bor(xfmt("__atomic_%s_fetch(&%s, 1, __ATOMIC_SEQ_CST)", fetch_op(n->op), lv));
+}

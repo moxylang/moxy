@@ -315,6 +315,11 @@ static void emit_ref_helpers(Type *u) {
                     f->name, fu->name, f->name);
         } else if (fu->kind == TY_ARRAY) {
             buf_put(b, "    mxy_buf_puts(b, \"[...]\");\n");
+        } else if (f->flags & F_ATOMIC) {
+            char *vw = vw_of(f->type);
+            buf_fmt(b, "    {\n        %s = %s;\n", cdecl(f->type, "v"), atomic_load(xfmt("x->%s", f->name)));
+            buf_fmt(b, "        mxy_vw_fmt(%s, b, &v, 1);\n    }\n", vw);
+            free(vw);
         } else {
             char *vw = vw_of(f->type);
             buf_fmt(b, "    mxy_vw_fmt(%s, b, &x->%s, 1);\n", vw, f->name);

@@ -1,0 +1,25 @@
+atomic fields are only allowed in shared ref structs
+atomicfields.mxy:4:16
+atomic fields are only allowed in shared ref structs
+atomicfields.mxy:8:16
+atomic fields hold an integer, bool or C pointer, found string
+atomicfields.mxy:12:19
+atomic fields hold an integer, bool or C pointer, found double
+atomicfields.mxy:13:19
+an atomic field can't have a bit width
+atomicfields.mxy:14:16
+'atomic' is only allowed on struct fields
+atomicfields.mxy:23:13
+'*=' on atomic field 'n' is not one atomic operation
+atomicfields.mxy:27:7
+'/=' on atomic field 'n' is not one atomic operation
+atomicfields.mxy:28:7
+'<<=' on atomic field 'n' is not one atomic operation
+atomicfields.mxy:29:7
+'+=' on atomic field 'on' is not one atomic operation
+atomicfields.mxy:30:7
+'++' on atomic field 'p' is not one atomic operation
+atomicfields.mxy:31:7
+'+=' on atomic field 'p' is not one atomic operation
+atomicfields.mxy:32:7
+= help: make it a plain field and use it inside lock (x) { ... }
