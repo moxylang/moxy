@@ -58,6 +58,31 @@ has "test mixed.mxy: still runs after the others ... ok"
 has "3 passed, 3 failed"
 has "    failed: mixed.mxy: panics"
 
+# a block under a false #if is known from the binary before any block runs, so a block's
+# own exit status (77 was once reserved for it) is never mistaken for one
+cat > leftout.mxy <<'SRC'
+#include <stdlib.h>
+
+test "exits 77" {
+    exit(77);
+}
+
+#if 0
+test "under a false if" {
+    assert(0);
+}
+#endif
+
+test "after them" {
+    assert(1);
+}
+SRC
+out=$("$moxy" test leftout.mxy 2>&1) && fail "a block that exits 77 should fail"
+has "test leftout.mxy: exits 77 ... FAILED (exit code 77)"
+has "test leftout.mxy: under a false if ... ok (left out by #if"
+has "test leftout.mxy: after them ... ok"
+has "2 passed, 1 failed"
+
 # --filter runs the blocks whose label contains the text, and the main only if its path does
 out=$("$moxy" test mixed.mxy --filter "still runs" 2>&1) || fail "--filter should leave only a passing block"
 has "test mixed.mxy: still runs after the others ... ok"

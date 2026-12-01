@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "index.mxy"
@@ -8,10 +9,35 @@ static char *block_label(const char *file, const char *name, const DocTest *doc)
     return xfmt("%s: %s", file, name);
 }
 
-/* runs block i in its own process, so a failed assert, a panic or a crash ends only it */
-/* the runner's exit status for a block left out by a false #if (gen/func.mxy) */
-#define BLOCK_LEFT_OUT 77
+/* the blocks a false #if left out, asked of the binary before any block runs, so no
+   exit status of a block's own can be mistaken for one (gen/func.mxy). left[i] is set
+   for block i; NULL when the binary can't say */
+static char *left_out(const Build *b) {
+    char *out = xfmt("%s/leftout.out", b->tmp);
+    char *err = xfmt("%s/leftout.err", b->tmp);
+    char *args[] = {b->bin, "--moxy-test-left-out", NULL};
+    int sig = 0;
+    int rc = sys_spawn(b->bin, args, out, err, 0, &sig);
+    char *text = rc == 0 && !sig ? file_read(out) : NULL;
+    char *left = NULL;
+    if (text) {
+        left = xcalloc((size_t)b->tests.len + 1, 1);
+        for (char *p = text; *p;) {
+            char *end;
+            long i = strtol(p, &end, 10);
+            if (end == p) break;
+            if (i >= 0 && i < b->tests.len) left[i] = 1;
+            p = end;
+            while (*p == '\n' || *p == '\r') p++;
+        }
+    }
+    free(text);
+    free(out);
+    free(err);
+    return left;
+}
 
+/* runs block i in its own process, so a failed assert, a panic or a crash ends only it */
 static Outcome run_block(const Build *b, int i, const DocTest *doc, char **why) {
     char *out = xfmt("%s/block.out", b->tmp);
     char *err = xfmt("%s/block.err", b->tmp);
@@ -25,8 +51,6 @@ static Outcome run_block(const Build *b, int i, const DocTest *doc, char **why) 
     if (rc < 0) {
         *why = xstrdup("could not start the test binary");
         r = T_FAIL;
-    } else if (rc == BLOCK_LEFT_OUT && !sig) {
-        *why = xstrdup("left out by #if");
     } else if (rc != 0) {
         *why = failure_reason(errs, rc, sig);
         r = T_FAIL;
@@ -50,6 +74,8 @@ static Outcome run_block(const Build *b, int i, const DocTest *doc, char **why) 
 /* returns how many blocks ran or were reported */
 int test_blocks(const Build *b, const char *file, const DocTestList *docs) {
     int seen = 0;
+    char *left = NULL;
+    int asked = 0;
     for (int i = 0; i < b->tests.len; i++) {
         const DocTest *doc = docs && i < docs->len ? &docs->items[i] : NULL;
         char *label = block_label(file, b->tests.items[i], doc);
@@ -63,9 +89,22 @@ int test_blocks(const Build *b, const char *file, const DocTestList *docs) {
             test_report(label, T_PASS, "norun", t0);
             continue;
         }
+        if (!asked) {
+            left = left_out(b);
+            asked = 1;
+        }
+        if (!left) {
+            test_report(label, T_FAIL, "the test binary could not list its blocks", t0);
+            continue;
+        }
+        if (left[i]) {
+            test_report(label, T_PASS, "left out by #if", t0);
+            continue;
+        }
         char *why = NULL;
         Outcome r = run_block(b, i, doc, &why);
         test_report(label, r, why, t0);
     }
+    free(left);
     return seen;
 }

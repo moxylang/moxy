@@ -96,6 +96,7 @@
 
 ### Tooling
 
+- A test block that exits with status 77 fails like any other non-zero exit; it used to be reported as left out by `#if`. The runner now asks the test binary which blocks a false `#if` left out (`--moxy-test-left-out`) before running any.
 - `moxy test` on a directory treats a file another file in the run includes as a part of it: it is built through its includer instead of on its own, so `moxy test std` passes (the net and http parts don't compile alone) and `make test` runs it without `--filter "(doc)"`.
 - Tests in source: `test "name" { ... }` blocks at file scope, run by `moxy test` one process per block (a failed assert, panic, crash or leak fails only that block, reported by name with its message and location), and left out of `build`, `run` and `emit`. `test` stays an ordinary identifier everywhere else.
 - Doc examples: ```` ```moxy ```` fences in `///` and `/** */` comments are shown by `moxy doc` and compiled and run by `moxy test`, with optional `// prints:` output checks; ```` ```moxy norun ```` only compiles. The standard library's examples run in CI.

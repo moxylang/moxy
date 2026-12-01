@@ -482,19 +482,25 @@ static const char *gen_drop_globals(Buf *b) {
     return "__mxy_drop_globals";
 }
 
-/* `prog --moxy-test N` runs test block N and the leak report, nothing else; without
-   those arguments the program's own main runs as usual. Keep 77 in step with
-   test/blocks.mxy */
+/* `prog --moxy-test N` runs test block N and the leak report, nothing else, and
+   `prog --moxy-test-left-out` prints the numbers of the blocks a false #if left out,
+   without running any (test/blocks.mxy). Without those arguments the program's own main
+   runs as usual */
 static void gen_test_runner(Buf *b, const char *drop) {
     if (!ast_tests.len) return;
+    buf_put(b, "    if (argc == 2 && strcmp(argv[1], \"--moxy-test-left-out\") == 0) {\n");
+    for (int i = 0; i < ast_tests.len; i++) {
+        Node *fn = ast_tests.items[i].fn;
+        if (fn->cond) buf_fmt(b, "#if %s\n#else\n        puts(\"%d\");\n#endif\n", fn->cond, i);
+    }
+    buf_put(b, "        return 0;\n    }\n");
     buf_put(b, "    if (argc == 3 && strcmp(argv[1], \"--moxy-test\") == 0) {\n        mxy_argc = 1;\n");
     buf_put(b, "        switch (atoi(argv[2])) {\n");
     for (int i = 0; i < ast_tests.len; i++) {
         Node *fn = ast_tests.items[i].fn;
         if (fn->cond) buf_fmt(b, "#if %s\n", fn->cond);
         buf_fmt(b, "        case %d: %s(); break;\n", i, fn->sym->cname);
-        /* a block under a false #if: exit status 77 tells moxy test it was left out */
-        if (fn->cond) buf_fmt(b, "#else\n        case %d: return 77;\n#endif\n", i);
+        if (fn->cond) buf_put(b, "#endif\n");
     }
     buf_put(b, "        default: return 2;\n        }\n");
     buf_fmt(b, "        mxy_leaks(%s);\n        return 0;\n    }\n", drop ? drop : "NULL");
