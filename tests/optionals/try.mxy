@@ -32,9 +32,9 @@ Conf? root_of(Conf c) {
 }
 
 void main() {
-    Conf base = Conf{ .values = {"host": "example.org", "port": "80"} };
-    Conf child = Conf{ .values = {"port": "8080"}, .parent = base };
-    Conf lone = Conf{ .values = {"port": "x"} };
+    Conf base = Conf{ .values = { "host": "example.org", "port": "80" } };
+    Conf child = Conf{ .values = { "port": "8080" }, .parent = base };
+    Conf lone = Conf{ .values = { "port": "x" } };
     print(port(base), port(child), port(lone));
     print(describe(child));
     print(describe(lone));

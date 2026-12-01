@@ -33,7 +33,7 @@ static const char *fmt_ops[] = {
 };
 
 static void push(FTokVec *v, FKind k, const char *s, size_t n, int sp, int nl) {
-    FTok t = {k, xstrndup(s, n), sp, nl, 0, 0};
+    FTok t = {k, xstrndup(s, n), sp, nl, 0, 0, 0};
     vec_push(*v, t);
 }
 
@@ -127,7 +127,7 @@ static FTokVec scan(const char *src) {
         nl = 0;
         bol = 0;
     }
-    FTok end = {F_OP, xstrdup(""), 0, nl, 0, 0};
+    FTok end = {F_OP, xstrdup(""), 0, nl, 0, 0, 0};
     vec_push(out, end);
     out.len--;
     return out;

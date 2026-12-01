@@ -90,11 +90,11 @@ void main() {
     q = null;
     print(q ?? 100);
     switch (a.v) {
-    case 1:
+        case 1:
         if (m == null) break;
         print("case", m.v);
         break;
-    default:
+        default:
         break;
     }
 }

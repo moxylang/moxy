@@ -37,7 +37,7 @@ void main() {
     Point? q = at(-1);
     print(p, q);
 
-    map[string, string] env = {"home": "/root"};
+    map[string, string] env = { "home": "/root" };
     string? home = lookup(env, "home");
     string? shell = lookup(env, "shell");
     print(home, shell);
@@ -51,7 +51,7 @@ void main() {
     print(maybe, maybe.len);
     string?[] names = ["a", null];
     print(names);
-    map[string, int?] counts = {"a": 1, "b": null};
+    map[string, int?] counts = { "a": 1, "b": null };
     print(counts);
 
     Node?[] nodes = [kid, none];
