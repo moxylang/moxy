@@ -124,6 +124,7 @@ test: all
 	sh tests/doc/run.sh
 	sh tests/fmt/run.sh
 	sh tests/incremental/run.sh
+	sh tests/cache/run.sh
 	sh tests/packages/run.sh $(BIN)
 	@for f in examples/*.mxy; do \
 	  grep -qE "(void|int) main" $$f || continue; \

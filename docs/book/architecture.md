@@ -176,7 +176,7 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 
 ## Command line (`src/cli`, `src/main.mxy`)
 
-`main.mxy` handles the commands that work on files (`moxy file.mxy`, `run file.mxy`, `build file.mxy`, `check`, `test`, `fmt`, `lint`, `fix`, `emit`, `doc`), and hands everything else to `goose_main`. `-p member` changes into a workspace member first.
+`main.mxy` handles the commands that work on files (`moxy file.mxy`, `run file.mxy`, `build file.mxy`, `check`, `test`, `fmt`, `lint`, `fix`, `emit`, `doc`) and `clean`, and hands everything else to `goose_main`. `-p member` changes into a workspace member first.
 
 | File | Contents |
 |---|---|
@@ -184,7 +184,8 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 | `cc.mxy` | the C compiler command: `build.cc`, `$CC`, `zig cc -target <triple>`, or the platform's `cc`; the matching archiver |
 | `target.mxy` | `--target` parsing, the host triple, whether a target runs here, `.exe` names |
 | `doc/` | `moxy doc`: `docs.mxy` finds `///` and `/** */` blocks in the source text (the lexer drops comments), `collect.mxy` walks the parsed top-level declarations and attaches the block that ends on the line above each one, `spell.mxy` prints type syntax, `md.mxy` and `html.mxy` render |
-| `cache/` | incremental builds: `hash.mxy` (FNV-1a), `manifest.mxy` (key plus per-file hashes, one text file per step), `deps.mxy` (parses `cc -MMD` rules), `step.mxy` (`cc_cached`); `project.mxy` and `test.mxy` consult them |
+| `cache/` | incremental builds: `hash.mxy` (FNV-1a), `manifest.mxy` (key plus per-file hashes, one text file per step), `deps.mxy` (parses `cc -MMD` rules), `step.mxy` (`cc_cached`); `project.mxy` and `test.mxy` consult them. `evict.mxy` bounds the caches: entries are directories ordered by modification time, touched on use, and removed by renaming them aside first, so concurrent processes never see half an entry (see Disk budget below) |
+| `clean.mxy` | `moxy clean [--cache] [--dry-run]`: the project's build directories, and with `--cache` the entries of `cache_root()` that moxy writes and stale temporary directories |
 | `compile.mxy` (also) | `source_files` lists the `.mxy` files of the last compile for the cache; `source_dirs` lists the directory of every loaded `.mxy` file; builds pass them as `-I` so C headers next to sources resolve |
 | `test.mxy` | finds tests, compiles each in-process, runs it, and compares against `.out`, `.code`, `.stderr`, `.err`, `.warn` or `.own` (ownership decisions) files; a program that reports leaked objects fails |
 | `compile.mxy` | the pipeline in one call; errors jump back with `longjmp` instead of exiting, so one bad file doesn't stop a test run |
@@ -192,7 +193,21 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 | `fast.mxy` | debug builds on POSIX hosts: the compiler runs without a shell (`spawn.mxy`, over `sys_spawnp`), the macOS `xcrun` shims are resolved once (`xcrun.mxy`), and the runtime prefix of the generated C is compiled into a precompiled header kept under `cache_root()` (`pch.mxy`, `cache/root.mxy`). Release builds, `--target` and Windows compilers keep `cc.mxy`'s shell command |
 | `tcc.mxy` | debug `moxy run` through tcc, compiled and run in memory, when tcc is installed; never for `--target` or on Windows |
 
-Process handling lives in `src/sys`: `posix.mxy` (fork/exec, `posix_spawnp`, `system`, `popen`, `mkdtemp`) and `win.mxy` (the C runtime's `_spawnv`, `cmd.exe /d /s /c`, `_popen`, `_mkdir`) implement the same functions, each under its own `#ifdef`: spawning with captured output, the shell and its quoting and null device, temporary directories, the executable's path (for the build cache key) and the home directory (for the package index cache). `sys_spawnp`, which runs a program from `PATH` with extra environment variables and no shell, is POSIX only; the fast debug path that uses it is compiled out on Windows. `win.mxy` uses only C runtime headers, since `<windows.h>` defines macros (`cdecl`, `LockFile`) that collide with names in the compiler and goose. Paths inside the compiler always use `/`.
+Process handling lives in `src/sys`: `posix.mxy` (fork/exec, `posix_spawnp`, `system`, `popen`, `mkdtemp`) and `win.mxy` (the C runtime's `_spawnv`, `cmd.exe /d /s /c`, `_popen`, `_mkdir`) implement the same functions, each under its own `#ifdef`: spawning with captured output, the shell and its quoting and null device, temporary directories (tracked in `temps.mxy` so they are removed at exit and on signals), the executable's path (for the build cache key) and the home directory (for the package index cache). `sys_spawnp`, which runs a program from `PATH` with extra environment variables and no shell, is POSIX only; the fast debug path that uses it is compiled out on Windows. `win.mxy` uses only C runtime headers, since `<windows.h>` defines macros (`cdecl`, `LockFile`) that collide with names in the compiler and goose. Paths inside the compiler always use `/`.
+
+## Disk budget
+
+Moxy should stay small on disk: no cache grows with the number of builds, and one command removes everything it keeps. The caps and where they are enforced:
+
+| Location | Contents | Cap | Enforced in |
+|---|---|---|---|
+| `~/.cache/moxy/pch/<key>` | precompiled runtime, ~2 MB per runtime/compiler/flag set | 8 most recently used (`MOXY_PCH_KEEP`) | `pch.mxy`, after building a new entry |
+| `build/<mode>/cache/tests/<hash>` | one project test's C and binary, ~200 KB | tests that still exist, then 256 MB LRU (`MOXY_TEST_CACHE_MB`) | `test.mxy`, after a run |
+| `build/gen`, `build/<mode>/cache`, `build/<mode>/obj` | the project's generated C, step records, objects | the current configuration's files | `project.mxy`, after a build that did work |
+| `~/.cache/moxy/xcrun*`, `index*` | compiler lookup, package index clones | one per compiler name, one per index URL | — |
+| `$TMPDIR/moxy<pid>.XXXXXX` | scratch for single-file commands and tests | removed at exit, on SIGINT/SIGTERM/SIGHUP (`sys/temps.mxy`), and swept when the pid is dead | `sys/`, `pch.mxy`, `clean.mxy` |
+
+Rules for new caches: an entry is a directory whose modification time is its last use; eviction runs only when something new is written, never on a fully fresh build; removal renames the entry to `.gone<pid>.<name>` before deleting it; and entries used in the last minute are never evicted, which also keeps one large test run from thrashing a small cap. A cache that cannot follow these needs its own line in this table and in `moxy clean`.
 
 ## Formatter and linter
 

@@ -35,10 +35,23 @@ char *sys_exe_path(void);
 /* the user's home directory, or NULL */
 const char *sys_home(void);
 
+/* a new private directory under $TMPDIR (TEMP on Windows), removed by sys_remove_tree
+   or at exit (temps.mxy) */
 char *sys_temp_dir(void);
 void sys_remove_tree(const char *path);
+void sys_temp_track(const char *path);
+void sys_temp_untrack(const char *path);
+
+/* removes temporary directories left by moxy processes that are gone (killed, or
+   crashed), and with `legacy` also unnamed ones from older versions that are more
+   than a day old. Counts them and their bytes; with `dry` it only counts. */
+int sys_temp_sweep(int legacy, int dry, long long *bytes);
+
+/* the bytes of the files under `path` (or of `path` itself), without following links */
+long long sys_tree_size(const char *path);
 int sys_copy(const char *src, const char *dst_dir);
 double sys_now_ms(void);
 
 #include "posix.mxy"
 #include "win.mxy"
+#include "temps.mxy"

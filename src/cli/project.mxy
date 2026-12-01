@@ -176,6 +176,15 @@ static void split_extra_sources(const Config *cfg, const char *pkg_dir, const ch
         if (str_ends(pkg_files[i], ".c")) vec_push(cc->sources, xstrdup(pkg_files[i]));
 }
 
+/* after a build that did work: files a renamed project or a removed C source left in
+   build/gen and the step records; a no-op build skips this */
+static void prune_build(const char *name, const char *gen_dir, const char *cache_dir) {
+    StrList keep = {0};
+    vec_push(keep, (char *)name);
+    cache_prune(gen_dir, &keep);
+    cache_prune(cache_dir, &keep);
+}
+
 /* builds the project in the current directory; returns the artifact path. Steps whose
    inputs did not change since the last build are skipped; see build/<mode>/cache */
 static char *build_here(const Config *cfg, int release, const char *build_dir, const char *pkg_dir,
@@ -255,6 +264,7 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
         if (cc_cached(&cc, step, &ran) != 0) return NULL;
         char *meta = xfmt("threads=%d lib=%d", threads, is_lib);
         if (!rec.fresh) manifest_write(emit_manifest, key, meta, &inputs);
+        if (emitted || ran) prune_build(cfg->name, gen_dir, cache_dir);
         if (ran) info("Finished", "%s", bin);
         else info(emitted ? "Unchanged" : "Fresh", "%s", bin);
         return bin;
@@ -263,6 +273,7 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
     char *obj_dir = path_join(out_dir, "obj");
     dir_make(obj_dir);
     Buf objs = {0};
+    StrList stems = {0};
     for (int i = 0; i < cc.sources.len; i++) {
         CcOpts one = cc;
         one.sources.items = &cc.sources.items[i];
@@ -270,6 +281,7 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
         if (i) one.ctext = NULL;
         char *stem = xstrdup(path_base(cc.sources.items[i]));
         stem[strlen(stem) - 2] = '\0';
+        vec_push(stems, stem);
         char *obj = xfmt("%s/%s.o", obj_dir, stem);
         one.output = obj;
         one.object_only = 1;
@@ -289,6 +301,10 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
         file_write(header, gen_header(cfg->name));
         char *meta = xfmt("threads=%d lib=%d", threads, is_lib);
         manifest_write(emit_manifest, key, meta, &inputs);
+    }
+    if (emitted || ran) {
+        prune_build(cfg->name, gen_dir, cache_dir);
+        cache_prune(obj_dir, &stems);
     }
     if (ran) info("Finished", "%s (+ %s)", lib, header);
     else info(emitted ? "Unchanged" : "Fresh", "%s (+ %s)", lib, header);
@@ -401,6 +417,17 @@ int project_flags_for(const char *dir, char **cflags, char **ldflags, StrList *i
     for (int i = 0; i < cfg.source_count; i++)
         if (str_ends(cfg.sources[i], ".c")) vec_push(*sources, path_join(root, cfg.sources[i]));
     for (int i = 0; i < cfg.include_count; i++) vec_push(*includes, path_join(root, cfg.includes[i]));
+    return 1;
+}
+
+/* the build directories of the project here and of its workspace members; 0 when
+   there is no moxy.yaml */
+int project_build_dirs(StrList *out) {
+    setup();
+    Config cfg;
+    if (!file_exists(MOXY_CONFIG) || config_load(MOXY_CONFIG, &cfg, &fw) != 0) return 0;
+    vec_push(*out, xstrdup(fw.build_dir));
+    for (int i = 0; i < cfg.ws_member_count; i++) vec_push(*out, path_join(cfg.ws_members[i], fw.build_dir));
     return 1;
 }
 

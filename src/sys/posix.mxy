@@ -1,6 +1,8 @@
 #ifndef _WIN32
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <signal.h>
 #include <fcntl.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -9,6 +11,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -154,15 +157,74 @@ const char *sys_home(void) {
 char *sys_temp_dir(void) {
     const char *base = getenv("TMPDIR");
     if (!base || !*base) base = "/tmp";
-    char *tmpl = path_join(base, "moxyXXXXXX");
+    char *tmpl = xfmt("%s/moxy%d.XXXXXX", base, (int)getpid());
     if (!mkdtemp(tmpl)) {
         free(tmpl);
         return NULL;
     }
+    sys_temp_track(tmpl);
     return tmpl;
 }
 
+static int temp_dead(const char *name, time_t now, int legacy, const struct stat *st) {
+    const char *p = name + 4;
+    if (*p >= '0' && *p <= '9') {
+        char *end;
+        long pid = strtol(p, &end, 10);
+        if (*end != '.' || pid <= 0) return 0;
+        return kill((pid_t)pid, 0) != 0 && errno == ESRCH;
+    }
+    /* moxyXXXXXX, before temporary directories carried their owner's pid */
+    if (!legacy || strlen(name) != 10 || now - st->st_mtime < 86400) return 0;
+    for (; *p; p++)
+        if (!isalnum((unsigned char)*p)) return 0;
+    return 1;
+}
+
+int sys_temp_sweep(int legacy, int dry, long long *bytes) {
+    const char *base = getenv("TMPDIR");
+    if (!base || !*base) base = "/tmp";
+    DIR *d = opendir(base);
+    if (!d) return 0;
+    int n = 0;
+    time_t now = time(NULL);
+    uid_t me = getuid();
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (strncmp(e->d_name, "moxy", 4) != 0) continue;
+        char *path = path_join(base, e->d_name);
+        struct stat st;
+        if (lstat(path, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == me && temp_dead(e->d_name, now, legacy, &st)) {
+            n++;
+            if (bytes) *bytes += sys_tree_size(path);
+            if (!dry) sys_remove_tree(path);
+        }
+        free(path);
+    }
+    closedir(d);
+    return n;
+}
+
+long long sys_tree_size(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return 0;
+    if (!S_ISDIR(st.st_mode)) return (long long)st.st_size;
+    long long total = 0;
+    DIR *d = opendir(path);
+    if (!d) return 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        char *child = path_join(path, e->d_name);
+        total += sys_tree_size(child);
+        free(child);
+    }
+    closedir(d);
+    return total;
+}
+
 void sys_remove_tree(const char *path) {
+    sys_temp_untrack(path);
     DIR *d = opendir(path);
     if (d) {
         struct dirent *e;

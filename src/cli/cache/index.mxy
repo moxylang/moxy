@@ -32,6 +32,18 @@ void cache_dirs(const StrList *files, StrList *out);
 
 /* root.mxy */
 char *cache_root(void);
+char *cache_root_path(void); /* the same directory, without creating it */
+
+/* evict.mxy: entries are directories, used most recently first */
+void cache_touch(const char *path);
+int cache_drop(const char *dir, const char *name);
+int cache_evict(const char *dir, int keep, long long max_bytes, int (*alive)(const char *path));
+long long cache_limit(const char *env, long long fallback);
+void cache_prune(const char *dir, const StrList *keep);
+
+/* the default caps; MOXY_PCH_KEEP and MOXY_TEST_CACHE_MB override them */
+#define CACHE_PCH_KEEP 8
+#define CACHE_TESTS_MB 256
 
 /* step.mxy */
 int cc_cached(const CcOpts *base, const char *manifest, int *ran);
@@ -39,5 +51,6 @@ int cc_cached(const CcOpts *base, const char *manifest, int *ran);
 #include "hash.mxy"
 #include "manifest.mxy"
 #include "deps.mxy"
+#include "evict.mxy"
 #include "root.mxy"
 #include "step.mxy"

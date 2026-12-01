@@ -22,7 +22,8 @@ static void usage(void) {
     printf("  moxy build | run | test [--release] [--target triple] [-p member]\n");
     printf("  moxy add <name|git-url> [--name n] [--version v] | remove <name> | update\n");
     printf("  moxy search [words] | publish [--index-dir dir] [--keywords a,b]\n");
-    printf("  moxy clean | install [--prefix dir] | task <name>\n");
+    printf("  moxy clean [--cache] [--dry-run]   remove build/ (and with --cache, ~/.cache/moxy)\n");
+    printf("  moxy install [--prefix dir] | task <name>\n");
 }
 
 static int has_mxy_arg(int argc, char **argv) {
@@ -76,6 +77,7 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "build") == 0 && has_mxy_arg(argc, argv)) return cmd_build_file(argc - 2, argv + 2);
     if (strcmp(cmd, "test") == 0 && (has_mxy_arg(argc, argv) || !file_exists("moxy.yaml")))
         return cmd_test_files(argc - 2, argv + 2);
+    if (strcmp(cmd, "clean") == 0) return clean_main(argc - 2, argv + 2);
     if (strcmp(cmd, "search") == 0) return cmd_search(argc - 2, argv + 2);
     if (strcmp(cmd, "publish") == 0) return cmd_publish(argc - 2, argv + 2);
     if (strcmp(cmd, "add") == 0) {

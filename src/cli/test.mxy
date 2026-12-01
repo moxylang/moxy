@@ -66,10 +66,30 @@ static char *lf_only(char *s) {
     return s;
 }
 
-/* project tests keep their emitted C and binaries here between runs; NULL turns that off */
+/* project tests keep their emitted C and binaries here between runs, one directory per
+   test file; NULL turns that off */
 static const char *test_cache;
 
 void tests_cache_dir(const char *dir) { test_cache = dir; }
+
+/* an entry stays while the test it was built from exists */
+static int test_entry_alive(const char *entry) {
+    Manifest m;
+    char *emit = path_join(entry, "emit");
+    int ok = manifest_read(emit, &m) && m.meta;
+    const char *path = ok ? strstr(m.meta, " path=") : NULL;
+    free(emit);
+    return path && file_exists(path + 6);
+}
+
+/* after a run: entries of deleted or renamed tests go, then the least recently used
+   beyond MOXY_TEST_CACHE_MB (default 256) */
+static void test_cache_trim(void) {
+    long long mb = cache_limit("MOXY_TEST_CACHE_MB", CACHE_TESTS_MB);
+    StrList none = {0};
+    cache_prune(test_cache, &none); /* loose files from the flat layout of 0.3 */
+    cache_evict(test_cache, 1 << 30, mb * 1024 * 1024, test_entry_alive);
+}
 
 static char *expected_path(const char *test) {
     size_t n = strlen(test);
@@ -202,11 +222,12 @@ static Outcome run_one(const char *path, int sanitize, int release, const char *
     int want_own = file_exists(ownfile);
     char *missing = NULL;
     if (test_cache && !want_warn && !want_own) {
-        char *tag = cache_hash_text(path);
-        cpath = xfmt("%s/%s.c", test_cache, tag);
-        bin = xfmt("%s/%s%s", test_cache, tag, target_is_windows(target) ? ".exe" : "");
-        emit_manifest = xfmt("%s/%s.emit", test_cache, tag);
-        dir_make(test_cache);
+        char *entry = path_join(test_cache, cache_hash_text(path));
+        cpath = path_join(entry, "test.c");
+        bin = xfmt("%s/test%s", entry, target_is_windows(target) ? ".exe" : "");
+        emit_manifest = path_join(entry, "emit");
+        dir_make(entry);
+        cache_touch(entry);
         Buf extra = {0};
         for (int i = 0; i < cc.includes.len; i++) buf_fmt(&extra, "%s\n", cc.includes.items[i]);
         for (int i = 0; i < sources.len; i++) buf_fmt(&extra, "%s\n", sources.items[i]);
@@ -255,7 +276,7 @@ static Outcome run_one(const char *path, int sanitize, int release, const char *
                 free(old);
             }
             source_files(&inputs);
-            char *meta = xfmt("threads=%d main=%d", threads, has_main);
+            char *meta = xfmt("threads=%d main=%d path=%s", threads, has_main, path);
             manifest_write(emit_manifest, key, meta, &inputs);
         } else if (has_main) {
             file_write(cpath, c);
@@ -380,6 +401,7 @@ int run_tests(StrList *paths, int sanitize, int release, const char *target) {
         }
         fflush(stdout);
     }
+    if (test_cache) test_cache_trim();
     printf("\n  %d passed, %d failed", passed, failed);
     if (built) printf(", %d built for %s but not run", built, target ? target : "another target");
     if (skipped) printf(", %d skipped (no main)", skipped);

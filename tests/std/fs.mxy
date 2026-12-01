@@ -94,7 +94,11 @@ void main() {
     print(fs::read_text(nope).error() == IoError::NotFound(nope));
     print("\(fs::read_text(nope).error())".starts_with("not found: "));
     print(fs::remove_all(nope).is_err());
-    print(fs::make_temp_dir("x").unwrap() != fs::make_temp_dir("x").unwrap());
+    string t1 = fs::make_temp_dir("x").unwrap();
+    string t2 = fs::make_temp_dir("x").unwrap();
+    print(t1 != t2);
+    fs::remove_all(t1).unwrap();
+    fs::remove_all(t2).unwrap();
     string tf = fs::make_temp_file("moxyfile").unwrap();
     print(fs::is_file(tf), fs::metadata(tf).unwrap().size);
     fs::remove(tf).unwrap();

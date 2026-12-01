@@ -1,6 +1,7 @@
 #ifndef _WIN32
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -12,7 +13,13 @@
    are the same for most programs. Debug builds compile that prefix once into a
    precompiled header under the cache, keyed by moxy's version, the compiler command
    and the prefix itself, and compile only the rest of the file against it. The header
-   is named prefix.h.gch, which both clang and gcc pick up for `-include prefix.h`. */
+   is named prefix.h.gch, which both clang and gcc pick up for `-include prefix.h`.
+
+   Each runtime, compiler and flag set makes its own entry of about 2 MB, so the cache
+   keeps the MOXY_PCH_KEEP (default 8) most recently used and evicts the rest whenever
+   it builds a new one (cache/evict.mxy). A hit only touches the entry's directory:
+   prefix.h itself must keep its modification time. An entry evicted while another
+   build compiles against it fails that compile, which then retries without it. */
 
 static uint64_t pch_key(const Cmd *base, const char *prefix, size_t n) {
     uint64_t h = hash_str(14695981039346656037ULL, MOXY_VERSION_STR);
@@ -31,6 +38,15 @@ static int pch_write_once(const char *path, const char *text) {
     return ok ? 0 : -1;
 }
 
+/* runs after each new entry, so a build that hits the cache pays nothing for it; it
+   also clears temporary directories left by killed moxy processes */
+static void pch_trim(const char *root) {
+    char *dir = path_join(root, "pch");
+    cache_evict(dir, (int)cache_limit("MOXY_PCH_KEEP", CACHE_PCH_KEEP), 0, NULL);
+    sys_temp_sweep(0, 0, NULL);
+    free(dir);
+}
+
 /* the header to pass with -include, building its precompiled form if needed; NULL
    when the compiler can't build one */
 char *pch_header(const Cmd *base, const char *prefix, size_t n) {
@@ -39,7 +55,10 @@ char *pch_header(const Cmd *base, const char *prefix, size_t n) {
     char *dir = xfmt("%s/pch/%016llx", root, (unsigned long long)pch_key(base, prefix, n));
     char *hdr = path_join(dir, "prefix.h");
     char *pch = path_join(dir, "prefix.h.gch");
-    if (file_exists(pch)) return hdr;
+    if (file_exists(pch)) {
+        cache_touch(dir);
+        return hdr;
+    }
     if (dir_make(dir) != 0) return NULL;
     if (pch_write_once(hdr, xstrndup(prefix, n)) != 0) return NULL;
     char *tmp = xfmt("%s.%d", pch, (int)getpid());
@@ -51,7 +70,10 @@ char *pch_header(const Cmd *base, const char *prefix, size_t n) {
     vec_push(c.argv, "-o");
     vec_push(c.argv, tmp);
     int rc = spawn_wait(&c, sys_null());
-    if (rc == 0 && rename(tmp, pch) == 0) return hdr;
+    if (rc == 0 && rename(tmp, pch) == 0) {
+        pch_trim(root);
+        return hdr;
+    }
     unlink(tmp);
     return NULL;
 }
