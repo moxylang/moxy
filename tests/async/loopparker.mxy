@@ -1,0 +1,23 @@
+// main waits on an actor's message first, which gives the thread a parker,
+// then makes an async call, which gives it a loop with parkers of its own.
+// The first parker stays alive with the loop: a task the thread was running
+// may still name it. Under LeakSanitizer (scripts/matrix.sh) it was lost.
+#include "std/time.mxy"
+
+actor Doubler {
+    int twice(int n) {
+        sleep_ms(5);
+        return n * 2;
+    }
+}
+
+async int later(int n) {
+    sleep_ms(1);
+    return n + 1;
+}
+
+void main() {
+    Doubler d = Doubler{};
+    print(await d.twice(20));
+    print(await later(41));
+}
