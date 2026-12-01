@@ -112,7 +112,7 @@ MXY_FN void mxy_sel_finish(mxy_sel *s, int ok) {
     mxy_lock_take(&p->lock);
     s->ok = ok;
     __atomic_store_n(&s->done, 1, __ATOMIC_RELEASE);
-    mxy_cond_wake_all(&p->cond);
+    mxy_park_wake(p);
     mxy_lock_give(&p->lock);
 }
 
@@ -121,7 +121,7 @@ MXY_FN void mxy_sel_recheck(mxy_sel *s) {
     mxy_parker *p = s->parker;
     mxy_lock_take(&p->lock);
     s->recheck = 1;
-    mxy_cond_wake_all(&p->cond);
+    mxy_park_wake(p);
     mxy_lock_give(&p->lock);
 }
 
@@ -246,7 +246,7 @@ MXY_FN int mxy_select(mxy_case *cs, int n, int has_default, int64_t timeout_ms, 
         mxy_lock_take(&p->lock);
         while (!__atomic_load_n(&sel.done, __ATOMIC_ACQUIRE) && !sel.recheck && !mxy_cancelled()) {
             if (timeout_ms < 0) {
-                mxy_cond_wait(&p->cond, &p->lock);
+                mxy_park(p);
                 continue;
             }
             double left = deadline - mxy_now_ms();
@@ -254,7 +254,7 @@ MXY_FN int mxy_select(mxy_case *cs, int n, int has_default, int64_t timeout_ms, 
                 late = 1;
                 break;
             }
-            mxy_cond_wait_ms(&p->cond, &p->lock, (int64_t)left + 1);
+            mxy_park_ms(p, (int64_t)left + 1);
         }
         mxy_lock_give(&p->lock);
         mxy_block_end();
@@ -263,7 +263,7 @@ MXY_FN int mxy_select(mxy_case *cs, int n, int has_default, int64_t timeout_ms, 
             !__atomic_compare_exchange_n(&sel.fired, &open, -2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             /* claimed while giving up: the other side is finishing the transfer */
             mxy_lock_take(&p->lock);
-            while (!__atomic_load_n(&sel.done, __ATOMIC_ACQUIRE)) mxy_cond_wait(&p->cond, &p->lock);
+            while (!__atomic_load_n(&sel.done, __ATOMIC_ACQUIRE)) mxy_park(p);
             mxy_lock_give(&p->lock);
         }
         for (int i = 0; i < m; i++) mxy_lock_take(&chans[i]->lock);

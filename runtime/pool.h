@@ -11,6 +11,9 @@
    never run out of threads however deep they nest. Workers beyond the pool's
    size park as spares once there is nothing to run.
 
+   On targets with fibers (fiber.h) a waiting task parks its fiber instead,
+   so its worker goes on with other tasks and no stand-in is needed.
+
    Dropping the last Future handle cancels the task: one that hasn't started
    never runs, and in one that is running cancelled() turns true and blocking
    awaits and channel operations return early. */
@@ -116,6 +119,9 @@ typedef struct mxy_worker {
     mxy_deque dq;
     mxy_parker *parker;
     uint32_t seed;
+#ifdef MXY_FIBERS
+    mxy_fibers fb;
+#endif
 } mxy_worker;
 
 static struct {
@@ -136,7 +142,6 @@ static struct {
 } mxy_pool;
 
 static MXY_TLS mxy_worker *mxy_self_worker;
-static MXY_TLS mxy_future *mxy_cur_task;
 
 MXY_INLINE mxy_lock *mxy_task_stripe(mxy_future *f) {
     return &mxy_pool.stripes[((uintptr_t)f >> 6) % MXY_STRIPES];
@@ -299,6 +304,9 @@ MXY_FN mxy_future *mxy_steal_any(mxy_worker *self) {
 
 MXY_FN int mxy_pool_has_work(void) {
     if (__atomic_load_n(&mxy_pool.qcount, __ATOMIC_SEQ_CST)) return 1;
+#ifdef MXY_FIBERS
+    if (mxy_self_worker && __atomic_load_n(&mxy_self_worker->fb.rhead, __ATOMIC_SEQ_CST)) return 1;
+#endif
     int n = mxy_pool_count();
     for (int i = 0; i < n; i++) {
         mxy_worker *v = __atomic_load_n(&mxy_pool.workers[i], __ATOMIC_ACQUIRE);
@@ -308,10 +316,17 @@ MXY_FN int mxy_pool_has_work(void) {
 }
 
 /* nothing to run: sleep until a task arrives, or park as a spare when
-   blocked workers' stand-ins have made the pool larger than it should be */
-MXY_FN void mxy_worker_idle(void) {
+   blocked workers' stand-ins have made the pool larger than it should be.
+   A worker holding parked fibers stays, since only it can resume them */
+MXY_FN void mxy_worker_idle(mxy_worker *w) {
+    int held = 0;
+#ifdef MXY_FIBERS
+    held = w->fb.held;
+#else
+    (void)w;
+#endif
     mxy_lock_take(&mxy_pool.lock);
-    if (__atomic_load_n(&mxy_pool.active, __ATOMIC_SEQ_CST) > mxy_pool.target) {
+    if (!held && __atomic_load_n(&mxy_pool.active, __ATOMIC_SEQ_CST) > mxy_pool.target) {
         __atomic_fetch_sub(&mxy_pool.active, 1, __ATOMIC_SEQ_CST);
         mxy_pool.spares++;
         while (!mxy_pool.calls) mxy_cond_wait(&mxy_pool.spare, &mxy_pool.lock);
@@ -321,9 +336,37 @@ MXY_FN void mxy_worker_idle(void) {
         return;
     }
     __atomic_fetch_add(&mxy_pool.sleepers, 1, __ATOMIC_SEQ_CST);
+#ifdef MXY_FIBERS
+    __atomic_store_n(&w->fb.napping, 1, __ATOMIC_SEQ_CST);
+#endif
     if (!mxy_pool_has_work()) mxy_cond_wait(&mxy_pool.idle, &mxy_pool.lock);
+#ifdef MXY_FIBERS
+    __atomic_store_n(&w->fb.napping, 0, __ATOMIC_SEQ_CST);
+#endif
     __atomic_fetch_sub(&mxy_pool.sleepers, 1, __ATOMIC_SEQ_CST);
     mxy_lock_give(&mxy_pool.lock);
+}
+
+/* a fiber woke on a worker that may be asleep */
+MXY_FN void mxy_pool_nudge(void) {
+    mxy_lock_take(&mxy_pool.lock);
+    mxy_cond_wake_all(&mxy_pool.idle);
+    mxy_lock_give(&mxy_pool.lock);
+}
+
+/* runs on every context of the worker; never returns */
+MXY_FN void mxy_worker_loop(void *arg) {
+    mxy_worker *w = (mxy_worker *)arg;
+    for (;;) {
+#ifdef MXY_FIBERS
+        if (mxy_fiber_resume(&w->fb)) continue;
+#endif
+        mxy_future *f = mxy_deque_pop(&w->dq);
+        if (!f) f = mxy_queue_pop();
+        if (!f) f = mxy_steal_any(w);
+        if (f) mxy_task_exec(f);
+        else mxy_worker_idle(w);
+    }
 }
 
 static MXY_THREAD_FN mxy_worker_main(void *arg) {
@@ -335,19 +378,16 @@ static MXY_THREAD_FN mxy_worker_main(void *arg) {
 #endif
     mxy_self_worker = w;
     mxy_my_parker = w->parker;
-    for (;;) {
-        mxy_future *f = mxy_deque_pop(&w->dq);
-        if (!f) f = mxy_queue_pop();
-        if (!f) f = mxy_steal_any(w);
-        if (f) mxy_task_exec(f);
-        else mxy_worker_idle();
-    }
+#ifdef MXY_FIBERS
+    mxy_fibers_init(&w->fb, mxy_worker_loop, w);
+#endif
+    mxy_worker_loop(w);
     return MXY_THREAD_END;
 }
 
 /* a worker about to sleep in a blocking call gives its place to a stand-in */
 MXY_FN void mxy_block_begin(void) {
-    if (!mxy_self_worker) return;
+    if (!mxy_self_worker || mxy_on_fiber()) return;
     if (__atomic_sub_fetch(&mxy_pool.active, 1, __ATOMIC_SEQ_CST) >= mxy_pool.target) return;
     __atomic_fetch_add(&mxy_pool.active, 1, __ATOMIC_SEQ_CST);
     mxy_lock_take(&mxy_pool.lock);
@@ -362,7 +402,7 @@ MXY_FN void mxy_block_begin(void) {
 }
 
 MXY_INLINE void mxy_block_end(void) {
-    if (mxy_self_worker) __atomic_fetch_add(&mxy_pool.active, 1, __ATOMIC_SEQ_CST);
+    if (mxy_self_worker && !mxy_on_fiber()) __atomic_fetch_add(&mxy_pool.active, 1, __ATOMIC_SEQ_CST);
 }
 
 MXY_FN void mxy_pool_submit(mxy_future *f) {
