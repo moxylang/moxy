@@ -266,6 +266,7 @@ static CExpr gen_map_method(Node *n, Node *recv, Ctx *c) {
         return bor(xfmt("(*%s(%s, &%s, %s))", map_op(mt->key, mt->base, MO_GET), m, k, loc));
     }
     case B_MAP_GET_OR: {
+        if (n == upsert_call) return bor(xstrdup(upsert_value));
         char *m = gen_borrow(recv, c);
         char *k = call_key_temp(a->items[0], mt->key, c);
         char *p = fresh("p");

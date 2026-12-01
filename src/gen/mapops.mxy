@@ -10,7 +10,7 @@
    mxy_rc_unique), so a write copies it even at one reference. */
 
 static const char *map_bases[] = {"mxy_map_find", "mxy_map_has", "mxy_map_get", "mxy_map_lookup",
-                                  "mxy_map_get_mut", "mxy_map_set", "mxy_map_release"};
+                                  "mxy_map_get_mut", "mxy_map_set", "mxy_map_release", "mxy_map_upsert"};
 
 /* find and has depend on the key alone */
 static int key_only(int op) { return op == MO_FIND || op == MO_HAS; }
@@ -63,6 +63,21 @@ static void map_body(Type *k, Type *v, int op, const char *m, Buf *b) {
         free(kval);
         break;
     }
+    case MO_UPSERT: {
+        /* the value for key, set to dflt first when the key is missing: one hash and
+           one probe for `m[k] = m.get_or(k, d) + x` */
+        char *kval = xfmt("*(%s)key", PK);
+        buf_fmt(b, "    if (__builtin_expect(!*mp || !mxy_rc_unique(&(*mp)->rc), 0)) mxy_map_unique(mp, %s, %s);\n", kvw, vvw);
+        buf_fmt(b, "    mxy_map *m = *mp;\n    uint64_t h = %s;\n    int64_t slot = %s(m, key, h);\n", hash, find);
+        buf_put(b, "    if (slot >= 0) {\n");
+        if (managed(k)) buf_fmt(b, "        if (kmove) %s;\n", release_expr(k, kval));
+        buf_fmt(b, "        return (%s)MXY_VAL(m, slot);\n    }\n    slot = mxy_map_add(m, h);\n", PV);
+        if (managed(k)) buf_fmt(b, "    *(%s)MXY_KEY(m, slot) = kmove ? %s : %s;\n", PK, kval, retain_of(k, kval));
+        else buf_fmt(b, "    *(%s)MXY_KEY(m, slot) = %s;\n", PK, kval);
+        buf_fmt(b, "    *(%s)MXY_VAL(m, slot) = dflt;\n    return (%s)MXY_VAL(m, slot);\n", PV, PV);
+        free(kval);
+        break;
+    }
     case MO_RELEASE: {
         /* drops what each live entry holds, then the storage, through mxy_drop_deep */
         char *finish = xfmt("mxy_map_finish__%s", m);
@@ -102,6 +117,14 @@ static char *map_sig(Type *k, Type *v, int op, const char *name) {
         return r;
     }
     case MO_RELEASE: return xfmt("MXY_INLINE void %s(mxy_map *m)", name);
+    case MO_UPSERT: {
+        char *d = cdecl(v, "dflt");
+        char *params = xfmt("mxy_map **mp, const void *key, %s%s", d, managed(k) ? ", int kmove" : "");
+        char *r = elem_op_sig("MXY_INLINE", type_ptr(v), name, params);
+        free(d);
+        free(params);
+        return r;
+    }
     default: return NULL;
     }
 }

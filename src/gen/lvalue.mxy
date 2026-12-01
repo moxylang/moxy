@@ -110,10 +110,72 @@ static int gen_append(Node *target, Node *value, Ctx *c, CExpr *out) {
     return 1;
 }
 
+Node *upsert_call;
+char *upsert_value;
+
+/* reads nothing but literals and variables other than `map`, calls nothing */
+static int plain_operand(Node *e, Node *map) {
+    switch (e->kind) {
+    case N_INT: case N_FLOAT: case N_CHAR: case N_BOOL: return 1;
+    case N_IDENT: return e->sym && e->sym->kind == S_VAR && !same_place(e, map);
+    case N_CONV: case N_CAST: case N_UNARY: return e->a && plain_operand(e->a, map);
+    case N_BINARY: return !e->builtin && plain_operand(e->a, map) && plain_operand(e->b, map);
+    default: return 0;
+    }
+}
+
+/* the `m.get_or(k, d)` in `m[k] = m.get_or(k, d) + x`, when the rest of the right
+   side is plain arithmetic that reads neither m nor anything a call could change */
+static Node *upsert_of(Node *e, Node *map, Node *key) {
+    if (e->kind == N_CALL && e->builtin == B_MAP_GET_OR && e->a->kind == N_MEMBER && e->list.len == 2) {
+        int same = same_place(e->a->a, map) && same_place(e->list.items[0], key);
+        return same && plain_operand(e->list.items[1], map) ? e : NULL;
+    }
+    if (e->kind == N_CONV || e->kind == N_CAST) return e->a ? upsert_of(e->a, map, key) : NULL;
+    if (e->kind != N_BINARY || e->builtin) return NULL;
+    Node *l = upsert_of(e->a, map, key);
+    if (l) return plain_operand(e->b, map) ? l : NULL;
+    Node *r = upsert_of(e->b, map, key);
+    return r && plain_operand(e->a, map) ? r : NULL;
+}
+
+/* `m[k] = m.get_or(k, d) + x` on a map of plain values: one lookup that inserts d
+   when k is missing, then the update through the value's address */
+static int assign_upsert(Node *n, Type *u, Ctx *c, CExpr *out) {
+    Node *target = n->a;
+    /* same_place(k, k): the key is a variable or field, so reading it twice is safe */
+    if (managed(u->base) || !same_place(target->b, target->b)) return 0;
+    Node *call = upsert_of(n->b, target->a, target->b);
+    if (!call) return 0;
+    char *m = gen_lvalue(target->a, c);
+    CExpr k = gen_init(target->b, u->key, c);
+    int km = k.owned && managed(u->key);
+    char *kt = hoist(c, k.s, u->key, 0);
+    char *d = gen_value(call->list.items[1], c);
+    char *p = fresh("p");
+    char *up = map_op(u->key, u->base, MO_UPSERT);
+    if (managed(u->key)) raw_line(&c->pre, c->indent, "%s = %s(&%s, &%s, %s, %d);", cdecl(type_ptr(u->base), p), up, m, kt, d, km);
+    else raw_line(&c->pre, c->indent, "%s = %s(&%s, &%s, %s);", cdecl(type_ptr(u->base), p), up, m, kt, d);
+    if (target->a->kind == N_IDENT) own_note(n->loc, "updates '%s[...]' with one lookup", target->a->name);
+    else own_note(n->loc, "updates a map entry with one lookup");
+    Node *saved = upsert_call;
+    char *saved_value = upsert_value;
+    upsert_call = call;
+    upsert_value = xfmt("(*%s)", p);
+    char *v = gen_value(n->b, c);
+    upsert_call = saved;
+    upsert_value = saved_value;
+    raw_line(&c->pre, c->indent, "*%s = %s;", p, v);
+    *out = bor(xfmt("(*%s)", p));
+    return 1;
+}
+
 static CExpr assign_index(Node *n, Ctx *c) {
     Node *target = n->a;
     Type *u = type_unqual(target->a->type);
     char *loc = loc_lit(n->loc);
+    CExpr fused;
+    if (u->kind == TY_MAP && assign_upsert(n, u, c, &fused)) return fused;
     if (u->kind == TY_MAP) {
         char *m = gen_lvalue(target->a, c);
         CExpr k = gen_init(target->b, u->key, c);
