@@ -1,0 +1,41 @@
+/* `each(x, xs) { ... }`: the parser reads a call straight before a block as a
+   loop whose header is a C macro (cJSON_ArrayForEach, list_for_each). When the
+   name is a Moxy function it was a call followed by a block, and becomes one. */
+
+static void call_then_block(Node *n) {
+    Node *call = n->b;
+    Node *body = n->d;
+    Node *e = node_new(N_EXPR, call->loc);
+    e->a = call;
+    n->kind = N_BLOCK;
+    n->op = 0;
+    n->b = NULL;
+    n->d = NULL;
+    vec_push(n->list, e);
+    vec_push(n->list, body);
+}
+
+/* the macro may assign any variable it is given */
+static void forget_args(Node *call) {
+    for (int i = 0; i < call->list.len; i++) {
+        Node *a = call->list.items[i];
+        if (a->kind == N_IDENT && a->sym) narrow_kill(a->sym);
+    }
+}
+
+/* 1 when n was rewritten into a block that still needs checking */
+int check_macro_loop(Node *n) {
+    if (lookup_quiet(n->b->a->name)) {
+        call_then_block(n);
+        return 1;
+    }
+    narrow_kill_assigned(n->d);
+    int mark = narrow_mark();
+    check_expr(&n->b, NULL);
+    forget_args(n->b);
+    cur_fn->loops++;
+    check_stmt(n->d);
+    cur_fn->loops--;
+    narrow_reset(mark);
+    return 0;
+}

@@ -1,0 +1,60 @@
+// A port of cJSON (https://github.com/DaveGamble/cJSON) to Moxy.
+// Copyright (c) 2009-2017 Dave Gamble and cJSON contributors. MIT License: see LICENSE.
+
+// cJSON's C API on top of the Moxy port, so C code written against cJSON.h
+// links against this file unchanged. cJSON hands its callers a tree of raw
+// nodes that they walk, rewire and free themselves, so this layer stays C:
+// nodes and their strings come from the cJSON_Hooks allocator, and every
+// function frees what it owns as cJSON does. Parsing, printing, minifying and
+// comparing are done by the Moxy code in ../json.
+//
+// moxy emit capi/index.mxy -o cjson.c, then compile cjson.c with your C
+// compiler and use cJSON.h from cJSON 1.7.19 as the header.
+
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../json/index.mxy"
+
+// the layout of struct cJSON and cJSON_Hooks in cJSON.h
+typedef struct cJSON {
+    struct cJSON *next;
+    struct cJSON *prev;
+    struct cJSON *child;
+    int type;
+    char *valuestring;
+    int valueint;
+    double valuedouble;
+    char *string;
+} cJSON;
+
+typedef struct cJSON_Hooks {
+    void *(*malloc_fn)(size_t sz);
+    void(*free_fn)(void *ptr);
+} cJSON_Hooks;
+
+typedef int cJSON_bool;
+
+enum cjson_types {
+    cJSON_Invalid = 0,
+    cJSON_False = 1 << 0,
+    cJSON_True = 1 << 1,
+    cJSON_NULL = 1 << 2,
+    cJSON_Number = 1 << 3,
+    cJSON_String = 1 << 4,
+    cJSON_Array = 1 << 5,
+    cJSON_Object = 1 << 6,
+    cJSON_Raw = 1 << 7,
+    cJSON_IsReference = 256,
+    cJSON_StringIsConst = 512,
+};
+
+// cJSON_Duplicate's guard against reference cycles
+const long CJSON_CIRCULAR_LIMIT = 10000;
+
+#include "node.mxy"
+#include "convert.mxy"
+#include "tree.mxy"
+#include "create.mxy"
+#include "api.mxy"

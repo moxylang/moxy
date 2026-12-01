@@ -1,0 +1,21 @@
+// cJSON_Compare's rules: numbers within a relative epsilon, arrays in order,
+// objects by key in either order, keys optionally case-insensitive
+#include "../../examples/cjson/json/index.mxy"
+
+bool same(string a, string b, bool case_sensitive) {
+    return Json::parse(a).unwrap().equal(Json::parse(b).unwrap(), case_sensitive);
+}
+
+void main() {
+    assert(same("{\"a\": 1, \"b\": [1, 2]}", "{\"b\": [1, 2], \"a\": 1}", true));
+    assert(!same("[1, 2]", "[2, 1]", true));
+    assert(!same("[1, 2]", "[1, 2, 3]", true));
+    assert(same("0.1", "0.10000000000000001", true));
+    assert(!same("1", "1.0000001", true));
+    assert(!same("{\"A\": 1}", "{\"a\": 1}", true));
+    assert(same("{\"A\": 1}", "{\"a\": 1}", false));
+    assert(!same("{\"a\": 1}", "{\"a\": 1, \"b\": 2}", true));
+    assert(!same("true", "false", true));
+    assert(!same("null", "0", true));
+    assert(same("\"x\"", "\"x\"", true));
+}

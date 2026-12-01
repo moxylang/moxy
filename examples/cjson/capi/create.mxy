@@ -1,0 +1,176 @@
+// A port of cJSON (https://github.com/DaveGamble/cJSON) to Moxy.
+// Copyright (c) 2009-2017 Dave Gamble and cJSON contributors. MIT License: see LICENSE.
+
+// cJSON_Create* and cJSON_Add*ToObject.
+
+static cJSON *typed(int type) {
+    cJSON *item = new_item();
+    if (item != NULL) item->type = type;
+    return item;
+}
+
+cJSON *cJSON_CreateNull() { return typed(cJSON_NULL); }
+
+cJSON *cJSON_CreateTrue() { return typed(cJSON_True); }
+
+cJSON *cJSON_CreateFalse() { return typed(cJSON_False); }
+
+cJSON *cJSON_CreateBool(cJSON_bool boolean) { return typed(boolean ? cJSON_True : cJSON_False); }
+
+cJSON *cJSON_CreateArray() { return typed(cJSON_Array); }
+
+cJSON *cJSON_CreateObject() { return typed(cJSON_Object); }
+
+cJSON *cJSON_CreateNumber(double num) {
+    cJSON *item = typed(cJSON_Number);
+    if (item != NULL) {
+        item->valuedouble = num;
+        item->valueint = number_int(num);
+    }
+    return item;
+}
+
+// a string or raw node owning a copy of text
+static cJSON *with_text(int type, const char *text) {
+    cJSON *item = typed(type);
+    if (item == NULL) return NULL;
+    item->valuestring = copy_cstr(text);
+    if (item->valuestring == NULL) {
+        cJSON_Delete(item);
+        return NULL;
+    }
+    return item;
+}
+
+cJSON *cJSON_CreateString(const char *text) { return with_text(cJSON_String, text); }
+
+cJSON *cJSON_CreateRaw(const char *raw) { return with_text(cJSON_Raw, raw); }
+
+cJSON *cJSON_CreateStringReference(const char *text) {
+    cJSON *item = typed(cJSON_String | cJSON_IsReference);
+    if (item != NULL) item->valuestring = (char *)text;
+    return item;
+}
+
+cJSON *cJSON_CreateObjectReference(const cJSON *child) {
+    cJSON *item = typed(cJSON_Object | cJSON_IsReference);
+    if (item != NULL) item->child = (cJSON *)child;
+    return item;
+}
+
+cJSON *cJSON_CreateArrayReference(const cJSON *child) {
+    cJSON *item = typed(cJSON_Array | cJSON_IsReference);
+    if (item != NULL) item->child = (cJSON *)child;
+    return item;
+}
+
+// an array of count nodes made by make(i), or NULL
+static cJSON *array_of(int count, fn(int) -> cJSON *make) {
+    if (count < 0) return NULL;
+    cJSON *a = cJSON_CreateArray();
+    cJSON *last = NULL;
+    for (int i = 0; a != NULL && i < count; i++) {
+        cJSON *n = make(i);
+        if (n == NULL) {
+            cJSON_Delete(a);
+            return NULL;
+        }
+        if (last == NULL) a->child = n;
+        else {
+            last->next = n;
+            n->prev = last;
+        }
+        last = n;
+    }
+    if (a != NULL && a->child != NULL) a->child->prev = last;
+    return a;
+}
+
+cJSON *cJSON_CreateIntArray(const int *numbers, int count) {
+    if (numbers == NULL) return NULL;
+    return array_of(count, (int i) => cJSON_CreateNumber(numbers[i]));
+}
+
+cJSON *cJSON_CreateFloatArray(const float *numbers, int count) {
+    if (numbers == NULL) return NULL;
+    return array_of(count, (int i) => cJSON_CreateNumber((double)numbers[i]));
+}
+
+cJSON *cJSON_CreateDoubleArray(const double *numbers, int count) {
+    if (numbers == NULL) return NULL;
+    return array_of(count, (int i) => cJSON_CreateNumber(numbers[i]));
+}
+
+cJSON *cJSON_CreateStringArray(const char *const *strings, int count) {
+    if (strings == NULL) return NULL;
+    return array_of(count, (int i) => cJSON_CreateString(strings[i]));
+}
+
+// adds item under name, or deletes it and returns NULL
+static cJSON *add_or_drop(cJSON *object, const char *name, cJSON *item) {
+    if (add_item_to_object(object, name, item, false)) return item;
+    cJSON_Delete(item);
+    return NULL;
+}
+
+cJSON *cJSON_AddNullToObject(cJSON *const object, const char *const name) {
+    return add_or_drop(object, name, cJSON_CreateNull());
+}
+
+cJSON *cJSON_AddTrueToObject(cJSON *const object, const char *const name) {
+    return add_or_drop(object, name, cJSON_CreateTrue());
+}
+
+cJSON *cJSON_AddFalseToObject(cJSON *const object, const char *const name) {
+    return add_or_drop(object, name, cJSON_CreateFalse());
+}
+
+cJSON *cJSON_AddBoolToObject(cJSON *const object, const char *const name, const cJSON_bool boolean) {
+    return add_or_drop(object, name, cJSON_CreateBool(boolean));
+}
+
+cJSON *cJSON_AddNumberToObject(cJSON *const object, const char *const name, const double number) {
+    return add_or_drop(object, name, cJSON_CreateNumber(number));
+}
+
+cJSON *cJSON_AddStringToObject(cJSON *const object, const char *const name, const char *const text) {
+    return add_or_drop(object, name, cJSON_CreateString(text));
+}
+
+cJSON *cJSON_AddRawToObject(cJSON *const object, const char *const name, const char *const raw) {
+    return add_or_drop(object, name, cJSON_CreateRaw(raw));
+}
+
+cJSON *cJSON_AddObjectToObject(cJSON *const object, const char *const name) {
+    return add_or_drop(object, name, cJSON_CreateObject());
+}
+
+cJSON *cJSON_AddArrayToObject(cJSON *const object, const char *const name) {
+    return add_or_drop(object, name, cJSON_CreateArray());
+}
+
+double cJSON_SetNumberHelper(cJSON *object, double number) {
+    if (object == NULL) return NAN;
+    object->valueint = number_int(number);
+    object->valuedouble = number;
+    return number;
+}
+
+// replaces a string node's text: in place when it fits, else with a new copy
+char *cJSON_SetValuestring(cJSON *object, const char *text) {
+    if (object == NULL || !(object->type & cJSON_String) || (object->type & cJSON_IsReference)) return NULL;
+    if (object->valuestring == NULL || text == NULL) return NULL;
+    size_t n = strlen(text);
+    size_t have = strlen(object->valuestring);
+    if (n <= have) {
+        // strcpy can't copy between overlapping strings
+        if (!(text + n < object->valuestring || object->valuestring + have < text)) return NULL;
+        strcpy(object->valuestring, text);
+        return object->valuestring;
+    }
+    char *copy = copy_cstr(text);
+    if (copy == NULL) return NULL;
+    cJSON_free(object->valuestring);
+    object->valuestring = copy;
+    return copy;
+}

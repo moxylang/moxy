@@ -88,7 +88,7 @@ typedef struct {
 
 typedef enum {
     /* declarations */
-    N_FUNC,        /* name, tref = return, params, a = body | NULL, flags */
+    N_FUNC,        /* name, tref = return, params, a = body | NULL, flags; name2 = MACRO in MACRO(T) f(), text = CONV in T CONV f() */
     N_VAR,         /* name, tref, a = init | NULL, flags */
     N_TYPEDEF,     /* name, tref */
     N_STRUCT,      /* name (tag, may be NULL), list = N_FIELD | N_DIRECTIVE, flags F_UNION F_REF F_SHARED F_BODY */
@@ -111,7 +111,7 @@ typedef enum {
     N_IF,          /* a cond, b then, c else */
     N_WHILE,       /* a cond, b body */
     N_DO,          /* a body, b cond */
-    N_FOR,         /* a init, b cond, c step, d body (any may be NULL except d) */
+    N_FOR,         /* a init, b cond, c step, d body (any may be NULL except d); op FOR_MACRO */
     N_FORIN,       /* name, name2 (optional), a = iterable | N_RANGE, d = body */
     N_RETURN,      /* a */
     N_BREAK,
@@ -209,6 +209,9 @@ enum {
 
 /* select arms (N_SELARM op) */
 enum { SEL_RECV, SEL_SEND, SEL_TIMEOUT, SEL_DEFAULT };
+
+/* N_FOR op: FOR_MACRO is `each(x, xs) { ... }`, a C macro used as the loop header (b = the call) */
+enum { FOR_PLAIN, FOR_MACRO };
 
 /* the field qualifiers weak, unowned and strong */
 #define F_REFQUAL (F_WEAK | F_UNOWNED | F_STRONG)

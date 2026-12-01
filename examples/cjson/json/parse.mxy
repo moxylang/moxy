@@ -1,0 +1,294 @@
+// A port of cJSON (https://github.com/DaveGamble/cJSON) to Moxy.
+// Copyright (c) 2009-2017 Dave Gamble and cJSON contributors. MIT License: see LICENSE.
+
+// cJSON's parser: the same inputs accepted, and the same byte offset reported
+// when one is rejected, so the C API on top (capi/) answers cJSON_GetErrorPtr
+// as cJSON does. Errors are Result values; cJSON's `goto fail` paths that free
+// half-built nodes have nothing left to free.
+
+#include <stdlib.h>
+
+struct Parser {
+    string src;
+    long len; // bytes that may be read: cJSON_Parse counts the text's NUL
+    long pos;
+    long depth;
+}
+
+// what Json::parse_with returns: the value and where it ended
+struct Parsed {
+    Json value;
+    long end;
+}
+
+static bool number_char(int c) {
+    return (c >= '0' && c <= '9') || c == '+' || c == '-' || c == 'e' || c == 'E' || c == '.';
+}
+
+static int hex_digit(int c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return 10 + c - 'A';
+    if (c >= 'a' && c <= 'f') return 10 + c - 'a';
+    return -1;
+}
+
+// one byte as a string, NUL included
+static string byte_string(long b) {
+    char c = (char)b;
+    return string(c);
+}
+
+static string utf8(long cp) {
+    if (cp < 0x80) return byte_string(cp);
+    string tail = byte_string(0x80 | (cp & 0x3F));
+    if (cp < 0x800) return byte_string(0xC0 | (cp >> 6)) + tail;
+    tail = byte_string(0x80 | ((cp >> 6) & 0x3F)) + tail;
+    if (cp < 0x10000) return byte_string(0xE0 | (cp >> 12)) + tail;
+    return byte_string(0xF0 | (cp >> 18)) + byte_string(0x80 | ((cp >> 12) & 0x3F)) + tail;
+}
+
+impl Parser {
+    // can the byte i past the cursor be read
+    bool has(long i) { return self.pos + i < self.len; }
+
+    bool can_read(long n) { return self.pos + n <= self.len; }
+
+    // the byte at an absolute offset; the text's NUL reads as 0
+    int byte(long k) { return k < self.src.len ? (unsigned char)self.src[k] : 0; }
+
+    int peek(long i) { return self.byte(self.pos + i); }
+
+    JsonError error(string reason) { return JsonError{ .at = self.pos, .reason = reason }; }
+
+    bool word(string w) {
+        if (!self.can_read(w.len)) return false;
+        for i, c in w {
+            if (self.peek(i) != c) return false;
+        }
+        return true;
+    }
+
+    // whitespace is every byte up to 32; cJSON then steps back from the very end
+    void skip() {
+        if (!self.has(0)) return;
+        while (self.has(0) && self.peek(0) <= 32) self.pos++;
+        if (self.pos == self.len) self.pos--;
+    }
+
+    // four hex digits; cJSON reads anything else as 0
+    long hex4(long k) {
+        long h = 0;
+        for i in 0..4 {
+            int d = hex_digit(self.byte(k + i));
+            if (d < 0) return 0;
+            h = (h << 4) | d;
+        }
+        return h;
+    }
+
+    // \uXXXX or a surrogate pair at k: the UTF-8 and how many bytes it took, 0 if invalid
+    long utf16(long k, long end, string *out) {
+        if (end - k < 6) return 0;
+        long first = self.hex4(k + 2);
+        if (first >= 0xDC00 && first <= 0xDFFF) return 0;
+        if (first < 0xD800 || first > 0xDBFF) {
+            *out += utf8(first);
+            return 6;
+        }
+        long second = k + 6;
+        if (end - second < 6 || self.byte(second) != '\\' || self.byte(second + 1) != 'u') return 0;
+        long low = self.hex4(second + 2);
+        if (low < 0xDC00 || low > 0xDFFF) return 0;
+        *out += utf8(0x10000 + (((first & 0x3FF) << 10) | (low & 0x3FF)));
+        return 12;
+    }
+
+    Result<string, JsonError> text() {
+        long start = self.pos + 1;
+        if (self.peek(0) != '"') {
+            self.pos = start;
+            return Err(self.error("expected a string"));
+        }
+        long end = start;
+        bool escaped = false;
+        while (end < self.len && self.byte(end) != '"') {
+            if (self.byte(end) == '\\') {
+                if (end + 1 >= self.len) {
+                    self.pos = start;
+                    return Err(self.error("unterminated string"));
+                }
+                escaped = true;
+                end++;
+            }
+            end++;
+        }
+        if (end >= self.len) {
+            self.pos = start;
+            return Err(self.error("unterminated string"));
+        }
+        self.pos = end + 1;
+        if (!escaped) return Ok(self.src[start..end]);
+        string out = "";
+        long run = start;
+        long i = start;
+        while (i < end) {
+            if (self.byte(i) != '\\') {
+                i++;
+                continue;
+            }
+            if (i > run) out += self.src[run..i];
+            long step = 2;
+            switch (self.byte(i + 1)) {
+                case 'b': out += "\b"; break;
+                case 'f': out += "\f"; break;
+                case 'n': out += "\n"; break;
+                case 'r': out += "\r"; break;
+                case 't': out += "\t"; break;
+                case '"': out += "\""; break;
+                case '\\': out += "\\"; break;
+                case '/': out += "/"; break;
+                case 'u': step = self.utf16(i, end, &out); break;
+                default: step = 0;
+            }
+            if (step == 0) {
+                self.pos = i;
+                return Err(self.error("invalid escape"));
+            }
+            i += step;
+            run = i;
+        }
+        if (end > run) out += self.src[run..end];
+        return Ok(out);
+    }
+
+    // the longest run of number characters, read by strtod as cJSON does
+    Result<Json, JsonError> number() {
+        long n = 0;
+        while (self.has(n) && number_char(self.peek(n))) n++;
+        // strtod straight on the text gives cJSON's answer whenever it stops
+        // inside the run; past it ("0x1F", "-inf"), read a copy of the run
+        const char *at = (const char *)self.src + self.pos;
+        char *after = NULL;
+        double d = strtod(at, &after);
+        long used = after - at;
+        if (used > n) {
+            string digits = self.src[self.pos..self.pos + n];
+            d = strtod(digits, &after);
+            used = after - (const char *)digits;
+        }
+        if (used == 0) return Err(self.error("expected a number"));
+        self.pos += used;
+        return Ok(Json::Number(d));
+    }
+
+    Result<Json, JsonError> array() {
+        if (self.depth >= JSON_NESTING_LIMIT) return Err(self.error("nested too deeply"));
+        self.depth++;
+        self.pos++;
+        self.skip();
+        Json[] items = [];
+        if (self.has(0) && self.peek(0) == ']') {
+            self.depth--;
+            self.pos++;
+            return Ok(Json::Array(items));
+        }
+        self.pos--;
+        if (!self.has(1)) return Err(self.error("unterminated array"));
+        do {
+            self.pos++;
+            self.skip();
+            items.push(self.value()?);
+            self.skip();
+        } while (self.has(0) && self.peek(0) == ',');
+        if (!self.has(0) || self.peek(0) != ']') return Err(self.error("expected ',' or ']'"));
+        self.depth--;
+        self.pos++;
+        return Ok(Json::Array(items));
+    }
+
+    Result<Json, JsonError> object() {
+        if (self.depth >= JSON_NESTING_LIMIT) return Err(self.error("nested too deeply"));
+        self.depth++;
+        self.pos++;
+        self.skip();
+        Member[] members = [];
+        if (self.has(0) && self.peek(0) == '}') {
+            self.depth--;
+            self.pos++;
+            return Ok(Json::Object(members));
+        }
+        self.pos--;
+        if (!self.has(1)) return Err(self.error("unterminated object"));
+        do {
+            if (!self.has(1)) return Err(self.error("expected a member"));
+            self.pos++;
+            self.skip();
+            string key = self.text()?;
+            self.skip();
+            if (!self.has(0) || self.peek(0) != ':') return Err(self.error("expected ':'"));
+            self.pos++;
+            self.skip();
+            Json v = self.value()?;
+            members.push(Member{ .key = key, .value = v });
+            self.skip();
+        } while (self.has(0) && self.peek(0) == ',');
+        if (!self.has(0) || self.peek(0) != '}') return Err(self.error("expected ',' or '}'"));
+        self.depth--;
+        self.pos++;
+        return Ok(Json::Object(members));
+    }
+
+    Result<Json, JsonError> value() {
+        int c = self.has(0) ? self.peek(0) : -1;
+        if (c == 'n' && self.word("null")) {
+            self.pos += 4;
+            return Ok(Json::Null);
+        }
+        if (c == 'f' && self.word("false")) {
+            self.pos += 5;
+            return Ok(Json::Bool(false));
+        }
+        if (c == 't' && self.word("true")) {
+            self.pos += 4;
+            return Ok(Json::Bool(true));
+        }
+        if (c == '"') return Ok(Json::String(self.text()?));
+        if (c == '-' || (c >= '0' && c <= '9')) return self.number();
+        if (c == '[') return self.array();
+        if (c == '{') return self.object();
+        return Err(self.error("expected a value"));
+    }
+
+    // cJSON reports the cursor, or the last byte when the cursor ran off the end
+    JsonError stopped(string reason) {
+        long at = self.pos < self.len ? self.pos : self.len > 0 ? self.len - 1 : 0;
+        return JsonError{ .at = at, .reason = reason };
+    }
+}
+
+impl Json {
+    // cJSON_ParseWithLengthOpts: parse the first len bytes of text (len may
+    // count its NUL); with require_end, only whitespace may follow the value
+    static Result<Parsed, JsonError> parse_with(string text, long len, bool require_end) {
+        Parser p = Parser{ .src = text, .len = len };
+        if (len <= 0) return Err(p.stopped("empty input"));
+        if (p.has(4) && p.peek(0) == 0xEF && p.peek(1) == 0xBB && p.peek(2) == 0xBF) p.pos += 3;
+        p.skip();
+        Json v = Json::Null;
+        match p.value() {
+            Ok(x) => v = x,
+            Err(e) => return Err(p.stopped(e.reason)),
+        }
+        if (require_end) {
+            p.skip();
+            if (p.pos >= p.len || p.peek(0) != 0) return Err(p.stopped("unexpected text after the value"));
+        }
+        return Ok(Parsed{ .value = v, .end = p.pos });
+    }
+
+    // the whole text must be one JSON value, with whitespace around it
+    static Result<Json, JsonError> parse(string text) {
+        Parsed p = Json::parse_with(text, text.len + 1, true)?;
+        return Ok(p.value);
+    }
+}

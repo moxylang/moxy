@@ -1,0 +1,126 @@
+// A port of cJSON (https://github.com/DaveGamble/cJSON) to Moxy.
+// Copyright (c) 2009-2017 Dave Gamble and cJSON contributors. MIT License: see LICENSE.
+
+// cJSON's printer, byte for byte: numbers as %d, %1.15g or %1.17g, control
+// characters as \u00XX, and cJSON's layout for formatted output (tabs, ", "
+// between array items). cJSON grows a print buffer by hand and frees it on
+// every failure path; here it is Format's Buf.
+
+#include <limits.h>
+#include <math.h>
+#include <float.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static bool close_enough(double a, double b) {
+    double big = fabs(a) > fabs(b) ? fabs(a) : fabs(b);
+    return fabs(a - b) <= big * DBL_EPSILON;
+}
+
+// cJSON keeps an int beside every number, saturated, and prints that when it is exact
+static int saturated(double d) {
+    if (d >= INT_MAX) return INT_MAX;
+    if (d <= (double)INT_MIN) return INT_MIN;
+    return (int)d;
+}
+
+static string number_text(double d) {
+    if (isnan(d) || isinf(d)) return "null";
+    int i = saturated(d);
+    if (d == (double)i) return "\(i)";
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%1.15g", d);
+    if (!close_enough(strtod(buf, NULL), d)) snprintf(buf, sizeof(buf), "%1.17g", d);
+    return string(buf);
+}
+
+static bool needs_escape(int c) { return c < 32 || c == '"' || c == '\\'; }
+
+static string escape(int c) {
+    switch (c) {
+        case '"': return "\\\"";
+        case '\\': return "\\\\";
+        case '\b': return "\\b";
+        case '\f': return "\\f";
+        case '\n': return "\\n";
+        case '\r': return "\\r";
+        case '\t': return "\\t";
+    }
+    char buf[8];
+    snprintf(buf, sizeof(buf), "\\u%04x", c);
+    return string(buf);
+}
+
+impl Json {
+    // depth counts the arrays and objects around this value
+    void emit(Buf *b, long depth, bool pretty) {
+        match *self {
+            Null => b.put("null"),
+            Bool(v) => b.put(v ? "true" : "false"),
+            Number(n) => b.put(number_text(n)),
+            String(s) => Printed::put_string(b, s),
+            Raw(t) => b.put(t),
+            Array(items) => {
+                b.put('[');
+                for i, x in items {
+                    if (i > 0) b.put(pretty ? ", " : ",");
+                    x.emit(b, depth + 1, pretty);
+                }
+                b.put(']');
+            }
+            Object(members) => {
+                b.put(pretty ? "{\n" : "{");
+                for i, m in members {
+                    if (pretty) Printed::put_tabs(b, depth + 1);
+                    Printed::put_string(b, m.key);
+                    b.put(pretty ? ":\t" : ":");
+                    m.value.emit(b, depth + 1, pretty);
+                    if (i + 1 < members.len) b.put(',');
+                    if (pretty) b.put('\n');
+                }
+                if (pretty) Printed::put_tabs(b, depth);
+                b.put('}');
+            }
+        }
+    }
+
+    // compact JSON, as cJSON_PrintUnformatted
+    string print() { return string(Printed{ .value = *self, .pretty = false }); }
+
+    // indented with tabs, as cJSON_Print
+    string pretty() { return string(Printed{ .value = *self, .pretty = true }); }
+}
+
+// a value with its layout, so print and interpolation can show it as JSON
+struct Printed {
+    Json value;
+    bool pretty;
+}
+
+impl Printed {
+    // a string in quotes; only control characters, '"' and '\' are escaped
+    static void put_string(Buf *b, string s) {
+        b.put('"');
+        long run = 0;
+        for i, c in s {
+            int u = (unsigned char)c;
+            if (!needs_escape(u)) continue;
+            if (i > run) b.put(s[run..i]);
+            b.put(escape(u));
+            run = i + 1;
+        }
+        if (run == 0) b.put(s);
+        else if (run < s.len) b.put(s[run..]);
+        b.put('"');
+    }
+
+    static void put_tabs(Buf *b, long n) {
+        for i in 0..n {
+            b.put('\t');
+        }
+    }
+}
+
+impl Format for Printed {
+    void format(Buf *b) { self.value.emit(b, 0, self.pretty); }
+}

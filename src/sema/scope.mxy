@@ -221,13 +221,19 @@ static void collect_names(Scope *s, const char *name, const char **best, int *be
     }
 }
 
+/* names already given a "did you mean": a C macro used in many places warns once */
+static StrMap suggested;
+
+void suggest_reset(void) { strmap_free(&suggested); }
+
 /* "did you mean" for identifiers Moxy cannot see */
 void suggest_name(const char *name, Loc loc) {
-    if (strlen(name) < 3) return;
+    if (strlen(name) < 3 || strmap_get(&suggested, name)) return;
     const char *best = NULL;
     int best_d = strlen(name) > 5 ? 3 : 2;
     collect_names(cur_scope, name, &best, &best_d);
     if (best) {
+        strmap_put(&suggested, name, (void *)1);
         diag_warn(loc, "'%s' is not declared in Moxy code; assuming it comes from C", name);
         diag_hint("did you mean '%s'?", best);
     }

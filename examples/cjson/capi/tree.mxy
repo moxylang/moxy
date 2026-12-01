@@ -1,0 +1,216 @@
+// A port of cJSON (https://github.com/DaveGamble/cJSON) to Moxy.
+// Copyright (c) 2009-2017 Dave Gamble and cJSON contributors. MIT License: see LICENSE.
+
+// Walking and rewiring the node tree. A container's child list is doubly
+// linked; the first child's prev points at the last one so appends are O(1).
+
+#include <ctype.h>
+
+int cJSON_GetArraySize(const cJSON *array) {
+    if (array == NULL) return 0;
+    size_t size = 0;
+    for (cJSON *c = array->child; c != NULL; c = c->next) size++;
+    return (int)size;
+}
+
+static cJSON *get_array_item(const cJSON *array, size_t index) {
+    if (array == NULL) return NULL;
+    cJSON *c = array->child;
+    while (c != NULL && index > 0) {
+        index--;
+        c = c->next;
+    }
+    return c;
+}
+
+cJSON *cJSON_GetArrayItem(const cJSON *array, int index) {
+    if (index < 0) return NULL;
+    return get_array_item(array, (size_t)index);
+}
+
+// cJSON's case-insensitive compare: two NULLs are not equal
+static bool same_name(const char *a, const char *b) {
+    if (a == NULL || b == NULL) return false;
+    if (a == b) return true;
+    for (; tolower((unsigned char)*a) == tolower((unsigned char)*b); a++, b++) {
+        if (*a == '\0') return true;
+    }
+    return false;
+}
+
+static cJSON *get_object_item(const cJSON *object, const char *name, bool case_sensitive) {
+    if (object == NULL || name == NULL) return NULL;
+    cJSON *c = object->child;
+    if (case_sensitive) {
+        while (c != NULL && c->string != NULL && strcmp(name, c->string) != 0) c = c->next;
+    } else {
+        while (c != NULL && !same_name(name, c->string)) c = c->next;
+    }
+    if (c == NULL || c->string == NULL) return NULL;
+    return c;
+}
+
+cJSON *cJSON_GetObjectItem(const cJSON *const object, const char *const name) {
+    return get_object_item(object, name, false);
+}
+
+cJSON *cJSON_GetObjectItemCaseSensitive(const cJSON *const object, const char *const name) {
+    return get_object_item(object, name, true);
+}
+
+cJSON_bool cJSON_HasObjectItem(const cJSON *object, const char *name) {
+    return cJSON_GetObjectItem(object, name) != NULL;
+}
+
+static bool add_item_to_array(cJSON *array, cJSON *item) {
+    if (item == NULL || array == NULL || array == item) return false;
+    cJSON *child = array->child;
+    if (child == NULL) {
+        array->child = item;
+        item->prev = item;
+        item->next = NULL;
+    } else if (child->prev != NULL) {
+        child->prev->next = item;
+        item->prev = child->prev;
+        child->prev = item;
+    }
+    return true;
+}
+
+cJSON_bool cJSON_AddItemToArray(cJSON *array, cJSON *item) { return add_item_to_array(array, item); }
+
+// constant_key: the item borrows the key (cJSON_StringIsConst) instead of copying it
+static bool add_item_to_object(cJSON *object, const char *name, cJSON *item, bool constant_key) {
+    if (object == NULL || name == NULL || item == NULL || object == item) return false;
+    char *key = (char *)name;
+    int type = item->type | cJSON_StringIsConst;
+    if (!constant_key) {
+        key = copy_cstr(name);
+        if (key == NULL) return false;
+        type = item->type & ~cJSON_StringIsConst;
+    }
+    if (!(item->type & cJSON_StringIsConst) && item->string != NULL) hooks.deallocate(item->string);
+    item->string = key;
+    item->type = type;
+    return add_item_to_array(object, item);
+}
+
+cJSON_bool cJSON_AddItemToObject(cJSON *object, const char *name, cJSON *item) {
+    return add_item_to_object(object, name, item, false);
+}
+
+cJSON_bool cJSON_AddItemToObjectCS(cJSON *object, const char *name, cJSON *item) {
+    return add_item_to_object(object, name, item, true);
+}
+
+// a node sharing item's value and children, which deleting it leaves alone
+static cJSON *create_reference(const cJSON *item) {
+    if (item == NULL) return NULL;
+    cJSON *ref = new_item();
+    if (ref == NULL) return NULL;
+    memcpy(ref, item, sizeof(cJSON));
+    ref->string = NULL;
+    ref->type |= cJSON_IsReference;
+    ref->next = NULL;
+    ref->prev = NULL;
+    return ref;
+}
+
+cJSON_bool cJSON_AddItemReferenceToArray(cJSON *array, cJSON *item) {
+    if (array == NULL) return false;
+    return add_item_to_array(array, create_reference(item));
+}
+
+cJSON_bool cJSON_AddItemReferenceToObject(cJSON *object, const char *name, cJSON *item) {
+    if (object == NULL || name == NULL) return false;
+    return add_item_to_object(object, name, create_reference(item), false);
+}
+
+cJSON *cJSON_DetachItemViaPointer(cJSON *parent, cJSON *const item) {
+    if (parent == NULL || item == NULL || (item != parent->child && item->prev == NULL)) return NULL;
+    if (item != parent->child) item->prev->next = item->next;
+    if (item->next != NULL) item->next->prev = item->prev;
+    if (item == parent->child) parent->child = item->next;
+    else if (item->next == NULL) parent->child->prev = item->prev;
+    item->prev = NULL;
+    item->next = NULL;
+    return item;
+}
+
+cJSON *cJSON_DetachItemFromArray(cJSON *array, int which) {
+    if (which < 0) return NULL;
+    return cJSON_DetachItemViaPointer(array, get_array_item(array, (size_t)which));
+}
+
+void cJSON_DeleteItemFromArray(cJSON *array, int which) { cJSON_Delete(cJSON_DetachItemFromArray(array, which)); }
+
+cJSON *cJSON_DetachItemFromObject(cJSON *object, const char *name) {
+    return cJSON_DetachItemViaPointer(object, cJSON_GetObjectItem(object, name));
+}
+
+cJSON *cJSON_DetachItemFromObjectCaseSensitive(cJSON *object, const char *name) {
+    return cJSON_DetachItemViaPointer(object, cJSON_GetObjectItemCaseSensitive(object, name));
+}
+
+void cJSON_DeleteItemFromObject(cJSON *object, const char *name) {
+    cJSON_Delete(cJSON_DetachItemFromObject(object, name));
+}
+
+void cJSON_DeleteItemFromObjectCaseSensitive(cJSON *object, const char *name) {
+    cJSON_Delete(cJSON_DetachItemFromObjectCaseSensitive(object, name));
+}
+
+cJSON_bool cJSON_InsertItemInArray(cJSON *array, int which, cJSON *newitem) {
+    if (which < 0 || newitem == NULL) return false;
+    cJSON *after = get_array_item(array, (size_t)which);
+    if (after == NULL) return add_item_to_array(array, newitem);
+    // a corrupted list: only the first item may lack prev
+    if (after != array->child && after->prev == NULL) return false;
+    newitem->next = after;
+    newitem->prev = after->prev;
+    after->prev = newitem;
+    if (after == array->child) array->child = newitem;
+    else newitem->prev->next = newitem;
+    return true;
+}
+
+cJSON_bool cJSON_ReplaceItemViaPointer(cJSON *const parent, cJSON *const item, cJSON *replacement) {
+    if (parent == NULL || parent->child == NULL || replacement == NULL || item == NULL) return false;
+    if (replacement == item) return true;
+    replacement->next = item->next;
+    replacement->prev = item->prev;
+    if (replacement->next != NULL) replacement->next->prev = replacement;
+    if (parent->child == item) {
+        if (parent->child->prev == parent->child) replacement->prev = replacement;
+        parent->child = replacement;
+    } else {
+        if (replacement->prev != NULL) replacement->prev->next = replacement;
+        if (replacement->next == NULL) parent->child->prev = replacement;
+    }
+    item->next = NULL;
+    item->prev = NULL;
+    cJSON_Delete(item);
+    return true;
+}
+
+cJSON_bool cJSON_ReplaceItemInArray(cJSON *array, int which, cJSON *newitem) {
+    if (which < 0) return false;
+    return cJSON_ReplaceItemViaPointer(array, get_array_item(array, (size_t)which), newitem);
+}
+
+static bool replace_item_in_object(cJSON *object, const char *name, cJSON *replacement, bool case_sensitive) {
+    if (replacement == NULL || name == NULL) return false;
+    if (!(replacement->type & cJSON_StringIsConst) && replacement->string != NULL) cJSON_free(replacement->string);
+    replacement->string = copy_cstr(name);
+    if (replacement->string == NULL) return false;
+    replacement->type &= ~cJSON_StringIsConst;
+    return cJSON_ReplaceItemViaPointer(object, get_object_item(object, name, case_sensitive), replacement);
+}
+
+cJSON_bool cJSON_ReplaceItemInObject(cJSON *object, const char *name, cJSON *newitem) {
+    return replace_item_in_object(object, name, newitem, false);
+}
+
+cJSON_bool cJSON_ReplaceItemInObjectCaseSensitive(cJSON *object, const char *name, cJSON *newitem) {
+    return replace_item_in_object(object, name, newitem, true);
+}

@@ -1,0 +1,172 @@
+// A port of cJSON (https://github.com/DaveGamble/cJSON) to Moxy.
+// Copyright (c) 2009-2017 Dave Gamble and cJSON contributors. MIT License: see LICENSE.
+
+// Parsing, printing, minifying, comparing and copying through the C API.
+
+#include <math.h>
+
+// up to n bytes of a C buffer, which may hold no NUL
+static string text_of(const char *p, size_t n) {
+    if (n == 0) return "";
+    if (memchr(p, 0, n) != NULL) return string(p);
+    char *tmp = copy_bytes(p, n);
+    if (tmp == NULL) return "";
+    string s = string(tmp);
+    hooks.deallocate(tmp);
+    return s;
+}
+
+cJSON *cJSON_ParseWithLengthOpts(const char *value, size_t buffer_length, const char **return_parse_end,
+    cJSON_bool require_null_terminated) {
+    error_json = NULL;
+    error_position = 0;
+    if (value == NULL) return NULL;
+    match Json::parse_with(text_of(value, buffer_length), (long)buffer_length, require_null_terminated != 0) {
+        Ok(p) => {
+            cJSON *root = build(p.value);
+            if (root != NULL) {
+                if (return_parse_end != NULL) *return_parse_end = value + p.end;
+                return root;
+            }
+            // out of memory: cJSON reports where its cursor was, the end of the value
+            error_json = value;
+            error_position = (size_t)p.end < buffer_length ? (size_t)p.end : buffer_length > 0 ? buffer_length - 1 : 0;
+        }
+        Err(e) => {
+            error_json = value;
+            error_position = (size_t)e.at;
+        }
+    }
+    if (return_parse_end != NULL) *return_parse_end = error_json + error_position;
+    return NULL;
+}
+
+cJSON *cJSON_ParseWithOpts(const char *value, const char **return_parse_end, cJSON_bool require_null_terminated) {
+    if (value == NULL) return NULL;
+    return cJSON_ParseWithLengthOpts(value, strlen(value) + 1, return_parse_end, require_null_terminated);
+}
+
+cJSON *cJSON_Parse(const char *value) { return cJSON_ParseWithOpts(value, NULL, 0); }
+
+cJSON *cJSON_ParseWithLength(const char *value, size_t buffer_length) {
+    return cJSON_ParseWithLengthOpts(value, buffer_length, NULL, 0);
+}
+
+// the printed tree in a buffer from the hooks' allocator, or NULL
+static char *print_tree(const cJSON *item, bool pretty) {
+    if (item == NULL) return NULL;
+    Json? v = read_tree(item, 0, Reading::ForPrint);
+    if (v == null) return NULL;
+    return copy_string(pretty ? v.pretty() : v.print());
+}
+
+char *cJSON_Print(const cJSON *item) { return print_tree(item, true); }
+
+char *cJSON_PrintUnformatted(const cJSON *item) { return print_tree(item, false); }
+
+char *cJSON_PrintBuffered(const cJSON *item, int prebuffer, cJSON_bool fmt) {
+    if (prebuffer < 0) return NULL;
+    return print_tree(item, fmt != 0);
+}
+
+cJSON_bool cJSON_PrintPreallocated(cJSON *item, char *buffer, const int length, const cJSON_bool format) {
+    if (length < 0 || buffer == NULL || item == NULL) return false;
+    Json? v = read_tree(item, 0, Reading::ForPrint);
+    if (v == null) return false;
+    string out = format ? v.pretty() : v.print();
+    if (out.len + 1 > length) return false;
+    memcpy(buffer, out, (size_t)out.len + 1);
+    return true;
+}
+
+void cJSON_Minify(char *json) {
+    if (json == NULL) return;
+    string out = Json::minify(string(json));
+    memcpy(json, out, (size_t)out.len + 1);
+}
+
+cJSON_bool cJSON_Compare(const cJSON *const a, const cJSON *const b, const cJSON_bool case_sensitive) {
+    if (a == NULL || b == NULL || (a->type & 0xFF) != (b->type & 0xFF)) return false;
+    // one of the eight types: a single bit from cJSON_False to cJSON_Raw
+    int t = a->type & 0xFF;
+    if (t == 0 || (t & (t - 1)) != 0) return false;
+    if (a == b) return true;
+    Json? x = read_tree(a, 0, Reading::ForCompare);
+    Json? y = read_tree(b, 0, Reading::ForCompare);
+    if (x == null || y == null) return false;
+    return x.equal(y, case_sensitive != 0);
+}
+
+static cJSON *duplicate(const cJSON *item, size_t depth, bool recurse) {
+    if (item == NULL) return NULL;
+    cJSON *copy = new_item();
+    if (copy == NULL) return NULL;
+    copy->type = item->type & ~cJSON_IsReference;
+    copy->valueint = item->valueint;
+    copy->valuedouble = item->valuedouble;
+    bool ok = true;
+    if (item->valuestring != NULL) {
+        copy->valuestring = copy_cstr(item->valuestring);
+        ok = copy->valuestring != NULL;
+    }
+    if (ok && item->string != NULL) {
+        copy->string = (item->type & cJSON_StringIsConst) ? item->string : copy_cstr(item->string);
+        ok = copy->string != NULL;
+    }
+    cJSON *last = NULL;
+    for (cJSON *c = recurse && ok ? item->child : NULL; c != NULL; c = c->next) {
+        cJSON *n = depth >= (size_t)CJSON_CIRCULAR_LIMIT ? NULL : duplicate(c, depth + 1, true);
+        if (n == NULL) {
+            ok = false;
+            break;
+        }
+        if (last == NULL) copy->child = n;
+        else {
+            last->next = n;
+            n->prev = last;
+        }
+        last = n;
+    }
+    if (!ok) {
+        cJSON_Delete(copy);
+        return NULL;
+    }
+    if (copy->child != NULL) copy->child->prev = last;
+    return copy;
+}
+
+cJSON *cJSON_Duplicate(const cJSON *item, cJSON_bool recurse) { return duplicate(item, 0, recurse != 0); }
+
+static bool has_type(const cJSON *item, int type) { return item != NULL && (item->type & 0xFF) == type; }
+
+cJSON_bool cJSON_IsInvalid(const cJSON *const item) { return has_type(item, cJSON_Invalid); }
+
+cJSON_bool cJSON_IsFalse(const cJSON *const item) { return has_type(item, cJSON_False); }
+
+cJSON_bool cJSON_IsTrue(const cJSON *const item) { return has_type(item, cJSON_True); }
+
+cJSON_bool cJSON_IsBool(const cJSON *const item) {
+    return item != NULL && (item->type & (cJSON_True | cJSON_False)) != 0;
+}
+
+cJSON_bool cJSON_IsNull(const cJSON *const item) { return has_type(item, cJSON_NULL); }
+
+cJSON_bool cJSON_IsNumber(const cJSON *const item) { return has_type(item, cJSON_Number); }
+
+cJSON_bool cJSON_IsString(const cJSON *const item) { return has_type(item, cJSON_String); }
+
+cJSON_bool cJSON_IsArray(const cJSON *const item) { return has_type(item, cJSON_Array); }
+
+cJSON_bool cJSON_IsObject(const cJSON *const item) { return has_type(item, cJSON_Object); }
+
+cJSON_bool cJSON_IsRaw(const cJSON *const item) { return has_type(item, cJSON_Raw); }
+
+char *cJSON_GetStringValue(const cJSON *const item) {
+    if (!cJSON_IsString(item)) return NULL;
+    return item->valuestring;
+}
+
+double cJSON_GetNumberValue(const cJSON *const item) {
+    if (!cJSON_IsNumber(item)) return NAN;
+    return item->valuedouble;
+}

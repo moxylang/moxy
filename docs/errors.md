@@ -162,7 +162,7 @@ print(x)           // fine
 
 Narrowing ends at an assignment, so `if (n != null) { n = find(); print(n.name); }` reports `may be null` at `n.name`; a loop that assigns the variable checks its body as if the variable had just been assigned.
 
-**Warning** `'<name>' is not declared in Moxy code; assuming it comes from C` (+ help: `did you mean '<other>'?`) appears when an unknown name is one or two edits away from a Moxy name. If it really is a C name you can ignore it; otherwise it's almost always a typo.
+**Warning** `'<name>' is not declared in Moxy code; assuming it comes from C` (+ help: `did you mean '<other>'?`) appears when an unknown name is one or two edits away from a Moxy name, at the first place the name is used. If it really is a C name you can ignore it; otherwise it's almost always a typo.
 
 ## Calls and methods
 

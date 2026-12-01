@@ -300,6 +300,8 @@ static int nested_declarator_ahead(void) {
     TokKind k = peek_at(1)->kind;
     if (k == P_STAR || k == P_LPAREN) return 1;
     if (k == T_IDENT && !is_type_start_at(1) && peek_at(2)->kind == P_RPAREN) return 1;
+    /* `(CONV *name)`: a calling convention macro, see decor.mxy */
+    if (k == T_IDENT && !is_type_start_at(1) && peek_at(2)->kind == P_STAR) return 1;
     return 0;
 }
 
@@ -313,6 +315,8 @@ TypeRef *parse_declarator(TypeRef *base, char **name, ParamList *fparams, Loc *n
     }
     if (nested_declarator_ahead()) {
         next();
+        /* only x86-64 and ARM64 are targets, where calling conventions are ignored */
+        if (at(T_IDENT) && peek_at(1)->kind == P_STAR) next();
         TypeRef *hole = tref_new(TR_NAME, peek()->loc);
         hole->name = xstrdup("__hole");
         ParamList inner_params = {0};
@@ -323,6 +327,7 @@ TypeRef *parse_declarator(TypeRef *base, char **name, ParamList *fparams, Loc *n
         *hole = *outer;
         return inner;
     }
+    if (name && decor_conv_ahead()) P.conv = xstrdup(next()->text);
     if (name_at(0) && name) {
         Token *t = next();
         *name = xstrdup(t->text);

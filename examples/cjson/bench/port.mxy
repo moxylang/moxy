@@ -1,0 +1,41 @@
+// The benchmark through the Moxy API: parse, print compact, let go.
+// usage: moxy build --release bench/port.mxy; port <file.json> <rounds> [out.json]
+// out gets the compact and the formatted print of the input, as bench/c.c writes it
+#include "std/io.mxy"
+#include "std/time.mxy"
+
+#include "../json/index.mxy"
+
+int main(string[] args) {
+    if (args.len != 3 && args.len != 4) {
+        eprintln("usage: port <file.json> <rounds> [out.json]");
+        return 2;
+    }
+    string text = read_file(args[1]).unwrap();
+    long rounds = args[2].to_int().unwrap();
+    long long parse = 0;
+    long long print_ns = 0;
+    long long drop = 0;
+    long bytes = 0;
+    for r in 0..rounds {
+        long long t0 = monotonic_ns();
+        Json v = Json::parse(text).unwrap();
+        long long t1 = monotonic_ns();
+        string out = v.print();
+        long long t2 = monotonic_ns();
+        bytes += out.len;
+        out = "";
+        v = Json::Null;
+        long long t3 = monotonic_ns();
+        parse += t1 - t0;
+        print_ns += t2 - t1;
+        drop += t3 - t2;
+    }
+    if (args.len == 4) {
+        Json v = Json::parse(text).unwrap();
+        write_file(args[3], "\(v.print())\n\(v.pretty())\n").unwrap();
+    }
+    print("bytes \(bytes)");
+    eprintln("parse \(parse / 1000000) ms  print \(print_ns / 1000000) ms  free \(drop / 1000000) ms");
+    return 0;
+}

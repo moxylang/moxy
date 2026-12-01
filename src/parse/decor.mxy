@@ -1,0 +1,54 @@
+/* Library macros around a function's name, as C headers define them:
+     CJSON_PUBLIC(cJSON *) cJSON_Parse(const char *value)    a macro wrapping the return type
+     void * CJSON_CDECL internal_malloc(size_t size)          a calling convention before the name
+   Moxy can't expand them, so it keeps each one and writes it back in the same
+   place in the generated C, where the C compiler expands it. */
+
+/* at a top-level `MACRO(type) name(` */
+int decor_wrap_ahead(void) {
+    Token *t = peek();
+    if (t->kind != T_IDENT || is_type_name(t) || peek_at(1)->kind != P_LPAREN) return 0;
+    int close = match_paren(P.pos + 1);
+    if (close < 0 || close + 2 >= P.len) return 0;
+    return P.toks[close + 1].kind == T_IDENT && P.toks[close + 2].kind == P_LPAREN && is_type_start_at(2);
+}
+
+static int qual_or_star(TokKind k) { return k == P_STAR || k == K_CONST || k == K_VOLATILE; }
+
+/* type names only these spellings show: `const Name *` and `const Name name` (a
+   qualifier makes the next word a type), and the type in `MACRO(Name *) f(` */
+void decor_prescan(void) {
+    int depth = 0;
+    for (int i = 0; i + 3 < P.len; i++) {
+        Token *t = &P.toks[i];
+        if (t->kind == P_LBRACE) depth++;
+        else if (t->kind == P_RBRACE) depth--;
+        if ((t->kind == K_CONST || t->kind == K_VOLATILE) && P.toks[i + 1].kind == T_IDENT &&
+            (P.toks[i + 2].kind == P_STAR || P.toks[i + 2].kind == T_IDENT)) {
+            types_add(P.toks[i + 1].text);
+            continue;
+        }
+        if (depth || t->kind != T_IDENT || P.toks[i + 1].kind != P_LPAREN || P.toks[i + 2].kind != T_IDENT) continue;
+        if (i > 0 && P.toks[i - 1].kind != P_SEMI && P.toks[i - 1].kind != P_RBRACE && P.toks[i - 1].kind != T_DIRECTIVE) continue;
+        int j = i + 3;
+        while (j < P.len && qual_or_star(P.toks[j].kind)) j++;
+        if (j + 2 < P.len && P.toks[j].kind == P_RPAREN && P.toks[j + 1].kind == T_IDENT && P.toks[j + 2].kind == P_LPAREN)
+            types_add(P.toks[i + 2].text);
+    }
+}
+
+/* reads `MACRO(type)` and returns the type; *wrap gets the macro's name */
+TypeRef *decor_wrap(Specs *sp, char **wrap) {
+    *wrap = xstrdup(next()->text);
+    next();
+    if (!parse_specifiers(sp)) fail(peek()->loc, "expected a type");
+    TypeRef *t = parse_declarator(sp->base, NULL, NULL, NULL);
+    expect(P_RPAREN, "')'");
+    return t;
+}
+
+/* at `CONV name(` inside a declarator: CONV is no type, so it decorates the name */
+int decor_conv_ahead(void) {
+    Token *t = peek();
+    return t->kind == T_IDENT && !is_type_name(t) && peek_at(1)->kind == T_IDENT && peek_at(2)->kind == P_LPAREN;
+}
