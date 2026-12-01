@@ -118,6 +118,8 @@ static Type *check_builtin(Node **slot, const char *name) {
         check_unknown_args(n);
         return ty_bool;
     }
+    Type *comb = check_combine(n, name);
+    if (comb) return comb;
     if (strcmp(name, "panic") == 0) {
         n->builtin = B_PANIC;
         if (n->list.len != 1) {
@@ -162,9 +164,16 @@ static Type *call_function(Node *n, Sym *s) {
     check_args(n, &ft->params, ft->variadic, s->name, s->decl && s->decl->kind == N_FUNC ? s->decl : NULL);
     if (ft->variadic) raw_variadic(n, ft->params.len);
     if (s->is_async) {
-        for (int i = 0; i < n->list.len; i++) check_lambda_crossing(n->list.items[i], s->name);
         n->builtin = B_ASYNC_CALL;
         prog.threads = 1;
+        if (s->is_local) {
+            for (int i = 0; i < n->list.len; i++) gate_async_arg(n->list.items[i], s->name);
+            return type_future_local(ft->base);
+        }
+        for (int i = 0; i < n->list.len; i++) {
+            check_lambda_crossing(n->list.items[i], s->name);
+            check_local_crossing(n->list.items[i], xfmt("passed to future '%s'", s->name));
+        }
         return type_future(ft->base);
     }
     n->builtin = B_FUNC;
@@ -176,6 +185,8 @@ static Type *call_value(Node *n, Type *ct, const char *what) {
     if (u->kind == TY_CLOSURE) {
         n->builtin = B_CLOSURE_CALL;
         check_args(n, &u->params, 0, what, NULL);
+        if (type_unqual(u->base) && type_unqual(u->base)->kind == TY_FUTURE && type_unqual(u->base)->local)
+            for (int i = 0; i < n->list.len; i++) gate_async_arg(n->list.items[i], what);
         return u->base;
     }
     Type *fn = u->kind == TY_FUNC ? u : (u->kind == TY_PTR && type_unqual(u->base)->kind == TY_FUNC ? type_unqual(u->base) : NULL);

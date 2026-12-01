@@ -1,0 +1,26 @@
+// main returns while async calls still wait. Their Futures drop with main's
+// locals, which cancels them; before the leak report they get their turn to
+// unwind, so what they hold is released and nothing is reported. Programs
+// exit when main returns: an async call that main doesn't await doesn't
+// finish its work
+#include "std/time.mxy"
+
+ref struct Job {
+    string name;
+}
+
+async void forever(Job j, chan<int> c) {
+    if (c.recv() == null) { return; } // cancelled
+    print("never printed: \(j.name)");
+}
+
+async void later(Job j) {
+    sleep_ms(60000);
+}
+
+void main() {
+    chan<int> c = chan<int>();
+    Future<void> a = forever(Job{ .name = "a" }, c);
+    Future<void> b = later(Job{ .name = "b" });
+    print("main returns");
+}

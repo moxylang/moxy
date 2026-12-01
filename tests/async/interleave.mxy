@@ -1,0 +1,32 @@
+// many async calls take turns on one thread. Between two waits a body runs
+// without interruption, so the read-modify-write below needs no lock, and
+// the turns follow the order in which the waits finish
+#include "std/time.mxy"
+
+ref struct Shared {
+    long total;
+    int[] order;
+}
+
+async void worker(Shared s, int id, int rounds) {
+    for r in 0..rounds {
+        long seen = s.total;
+        // nothing else on this thread runs between the read and the write
+        s.total = seen + 1;
+        s.order.push(id);
+        sleep_ms((long)(1 + id % 3));
+    }
+}
+
+void main() {
+    Shared s = Shared{ .total = 0, .order = [] };
+    Future<void>[] fs = [];
+    for id in 0..200 { fs.push(worker(s, id, 10)); }
+    // every worker has run up to its first wait, in call order
+    bool first = true;
+    for i in 0..200 { first = first && s.order[i] == i; }
+    print(first);
+    await all(fs);
+    print(s.total);
+    print(s.order.len());
+}

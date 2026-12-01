@@ -1,0 +1,38 @@
+// without fibers an async call runs to its end inside the call, its waits
+// sleeping the thread, so its Future is done when the call returns; await,
+// all, race and timeout then have nothing to wait for
+#include "std/time.mxy"
+
+string[] events = [];
+
+async int step(string name, long ms) {
+    events.push("\(name) begins");
+    sleep_ms(ms);
+    events.push("\(name) ends");
+    return name.len();
+}
+
+Future<int> pooled(int v) {
+    sleep_ms(5);
+    return v * 2;
+}
+
+async int both(int v) {
+    int a = await pooled(v);
+    int b = await step("inner", 1);
+    return a + b;
+}
+
+void main() {
+    Future<int> a = step("a", 10);
+    events.push("a returned");
+    Future<int> b = step("bb", 1);
+    events.push("bb returned");
+    print(await a, await b);
+    print(await both(4));
+    print(await all([step("x", 1), step("yy", 1)]));
+    print(await race([step("slow", 20), step("q", 1)]));
+    int? t = await step("late", 30).timeout(1);
+    print(t!);
+    for e in events { print(e); }
+}

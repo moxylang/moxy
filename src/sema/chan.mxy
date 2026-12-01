@@ -33,6 +33,7 @@ static Type *chan_elem(Node **slot, const char *what) {
 
 static void sent_value(Node **slot, Type *elem) {
     check_init(slot, elem);
+    check_local_crossing(*slot, "sent on a channel");
     coerce(slot, elem, "sent value");
 }
 
@@ -130,5 +131,6 @@ void warn_dropped_future(Node *e) {
     Type *u = type_unqual(e->type);
     if (!u || u->kind != TY_FUTURE || e->kind != N_CALL) return;
     diag_warn(e->loc, "this Future is dropped at once, which cancels the call");
-    diag_hint("keep it (Future<T> f = ...) and await it, or call a plain function instead");
+    if (u->local) diag_hint("keep it (Future<T> f = ...) and await it: an async call whose Future is dropped is cancelled where it first waits");
+    else diag_hint("keep it (Future<T> f = ...) and await it, or call a plain function instead");
 }

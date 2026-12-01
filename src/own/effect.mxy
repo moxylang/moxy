@@ -156,8 +156,8 @@ static int fx_walk(Node *n, FxCalls *calls) {
     case N_POSTFIX:
         if (fx_in_slice(n->a)) w = FX_ANY;
         break;
-    case N_AWAIT:
-        return FX_ANY; /* runs a task's code in place */
+    case N_AWAIT: case N_SELECT:
+        return FX_ANY; /* runs a task's code in place, or other code on this thread while it waits */
     case N_SLICE:
         if (n->op == SL_PLACE) w = fx_place(n->a);
         break;
@@ -165,7 +165,7 @@ static int fx_walk(Node *n, FxCalls *calls) {
         switch (n->builtin) {
         case B_FUNC: case B_METHOD:
             if (!n->a->sym) return FX_ANY;
-            fx_call(calls, n->a->sym, fx_via(n));
+            fx_call(calls, n->a->sym, n->a->sym->is_async ? FX_ANY : fx_via(n));
             break;
         case B_ASYNC_CALL:
             /* the task runs later, whenever: what it writes through pointers is anyone's */
@@ -181,6 +181,9 @@ static int fx_walk(Node *n, FxCalls *calls) {
             if (own_callback(n)) return FX_ANY;
             break;
         case B_SLICE_SORT:
+            return FX_ANY;
+        case B_CHAN_SEND: case B_CHAN_RECV: case B_FUT_ALL: case B_FUT_RACE: case B_FUT_TIMEOUT:
+            /* it may wait, and other code on this thread (async calls) runs meanwhile */
             return FX_ANY;
         default:
             if (fx_mutator(n->builtin) && n->a->kind == N_MEMBER) w = fx_place(n->a->a);

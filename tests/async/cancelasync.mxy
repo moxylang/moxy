@@ -1,0 +1,57 @@
+// cancelling async calls works as for pool futures: dropping the last
+// Future cancels the call, its waits return early and cancelled() turns
+// true; channels and select park the async call and wake on cancel too
+#include "std/time.mxy"
+
+ref struct Log {
+    string[] lines;
+}
+
+async void poll(Log log, chan<int> c) {
+    for v in c { log.lines.push("got \(v)"); }
+    log.lines.push("poll ends, cancelled \(cancelled())");
+}
+
+async void idle(Log log, chan<int> c) {
+    select {
+        v = c.recv() => log.lines.push("idle got \(v)"),
+        timeout(20) => log.lines.push("idle timed out"),
+    }
+    select {
+        v = c.recv() => log.lines.push("idle got \(v)"),
+        timeout(5000) => log.lines.push("never"),
+    }
+    log.lines.push("idle ends, cancelled \(cancelled())");
+}
+
+async int sleeper(Log log) {
+    sleep_ms(5000);
+    log.lines.push("sleeper wakes, cancelled \(cancelled())");
+    return 7;
+}
+
+async void watch(Log log) {
+    Future<int> s = sleeper(log);
+    log.lines.push("watch started sleeper");
+}
+
+void main() {
+    Log log = Log{ .lines = [] };
+    chan<int> c = chan<int>(4);
+    Future<void> p = poll(log, c);
+    c.send(1);
+    c.send(2);
+    sleep_ms(5);
+    p = null; // dropping the Future cancels poll where it waits
+    sleep_ms(5);
+    chan<int> d = chan<int>();
+    Future<void> i = idle(log, d);
+    sleep_ms(40);
+    i = null;
+    sleep_ms(5);
+    double t0 = monotonic_ms();
+    await watch(log); // sleeper's Future drops when watch returns
+    sleep_ms(5);
+    print("cancelled at once", monotonic_ms() - t0 < 1000);
+    for l in log.lines { print(l); }
+}

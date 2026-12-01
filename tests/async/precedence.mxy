@@ -1,0 +1,57 @@
+// `await f()?` awaits first, then applies `?`, as Swift's `try await`; the
+// operand of await is the whole call or member chain before it
+#include "std/time.mxy"
+
+async Result<int> parse(string s) {
+    sleep_ms(1);
+    if (s.is_empty()) { return Err("empty"); }
+    return Ok(s.len());
+}
+
+async int? find(int v) {
+    if (v < 0) { return null; }
+    return v;
+}
+
+ref struct Client {
+    string base;
+}
+
+impl Client {
+    async string get(string path) {
+        sleep_ms(1);
+        return self.base + path;
+    }
+}
+
+ref struct Holder {
+    Future<int?> pending;
+}
+
+ref struct Outer {
+    Holder inner;
+}
+
+Future<Result<int>> pooled(int v) { return Ok(v + 1); }
+
+Result<int> run(string s) {
+    int n = await parse(s)?;
+    int m = await pooled(n)?;
+    return Ok(m);
+}
+
+void main() {
+    print(run("abc").unwrap());
+    print(run("").is_err());
+    print(await find(3)!);
+    print(await find(-1) == null);
+    Client c = Client{ .base = "http://x" };
+    print((await c.get("/a")).len());
+    string up = await c.get("/b"); // a call on a member: await c.get(...)
+    print(up);
+    Outer o = Outer{ .inner = Holder{ .pending = find(9) } };
+    print(await o.inner.pending ?? 0);
+    print(-(await pooled(1)).unwrap() * 2);
+    Holder h = Holder{ .pending = find(4) };
+    print(await h.pending!); // (await h.pending)!
+}

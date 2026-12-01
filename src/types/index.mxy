@@ -75,6 +75,7 @@ struct Type {
     int bound;        /* TY_PARAM: declared with a bound */
     Sym *std[STD_COUNT]; /* user methods for Eq, Ord, Hash, Format and Drop, filled in by sema */
     int drops;        /* has a Drop impl: its values are released even without managed fields */
+    int local;        /* TY_FUTURE: an async call's handle, bound to the thread that made it */
 };
 
 extern Type *ty_void, *ty_bool, *ty_char, *ty_schar, *ty_uchar, *ty_short, *ty_ushort, *ty_int,
@@ -98,6 +99,10 @@ int type_opt_ptr(Type *t);
 /* the error type of a Result */
 Type *type_err(Type *t);
 Type *type_future(Type *inner);
+/* the Future an async function returns: usable only on the thread that called it */
+Type *type_future_local(Type *inner);
+/* t is, or holds in a list, slice or optional, an async Future */
+int type_local_future(Type *t);
 Type *type_chan(Type *elem);
 Type *type_closure(Type *ret, TypeList params);
 Type *type_func(Type *ret, TypeList params, int variadic);

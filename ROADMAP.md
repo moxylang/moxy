@@ -135,6 +135,7 @@ Built on generics, interfaces and slices. Each module has tests and runs under t
 - [x] Channels and `select`. `recv()` returns `T?`; a closed channel gives `null`.
 - [x] Structured cancellation: dropping a future cancels its work at the next await or check point. Behavior change: a future that is dropped without being awaited is now cancelled instead of running in the background; a bare `f();` call to a Future function warns.
 - [x] Non-blocking I/O integrated with the pool (kqueue, epoll, IOCP). kqueue on macOS, epoll on Linux (tested on arm64); Windows uses WSAPoll, compiled but never run.
+- [x] Async functions that run on the calling thread (`async T f()`), so waiting code shares plain values with no `shared` or `lock`, plus `all`, `race` and `timeout`. `Future<T>` functions stay the way to run CPU work in parallel.
 - [x] A data-race rule: only values the compiler has marked thread-shared (M2) cross threads; `ref struct` needs an explicit `shared` or a lock. A plain `ref struct` can't cross threads; a `shared ref struct`'s counted fields are read and written only under `lock`, scalars may be `atomic`. What isn't checked is listed in docs/book/reference.md.
 
 Simpler concurrency (decided 2026-12-01, after reviewing JS/Swift async, Elixir and GCD): waiting is `async`, state owned by one thread of control is an `actor`, parallel work is explicit.

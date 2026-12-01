@@ -1,0 +1,65 @@
+// async calls and pool futures together: an async body awaits pool work
+// (the pool's finishing wakes this thread's loop), and a pool task that
+// calls an async function runs it on its own worker, where it stays
+#include "std/time.mxy"
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
+unsigned long long thread_id() {
+#ifdef _WIN32
+    return (unsigned long long)GetCurrentThreadId();
+#else
+    return (unsigned long long)(uintptr_t)pthread_self();
+#endif
+}
+
+ref struct Tally {
+    long sum;
+    int moved;
+}
+
+Future<long> crunch(long n) {
+    long t = 0;
+    for i in 0..n { t += i % 7; }
+    return t;
+}
+
+// waits on the pool, then on a timer, and checks it never changed threads
+async long gather(Tally t, long n) {
+    unsigned long long home = thread_id();
+    long got = await crunch(n);
+    sleep_ms(1);
+    if (thread_id() != home) { t.moved++; }
+    t.sum += got;
+    return got;
+}
+
+// a pool task that makes async calls with a plain ref struct of its own
+Future<long> fan(int k) {
+    Tally t = Tally{ .sum = 0, .moved = 0 };
+    Future<long>[] fs = [];
+    for i in 0..k { fs.push(gather(t, 1000 + i)); }
+    await all(fs);
+    return t.moved == 0 ? t.sum : -1;
+}
+
+void main() {
+    unsigned long long me = thread_id();
+    Tally t = Tally{ .sum = 0, .moved = 0 };
+    Future<long>[] mine = [];
+    for i in 0..20 { mine.push(gather(t, 200000 + i)); }
+    Future<long>[] pools = [];
+    for k in 0..8 { pools.push(fan(16)); }
+    long[] sums = await all(pools);
+    await all(mine);
+    bool ok = true;
+    for s in sums { ok = ok && s > 0; }
+    print("pool tasks kept their async calls", ok);
+    print("main's async calls stayed on main", t.moved == 0 && thread_id() == me);
+    long want = 0;
+    for i in 0..20 { want += await crunch(200000 + i); }
+    print("sums agree", want == t.sum);
+}

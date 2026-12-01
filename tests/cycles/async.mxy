@@ -1,0 +1,43 @@
+// the cycle collector with async calls: cycles made in an async body, before
+// and after it waits, are found by the thread's collections, since an async
+// call runs on the thread that made it
+#include "std/cycles.mxy"
+#include "std/time.mxy"
+
+int freed = 0;
+
+ref struct Node { int id; Node? next; }
+
+impl Drop for Node {
+    void drop() { freed++; }
+}
+
+void pair(int id) {
+    Node a = Node{ .id = id };
+    Node b = Node{ .id = id + 1, .next = a };
+    a.next = b;
+}
+
+async int churn(int n) {
+    for (int i = 0; i < n; i++) pair(i);
+    sleep_ms(1);
+    for (int i = 0; i < n; i++) pair(i);
+    Node keep = Node{ .id = n };
+    keep.next = keep;
+    sleep_ms(1);
+    return keep.id;
+}
+
+void main() {
+    Future<int>[] fs = [];
+    for (int i = 0; i < 4; i++) fs.push(churn(5000));
+    int total = 0;
+    for f in fs { total += await f; }
+    // a gate around async work: the gate's own cycles go when it closes
+    gate {
+        pair(1);
+        total += await churn(10);
+    }
+    cycles::collect();
+    print(total, freed);
+}

@@ -1,0 +1,7 @@
+// a Future has timeout(ms) and nothing else; await it for its value
+async string name() { return "x"; }
+
+void main() {
+    print(name().len());
+    print(await name().timeout("soon"));
+}

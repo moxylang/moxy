@@ -1,0 +1,29 @@
+// `async` is a word only before a function's type: C code that uses it as
+// a name still compiles
+int async = 1;
+
+struct Job {
+    int async;
+}
+
+int twice(int async) { return async * 2; }
+
+int async_of(Job j) { return j.async; }
+
+// a program's own all and race win over the built-in ones
+int race(int a) { return a + 1; }
+
+bool all(bool[] xs) {
+    for x in xs {
+        if (!x) { return false; }
+    }
+    return true;
+}
+
+void main() {
+    int x = async + twice(async);
+    async = 5;
+    Job j = Job{ .async = async };
+    int async2 = async_of(j);
+    print(x, async, async2, race(1), all([true, false]));
+}

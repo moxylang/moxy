@@ -53,3 +53,9 @@ string patterns(Shape s) {
         _=>return "other",
     }
 }
+
+async int fetch(int id){
+    auto f = async(int x)=>x*2;
+    int r = async(id);
+    return await f(r)?;
+}

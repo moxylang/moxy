@@ -361,6 +361,12 @@ static Type *check_assign(Node *n) {
     if (vs) vs->reassigned = 1;
     if (n->op == P_ASSIGN) {
         Type *vt = type_unqual(check_init(&n->b, t));
+        if (target->kind == N_MEMBER && type_local_future(n->b->type)) {
+            Type *bt = type_unqual(target->a->type);
+            if (bt && bt->kind == TY_OPT) bt = type_unqual(bt->base);
+            if (bt && bt->kind == TY_STRUCT && bt->is_shared)
+                check_local_crossing(n->b, xfmt("stored in shared ref struct %s", bt->name));
+        }
         assign_target(target);
         coerce(&n->b, t, "assignment");
         null_target_clear();

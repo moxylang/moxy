@@ -26,6 +26,7 @@ typedef struct {
     int limit; /* gates of the function the value may come from: it must not be younger */
     Loc loc;
     FnCtx *fn;
+    const char *callee; /* passed to this async function, or NULL: stored or returned */
 } GateCheck;
 
 typedef struct {
@@ -150,7 +151,16 @@ static int made_outside(Node *e, int limit, FnCtx *fn, int hops) {
 
 static void gate_need(Node *value, int limit, Loc loc) {
     if (!value || !gate_holds_ref(value->type)) return;
-    GateCheck c = {value, limit, loc, cur_fn};
+    GateCheck c = {value, limit, loc, cur_fn, NULL};
+    vec_push(gate_checks, c);
+}
+
+/* an argument of an async call made inside a gate: the call's body runs on
+   the heap and may outlive the gate, so its arguments are copied out, and a
+   ref struct made inside the gate can't be */
+void gate_async_arg(Node *value, const char *callee) {
+    if (!cur_fn || !cur_fn->gates || !value || !gate_holds_ref(value->type)) return;
+    GateCheck c = {value, 0, value->loc, cur_fn, callee};
     vec_push(gate_checks, c);
 }
 
@@ -244,7 +254,10 @@ void gate_flush(void) {
         char *ts = type_str(t);
         Type *u = type_unqual(t);
         if (u && u->kind == TY_OPT && type_opt_ptr(u)) u = type_unqual(u->base);
-        if (u && u->kind == TY_STRUCT && u->is_ref)
+        if (c.callee)
+            diag_error(c.loc, "%s made inside a gate can't be passed to async '%s': the call may outlive the gate, and ref structs can't be copied out",
+                       u && u->kind == TY_STRUCT && u->is_ref ? xfmt("a ref struct %s", u->name) : xfmt("%s, holding ref structs,", ts), c.callee);
+        else if (u && u->kind == TY_STRUCT && u->is_ref)
             diag_error(c.loc, "a ref struct %s made inside a gate can't leave it: ref structs have identity and can't be copied out", u->name);
         else
             diag_error(c.loc, "%s holds ref structs that may be made inside the gate; they can't be copied out", ts);

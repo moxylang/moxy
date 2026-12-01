@@ -395,6 +395,7 @@ CExpr gen_call(Node *n, Ctx *c) {
     case B_STD_EQ: case B_STD_CMP: case B_STD_HASH: case B_STD_FORMAT: return gen_std_call(n, c);
     case B_BUF_PUT: return gen_buf_put(n, c);
     case B_CANCELLED: return bor(xstrdup("mxy_cancelled()"));
+    case B_FUT_ALL: case B_FUT_RACE: return gen_combine(n, c);
     case B_FUNC: case B_ASYNC_CALL: {
         Sym *s = callee->sym;
         Type *ft = type_unqual(s->type);
@@ -433,6 +434,7 @@ CExpr gen_call(Node *n, Ctx *c) {
         case TY_MAP: return gen_map_method(n, recv, c);
         case TY_RESULT: return gen_res_method(n, recv, c);
         case TY_CHAN: return gen_chan_method(n, recv, c);
+        case TY_FUTURE: return gen_future_method(n, recv, c);
         default: break;
         }
     }

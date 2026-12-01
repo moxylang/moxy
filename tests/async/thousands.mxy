@@ -1,0 +1,46 @@
+// 10,000 async calls waiting at once on one thread. Each keeps a stack of
+// its own while it waits, of which only the pages it touched take memory:
+// here well under 64 KB a call, and no threads beyond main and the timer
+#include "std/time.mxy"
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
+
+ref struct Count {
+    long n;
+}
+
+async int tick(Count c, int i) {
+    sleep_ms(20);
+    c.n++;
+    return i;
+}
+
+// peak resident memory in bytes, or -1 where this test can't tell
+long long peak() {
+#ifdef _WIN32
+    return -1;
+#else
+    struct rusage ru;
+    getrusage(RUSAGE_SELF, &ru);
+#ifdef __APPLE__
+    return (long long)ru.ru_maxrss;
+#else
+    return (long long)ru.ru_maxrss * 1024;
+#endif
+#endif
+}
+
+void main() {
+    long long before = peak();
+    Count c = Count{ .n = 0 };
+    Future<int>[] fs = [];
+    for i in 0..10000 { fs.push(tick(c, i)); }
+    int[] rs = await all(fs);
+    long sum = 0;
+    for r in rs { sum += r; }
+    print(sum, c.n);
+    long long grew = peak() - before;
+    print("under 64 KB a call", before < 0 || grew < 10000LL * 65536);
+    if (before >= 0 && grew >= 10000LL * 65536) { print("grew", grew); }
+}

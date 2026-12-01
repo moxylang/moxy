@@ -1,0 +1,38 @@
+// async methods on a ref struct, static async methods, and async lambdas
+#include "std/time.mxy"
+
+ref struct Account {
+    string owner;
+    long balance;
+}
+
+impl Account {
+    static async Account open(string owner) {
+        sleep_ms(1);
+        return Account{ .owner = owner, .balance = 0 };
+    }
+
+    async long deposit(long amount) {
+        sleep_ms(1);
+        self.balance += amount;
+        return self.balance;
+    }
+}
+
+void main() {
+    Account a = await Account::open("ada");
+    Future<long> d1 = a.deposit(10);
+    Future<long> d2 = a.deposit(20);
+    print(await d1, await d2, a.balance);
+    fn(long) -> Future<long> add = async (long n) => {
+        sleep_ms(1);
+        a.balance += n;
+        return a.balance;
+    };
+    print(await add(5));
+    auto shout = async (string s) => s.upper();
+    print(await shout(a.owner));
+    auto tick = async () => { sleep_ms(1); };
+    await tick();
+    print("done");
+}

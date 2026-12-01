@@ -68,6 +68,9 @@ static void local_var(Node *n) {
         t = resolve_type(n->tref);
         if (n->a) {
             init = type_unqual(check_init(&n->a, t));
+            /* Future<T> f = load(): f holds an async call's handle */
+            if (type_unqual(t)->kind == TY_FUTURE && init->kind == TY_FUTURE && init->local)
+                t = type_future_local(type_unqual(t)->base);
             null_target_at(n->loc, n->name, n->tref);
             coerce(&n->a, t, "initializer");
             null_target_clear();
@@ -245,6 +248,8 @@ static void check_return(Node *n) {
         return;
     }
     check_init(&n->a, ret);
+    if (!cur_fn->is_lambda && cur_fn->node->sym && cur_fn->node->sym->is_async && !cur_fn->node->sym->is_local)
+        check_local_crossing(n->a, xfmt("returned from future '%s'", cur_fn->node->name));
     if (!cur_fn->is_lambda && cur_fn->node->name) null_target_at(cur_fn->node->loc, cur_fn->node->name, cur_fn->node->tref);
     coerce(&n->a, ret, "return value");
     null_target_clear();

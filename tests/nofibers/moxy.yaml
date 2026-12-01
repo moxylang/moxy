@@ -1,0 +1,7 @@
+project:
+  name: "nofibers"
+  version: "0.1.0"
+
+# every test here builds without fibers, as on targets that have none
+build:
+  cflags: "-DMXY_NO_FIBERS"

@@ -269,14 +269,16 @@ A lambda that captures nothing compiles to a static, immortal object with no all
 
 ### Futures and channels
 
-A `Future<T>` call becomes a task on the thread pool. The arguments are retained for the task and released when it finishes. The future handle is reference counted:
+A `Future<T>` call becomes a task on the thread pool, and an `async` call a task that runs on the calling thread. The arguments are retained for the task and released when it finishes. The future handle is reference counted:
 
 - Awaiting returns a copy of the result; the task keeps its own until the last handle goes.
 - Dropping the last handle cancels the task (see [Cancellation](reference.md#cancellation)). A task that never started releases its arguments without running.
 
 A channel is reference counted like a future handle. `send` moves its value into the channel, and `recv` moves it out to the receiver; a value that is never delivered (the channel was closed, or the task cancelled) is released by the send. Values still buffered when the last reference to the channel goes are released with it.
 
-Arguments, results and sent values are marked shared as they cross, with everything they hold, and are counted with atomics from then on (a value marked once stays shared). Marking stops at values already marked, so each value is walked once in its life, and it uses a worklist rather than the C stack. A shared list or map is copied before it is changed, even when this is its last reference, so a thread that was handed it never sees it change. Globals any thread may read are marked when the thread that wrote them next crosses: it starts a task, sends on or closes a channel, finishes a task or leaves a `lock`.
+An async call's arguments, captures and result stay on the thread that made the call, so they are not marked: they keep plain counts, and the caller and the async call change the same objects. Between two waits only one of them runs, and the compiler treats a call that may wait (`await`, a channel operation, `select`, an async or `Future` call) as one that may change anything the caller can reach, so a value lent to such a call is retained first.
+
+Arguments, results and sent values of pool tasks and channels are marked shared as they cross, with everything they hold, and are counted with atomics from then on (a value marked once stays shared). Marking stops at values already marked, so each value is walked once in its life, and it uses a worklist rather than the C stack. A shared list or map is copied before it is changed, even when this is its last reference, so a thread that was handed it never sees it change. Globals any thread may read are marked when the thread that wrote them next crosses: it starts a task, sends on or closes a channel, finishes a task or leaves a `lock`.
 
 ### `defer`
 
@@ -346,6 +348,8 @@ A `weak` or `unowned` reference to an object of the gate follows the same rule.
 **Ways out.** The arena is freed at the closing brace and on every `return`, `break`, `continue` and `?` that leaves the block, after the block's own variables and `defer`s. A panic ends the program. `goto`, labels and `case` labels of a switch outside the gate are compile errors inside one, since they would jump past its start or end.
 
 **Threads.** A task never allocates in a gate, not even one run in place by an `await` inside a gate. A task can have gates of its own; when it waits inside one, the worker runs other tasks meanwhile, and the task gets its gate back when it resumes. What crosses into a task, out of one or through a channel is copied to the heap first, so no other thread sees gate memory.
+
+**Async calls.** An `async` call runs on the calling thread, but it can outlive the gate it was made in: a `Future` started inside a gate may be stored outside it and awaited later. So an async body never allocates in its caller's gate either, and an async call made inside a gate copies its arguments out to the heap (an `async` lambda's captures too). A `ref struct` made inside the gate can't be passed to one, a compile error like the others (`a ref struct Box made inside a gate can't be passed to async 'read'`). `await` inside a gate parks the caller, which finds its gate again when it resumes; other code that runs on the thread meanwhile has no gate open. An async body can have gates of its own and wait inside them.
 
 **What isn't checked.**
 

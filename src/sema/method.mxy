@@ -318,6 +318,7 @@ Type *check_method(Node **slot, Type *expected) {
     u = type_unqual(t);
     if (u->kind == TY_PTR && type_unqual(u->base) == ty_buf) return check_buf_method(call);
     if (u->kind == TY_CHAN) return check_chan_method(call, t);
+    if (u->kind == TY_FUTURE) return check_future_method(call, t);
     Type *it = check_int_method(call, callee, t);
     if (it) return it;
     if (u->kind == TY_SLICE) {

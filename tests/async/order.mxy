@@ -1,0 +1,40 @@
+// an async call runs at once, on the calling thread, until it first waits;
+// then the call returns its Future, as in JavaScript
+#include "std/time.mxy"
+
+string[] events = [];
+
+async int step(string name, long ms) {
+    events.push("\(name) begins");
+    sleep_ms(ms);
+    events.push("\(name) resumes");
+    return name.len();
+}
+
+// never waits: done before the call returns
+async int quick(int v) {
+    events.push("quick runs");
+    return v + 1;
+}
+
+async int nested() {
+    events.push("nested begins");
+    Future<int> inner = step("inner", 5);
+    events.push("nested got inner's Future");
+    int n = await inner;
+    events.push("nested resumes");
+    return n;
+}
+
+void main() {
+    Future<int> q = quick(41);
+    events.push("quick returned");
+    Future<int> a = step("a", 10);
+    events.push("a returned");
+    Future<int> n = nested();
+    events.push("nested returned");
+    print(await q);
+    print(await n);
+    print(await a);
+    for e in events { print(e); }
+}

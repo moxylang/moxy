@@ -1,7 +1,8 @@
 #include <string.h>
 
 /* `lock (x) { ... }` is spaced like `if (x)`; `lock(x);` stays a call, and so
-   does a function or method named lock: `void lock() { ... }` */
+   does a function or method named lock: `void lock() { ... }`. So is an async
+   lambda, `async (x) => ...`, while `async(x)` stays a call */
 
 static int declares(FTokVec *v, int i) {
     if (i == 0) return 0;
@@ -13,13 +14,17 @@ static int declares(FTokVec *v, int i) {
 static void mark_locks(FTokVec *v) {
     for (int i = 0; i + 1 < v->len; i++) {
         FTok *t = &v->items[i];
-        if (t->kind != F_WORD || strcmp(t->text, "lock") != 0 || strcmp(v->items[i + 1].text, "(") != 0 || declares(v, i)) continue;
+        int lambda = t->kind == F_WORD && strcmp(t->text, "async") == 0;
+        if (t->kind != F_WORD || (strcmp(t->text, "lock") != 0 && !lambda) || strcmp(v->items[i + 1].text, "(") != 0 ||
+            declares(v, i))
+            continue;
+        const char *after = lambda ? "=>" : "{";
         int depth = 0;
         for (int j = i + 1; j < v->len; j++) {
             const char *s = v->items[j].text;
             if (strcmp(s, "(") == 0) depth++;
             else if (strcmp(s, ")") == 0 && --depth == 0) {
-                if (j + 1 < v->len && strcmp(v->items[j + 1].text, "{") == 0) t->keyword = 1;
+                if (j + 1 < v->len && strcmp(v->items[j + 1].text, after) == 0) t->keyword = 1;
                 break;
             }
         }

@@ -1,0 +1,75 @@
+// async calls and gates: an async body never allocates in its caller's gate
+// (it can outlive it), its arguments and an async lambda's captures are copied
+// out, and a caller that awaits inside a gate finds its gate again when it
+// resumes, while other code runs on the thread meanwhile with no gate open
+#include "std/time.mxy"
+
+string[] notes = [];
+
+async string shout(string s, string[] parts) {
+    sleep_ms(2);
+    string out = s.upper();
+    for p in parts { out = out + "+" + p; }
+    return out;
+}
+
+// has a gate of its own, and waits inside it
+async int count(string text) {
+    int n = 0;
+    gate {
+        string[] words = text.split(" ");
+        sleep_ms(1);
+        for w in words { if (w.len() > 2) n++; }
+        notes.push("counted \(words.len())");
+    }
+    return n;
+}
+
+void main() {
+    // started inside a gate, awaited after it closed
+    Future<string> later = shout("start", []);
+    gate {
+        string w = "late";
+        string[] parts = w.split("");
+        later = shout(w, parts);
+    }
+    print(await later);
+
+    // awaited inside the gate: the caller parks and resumes in its gate
+    string[] results = [];
+    for (int round = 0; round < 20; round++) {
+        gate {
+            string word = "w\(round)";
+            string[] parts = word.split("");
+            Future<string> f = shout(word, parts);
+            Future<int> c = count("one two three \(word) \(round)");
+            string got = await f;
+            int n = await c;
+            if (round < 3) results.push(got + " \(n)");
+        }
+    }
+    print("\(results)");
+
+    // an async lambda made in a gate, called after it closed
+    fn(int) -> Future<string> tag = async (int x) => "none";
+    gate {
+        string prefix = "id-" + "\(7)";
+        tag = async (int x) => {
+            sleep_ms(1);
+            return prefix + ":" + "\(x)";
+        };
+        print(await tag(1));
+    }
+    print(await tag(2));
+
+    // all and race inside a gate
+    gate {
+        string[] words = ["a b c", "dddd eeee", "ffff"];
+        Future<int>[] fs = [];
+        for w in words { fs.push(count(w)); }
+        print(await all(fs));
+        string first = await race([shout("x", ["y"]), shout("z", [])]);
+        print(first.len() > 0);
+    }
+    print(notes.len());
+}

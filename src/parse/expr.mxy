@@ -391,6 +391,16 @@ static Node *parse_primary(void) {
     }
     case T_IDENT: {
         if (chan_type_at(0)) return parse_chan_new();
+        /* async (x) => ...: a lambda whose call returns a Future */
+        if (strcmp(t->text, "async") == 0 && !types_has("async") && peek_at(1)->kind == P_LPAREN) {
+            int close = match_paren(P.pos + 1);
+            if (close > 0 && P.toks[close + 1].kind == P_FATARROW) {
+                next();
+                Node *lam = parse_lambda();
+                lam->flags |= F_ASYNC;
+                return lam;
+            }
+        }
         next();
         if ((strcmp(t->text, "Ok") == 0 || strcmp(t->text, "Err") == 0) && at(P_LPAREN)) {
             Node *n = mk(t->text[0] == 'O' ? N_OK : N_ERR, t->loc);
@@ -500,8 +510,9 @@ static int postfix_question(int i) {
     return 1;
 }
 
-static Node *parse_postfix(void) {
-    Node *e = parse_primary();
+/* the postfix operators after e. With `stop`, the chain ends before a postfix
+   '?' or '!': `await f()?` awaits f() and then applies '?' to the result */
+static Node *postfix_tail(Node *e, int stop) {
     for (;;) {
         Token *t = peek();
         if (t->kind == P_QDOT) {
@@ -519,6 +530,7 @@ static Node *parse_postfix(void) {
             continue;
         }
         if (t->kind == P_QUESTION && postfix_question(P.pos)) {
+            if (stop) break;
             next();
             Node *n = mk(N_TRY, t->loc);
             n->a = e;
@@ -526,6 +538,7 @@ static Node *parse_postfix(void) {
             continue;
         }
         if (t->kind == P_BANG && !t->bol) {
+            if (stop) break;
             next();
             Node *n = mk(N_UNWRAP, t->loc);
             n->a = e;
@@ -600,6 +613,8 @@ static Node *parse_postfix(void) {
     return e;
 }
 
+static Node *parse_postfix(void) { return postfix_tail(parse_primary(), 0); }
+
 static int await_ahead(void) {
     if (!at_word("await")) return 0;
     Token *n = peek_at(1);
@@ -644,6 +659,11 @@ Node *parse_unary(void) {
     if (await_ahead()) {
         next();
         Node *n = mk(N_AWAIT, t->loc);
+        /* `await f()?` is `(await f())?`, and `await x.m()` awaits x.m() */
+        if ((peek()->kind == T_IDENT && !await_ahead()) || peek()->kind == P_LPAREN) {
+            n->a = postfix_tail(parse_primary(), 1);
+            return postfix_tail(n, 0);
+        }
         n->a = parse_unary();
         return n;
     }

@@ -1,0 +1,19 @@
+// an async call used as a statement drops its Future at once: the body runs
+// until it first waits, then is cancelled there. The compiler warns
+#include "std/time.mxy"
+
+string[] events = [];
+
+async void save(string what) {
+    events.push("saving \(what)");
+    sleep_ms(1000);
+    events.push("saved \(what), cancelled \(cancelled())");
+}
+
+void main() {
+    save("draft");
+    Future<void> kept = save("final");
+    sleep_ms(5);
+    for e in events { print(e); }
+    await kept;
+}

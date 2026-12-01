@@ -1,0 +1,9 @@
+// a lambda passed to a pool task can't take an async call's Future along
+async int load() { return 1; }
+
+Future<int> run(fn() -> int f) { return f(); }
+
+void main() {
+    Future<int> f = load();
+    print(await run(() => await f));
+}

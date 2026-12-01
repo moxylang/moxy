@@ -1,0 +1,21 @@
+// inside lock no code switches away, so awaiting an async call that hasn't
+// finished could only wait forever: it panics instead
+#include "std/time.mxy"
+
+shared ref struct Box {
+    int n;
+}
+
+async int later() {
+    sleep_ms(50);
+    return 1;
+}
+
+void main() {
+    Box b = Box{ .n = 0 };
+    Future<int> f = later();
+    lock (b) {
+        b.n = await f;
+    }
+    print(b.n);
+}

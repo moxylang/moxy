@@ -1,0 +1,41 @@
+#include "index.mxy"
+
+/* all(fs), race(fs) and f.timeout(ms) (src/sema/combine.mxy): the runtime
+   copies the handles it is given, so fs is only borrowed */
+CExpr gen_combine(Node *n, Ctx *c) {
+    Node *arg = n->list.items[0];
+    Type *at = type_unqual(arg->type);
+    Type *elem = type_unqual(at->base)->base;
+    char *v = fresh("fs");
+    raw_line(&c->pre, c->indent, "%s = %s;", cdecl(at, v), gen_borrow(arg, c));
+    char *data, *len;
+    if (at->kind == TY_LIST) {
+        data = xfmt("(%s ? (mxy_future **)(void *)%s->data : NULL)", v, v);
+        len = xfmt("(%s ? %s->len : 0)", v, v);
+    } else {
+        data = xfmt("(mxy_future **)(void *)%s.data", v);
+        len = xfmt("%s.len", v);
+    }
+    const char *fn = n->builtin == B_FUT_ALL ? "mxy_future_all" : "mxy_future_race";
+    return own(xfmt("%s(%s, %s, %s, %s)", fn, data, len, vw_of(elem), loc_lit(n->loc)));
+}
+
+CExpr gen_future_method(Node *n, Node *recv, Ctx *c) {
+    Type *elem = type_unqual(recv->type)->base;
+    char *f = gen_borrow(recv, c);
+    char *ms = gen_value(n->list.items[0], c);
+    Type *rt = type_unqual(n->type)->base;
+    char *tag, *val;
+    if (type_unqual(elem)->kind == TY_VOID) {
+        tag = xstrdup("0");
+        val = xstrdup("0");
+    } else if (type_opt_ptr(rt)) {
+        tag = xstrdup("-1");
+        val = xstrdup("0");
+    } else {
+        tag = xfmt("(int64_t)offsetof(%s, some)", ctype(rt));
+        val = xfmt("(int64_t)offsetof(%s, val)", ctype(rt));
+    }
+    return own(xfmt("mxy_future_timeout(%s, (int64_t)(%s), %s, %s, %s, %s, %s)", f, ms, vw_of(elem), vw_of(rt), tag, val,
+                    loc_lit(n->loc)));
+}

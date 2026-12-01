@@ -1,0 +1,59 @@
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Combinators over Futures: all(fs) and race(fs) for a list or slice of
+   Futures, and f.timeout(ms). Each is an async call (runtime/future.h), so
+   what it returns stays on this thread. A function the program declares
+   with the same name wins: these are looked up only when no other is. */
+
+Type *check_init(Node **slot, Type *t);
+
+/* all(fs) or race(fs); NULL when this isn't one (a C function of that name) */
+Type *check_combine(Node *n, const char *name) {
+    int builtin = str_eq(name, "all") ? B_FUT_ALL : str_eq(name, "race") ? B_FUT_RACE : B_NONE;
+    if (builtin == B_NONE || n->list.len != 1) return NULL;
+    Type *t = check_expr(&n->list.items[0], NULL);
+    Type *u = type_unqual(t);
+    Type *f = u && (u->kind == TY_LIST || u->kind == TY_SLICE) ? type_unqual(u->base) : NULL;
+    if (!f || f->kind != TY_FUTURE) {
+        n->builtin = B_UNKNOWN_CALL;
+        n->a->type = ty_unknown;
+        raw_literals(n);
+        return ty_unknown;
+    }
+    n->builtin = builtin;
+    prog.threads = 1;
+    Type *elem = f->base;
+    if (builtin == B_FUT_RACE) return type_future_local(elem);
+    return type_future_local(type_unqual(elem)->kind == TY_VOID ? ty_void : type_list(elem));
+}
+
+/* f.timeout(ms): a Future<T?> that is null when f took longer (Future<bool> for Future<void>) */
+Type *check_future_method(Node *call, Type *t) {
+    Node *callee = call->a;
+    Type *elem = type_unqual(t)->base;
+    for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
+    if (!str_eq(callee->name, "timeout")) {
+        char *ts = type_str(t);
+        diag_error(callee->loc, "%s has no method '%s'", ts, callee->name);
+        diag_hint("a Future has timeout(ms); await it for its value");
+        free(ts);
+        return ty_unknown;
+    }
+    if (call->list.len != 1) {
+        diag_error(call->loc, "timeout() takes 1 argument, got %d", call->list.len);
+        return ty_unknown;
+    }
+    Type *ms = call->list.items[0]->type;
+    if (!type_is_integer(ms) && !type_is_unknownish(ms)) {
+        char *s = type_str(ms);
+        diag_error(call->list.items[0]->loc, "timeout takes milliseconds as an integer, found %s", s);
+        free(s);
+    }
+    call->builtin = B_FUT_TIMEOUT;
+    callee->builtin = B_FUT_TIMEOUT;
+    callee->type = ty_void;
+    prog.threads = 1;
+    if (type_unqual(elem)->kind == TY_VOID) return type_future_local(ty_bool);
+    return type_future_local(type_opt(elem));
+}

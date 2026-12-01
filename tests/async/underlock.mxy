@@ -1,0 +1,32 @@
+// an async call made while holding a lock runs to its end inside the call,
+// as without fibers: switching away would leave the lock held while other
+// code on this thread, which might want it, runs
+#include "std/time.mxy"
+
+shared ref struct Bank {
+    long total;
+}
+
+string[] events = [];
+
+async long add(long v) {
+    events.push("add begins");
+    sleep_ms(2);
+    events.push("add ends");
+    return v;
+}
+
+void main() {
+    Bank b = Bank{ .total = 0 };
+    lock (b) {
+        Future<long> f = add(5);
+        events.push("call returned");
+        b.total += await f;
+    }
+    Future<long> g = add(1);
+    events.push("call returned");
+    long v = await g;
+    lock (b) { b.total += v; }
+    lock (b) { print(b.total); }
+    for e in events { print(e); }
+}

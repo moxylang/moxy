@@ -260,6 +260,7 @@ void resolve_signature(Node *fn) {
     Type *ur = type_unqual(ret);
     if (ur->kind == TY_FUTURE) {
         if (fn->a) s->is_async = 1;
+        if (fn->flags & F_ASYNC) s->is_local = 1;
         if (s->is_async || fn->a) {
             ret = ur->base;
             prog.threads = 1;

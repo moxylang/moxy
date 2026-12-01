@@ -1,0 +1,3 @@
+pool tasks kept their async calls true
+main's async calls stayed on main true
+sums agree true

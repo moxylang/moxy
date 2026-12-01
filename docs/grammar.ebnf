@@ -34,7 +34,7 @@ keyword = "auto" | "break" | "case" | "char" | "const" | "continue"
 (* Contextual words. These lex as IDENT and only act as keywords in the
    positions named by the rules below, so they remain usable as variable
    and function names:
-     match in await defer namespace using ref shared weak unowned strong atomic fn
+     match in await async defer namespace using ref shared weak unowned strong atomic fn
      map Result Future chan select lock gate Ok Err Some None impl interface dyn
      self Self,
      "test" at file scope before a STRING and "{" (2),
@@ -225,7 +225,13 @@ spec_item  = storage | qualifier
            | "signed" | "unsigned" | "bool" | "_Bool" | "string"
            | tag_spec
            | type_ref
-           | field_qual ;
+           | field_qual
+           | "async" ;
+             (* "async" only before a type, and only on a function: its
+                call runs on the calling thread and returns a Future of the
+                declared type: async int load(string path) { ... }.
+                Elsewhere it is an error; a name "async" (int async = 1,
+                async(x)) stays C *)
 
 field_qual = "weak" | "unowned" | "strong" | "atomic" ;
              (* only on struct fields; weak, unowned and strong directly
@@ -540,7 +546,16 @@ unary_expr  = ( "-" | "+" | "!" | "~" | "*" | "&" | "++" | "--" ) unary_expr
             | "sizeof" "(" type_name ")"
             | "sizeof" unary_expr
             | "_Alignof" "(" type_name ")"
-            | "await" unary_expr         (* when followed by IDENT or "(" *)
+            | "await" postfix_operand { postfix_tail }
+                                         (* when followed by IDENT or "(" *)
+              (* await's operand is a primary with its calls, indexing and
+                 member accesses, stopping before a postfix "?" or "!",
+                 which then apply to the awaited value:
+                 await f()? is (await f())?, await x.load() awaits x.load().
+                 postfix_operand is postfix_expr without a trailing "?" or
+                 "!"; postfix_tail is any postfix_expr suffix. Before any
+                 other token (await await f, await *p) the operand is a
+                 unary_expr *)
             | "(" type_name ")" unary_expr                     (* cast *)
             | postfix_expr ;
               (* "(" starts a cast when a type follows it; also for an
@@ -591,10 +606,12 @@ primary     = INT | FLOAT | CHAR | STRING { STRING }
 
 list_lit    = "[" [ initializer { "," initializer } [ "," ] ] "]" ;
 
-lambda      = "(" param_list ")" "=>" ( block | assign_expr ) ;
+lambda      = [ "async" ] "(" param_list ")" "=>" ( block | assign_expr ) ;
               (* chosen when the ")" matching "(" is followed by "=>";
                  every parameter needs a name:  (int x) => x * 2
-                 () => { print("hi") } *)
+                 () => { print("hi") }. With "async" its calls run as async
+                 calls and return a Future: async (int x) => x * 2 is a
+                 fn(int) -> Future<int> *)
 
 brace_init  = "{" [ init_item { "," init_item } [ "," ] ] "}" ;
 init_item   = "." IDENT { "." IDENT } "=" initializer      (* .pos.x = 1 *)

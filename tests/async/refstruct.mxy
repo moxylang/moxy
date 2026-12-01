@@ -1,0 +1,42 @@
+// async calls share plain ref structs, lists and slices with their caller:
+// they run on its thread, so nothing crosses and nothing needs `shared`
+#include "std/time.mxy"
+
+ref struct Node {
+    string name;
+    Node? next;
+    int[] seen;
+}
+
+async Node grow(Node head, string name) {
+    sleep_ms(2);
+    Node n = Node{ .name = name, .next = head, .seen = [] };
+    head.seen.push(head.seen.len());
+    return n;
+}
+
+async int total(int[..] xs) {
+    sleep_ms(1);
+    int t = 0;
+    for x in xs { t += x; }
+    return t;
+}
+
+void main() {
+    Node head = Node{ .name = "root", .next = null, .seen = [] };
+    Node a = await grow(head, "a");
+    Node b = await grow(a, "b");
+    print(b.name, b.next!.name, b.next!.next!.name);
+    print(head.seen, a.seen);
+    int[] xs = [1, 2, 3, 4, 5];
+    print(await total(xs[1..4]));
+    // a lambda capturing the node mutates it later, between waits
+    auto rename = async (string to) => {
+        sleep_ms(1);
+        head.name = to;
+        return head.name.len();
+    };
+    Future<long> r = rename("renamed");
+    print(head.name);
+    print(await r, head.name);
+}

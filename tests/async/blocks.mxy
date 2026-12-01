@@ -1,0 +1,31 @@
+// async calls in test blocks: each block runs in its own process, with its
+// own loop on the main thread
+#include "std/time.mxy"
+
+async int twice(int x) {
+    sleep_ms(1);
+    return x * 2;
+}
+
+void main() {
+    print(await twice(21));
+}
+
+test "await in a test block" {
+    assert(await twice(2) == 4);
+}
+
+test "all and race in a test block" {
+    int[] got = await all([twice(1), twice(2), twice(3)]);
+    assert(got.len == 3 && got[2] == 6);
+    assert(await race([twice(5)]) == 10);
+}
+
+test "an async call inside a gate in a test block" {
+    string s = "";
+    gate {
+        int n = await twice(4);
+        s = "n=\(n)";
+    }
+    assert(s == "n=8");
+}

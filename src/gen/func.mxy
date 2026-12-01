@@ -122,6 +122,11 @@ static void gen_async_glue(Node *fn) {
         char *k = prog.gates ? keep_expr(ft->params.items[i], r, "NULL", loc_lit(fn->loc)) : NULL;
         buf_fmt(b, "    __args->p%d = %s;\n", i, k ? k : r);
     }
+    if (s->is_local) {
+        /* async: the body starts now, on this thread, and stays on it */
+        buf_fmt(b, "    return mxy_async_spawn(%s, __args, __mxy_run_%s, __mxy_dropargs_%s);\n}\n", vw_of(ret), N, N);
+        return;
+    }
     /* the arguments cross into the pool's threads */
     Buf share = {0};
     for (int i = 0; i < fn->params.len; i++) share_into(&share, 1, ft->params.items[i], xfmt("__args->p%d", i));
@@ -192,14 +197,58 @@ char *lambda_value(Node *lam, Ctx *c, int *owned) {
     return buf_take(&b);
 }
 
+/* async (x) => ...: __mxy_lambdaN starts the body, __mxy_alambdaN, as an
+   async call holding the closure and the arguments */
+static void gen_async_lambda(Node *lam, Type *ct, Type *ret, int as_fnptr) {
+    int id = lam->id;
+    Buf *b = &glue;
+    buf_fmt(&out.protos, "struct __mxy_largs%d { mxy_fn *self;", id);
+    for (int i = 0; i < ct->params.len; i++) buf_fmt(&out.protos, " %s;", cdecl(ct->params.items[i], xfmt("p%d", i)));
+    buf_put(&out.protos, " };\n");
+    Buf args = {0};
+    buf_put(&args, as_fnptr ? "" : "x->self");
+    for (int i = 0; i < ct->params.len; i++) buf_fmt(&args, "%sx->p%d", i || !as_fnptr ? ", " : "", i);
+    buf_fmt(b, "static void __mxy_lrun%d(void *a, void *out) {\n    struct __mxy_largs%d *x = (struct __mxy_largs%d *)a;\n    (void)x;\n", id, id, id);
+    if (type_unqual(ret)->kind == TY_VOID) {
+        buf_fmt(b, "    (void)out;\n    __mxy_alambda%d(%s);\n}\n", id, buf_str(&args));
+    } else {
+        buf_fmt(b, "    %s = __mxy_alambda%d(%s);\n    memcpy(out, &r, sizeof r);\n}\n", cdecl(ret, "r"), id, buf_str(&args));
+    }
+    buf_fmt(b, "static void __mxy_ldrop%d(void *a) {\n    struct __mxy_largs%d *x = (struct __mxy_largs%d *)a;\n", id, id, id);
+    buf_put(b, "    mxy_fn_release(x->self);\n");
+    for (int i = 0; i < ct->params.len; i++)
+        if (managed(ct->params.items[i])) buf_fmt(b, "    %s;\n", release_expr(ct->params.items[i], xfmt("x->p%d", i)));
+    buf_put(b, "}\n");
+    char *params = params_decl(&lam->params, &ct->params, 0, as_fnptr ? NULL : "mxy_fn *__self");
+    buf_fmt(&out.protos, "static mxy_future *__mxy_lambda%d(%s);\n", id, params);
+    buf_fmt(b, "static mxy_future *__mxy_lambda%d(%s) {\n", id, params);
+    buf_fmt(b, "    struct __mxy_largs%d *__args = (struct __mxy_largs%d *)mxy_zalloc(sizeof *__args);\n", id, id);
+    /* in a program with gates, what the call holds is copied to the heap: its
+       body runs on the heap and may outlive the gate it was called in */
+    char *loc = loc_lit(lam->loc);
+    if (as_fnptr) buf_put(b, "    __args->self = NULL;\n");
+    else if (prog.gates) buf_fmt(b, "    __args->self = mxy_fn_keep(mxy_fn_retain(__self), NULL, %s);\n", loc);
+    else buf_put(b, "    __args->self = mxy_fn_retain(__self);\n");
+    for (int i = 0; i < lam->params.len; i++) {
+        Param *p = &lam->params.items[i];
+        char *pn = p->sym ? p->sym->cname : p->name;
+        char *r = retain_of(ct->params.items[i], pn);
+        char *k = prog.gates ? keep_expr(ct->params.items[i], r, "NULL", loc) : NULL;
+        buf_fmt(b, "    __args->p%d = %s;\n", i, k ? k : r);
+    }
+    buf_fmt(b, "    return mxy_async_spawn(%s, __args, __mxy_lrun%d, __mxy_ldrop%d);\n}\n", vw_of(ret), id, id);
+}
+
 static void gen_lambda(Node *lam) {
     Type *ct = type_unqual(lam->type);
-    Type *ret = ct->base;
+    int is_async = (lam->flags & F_ASYNC) != 0;
+    Type *ret = is_async ? type_unqual(ct->base)->base : ct->base;
     int id = lam->id;
     int as_fnptr = lam->builtin == 1;
     char *params = params_decl(&lam->params, &ct->params, 0, as_fnptr ? NULL : "mxy_fn *__self");
-    char *sig = cdecl(ret, xfmt("__mxy_lambda%d(%s)", id, params));
+    char *sig = cdecl(ret, xfmt("__mxy_%slambda%d(%s)", is_async ? "a" : "", id, params));
     buf_fmt(&out.protos, "static %s;\n", sig);
+    if (is_async) gen_async_lambda(lam, ct, ret, as_fnptr);
     if (lam->captures.len) {
         buf_fmt(&out.protos, "struct __mxy_env%d { mxy_fn hdr;", id);
         for (int i = 0; i < lam->captures.len; i++) {

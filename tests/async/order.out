@@ -1,0 +1,14 @@
+42
+5
+1
+quick runs
+quick returned
+a begins
+a returned
+nested begins
+inner begins
+nested got inner's Future
+nested returned
+inner resumes
+nested resumes
+a resumes

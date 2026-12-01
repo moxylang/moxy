@@ -1,0 +1,64 @@
+// all, race and timeout over async calls and over pool futures; the losers
+// of a race and a timed-out Future are cancelled
+#include "std/time.mxy"
+
+string[] events = [];
+
+async int after(int v, long ms) {
+    sleep_ms(ms);
+    if (cancelled()) {
+        events.push("async \(v) cancelled");
+        return -1;
+    }
+    return v;
+}
+
+shared ref struct Flag {
+    atomic int stopped;
+}
+
+Future<int> spin(int v, long ms, Flag f) {
+    double until = monotonic_ms() + (double)ms;
+    while (monotonic_ms() < until) {
+        if (cancelled()) {
+            f.stopped += 1;
+            return -1;
+        }
+    }
+    return v;
+}
+
+Future<void> nap(long ms) { sleep_ms(ms); }
+
+void main() {
+    // all: results in order, whatever order they finish in
+    print(await all([after(1, 30), after(2, 5), after(3, 15)]));
+    Future<int>[] none = [];
+    print(await all(none));
+    Future<int>[] fs = [after(4, 1), after(5, 1)];
+    print(await all(fs[..]));
+    await all([nap(1), nap(2)]);
+    // race: the first, and the rest are cancelled
+    Future<int> loser = after(10, 200);
+    print(await race([loser, after(20, 5), after(30, 100)]));
+    print("the loser, awaited", await loser);
+    Flag f = Flag{ .stopped = 0 };
+    Future<int> w7 = spin(7, 1, f);
+    Future<int> l8 = spin(8, 2000, f);
+    Future<int> l9 = spin(9, 2000, f);
+    print(await race([w7, l8, l9]));
+    // a loser that had started returns -1 once cancelled; one that hadn't never runs, and gives 0
+    print("pool losers cancelled", await l8 <= 0, await l9 <= 0);
+    // timeout: null and f cancelled when it runs late
+    int? late = await after(40, 500).timeout(10);
+    print(late == null);
+    int? soon = await after(50, 1).timeout(1000);
+    print(soon!);
+    int? pooled = await spin(60, 1, f).timeout(2000);
+    print(pooled!);
+    Future<int> s70 = spin(70, 3000, f);
+    int? slow = await s70.timeout(5);
+    print(slow == null, await s70 <= 0);
+    print(await nap(1).timeout(1000), await nap(500).timeout(1));
+    for e in events { print(e); }
+}

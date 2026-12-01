@@ -182,7 +182,7 @@ A success value of type `T` or an error of type `E`; `Result<T>` is `Result<T, s
 
 ### `Future<T>`
 
-The handle of a function call running as a task on the thread pool. See [Concurrency](#concurrency).
+The handle of an `async` function's call, which runs on the calling thread, or of a `Future<T>` function's call, which runs as a task on the thread pool. `await` gives its `T`. See [Concurrency](#concurrency).
 
 ### Channels: `chan<T>`
 
@@ -1058,7 +1058,50 @@ int[] doubled = [1, 2, 3].map((int x) => x * 2);
 
 ## Concurrency
 
-A function that returns `Future<T>` runs as a task when called, and the call returns its handle at once. `await` waits for the task and returns its result.
+Moxy has two kinds of concurrent call, and both return a `Future<T>` that `await` turns into a `T`:
+
+- An **`async` function** is for waiting: I/O, timers, channels, coordinating other work. It runs on the thread that calls it, takes turns with the other async calls there, and shares any value with its caller, as in JavaScript, TypeScript or Swift.
+- A **`Future<T>` function** is for parallel CPU work. It runs on a pool of worker threads, so what it is given must be safe to share between threads.
+
+### Async functions
+
+```c
+#include "std/time.mxy"
+
+ref struct Page {
+    string url;
+    string[] lines;
+}
+
+async int fetch(Page p, long ms) {
+    p.lines.push("asked for \(p.url)");
+    sleep_ms(ms);                      // waits; other async calls run meanwhile
+    p.lines.push("got \(p.url)");
+    return p.lines.len();
+}
+
+Page p = Page{ .url = "/a", .lines = [] };
+Future<int> a = fetch(p, 20);          // runs until sleep_ms, then returns
+Future<int> b = fetch(p, 10);
+print(await a + await b);              // 7: b finished with 3 lines, a with 4
+```
+
+- `async T name(params) { ... }` declares one; `async void` returns `Future<void>`. Methods (`async long deposit(long n)` in an `impl`, on a `ref struct`), `static` methods and lambdas (`async (int x) => x * 2`, a `fn(int) -> Future<int>`) can be async too. `async` is a word only before a function's type or a lambda's `(`, so C code that uses `async` as a name still compiles.
+- Calling one runs its body at once, on the calling thread, until it first waits. Then the call returns its `Future`, and the caller carries on. A body that never waits has finished when the call returns.
+- Everything an async call does happens on the thread that called it: it never runs at the same time as other code there. It switches only where it waits, so the code between two waits runs without interruption, and no lock is needed around a read and a write of a shared value. Being on one thread, an async call may be given, may capture and may return anything: plain `ref struct`s, slices, values the caller keeps using. Nothing is marked shared and nothing is checked.
+- What waits: `await`, `send`, `recv`, `for v in c`, `select`, `sleep_ms` and `time_sleep` (std/time), and socket operations in [std/net](#stdnet). A waiting async call parks, and its thread runs the next async call that is ready, in the order they became ready, or sleeps until one is. Socket and timer wakeups come from the same poller and timer threads that serve the pool.
+- An async call can await anything: another async call, a `Future` function's task (its finishing wakes the waiting thread), all of them through [`all`, `race` and `timeout`](#all-race-and-timeout).
+- When code that isn't itself an async call waits, as `main` does in `await a`, its thread runs its async calls until what it waits for is done. A thread gets this machinery (its own stack becomes one of the stacks it switches between) at its first async call.
+- A `Future` function that calls an async function runs it on the worker thread it is on, and that async call stays on that worker, as the task's own waits do.
+- An async call's `Future` belongs to the thread that made it. It can't be passed to a `Future` function, returned from one, sent on a channel or stored in a `shared ref struct`: the compiler reports it where it can see that a `Future` comes from an async call (the call itself, or a variable it initialized), and the runtime panics as one crosses anywhere else (in a `Future<T>[]`, a closure), naming the crossing. Awaiting one on another thread, reached through a global, panics too.
+- `main` returning ends the program, as with tasks. A `Future` dropped without being awaited cancels its call (see [Cancellation](#cancellation)), so an async call made as a statement, `save(doc);`, runs up to its first wait and no further, unlike in JavaScript; the compiler warns about it. Keep the `Future` and await it.
+- Each waiting async call keeps the stack it runs on: 8 MB of address space, of which only the pages it touched take memory (16 KB for a short body on arm64 macOS). 10,000 waiting async calls take about 170 MB there. Stacks are kept for reuse.
+- Inside `lock (x) { ... }` (or with a `std/sync` lock held) an async call can't switch away: it runs to its end inside the call, its waits sleeping the thread, and an `await` there on an async call that isn't finished panics, since nothing else on the thread could finish it.
+- Without fibers (targets other than x86_64 and arm64 on macOS, Linux and the BSDs, and Windows; builds with `-DMXY_NO_FIBERS`) the same holds everywhere: an async call runs to its end inside the call, its waits sleep the thread, and its `Future` is done when the call returns, so `await` never waits. The order of the program's output can differ from a build with fibers, and an async call that waits for something its caller does only after the call (a channel `recv` the caller later `send`s to) can't get it: it waits until its timeout, or forever without one.
+
+### Parallel work: Future functions
+
+A function that returns `Future<T>` runs as a task on the thread pool when called, and the call returns its handle at once. `await` waits for the task and returns its result.
 
 ```c
 Future<long> sum_to(long n) {
@@ -1074,12 +1117,37 @@ print(await a + await b);
 
 - Tasks run on a pool of worker threads, one per CPU. `MOXY_THREADS=n` in the environment sets the count; it is read when the first task starts, which is also when the pool's threads start. A program that never calls a `Future` function starts no threads.
 - Each worker keeps its own queue of the tasks it started and takes the newest; idle workers steal the oldest from the others. Tasks started outside the pool (from `main`) go to a shared queue.
-- `await` on a task no thread has picked up yet runs it right there, on the awaiting thread. On a task that's running elsewhere, the awaiting task parks and its worker goes on with other tasks; outside the pool (in `main`) the thread sleeps. Futures that await futures, nested deeper than the pool is wide, can't deadlock the pool.
-- A task that waits (`await`, `send`, `recv`, `select`, and socket operations in [std/net](#stdnet)) doesn't hold its worker thread: the task keeps the stack it is running on, and the worker carries on with other tasks on another stack until the task is woken, then resumes it. A program with thousands of waiting tasks keeps one thread per worker. Each extra stack reserves 8 MB of address space and only takes memory as it grows; they are kept for reuse. A parked task resumes on the worker it parked on. This needs x86_64 or arm64 (macOS, Linux, the BSDs) or any Windows target; elsewhere, and in builds with `-DMXY_NO_FIBERS`, a waiting task sleeps its thread and the pool starts another worker in its place until it wakes.
+- `await` on a task no thread has picked up yet runs it right there, on the awaiting thread. On a task that's running elsewhere, the awaiting task parks and its worker goes on with other tasks; outside the pool (in `main`) the thread sleeps, or runs its async calls if it has made any. Futures that await futures, nested deeper than the pool is wide, can't deadlock the pool.
+- A task that waits (`await`, `send`, `recv`, `select`, `sleep_ms`, and socket operations in [std/net](#stdnet)) doesn't hold its worker thread: the task keeps the stack it is running on, and the worker carries on with other tasks on another stack until the task is woken, then resumes it. A program with thousands of waiting tasks keeps one thread per worker. Each extra stack reserves 8 MB of address space and only takes memory as it grows; they are kept for reuse. A parked task resumes on the worker it parked on. This needs x86_64 or arm64 (macOS, Linux, the BSDs) or any Windows target; elsewhere, and in builds with `-DMXY_NO_FIBERS`, a waiting task sleeps its thread and the pool starts another worker in its place until it wakes.
 - Arguments are copied into the task when it's created.
 - What may be passed to a task, returned from one or sent on a channel is checked at compile time: see [Sharing between threads](#sharing-between-threads).
 - The program exits when `main` returns, whether or not tasks are still running.
-- Programs that use futures or channels link with `-lpthread` automatically. On Windows they use Win32 threads, SRW locks and condition variables instead; MinGW gcc builds of them are linked with `-static` so the program doesn't need `libwinpthread-1.dll`.
+- Programs that use futures, async functions or channels link with `-lpthread` automatically. On Windows they use Win32 threads, SRW locks and condition variables instead; MinGW gcc builds of them are linked with `-static` so the program doesn't need `libwinpthread-1.dll`.
+
+### `all`, `race` and `timeout`
+
+```c
+string[] pages = await all([fetch("/a"), fetch("/b")]);   // each result, in order
+string first = await race([mirror1(), mirror2()]);       // the first; the others are cancelled
+string? quick = await fetch("/slow").timeout(100);        // null after 100 ms; fetch is cancelled
+```
+
+- `all(fs)` takes a list or slice of `Future<T>` and gives a `Future<T[]>` of their results in the order given (`Future<void>` for `Future<void>`s). `race(fs)` gives a `Future<T>` of whichever finishes first and cancels the others; `race` of none panics. `f.timeout(ms)` gives a `Future<T?>` that is `f`'s result, or `null` if `f` hasn't finished within `ms` milliseconds, in which case `f` is cancelled (`Future<bool>`, whether it finished, for a `Future<void>`).
+- They work on async calls and pool futures alike, and on a mix. Each is itself an async call: its `Future` stays on the calling thread, and it waits there without running any pool task in place (except `all`, which awaits each in turn).
+- Cancelling a `Future` it was given cancels it however many handles to it exist. The program can still await a race's loser or a timed-out future, and gets what the call returned once cancelled (the zero value of its type for a task that never started).
+- They are found only where the program declares no function of the same name: a program with its own `all` or `race` keeps it. `timeout(ms)` arms of `select` are unrelated.
+
+### Host run loops
+
+A program whose thread is driven by something else, such as a GUI toolkit's main loop, runs its async calls from there. The runtime exports three C functions, which C code linked with the program (or Moxy code declaring them `extern`) can call:
+
+| Function | Does |
+|---|---|
+| `int mxy_async_run(void)` | runs the async calls that are ready on this thread, and those they make ready in turn up to this call's own turn, then returns the number of async calls this thread started that haven't finished |
+| `int mxy_async_fd(void)` | a descriptor that turns readable when async work on this thread is ready; `mxy_async_run` empties it. `-1` on Windows and without fibers |
+| `void mxy_async_notify(void (*fn)(void *), void *arg)` | `fn(arg)` is called whenever async work on this thread becomes ready. It is called from whichever thread readied the work (the poller, the timer thread, a pool worker), often with runtime locks held, so it should only arrange for `mxy_async_run` to be called on this thread soon (for example post an event to the host's loop) |
+
+Watch the descriptor (or take the callback) and call `mxy_async_run` on the thread that made the async calls whenever it fires. Code on that thread that waits (`await` in an event handler) still runs the async calls itself until what it waits for is done.
 
 ### Sharing between threads
 
@@ -1201,12 +1269,15 @@ void watch() {
 }   // p is dropped here: poll stops at its next check
 ```
 
-- A task that hasn't started never runs.
+Async calls are cancelled the same way: dropping the last handle to one makes `cancelled()` true in it and its waits return early, from wherever it is waiting.
+
+- A task that hasn't started never runs. (An async call has always started: it runs until its first wait inside the call.)
 - In a task that is running, `cancelled()` turns `true`, and the operations that wait return early instead of waiting: `await` returns the zero value of its type (`0`, `false`, or `null` for strings, lists, maps and other handles), `send` returns `false`, `recv` returns `null`, a `for v in c` loop ends, and a `select` runs none of its arms.
 - A task that an `await` is running in place is cancelled with the task awaiting it, unless another handle to it exists.
 - Cancellation is cooperative: a task that never waits and never calls `cancelled()` runs to the end. Nothing is killed in the middle of a statement.
 - `cancelled()` outside any task (in `main`) is `false`.
-- Calling a `Future` function as a statement, `work();`, drops the handle at once and is a warning.
+- Calling a `Future` function or an async function as a statement, `work();`, drops the handle at once and is a warning.
+- When `main` returns, the async calls its locals' `Future`s were holding are cancelled; before the debug leak report each gets a turn to unwind (up to half a second in all), so what they hold isn't reported as a leak.
 
 ### Channels
 

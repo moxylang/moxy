@@ -174,6 +174,18 @@ string[] titles(string path) {
 ## Concurrency (Phase 5)
 
 ```c
+async string fetch(Client c, string path) {   // waiting: runs on the calling thread
+    TcpStream s = TcpStream::connect(c.addr).unwrap();   // parks; other async calls run meanwhile
+    ...
+}
+Future<string> a = fetch(client, "/a");        // runs until its first wait, then returns
+string page = await a;
+
+Future<long> crunch(long[] xs) { ... }        // parallel CPU work: a task on the pool
+
+string[] pages = await all([fetch(client, "/a"), fetch(client, "/b")]);
+string? quick = await fetch(client, "/slow").timeout(100);
+
 chan<int> c = chan<int>(16);           // buffered; chan<int>() is unbuffered
 Future<void> producer() { for i in 0..10 { c.send(i); } c.close(); }
 for v in c { print(v); }
@@ -191,13 +203,17 @@ shared ref struct Counter {            // may cross threads
 }
 ```
 
+- `async` is for waiting, `Future<T>` functions for parallel CPU work. Both calls return a `Future<T>`; `await` gives the `T`.
+- An `async` call runs on the calling thread, at once, until it first waits; then the call returns. Its thread switches between its async calls only where they wait, so they never run in parallel with each other or their caller: anything, plain `ref struct`s and slices included, may be passed in, captured or returned, without `shared` or `lock`. Its `Future` stays on that thread (a compile error where the type shows it, a runtime panic elsewhere). Code that isn't an async call and awaits (main) runs the thread's async calls until it gets its value. A pool task's async calls stay on its worker. A host run loop drives them through `mxy_async_run` and `mxy_async_fd`. Without fibers an async call runs to its end inside the call.
+- `all(fs)`, `race(fs)` and `f.timeout(ms)` combine Futures of either kind; race's losers and a timed-out Future are cancelled.
+- `await f()?` is `(await f())?`.
 - `Future<T>` calls run on a work-stealing pool sized to the CPU count (`MOXY_THREADS` to override), not one thread each.
 - Values crossing into a future or a channel are marked thread-shared (memory design, layer 2).
 - A plain `ref struct` can't be sent to another thread; a `shared ref struct` can. Its fields are written only inside `lock (obj) { ... }`, where `obj` is the variable the field is reached through; so is a value method called on a struct field, which receives it by address. A field holding a counted value (string, list, map, closure, object, or a value holding one, or a type parameter) is also read only inside that lock, since another thread may replace it and free the old value. Plain scalar fields may be read without the lock, as a data race in C's sense. Each is a compile error with a fix-it.
 - `atomic` fields (integers, `bool`, C pointers) of a `shared ref struct` are read and written without a lock, each access one sequentially consistent `__atomic` builtin; `+= -= &= |= ^= ++ --` are single read-modify-writes and the other compound assignments are errors.
 - Not checked: raw pointers into a shared object used after its lock, a global named by `lock` that another thread reassigns, plain scalar fields read racily, deadlocks. The exact rule is in [Sharing between threads](../book/reference.md#sharing-between-threads).
-- Dropping a `Future` cancels it: `await`, channel operations and `cancelled()` checks in the callee return early.
-- `std/io` and `std/net` operations called inside a future park the task on the pool's event loop (kqueue, epoll, IOCP) instead of blocking the thread.
+- Dropping a `Future` cancels it: `await`, channel operations and `cancelled()` checks in the callee return early. This holds for async calls too, so an async call made as a statement stops at its first wait (a warning), unlike JavaScript's fire-and-forget; when `main` returns the program ends.
+- `std/net` operations and `sleep_ms` called inside a future or an async call park it on the shared poller (kqueue, epoll, WSAPoll) and timer threads instead of blocking the thread.
 
 ## Simpler concurrency (decided 2026-12-01)
 

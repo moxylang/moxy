@@ -1,0 +1,2 @@
+panic: an async call's Future crossed into another thread (passed to future first); it stays on the thread that called it
+  at tests/async/astray.mxy:16:5
