@@ -12,7 +12,7 @@ Rules for the whole roadmap:
 
 Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 
-**Feature freeze (2026-12-01).** The language is complete once the open items in Phases 1–6 land (gates, async, actors, parallel helpers, richer patterns, tests in source). After that, no new syntax or semantics before 1.0: work goes to Phase 8, stability, production quality, performance and resource use.
+**Feature freeze (2026-12-01), reached the same day.** Gates, async, actors, parallel helpers, richer patterns and tests in source have all landed. After that, no new syntax or semantics before 1.0: work goes to Phase 8, stability, production quality, performance and resource use.
 
 ## Phase 0: stability
 
@@ -140,8 +140,8 @@ Built on generics, interfaces and slices. Each module has tests and runs under t
 
 Simpler concurrency (decided 2026-12-01, after reviewing JS/Swift async, Elixir and GCD): waiting is `async`, state owned by one thread of control is an `actor`, parallel work is explicit.
 
-- [ ] `async T f()`: runs on the calling thread like a JS promise (synchronously until its first wait, then resumes as a fiber on the same thread). Any value may be passed, including plain `ref struct`s; no crossing checks, no locks. `Future<T>` functions stay the way to run CPU work in parallel.
-- [ ] `await f()?` means `(await f())?`. `await all(fs)`, `await race(fs)`, `f.timeout(ms)`.
+- [x] `async T f()`: runs on the calling thread like a JS promise (synchronously until its first wait, then resumes as a fiber on the same thread). Any value may be passed, including plain `ref struct`s; no crossing checks, no locks. `Future<T>` functions stay the way to run CPU work in parallel. Built as specified; an async `Future` is bound to its thread (compile error where visible, panic otherwise). Without fibers (tcc, `-DMXY_NO_FIBERS`) the body runs to completion inside the call. Host run loops can drive it through `mxy_async_run`/`mxy_async_fd`.
+- [x] `await f()?` means `(await f())?`. `await all(fs)`, `await race(fs)`, `f.timeout(ms)`.
 - [x] `actor` types (Elixir's GenServer, GCD's serial queue): each actor handles one message at a time, in order, on the pool. A `void` method called from outside returns at once (cast); any other returns a `Future` (call). Fields need no lock and no `shared`. Arguments follow the crossing rules; actors themselves cross freely. Not reentrant: a message that awaits keeps its actor busy, and actors awaiting each other in a cycle panic with every await's place (cycles through tasks or channels aren't detected). Messages are never cancelled. An idle actor costs its object (74 bytes with one `long` field, arm64 macOS); a cast costs about 150 to 250 ns end to end from one sender, a call's round trip about 5 µs from `main` and 2.8 µs between actors (machine loaded, load average 15 to 30): the round trips are thread wakeups, and a spin-before-park could cut them later.
 - [x] Crash isolation: a panic inside an actor message fails that call (its `await` gets an error) instead of ending the program, and the actor keeps serving. Supervisors and restart policies come later, in std. `await` re-raises the panic with both places; `f.result()` gives it as an `Err`; a failed cast is printed. Caught with setjmp/longjmp: what the unwound frames held leaks (the debug leak report says so), gates opened inside are closed, and a panic while holding a lock stays fatal. Panics in pool tasks and async calls an actor started, and memory faults, stay fatal.
 - [x] GCD-style parallel helpers: `parallel for i in 0..n { }`, `xs.par_map(f)`, and `spawn { ... }` returning a `Future`. The body writes outside only as `out[i] = ...` by its loop variable; panics stop the loop and are raised in the caller, and `spawn` blocks fail their Future like actor calls. A 1600x1000 Mandelbrot: 1061 ms sequential, about 185 ms with `parallel for` or `par_map` on 10 cores under load. Loops under about 50 µs stay on the calling thread.
