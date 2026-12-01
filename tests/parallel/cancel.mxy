@@ -16,14 +16,24 @@ Future<void> crunch(Progress p, int n) {
 
 void start_and_drop(Progress p) {
     Future<void> f = crunch(p, 2000000);
-    sleep_ms(50);
+    // cancel once the loop is under way; a fixed delay could end before a slow
+    // build (ThreadSanitizer) started the task, which a cancel then skips
+    while (p.done == 0) { sleep_ms(1); }
+    sleep_ms(20);
 } // f goes here: crunch is cancelled
 
 int main() {
     Progress p = Progress{};
     start_and_drop(p);
-    sleep_ms(1000);
+    // the chunks already running finish; wait until they have, however slow
+    // the build, then check that nothing more starts
     long a = p.done;
+    long before = -1;
+    while (a != before) {
+        before = a;
+        sleep_ms(300);
+        a = p.done;
+    }
     sleep_ms(1000);
     long b = p.done;
     print(a > 0, a == b, b < 2000000);
