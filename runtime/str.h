@@ -36,9 +36,7 @@ MXY_FN mxy_str mxy_str_from(const char *p) {
 /* takes ownership of the buffer's bytes */
 MXY_FN mxy_str mxy_str_from_buf(mxy_buf *b) {
     mxy_str s = mxy_str_fromn(b->data ? b->data : "", b->len);
-    free(b->data);
-    b->data = NULL;
-    b->len = b->cap = 0;
+    mxy_buf_drop(b);
     return s;
 }
 

@@ -1,0 +1,39 @@
+// integers format without printf; interpolations start in a stack buffer and spill to the heap
+#include <limits.h>
+
+void main() {
+    long lo = LONG_MIN;
+    long hi = LONG_MAX;
+    unsigned long uhi = ULONG_MAX;
+    int imin = INT_MIN;
+    unsigned u = UINT_MAX;
+    short s = -32768;
+    unsigned char uc = 255;
+    signed char sc = -128;
+    long long ll = LLONG_MIN;
+    unsigned long long ull = ULLONG_MAX;
+    print("\(lo) \(hi) \(uhi)");
+    print("\(imin) \(u) \(s) \(uc) \(sc)");
+    print("\(ll) \(ull)");
+    print("\(0) \(-1) \(7) \(10) \(-10) \(1000000)");
+    int[] xs = [0, -5, 42];
+    print("\(xs)");
+
+    string small = "w\(12)";
+    assert(small == "w12" && small.len == 3);
+    // 63 bytes fit the stack buffer with its terminator; 64 and more move to the heap
+    string a = "a".repeat(62);
+    string fit = "\(a)\(1)";
+    assert(fit.len == 63);
+    string spill = "\(a)\(12)";
+    assert(spill.len == 64 && spill[63] == '2');
+    string big = "\(a)\(a)\(a)\(lo)";
+    assert(big.len == 62 * 3 + 20);
+    print(big);
+    string empty = "\("")";
+    assert(empty == "" && empty.len == 0);
+    for i in 0..3 {
+        string t = "item \(i * -7) of \(uhi)";
+        print(t);
+    }
+}

@@ -222,18 +222,39 @@ MXY_INLINE uint64_t mxy_hash_bytes(const void *p, size_t n) {
     return h;
 }
 
-/* growable byte buffer used for formatting */
+/* growable byte buffer used for formatting. A negative cap means data is the
+   caller's storage (MXY_BUF_ON, a stack array) of -cap bytes, never freed: it
+   moves to the heap only if it outgrows that, so a short interpolation
+   allocates nothing but its result */
 typedef struct {
     char *data;
     int64_t len;
     int64_t cap;
 } mxy_buf;
 
+#define MXY_BUF_ON(arr) {(arr), 0, -(int64_t)sizeof(arr)}
+
+MXY_INLINE int64_t mxy_buf_room(const mxy_buf *b) { return (b->cap < 0 ? -b->cap : b->cap) - b->len; }
+
+/* frees the heap storage, if any (a buffer on the caller's storage has none) */
+MXY_INLINE void mxy_buf_drop(mxy_buf *b) {
+    if (b->cap > 0) free(b->data);
+    b->data = NULL;
+    b->len = b->cap = 0;
+}
+
 MXY_FN void mxy_buf_reserve(mxy_buf *b, int64_t extra) {
-    if (b->len + extra + 1 <= b->cap) return;
-    int64_t cap = b->cap ? b->cap : 64;
+    int64_t have = b->cap < 0 ? -b->cap : b->cap;
+    if (b->len + extra + 1 <= have) return;
+    int64_t cap = have > 64 ? have : 64;
     while (cap < b->len + extra + 1) cap *= 2;
-    b->data = (char *)mxy_realloc(b->data, (size_t)cap);
+    if (b->cap < 0) {
+        char *p = (char *)mxy_alloc((size_t)cap);
+        if (b->len) memcpy(p, b->data, (size_t)b->len);
+        b->data = p;
+    } else {
+        b->data = (char *)mxy_realloc(b->data, (size_t)cap);
+    }
     b->cap = cap;
 }
 
@@ -248,17 +269,21 @@ MXY_FN void mxy_buf_puts(mxy_buf *b, const char *s) { mxy_buf_put(b, s ? s : "(n
 
 MXY_FN void mxy_buf_putc(mxy_buf *b, char c) { mxy_buf_put(b, &c, 1); }
 
+/* formats into the space already there, and only runs vsnprintf again when it didn't fit */
 MXY_FN void mxy_buf_printf(mxy_buf *b, const char *fmt, ...) {
     va_list ap, cp;
     va_start(ap, fmt);
     va_copy(cp, ap);
-    int n = vsnprintf(NULL, 0, fmt, cp);
-    va_end(cp);
-    if (n > 0) {
+    mxy_buf_reserve(b, 32);
+    int64_t room = mxy_buf_room(b);
+    int n = vsnprintf(b->data + b->len, (size_t)room, fmt, ap);
+    if (n >= room) {
         mxy_buf_reserve(b, n);
-        vsnprintf(b->data + b->len, (size_t)n + 1, fmt, ap);
-        b->len += n;
+        vsnprintf(b->data + b->len, (size_t)n + 1, fmt, cp);
     }
+    if (n > 0) b->len += n;
+    else b->data[b->len] = '\0';
+    va_end(cp);
     va_end(ap);
 }
 
