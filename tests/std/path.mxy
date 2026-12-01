@@ -1,0 +1,19 @@
+// std/path: join, parent, name, extension, stem, normalize
+#include "std/path.mxy"
+
+string show(string? s) { return s == null ? "null" : "'" + s + "'"; }
+
+void main() {
+    print(path_join("a", "b"), path_join("a/", "b"), path_join("", "b"), path_join("a", ""), path_join("a", "/b"));
+    print(path_join_all(["x", "y", "z.txt"]));
+    print(show(path_parent("/a/b.txt")), show(path_parent("/a")), show(path_parent("/")), show(path_parent("a")), show(path_parent("")), show(path_parent("a/b/")));
+    print(show(path_file_name("/a/b.txt")), show(path_file_name("a/b/")), show(path_file_name("/")), show(path_file_name("a/..")), show(path_file_name("")));
+    print(show(path_extension("x.tar.gz")), show(path_extension(".bashrc")), show(path_extension("a.")), show(path_extension("dir.d/file")));
+    print(show(path_stem("x.tar.gz")), show(path_stem(".bashrc")), show(path_stem("/a/b")));
+    print(path_with_extension("a/b.txt", "md"), path_with_extension("a/b", "md"), path_with_extension("a/b.txt", ""));
+    PathSplit s = path_split("/usr/lib/libc.so");
+    print(s.dir, s.name);
+    print(path_components("/a//b/c/"));
+    print(path_normalize("a/./b/../c"), path_normalize("/a/../.."), path_normalize("../a/.."), path_normalize(""), path_normalize("a//b/"), path_normalize("/"), path_normalize("../../x"));
+    print(path_is_abs("/a"), path_is_abs("a"), path_is_abs(""));
+}

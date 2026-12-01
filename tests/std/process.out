@@ -1,0 +1,40 @@
+exit 0 true hi there a'b"c $HOME *
+ 0
+exit 3
+signal 9 false 137
+out
+ err
+
+2 0
+true 1048576 exit 0
+uno-two
+
+[parent]
+ []
+
+ONLY=x
+
+true exit 0
+first
+second
+
+true
+0 exit 0
+oops
+
+["apple", "fig", "pear"]
+exit 0 exit 0
+["a", "b"] true
+true true
+signal 9 true
+signal 15
+true not found: moxy-no-such-program
+true true
+before
+from child
+after
+1 true
+true 1
+true true
+via run
+

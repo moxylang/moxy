@@ -1,0 +1,111 @@
+// std/fs: files, directories, metadata, walking, copy, rename, errors, temp names
+#include "std/fs.mxy"
+#include "std/clock.mxy"
+
+string kind(fs::FileKind k) {
+    match k {
+        File => return "file",
+        Dir => return "dir",
+        Symlink => return "link",
+        Other => return "other",
+    }
+}
+
+string tag(IoError e) {
+    match e {
+        NotFound(p) => return "NotFound",
+        Permission(p) => return "Permission",
+        Exists(p) => return "Exists",
+        NotDir(p) => return "NotDir",
+        IsDir(p) => return "IsDir",
+        NotEmpty(p) => return "NotEmpty",
+        Other(c, m) => return "Other",
+    }
+}
+
+Result<void, IoError> run(string root) {
+    string a = path_join(root, "a");
+    fs::mkdir_all(path_join(a, "b/c"))?;
+    fs::mkdir_all(path_join(a, "b/c"))?; // already there: fine
+    fs::write_text(path_join(a, "one.txt"), "hello\n")?;
+    fs::write_text(path_join(a, "b/two.txt"), "two")?;
+    fs::write_text(path_join(a, "b/c/three.md"), "three")?;
+    fs::append_text(path_join(a, "one.txt"), "world\n")?;
+    print(fs::read_text(path_join(a, "one.txt"))?);
+
+    // metadata
+    fs::Metadata m = fs::metadata(path_join(a, "one.txt"))?;
+    print(m.size, m.is_file(), m.is_dir(), kind(m.kind));
+    long long now = now_ms();
+    assert(m.mtime_ms > now - 60000 && m.mtime_ms < now + 60000);
+    print(fs::is_dir(a), fs::is_file(a), fs::exists(a), fs::exists(path_join(a, "nope")));
+
+    // read_dir is sorted and has kinds
+    fs::DirEntry[] top = fs::read_dir(a)?;
+    for e in top { print(e.name, kind(e.kind), e.depth); }
+
+    // walk: everything, then depth-limited, then filtered
+    fs::DirEntry[] all = fs::walk_all(a)?;
+    for e in all { print(e.depth, e.path.slice(root.len, e.path.len), kind(e.kind)); }
+    print(fs::walk(a, 1, (fs::DirEntry e) => true)?.len);
+    fs::DirEntry[] md = fs::walk(a, -1, (fs::DirEntry e) => e.kind == fs::FileKind::Dir || e.name.ends_with(".md"))?;
+    for e in md { print(e.name); }
+    fs::DirEntry[] pruned = fs::walk(a, -1, (fs::DirEntry e) => e.name != "b")?;
+    print(pruned.len);
+
+    // copy and rename
+    long long n = fs::copy(path_join(a, "one.txt"), path_join(a, "copy.txt"))?;
+    print(n, fs::read_text(path_join(a, "copy.txt"))? == fs::read_text(path_join(a, "one.txt"))?);
+    fs::rename(path_join(a, "copy.txt"), path_join(a, "moved.txt"))?;
+    print(fs::exists(path_join(a, "copy.txt")), fs::exists(path_join(a, "moved.txt")));
+    fs::write_text(path_join(a, "target.txt"), "old")?;
+    fs::rename(path_join(a, "moved.txt"), path_join(a, "target.txt"))?; // replaces
+    print(fs::read_text(path_join(a, "target.txt"))?.len);
+
+    // bytes round trip
+    u8[] bytes = [];
+    for (int i = 0; i < 20000; i++) { bytes.push((u8)(i * 7)); }
+    bytes.push(0);
+    bytes.push(255);
+    fs::write_bytes(path_join(a, "bin"), bytes)?;
+    u8[] back = fs::read_bytes(path_join(a, "bin"))?;
+    print(back.len, back == bytes);
+    fs::append_bytes(path_join(a, "bin"), bytes[0..4])?;
+    print(fs::read_bytes(path_join(a, "bin"))?.len);
+
+    // removal
+    fs::remove(path_join(a, "target.txt"))?;
+    print(fs::exists(path_join(a, "target.txt")));
+    fs::remove(path_join(a, "b/c/three.md"))?;
+    fs::remove(path_join(a, "b/c"))?;
+    return Ok();
+}
+
+void main() {
+    string root = fs::make_temp_dir("moxyfs").unwrap();
+    Result<void, IoError> r = run(root);
+    assert(r.is_ok());
+
+    // errors are typed
+    string nope = path_join(root, "nope/x");
+    print(tag(fs::read_text(nope).error()), tag(fs::mkdir(path_join(root, "a")).error()), tag(fs::mkdir(nope).error()));
+    print(tag(fs::remove(path_join(root, "a")).error()), tag(fs::read_text(path_join(root, "a")).error()));
+    print(tag(fs::mkdir(path_join(root, "a/one.txt/x")).error()));
+    print(fs::read_text(nope).error() == IoError::NotFound(nope));
+    print("\(fs::read_text(nope).error())".starts_with("not found: "));
+    print(fs::remove_all(nope).is_err());
+    print(fs::make_temp_dir("x").unwrap() != fs::make_temp_dir("x").unwrap());
+    string tf = fs::make_temp_file("moxyfile").unwrap();
+    print(fs::is_file(tf), fs::metadata(tf).unwrap().size);
+    fs::remove(tf).unwrap();
+
+    // working directory
+    string cwd = fs::current_dir().unwrap();
+    fs::set_current_dir(root).unwrap();
+    print(fs::is_dir("a"), fs::absolute("a/../a/b").unwrap().ends_with("/a/b"));
+    fs::set_current_dir(cwd).unwrap();
+    print(fs::current_dir().unwrap() == cwd);
+
+    fs::remove_all(root).unwrap();
+    print(fs::exists(root));
+}

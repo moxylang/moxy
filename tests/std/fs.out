@@ -1,0 +1,34 @@
+hello
+world
+
+12 true false file
+true false true false
+b dir 1
+one.txt file 1
+1 /a/b dir
+2 /a/b/c dir
+3 /a/b/c/three.md file
+2 /a/b/two.txt file
+1 /a/one.txt file
+2
+b
+c
+three.md
+1
+12 true
+false true
+12
+20002 true
+20006
+false
+NotFound Exists NotFound
+NotEmpty IsDir
+NotDir
+true
+true
+true
+true
+true 0
+true true
+true
+false

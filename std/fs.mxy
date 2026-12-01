@@ -1,0 +1,315 @@
+// std/fs.mxy — files and directories
+//
+// Everything that can fail returns Result<T, IoError> (std/ioerror.mxy). Path
+// string handling is in std/path.mxy, which this includes.
+//
+//     #include "std/fs.mxy"
+//     fs::mkdir_all("out/logs")?;
+//     fs::write_text("out/logs/a.txt", "hi")?;
+//     for e in fs::read_dir("out/logs")? { print(e.name, e.kind); }
+//     fs::remove_all("out")?;
+//
+// Symlinks are never followed by walk and remove_all. Windows paths use the ANSI
+// code page (see std/fssys.mxy).
+#include "std/ioerror.mxy"
+#include "std/path.mxy"
+#include "std/fssys.mxy"
+
+namespace fs {
+    enum FileKind { File, Dir, Symlink, Other }
+
+    struct Metadata {
+        long long size;
+        long long mtime_ms; // modification time, milliseconds since the Unix epoch
+        int mode; // permission bits (st_mode & 07777; on Windows only a rough guide)
+        FileKind kind;
+    }
+
+    impl Metadata {
+        bool is_file() { return self.kind == FileKind::File; }
+        bool is_dir() { return self.kind == FileKind::Dir; }
+        bool is_symlink() { return self.kind == FileKind::Symlink; }
+    }
+
+    // one entry of a directory listing or a walk
+    struct DirEntry {
+        string name;
+        string path; // the directory given, joined with the name
+        FileKind kind; // not followed through symlinks
+        int depth; // 1 for the children of the directory given to read_dir or walk
+    }
+
+    FileKind kind_of(int k) {
+        if (k == 0) { return FileKind::File; }
+        if (k == 1) { return FileKind::Dir; }
+        if (k == 2) { return FileKind::Symlink; }
+        return FileKind::Other;
+    }
+
+    Result<Metadata, IoError> stat_with(string path, bool follow) {
+        long long size = 0;
+        long long mtime = 0;
+        int mode = 0;
+        int kind = 3;
+        int err = std_fs_stat(path, follow ? 1 : 0, &size, &mtime, &mode, &kind);
+        if (err != 0) { return Err(io_error(err, path)); }
+        return Ok(Metadata{ .size = size, .mtime_ms = mtime, .mode = mode, .kind = kind_of(kind) });
+    }
+
+    // size, modification time, permissions and kind; follows symlinks
+    Result<Metadata, IoError> metadata(string path) { return stat_with(path, true); }
+
+    // the same for the link itself
+    Result<Metadata, IoError> symlink_metadata(string path) { return stat_with(path, false); }
+
+    bool exists(string path) { return metadata(path).is_ok(); }
+
+    bool is_file(string path) {
+        Result<Metadata, IoError> m = metadata(path);
+        return m.is_ok() && m.unwrap().is_file();
+    }
+
+    bool is_dir(string path) {
+        Result<Metadata, IoError> m = metadata(path);
+        return m.is_ok() && m.unwrap().is_dir();
+    }
+
+    // ---- directories ----
+
+    // the entries of a directory, sorted by name, without "." and ".."
+    Result<DirEntry[], IoError> read_dir(string path) {
+        int err = 0;
+        StdDir *d = std_fs_opendir(path, &err);
+        if (d == null) { return Err(io_error(err, path)); }
+        string[] names = [];
+        while (true) {
+            const char *n = std_fs_readdir(d);
+            if (n == null) { break; }
+            string name = string(n);
+            if (name == "." || name == "..") { continue; }
+            names.push(name);
+        }
+        std_fs_closedir(d);
+        names.sort();
+        DirEntry[] out = [];
+        for (long i = 0; i < names.len; i++) {
+            string full = path_join(path, names[i]);
+            Result<Metadata, IoError> m = symlink_metadata(full);
+            FileKind k = FileKind::Other;
+            if (m.is_ok()) { k = m.unwrap().kind; }
+            out.push(DirEntry{ .name = names[i], .path = full, .kind = k, .depth = 1 });
+        }
+        return Ok(out);
+    }
+
+    void walk_into(string root, int depth, int max_depth, fn(DirEntry) -> bool keep, DirEntry[] *out) {
+        Result<DirEntry[], IoError> r = read_dir(root);
+        if (r.is_err()) { return; }
+        DirEntry[] entries = r.unwrap();
+        for (long i = 0; i < entries.len; i++) {
+            DirEntry e = DirEntry{ .name = entries[i].name, .path = entries[i].path, .kind = entries[i].kind, .depth = depth };
+            if (!keep(e)) { continue; }
+            (*out).push(e);
+            if (e.kind == FileKind::Dir && (max_depth < 0 || depth < max_depth)) {
+                walk_into(e.path, depth + 1, max_depth, keep, out);
+            }
+        }
+    }
+
+    // every entry under `root`, depth first with parents before their children and
+    // names sorted. `max_depth` 1 lists only the children; -1 has no limit. An entry
+    // for which `keep` is false is left out, and a directory is not entered. A
+    // subdirectory that cannot be read is skipped; `root` itself must be readable.
+    Result<DirEntry[], IoError> walk(string root, int max_depth, fn(DirEntry) -> bool keep) {
+        Result<DirEntry[], IoError> first = read_dir(root);
+        if (first.is_err()) { return first; }
+        DirEntry[] out = [];
+        walk_into(root, 1, max_depth, keep, &out);
+        return Ok(out);
+    }
+
+    // everything under `root`, no limit and no filter
+    Result<DirEntry[], IoError> walk_all(string root) {
+        return walk(root, -1, (DirEntry e) => true);
+    }
+
+    // creates one directory; the parent must exist
+    Result<void, IoError> mkdir(string path) {
+        int err = std_fs_mkdir(path);
+        if (err != 0) { return Err(io_error(err, path)); }
+        return Ok();
+    }
+
+    // creates a directory and any missing parents; fine if it already exists
+    Result<void, IoError> mkdir_all(string path) {
+        if (path.len == 0 || is_dir(path)) { return Ok(); }
+        string? parent = path_parent(path);
+        if (parent != null && parent.len > 0) { mkdir_all(parent)?; }
+        int err = std_fs_mkdir(path);
+        if (err != 0 && !(err == EEXIST && is_dir(path))) { return Err(io_error(err, path)); }
+        return Ok();
+    }
+
+    // deletes a file, a symlink or an empty directory
+    Result<void, IoError> remove(string path) {
+        Result<Metadata, IoError> m = symlink_metadata(path);
+        if (m.is_err()) { return Err(m.error()); }
+        int err = m.unwrap().is_dir() ? std_fs_rmdir(path) : std_fs_unlink(path);
+        if (err != 0) { return Err(io_error(err, path)); }
+        return Ok();
+    }
+
+    // deletes a file, or a directory with everything in it. Symlinks are removed, not
+    // followed. A path that does not exist is NotFound
+    Result<void, IoError> remove_all(string path) {
+        Result<Metadata, IoError> m = symlink_metadata(path);
+        if (m.is_err()) { return Err(m.error()); }
+        if (m.unwrap().is_dir()) {
+            DirEntry[] entries = read_dir(path)?;
+            for (long i = 0; i < entries.len; i++) { remove_all(entries[i].path)?; }
+        }
+        return remove(path);
+    }
+
+    // moves or renames; an existing destination file is replaced
+    Result<void, IoError> rename(string from, string to) {
+        int err = std_fs_rename(from, to);
+        if (err != 0) { return Err(io_error(err, from)); }
+        return Ok();
+    }
+
+    // copies a file (contents and permission bits) and returns the bytes copied
+    Result<long long, IoError> copy(string from, string to) {
+        long long n = 0;
+        int which = 0;
+        int err = std_fs_copy(from, to, &n, &which);
+        if (err != 0) { return Err(io_error(err, which == 0 ? from : to)); }
+        return Ok(n);
+    }
+
+    // ---- file contents ----
+
+    Result<string, IoError> read_text(string path) {
+        if (is_dir(path)) { return Err(IoError::IsDir(path)); }
+        int ok = 0;
+        string data = mxy_read_file(path, &ok);
+        if (!ok) { return Err(io_last_error(path)); }
+        return Ok(data);
+    }
+
+    Result<void, IoError> write_with(string path, string data, const char *mode) {
+        if (!mxy_write_file(path, data, mode)) { return Err(io_last_error(path)); }
+        return Ok();
+    }
+
+    // creates or replaces the file
+    Result<void, IoError> write_text(string path, string data) { return write_with(path, data, "wb"); }
+
+    Result<void, IoError> append_text(string path, string data) { return write_with(path, data, "ab"); }
+
+    Result<u8[], IoError> read_bytes(string path) {
+        if (is_dir(path)) { return Err(IoError::IsDir(path)); }
+        FILE *f = fopen(path, "rb");
+        if (f == null) { return Err(io_last_error(path)); }
+        u8[] out = [];
+        u8 chunk[8192];
+        while (true) {
+            size_t n = fread(chunk, 1, sizeof(chunk), f);
+            if (n == 0) { break; }
+            for (size_t i = 0; i < n; i++) { out.push(chunk[i]); }
+        }
+        bool bad = ferror(f) != 0;
+        fclose(f);
+        if (bad) { return Err(IoError::Other(EIO, "read failed")); }
+        return Ok(out);
+    }
+
+    Result<void, IoError> write_bytes_with(string path, u8[..] data, const char *mode) {
+        FILE *f = fopen(path, mode);
+        if (f == null) { return Err(io_last_error(path)); }
+        u8 chunk[8192];
+        long i = 0;
+        bool bad = false;
+        while (i < data.len && !bad) {
+            size_t n = 0;
+            while (n < sizeof(chunk) && i < data.len) { chunk[n] = data[i]; n++; i++; }
+            if (fwrite(chunk, 1, n, f) != n) { bad = true; }
+        }
+        int err = errno;
+        if (fclose(f) != 0) { bad = true; }
+        if (bad) { return Err(io_error(err, path)); }
+        return Ok();
+    }
+
+    Result<void, IoError> write_bytes(string path, u8[..] data) { return write_bytes_with(path, data, "wb"); }
+
+    Result<void, IoError> append_bytes(string path, u8[..] data) { return write_bytes_with(path, data, "ab"); }
+
+    // ---- the working directory and temporary files ----
+
+    Result<string, IoError> current_dir() {
+        char buf[4096];
+        int err = std_fs_getcwd(buf, sizeof(buf));
+        if (err != 0) { return Err(io_error(err, ".")); }
+        return Ok(string(buf));
+    }
+
+    Result<void, IoError> set_current_dir(string path) {
+        int err = std_fs_chdir(path);
+        if (err != 0) { return Err(io_error(err, path)); }
+        return Ok();
+    }
+
+    // the system's temporary directory ($TMPDIR, $TEMP or $TMP, else /tmp)
+    string temp_dir() {
+        const char *names[3] = { "TMPDIR", "TEMP", "TMP" };
+        for (int i = 0; i < 3; i++) {
+            const char *v = getenv(names[i]);
+            if (v != null && *v != 0) { return string(v); }
+        }
+#ifdef _WIN32
+        return "C:\\Windows\\Temp";
+#else
+        return "/tmp";
+#endif
+    }
+
+    int temp_counter = 0;
+
+    string temp_name(string prefix) {
+        temp_counter = temp_counter + 1;
+        long long t = (long long)time(null) * 1000003LL + (long long)clock();
+        return prefix + string(std_fs_pid()) + "-" + string(t % 1000000007LL) + "-" + string(temp_counter);
+    }
+
+    // creates a new, empty directory under temp_dir() and returns its path; remove_all it when done
+    Result<string, IoError> make_temp_dir(string prefix) {
+        string base = temp_dir();
+        for (int tries = 0; tries < 100; tries++) {
+            string p = path_join(base, temp_name(prefix));
+            int err = std_fs_mkdir(p);
+            if (err == 0) { return Ok(p); }
+            if (err != EEXIST) { return Err(io_error(err, p)); }
+        }
+        return Err(IoError::Exists(base));
+    }
+
+    // creates a new, empty file under temp_dir() and returns its path
+    Result<string, IoError> make_temp_file(string prefix) {
+        string base = temp_dir();
+        for (int tries = 0; tries < 100; tries++) {
+            string p = path_join(base, temp_name(prefix));
+            int err = std_fs_create_new(p);
+            if (err == 0) { return Ok(p); }
+            if (err != EEXIST) { return Err(io_error(err, p)); }
+        }
+        return Err(IoError::Exists(base));
+    }
+
+    // a relative path made absolute against the working directory, with . and .. resolved lexically
+    Result<string, IoError> absolute(string path) {
+        if (path_is_abs(path)) { return Ok(path_normalize(path)); }
+        string cwd = current_dir()?;
+        return Ok(path_normalize(path_join(cwd, path)));
+    }
+}
