@@ -37,6 +37,7 @@ keyword = "auto" | "break" | "case" | "char" | "const" | "continue"
      match in await defer namespace using ref shared weak unowned strong atomic fn
      map Result Future chan select lock Ok Err Some None impl interface dyn
      self Self,
+     "test" at file scope before a STRING and "{" (2),
      "type" after '@', "timeout" in a select arm, and "_" / "default" /
      "else" in patterns.
    "static" before "for" or "if" starts compile-time reflection (6a). *)
@@ -53,14 +54,20 @@ DIRECTIVE = "#" { any } newline ;
                continues it; comments inside are skipped *)
 
 (* Comments are // to end of line and /* ... */. A /// line or a /** */ block
-   directly above a declaration is a documentation comment for `moxy doc`; to
-   the parser it is an ordinary comment. On top of the C
+   directly above a declaration is a documentation comment for `moxy doc`, and
+   its ```moxy fences are examples run by `moxy test`; to the parser it is an
+   ordinary comment. On top of the C
    punctuation, Moxy adds  ..  ..=  =>  ::  |>  ??  ?.  and  @ . *)
 
 
 (* ---- 2. Program and top level -------------------------------------- *)
 
-program   = { top_item } ;
+program   = { top_item | test_block } ;
+
+test_block = "test" STRING block ;
+            (* file scope only, not inside a namespace; the STRING has no
+               interpolation. `moxy test` keeps the blocks of the file it was
+               given; every other command parses them and leaves them out *)
 
 top_item  = DIRECTIVE
           | ";"

@@ -106,7 +106,7 @@ Projects:
 ```sh
 moxy new app && cd app          # src/main.mxy, tests/, moxy.yaml
 moxy run                        # build and run
-moxy test                       # run everything in tests/
+moxy test                       # tests/, test blocks and doc examples
 moxy build --release
 moxy install --prefix ~/.local
 ```
@@ -274,7 +274,7 @@ dependencies:
 | `moxy remove <name>`, `moxy update` | remove or refresh dependencies |
 | `moxy build [--release] [--cycles] [--target t]` | build `src/main.mxy` (bin) or `src/lib.mxy` (lib) |
 | `moxy run [--release] [--cycles] [-- args]` | build and run |
-| `moxy test [--cycles] [--target t]` | run `tests/` (only built, not run, for a target this machine can't run) |
+| `moxy test [--cycles] [--target t] [--filter text]` | run `tests/`, the test blocks and doc examples in `src/` (only built, not run, for a target this machine can't run) |
 | `moxy clean [--cache] [--dry-run]` | remove `build/`; `--cache` also empties `~/.cache/moxy`; `--dry-run` shows what would go and its size |
 | `moxy install [--prefix dir]`, `moxy task <name>` | housekeeping |
 
@@ -288,7 +288,7 @@ A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). Libr
 
 ## Testing
 
-`moxy test` runs every `.mxy` file under `tests/` (and any `*.test.mxy` file) that has a `main`:
+`moxy test` runs every `.mxy` file under `tests/` (and any `*.test.mxy` file) that has a `main`, then test blocks and doc examples:
 
 | Next to `name.mxy` | Meaning |
 |---|---|
@@ -298,6 +298,21 @@ A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). Libr
 | `name.err` | compilation must fail with each listed message |
 | `name.stderr` | standard error must contain each listed line (with `name.code`, checks a failed `assert` or a panic) |
 | `name.fix` | `moxy fix` must print exactly this diff and these suggestions, and the fixed program must pass the same checks |
+
+Tests can also live next to the code. A `test "name" { ... }` block at file scope runs in `moxy test`, in its own process, and sees the file's `static` functions; `moxy build` and `run` leave it out. A ```` ```moxy ```` fence in a `///` doc comment is an example that `moxy doc` shows and `moxy test` compiles and runs (```` ```moxy norun ```` only compiles it):
+
+```c
+/// ```moxy
+/// assert(clamp(5, 0, 3) == 3);
+/// ```
+int clamp(int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x; }
+
+test "below the range" {
+    assert(clamp(-1, 0, 3) == 0);
+}
+```
+
+`moxy test --filter text` runs the tests whose name contains `text`. See [Testing](docs/book/reference.md#testing).
 
 `moxy test --sanitize` runs the tests under AddressSanitizer and UndefinedBehaviorSanitizer. On Linux it also runs LeakSanitizer. `moxy test --cycles` builds them with the cycle collector.
 

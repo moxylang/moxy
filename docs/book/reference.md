@@ -18,6 +18,7 @@ Moxy is C11 plus a small set of additions: managed strings, lists and maps, tagg
 - [Concurrency](#concurrency)
 - [Modules](#modules)
 - [Working with C](#working-with-c)
+- [Testing](#testing)
 - [Targets and platforms](#targets-and-platforms)
 - [Standard library](#standard-library)
 
@@ -1301,9 +1302,57 @@ Moxy parses your C, so it reads only the C it understands. These extensions are 
 | `bool`, `true`, `false` as names | they're keywords, as in C23; rename the variable |
 | inline assembly with operands (`asm("..." : "=r"(x))`) | put it in a C file listed under `sources` in `moxy.yaml` |
 
+## Testing
+
+`moxy test [files|dirs] [--sanitize] [--release] [--cycles] [--target t] [--filter text]` runs three kinds of test.
+
+**Test files.** Every `.mxy` file under a `tests/` directory (or named `*.test.mxy`, or given on the command line) that has a `main` is built and run. It passes if it exits 0, with files next to it adding expectations: `name.out` (exact standard output), `name.code` (exit code), `name.err` (compile errors), `name.warn` (warnings), `name.stderr` (lines standard error must contain), `name.own` (ownership decisions) and `name.fix` (`moxy fix` output). A test also fails if it prints the debug leak report.
+
+**Test blocks.** A `test "name" { ... }` block at file scope is a test written next to the code it tests:
+
+```c
+static int parse_digit(char c) { return c >= '0' && c <= '9' ? c - '0' : -1; }
+
+test "digits" {
+    assert(parse_digit('7') == 7);
+}
+
+test "anything else" {
+    assert(parse_digit('x') == -1, "not a digit");
+}
+```
+
+- `test` is a keyword only at file scope, followed by a string literal and a block; a C function or variable named `test` keeps working. The name is a plain string (no `\(...)`), and blocks can't go inside a namespace. A block under a false `#if` is reported as `ok (left out by #if)`.
+- A block is a function body: it sees the file's `static` functions and globals, and can declare locals, use `defer` and call anything the file can.
+- `moxy test file.mxy` builds the file once, with its blocks, into a binary that runs one block per process: a failed `assert`, a panic or a crash ends that block only, and the next one starts from fresh globals. Each block is reported as `file: name`, with the assert or panic message and its location when it fails, and checked for leaks (the debug leak report) on its own. A file with blocks needs no `main`; when it has one, the main still runs against the file's `.out`, `.code` and `.stderr` files.
+- Only the blocks of the file being tested run. Blocks in files it includes are left out, as they are in every other command: `moxy build`, `run` and `emit` parse them and generate nothing for them, so the program's C has no trace of them. A `static` function that only test blocks call is marked unused in that C, so the C compiler doesn't warn about it.
+- `moxy check` and `moxy lint` check the blocks of the files they are given, so editors show errors inside them.
+- Walking a directory, `moxy test` runs the test files and also every other `.mxy` file that has a test block or a doc example (found by a text scan for a line starting with `test "`, and for ```` ```moxy ```` fences in doc comments). Those other files are built for their blocks only; their `main` is not run. In a project, `moxy test` covers `tests/` and `src/` this way.
+
+**Doc examples.** A ```` ```moxy ```` fence in a `///` or `/** */` comment is an example. `moxy doc` shows it; `moxy test` compiles and runs it:
+
+```c
+/// Clamps `x` to `[lo, hi]`.
+///
+/// ```moxy
+/// assert(clamp(5, 0, 3) == 3);
+/// print(clamp(-1, 0, 3)) // prints: 0
+/// ```
+int clamp(int x, int lo, int hi) { ... }
+```
+
+- An example is a block of statements. It runs as a test block of a program that includes the documented file, so it sees everything that file declares, `static` ones too. Each example is reported as `file:line (doc)`, the line of its opening fence. Errors in an example point at its line in the comment.
+- It passes if it compiles and runs without a failed assert, a panic or a leak. If it has `// prints: text` comments, its standard output must be exactly those texts, one per line, in order.
+- ```` ```moxy norun ```` compiles the example but doesn't run it (code that blocks, needs the network, or exits). `moxy doc` shows it as an ordinary ```` ```moxy ```` fence. Fences with any other language, or none, are ignored.
+- The standard library's examples run with `moxy test --filter "(doc)" std`.
+
+**Options.** `--filter text` runs only the tests whose label contains `text`: a test file's path, `file: block name`, or `file:line (doc)`. Files that can't match are not built. `--sanitize`, `--release`, `--cycles` and `--target` apply to every kind of test; with a `--target` this machine can't run, each binary is only built.
+
+**Cache.** In a project, test files, files with test blocks and the programs built for doc examples each keep a directory under `build/<mode>/cache/tests`, so an unchanged one is run without being rebuilt (see [Incremental builds](#incremental-builds)). An entry goes when its file is deleted, or no longer has the blocks or examples it was built for.
+
 ## Documentation: `moxy doc`
 
-`moxy doc [paths] [-o dir] [--format html|md] [--private]` writes API documentation for the declarations in the given files or directories (default: `src`, else the current directory). A documentation comment is a run of `///` lines or one `/** ... */` block that ends on the line right above the declaration; a blank line in between detaches it. The text is Markdown-flavoured: paragraphs, `- ` lists, fenced code, `#` headings, `` `code` `` and `**bold**`. In `/** */` blocks a leading ` * ` on each line is stripped.
+`moxy doc [paths] [-o dir] [--format html|md] [--private]` writes API documentation for the declarations in the given files or directories (default: `src`, else the current directory). A documentation comment is a run of `///` lines or one `/** ... */` block that ends on the line right above the declaration; a blank line in between detaches it. The text is Markdown-flavoured: paragraphs, `- ` lists, fenced code, `#` headings, `` `code` `` and `**bold**`. A ```` ```moxy ```` fence is an example that `moxy test` runs (see [Testing](#testing)). In `/** */` blocks a leading ` * ` on each line is stripped.
 
 ```c
 /// A point in the plane.
@@ -1328,7 +1377,7 @@ What is documented: functions (with type parameters), structs, `ref struct`s, un
 - **Emit.** After a successful emit, the cache records every `.mxy` file that went into the program with a hash of its contents. The record is valid only for the same compiler binary, build mode, `moxy.yaml` and `moxy.lock` contents, include paths and `-I`/`cflags`/`ldflags`. When it still matches, the compiler does not read the sources again.
 - **C compile.** The C compiler is run with `-MMD -MF`, and the files it read (the generated C, your `.c` sources, and every header outside the system ones) are recorded with their hashes. `cc` runs again only when one of them or the command line changed, so editing a comment that leaves the generated C byte-identical emits but does not compile, and editing a C header compiles but does not emit.
 - **Output.** `Fresh` means nothing ran, `Unchanged` means the emit ran but the C compile did not, `Finished` means the artifact was rebuilt. Libraries cache each object separately and re-archive only when one changed.
-- **Tests.** `moxy test` in a project keeps each test's emitted C and binary in a directory per test under `cache/tests`, so unchanged tests are run without being rebuilt. Tests are always executed. After each run, the entries of tests that no longer exist are removed, and then the least recently used until the rest fit in 256 MB (`MOXY_TEST_CACHE_MB`).
+- **Tests.** `moxy test` in a project keeps each test's emitted C and binary in a directory per test under `cache/tests` (one for each test file, each source file with test blocks, and each file's doc examples), so unchanged tests are run without being rebuilt. Tests are always executed. After each run, the entries of tests that no longer exist (or of files that no longer have test blocks or examples) are removed, and then the least recently used until the rest fit in 256 MB (`MOXY_TEST_CACHE_MB`).
 
 Hashes are 64-bit FNV-1a over file contents: they catch edits, not adversaries. A C compiler that does not accept `-MMD -MF` (gcc and clang do) cannot be used with `build`. `moxy clean` removes the cache with the rest of `build/`. A build that did any work also removes files that a renamed project or a deleted C source left in `build/gen`, the step records and `obj/`. Single-file commands (`moxy run file.mxy`, `moxy build file.mxy`) and tests run outside a project are not cached.
 

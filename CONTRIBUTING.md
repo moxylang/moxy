@@ -56,6 +56,8 @@ Tests live in `tests/`, one directory per area. A test is a `.mxy` file with a `
 
 A test also fails if its program prints the debug leak report (ref objects still alive when `main` returns).
 
+A small check of one function can instead be a `test "name" { ... }` block next to it, or a ```` ```moxy ```` example in its doc comment; `moxy test` runs both. See [Testing](docs/book/reference.md#testing).
+
 A new diagnostic needs a failure test: `tests/fail/<name>.mxy` with the expected message in `<name>.err`. Run one test with `./build/moxy test tests/strings/split.mxy`.
 
 ### Style
