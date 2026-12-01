@@ -185,7 +185,7 @@ void gate_store(Node *target, Node *value, Loc loc) {
     if (!gate_outer_var(s, cur_fn->gates)) return;
     int limit = s->global || (s->decl && (s->decl->flags & F_STATIC)) || (s->owner && s->owner != cur_fn) ? 0 : s->gate;
     gate_need(value, limit, loc);
-    if (lint_mode && type_is_managed(value->type) && strcmp(gate_size_class(value->type), "checked") != 0) {
+    if (lint_mode && value->kind != N_NULL && type_is_managed(value->type) && strcmp(gate_size_class(value->type), "checked") != 0) {
         char *ts = type_str(value->type);
         diag_note(loc, "copy-out: stored into '%s', declared outside the gate (%s, %s)", s->name, ts, gate_size_class(value->type));
         free(ts);
@@ -195,7 +195,7 @@ void gate_store(Node *target, Node *value, Loc loc) {
 void gate_return(Node *value, Loc loc) {
     if (!cur_fn || !cur_fn->gates || !value) return;
     gate_need(value, 0, loc);
-    if (lint_mode && type_is_managed(value->type) && strcmp(gate_size_class(value->type), "checked") != 0) {
+    if (lint_mode && value->kind != N_NULL && type_is_managed(value->type) && strcmp(gate_size_class(value->type), "checked") != 0) {
         char *ts = type_str(value->type);
         diag_note(loc, "copy-out: returned from inside a gate (%s, %s)", ts, gate_size_class(value->type));
         free(ts);

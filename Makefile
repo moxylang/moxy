@@ -122,6 +122,7 @@ sanitize:
 test: all
 	./$(BIN) test tests
 	sh tests/doc/run.sh
+	sh tests/gates/run.sh
 	sh tests/fmt/run.sh
 	sh tests/incremental/run.sh
 	sh tests/cache/run.sh
