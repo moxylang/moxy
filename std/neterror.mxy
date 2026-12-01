@@ -2,15 +2,15 @@
 #include <string.h>
 
 enum NetError {
-    Refused,                // nothing listens at the address
-    Reset,                  // the peer reset or aborted the connection
-    Closed,                 // the socket was closed, by close() or for writing by the peer
-    TimedOut,               // the operation's timeout passed
-    Cancelled,              // the task running the operation was cancelled
-    AddrInUse,              // bind: the address is taken
-    AddrUnavailable,        // bind: the address is not on this machine
-    Unreachable,            // no route to the network or host
-    NotFound(string host),  // DNS has no address for the host
+    Refused, // nothing listens at the address
+    Reset, // the peer reset or aborted the connection
+    Closed, // the socket was closed, by close() or for writing by the peer
+    TimedOut, // the operation's timeout passed
+    Cancelled, // the task running the operation was cancelled
+    AddrInUse, // bind: the address is taken
+    AddrUnavailable, // bind: the address is not on this machine
+    Unreachable, // no route to the network or host
+    NotFound(string host), // DNS has no address for the host
     Invalid(string reason), // an address or argument that can't work
     Os(int code, string message)
 }

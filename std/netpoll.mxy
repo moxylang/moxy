@@ -27,7 +27,7 @@ extern void mxy_io_block(bool begin);
 extern void *mxy_io_lock_new();
 extern void mxy_io_lock(void *lock);
 extern void mxy_io_unlock(void *lock);
-extern bool mxy_io_thread(void (*fn)(void *), void *arg);
+extern bool mxy_io_thread(void(*fn)(void *), void *arg);
 
 // a task parked on a socket: dir 1 is readable, 2 writable
 struct StdNpWait {

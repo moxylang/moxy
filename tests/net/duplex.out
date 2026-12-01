@@ -1,0 +1,5 @@
+ping
+4 1000000
+3 true
+Err(connection reset)
+true

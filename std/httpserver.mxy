@@ -27,10 +27,10 @@ struct StdHttpRoute {
 ref struct HttpServer {
     TcpListener listener;
     StdHttpRoute[] routes;
-    int max_head;    // request line and headers, in bytes (431, or 414 for the line)
+    int max_head; // request line and headers, in bytes (431, or 414 for the line)
     int max_headers; // header lines (431)
-    long max_body;   // body bytes (413)
-    int idle_ms;     // a kept-alive connection waits this long for its next request
+    long max_body; // body bytes (413)
+    int idle_ms; // a kept-alive connection waits this long for its next request
     int stopping;
 }
 

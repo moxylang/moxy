@@ -1,0 +1,8 @@
+200 ok
+200 hello world
+200 until the end
+204 
+Err(http: bad message: connection closed in the middle of a body)
+Err(http: bad message: bad status line)
+Err(http: bad message: bad chunk size)
+Err(http: connection refused)

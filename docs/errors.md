@@ -324,6 +324,8 @@ panic: index 10 out of range for list of length 3
 | `select waits only on closed channels, in arms that need a value` | every arm of a `select` without `default` or `timeout` is `v = c.recv()` on a closed, empty channel (or a `null` one), so no arm can ever fire |
 | `values of type <type> cannot be sorted` | |
 | `out of memory` | allocation failed |
+| `out of memory for a task stack`, `cannot create a fiber for a task` | a worker couldn't get another stack to run on while a task waits (address space or, on Windows, fiber creation exhausted) |
+| `cannot start the timer thread` | the first timed wait inside a task (`select` with `timeout`, a socket timeout) couldn't start the thread that keeps deadlines |
 | `<message>` | `panic("message")` |
 
 In debug builds a program whose `main` returns with `ref struct` objects still alive lists them on stderr, grouped by where they were made, and `moxy test` fails the test:

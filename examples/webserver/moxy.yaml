@@ -1,8 +1,5 @@
 project:
   name: "webserver"
-  version: "0.1.0"
-  description: "Threaded HTTP server written in Moxy"
+  version: "0.2.0"
+  description: "HTTP server written in Moxy on std/http"
   license: "MIT"
-
-build:
-  ldflags: "-lpthread"

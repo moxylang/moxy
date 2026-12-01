@@ -39,9 +39,9 @@
 #define STD_NET_SEND_FLAGS 0
 #endif
 
+#ifdef _WIN32
 static int std_net_started = 0;
 
-#ifdef _WIN32
 void std_net_init() {
     if (__atomic_load_n(&std_net_started, __ATOMIC_ACQUIRE)) { return; }
     WSADATA data;

@@ -9,7 +9,7 @@
 // Only http:// URLs: there is no TLS.
 
 struct StdHttpUrl {
-    string host;   // as written, IPv6 in brackets
+    string host; // as written, IPv6 in brackets
     int port;
     string target; // path and query
 }

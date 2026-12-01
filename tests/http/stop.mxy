@@ -1,0 +1,19 @@
+// std/http: dropping the http_serve future stops the server: open
+// keep-alive connections are closed and the task ends
+#include "std/http.mxy"
+
+void main() {
+    HttpServer srv = HttpServer::bind("127.0.0.1:0").unwrap();
+    srv.get("/", (HttpRequest r) => HttpResponse::text(200, "up"));
+    Future<int> running = http_serve(srv);
+    TcpStream c = TcpStream::connect("127.0.0.1:\(srv.local_addr().port)").unwrap();
+    c.set_timeout(3000, 3000);
+    c.write_all("GET / HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    string first = c.read(4096).unwrap();
+    print(first.starts_with("HTTP/1.1 200 OK"), first.contains("keep-alive"));
+    running = null;
+    // the kept-alive connection ends instead of waiting out the idle timeout
+    double t0 = monotonic_ms();
+    print(c.read(4096));
+    print("closed promptly", monotonic_ms() - t0 < 2000);
+}
