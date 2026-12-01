@@ -1,0 +1,4 @@
+fresh.mxy:13:11: stores into a field of 't', made here (no check)
+fresh.mxy:14:11: stores into a field of 't', made here (no check)
+fresh.mxy:16:7: stores into a field of 't', made here (no check)
+fresh.mxy:21:7: checks at run time where the string stored into 't' must live (flat)

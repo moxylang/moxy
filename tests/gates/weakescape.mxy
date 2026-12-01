@@ -1,0 +1,21 @@
+// a weak reference to an object of a gate can't outlive the gate either
+ref struct Node {
+    int v;
+}
+
+ref struct Watch {
+    weak Node? seen;
+}
+
+void look(Watch w, Node n) {
+    w.seen = n;
+}
+
+void main() {
+    Watch w = Watch{ .seen = null };
+    gate {
+        Node a = Node{ .v = 1 };
+        look(w, a);
+    }
+    print("unreachable");
+}

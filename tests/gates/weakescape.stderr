@@ -1,0 +1,3 @@
+panic: a ref struct Node made inside the gate at
+weakescape.mxy:16:5 would outlive it here
+weakescape.mxy:11:12

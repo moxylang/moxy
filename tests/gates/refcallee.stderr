@@ -1,0 +1,3 @@
+panic: a ref struct Node made inside the gate at
+refcallee.mxy:18:5 would outlive it here
+refcallee.mxy:12:13

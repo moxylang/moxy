@@ -1,0 +1,23 @@
+// a function that knows nothing about gates stores a ref struct made inside one
+// into an object from outside: it can't be copied, so it is a panic naming both places
+ref struct Node {
+    int v;
+}
+
+ref struct Registry {
+    Node[] nodes;
+}
+
+void remember(Registry r, Node n) {
+    r.nodes.push(n);
+}
+
+void main() {
+    Registry reg = Registry{ .nodes = [] };
+    remember(reg, Node{ .v = 0 });
+    gate {
+        Node a = Node{ .v = 1 };
+        remember(reg, a);
+    }
+    print(reg.nodes.len());
+}

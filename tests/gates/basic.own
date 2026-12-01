@@ -1,0 +1,5 @@
+basic.mxy:14:9: copies the returned string[] out of the gate (deep)
+basic.mxy:29:9: copies the string stored into 'kept' out of the gate (flat)
+basic.mxy:30:9: copies the Pair stored into 'p' out of the gate (deep)
+!stored into 'count'
+!checks at run time

@@ -1,0 +1,11 @@
+alpha-beta ["alpha-beta?"] {"alpha-beta": 1}
+[["alpha", "beta"]]
+{"alpha": ["alpha-beta", "alpha"], "k": ["alphak"]}
+alpha-beta! ["alpha"]
+c-alpha-beta
+cap alpha:x
+tag alpha-beta
+["g alpha"] gn alpha-beta
+["first alpha", "second alpha"]
+start alpha-beta
+alphaalpha

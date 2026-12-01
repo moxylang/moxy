@@ -1,0 +1,60 @@
+// every way out of a gate closes it, and what a return or ? carries is copied out
+Result<int, string> parse(string s) {
+    gate {
+        string t = s.trim();
+        if (t.len() == 0) return Err("empty: '\(s)'");
+        match t.to_int() {
+            Ok(v) => return Ok((int)v),
+            Err(e) => return Err("bad: " + t),
+        }
+    }
+}
+
+Result<int, string> twice(string s) {
+    gate {
+        int v = parse(s)?;
+        return Ok(v * 2);
+    }
+}
+
+string? first_long(string[] words) {
+    gate {
+        for w in words {
+            gate {
+                string up = w.upper();
+                if (up.len() > 4) return up + "!";
+            }
+        }
+        return null;
+    }
+}
+
+string? shout(string? s) {
+    gate {
+        string v = s?;
+        return v + v;
+    }
+}
+
+string[] steps(int n) {
+    string[] out = [];
+    for (int i = 0; i < n; i++) {
+        gate {
+            string label = "step \(i)";
+            if (i == 1) continue;
+            defer out.push(label + " deferred");
+            out.push(label);
+            if (i == 3) break;
+        }
+    }
+    return out;
+}
+
+void main() {
+    print("\(parse(" 21 "))", "\(parse(" "))");
+    print("\(twice("4"))", "\(twice("z"))");
+    print(first_long(["a", "bb", "ccccc", "dddddd"]) ?? "none");
+    print(first_long(["a"]) ?? "none");
+    print(shout("ab") ?? "null", shout(null) ?? "null");
+    print("\(steps(6))");
+}

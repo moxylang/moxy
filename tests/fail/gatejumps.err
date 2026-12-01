@@ -1,0 +1,6 @@
+gatejumps.mxy:5:16
+goto can't be used inside a gate
+gatejumps.mxy:8:9
+a label can't be used inside a gate
+gatejumps.mxy:14:13
+a case label of a switch outside a gate can't be inside the gate

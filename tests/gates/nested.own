@@ -1,0 +1,5 @@
+nested.mxy:12:24: copies the string added to 'middle' into the gate around it (flat)
+nested.mxy:16:32: copies the string added to 'middle' into the gate around it (flat)
+nested.mxy:17:29: copies the string added to 'all' out of the gate (flat)
+nested.mxy:22:13: copies the string added to 'all' out of the gate (flat)
+nested.mxy:23:9: copies the returned string[] out of the gate (deep)

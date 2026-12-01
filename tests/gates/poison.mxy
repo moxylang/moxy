@@ -1,0 +1,14 @@
+// a C pointer into a gate's memory is the program's own business, as with any C
+// pointer; debug builds make a closed gate's memory inaccessible, so reading
+// through one is a panic naming the gate rather than a quiet use-after-free
+#include <stdio.h>
+
+const char *leak = NULL;
+
+void main() {
+    gate {
+        string s = "gate " + "memory";
+        leak = s;
+    }
+    printf("%s\n", leak);
+}
