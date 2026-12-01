@@ -1,0 +1,46 @@
+// a field read right before the same field is overwritten moves out of the field
+ref struct Node {
+    int value;
+    Node? next;
+    string label;
+}
+
+Node? peek(Node n) { return n.next; }
+
+Node? reverse(Node? head) {
+    Node? prev = null;
+    Node? cur = head;
+    while (cur != null) {
+        Node? nxt = cur.next;
+        cur.next = prev;
+        prev = cur;
+        cur = nxt;
+    }
+    return prev;
+}
+
+void main() {
+    Node? list = null;
+    for (int i = 0; i < 4; i++) {
+        list = Node{ .value = i, .next = list, .label = "n\(i)" };
+    }
+    list = reverse(list);
+    string seen = "";
+    Node? cur = list;
+    while (cur != null) {
+        seen += "\(cur.value)";
+        cur = cur.next;
+    }
+    print(seen);
+
+    // the store's value runs code that reads the field: no move
+    Node a = Node{ .value = 1, .next = Node{ .value = 2, .label = "two" }, .label = "a" };
+    Node? kept = a.next;
+    a.next = peek(a);
+    print(kept!.label, a.next!.label);
+
+    // a string field
+    string old = a.label;
+    a.label = "renamed";
+    print(old, a.label);
+}

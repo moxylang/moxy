@@ -51,11 +51,37 @@ MXY_INLINE void mxy_list_release(mxy_list *l) {
     if (l && mxy_rc_dec(&l->rc)) mxy_drop_deep(l, mxy_list_finish);
 }
 
+/* a list handed on at its last use (ownership inference): the same as a retain
+   followed by a release of the original, so a list that slices still view is
+   copied and the slices' later writes don't reach the new owner */
+MXY_INLINE mxy_list *mxy_list_moved(mxy_list *l) {
+    if (__builtin_expect(!l || __atomic_load_n(&l->views, __ATOMIC_RELAXED) == 0, 1)) return l;
+    mxy_list *c = mxy_list_retain(l);
+    mxy_list_release(l);
+    return c;
+}
+
 MXY_INLINE int64_t mxy_list_len(const mxy_list *l) { return l ? l->len : 0; }
 
 /* takes ownership of n elements at `elems` */
 MXY_FN mxy_list *mxy_list_from(const mxy_vw *vw, int64_t n, const void *elems) {
     mxy_list *l = mxy_list_new(vw, n);
+    if (n) memcpy(l->data, elems, (size_t)n * vw->size);
+    l->len = n;
+    return l;
+}
+
+/* `xs = [...]` (reuse in place): when the variable at `slot` holds its list alone
+   (mxy_rc_unique: one reference and never shared with another thread)
+   and the buffer is big enough, the old elements are dropped, the n new ones (owned)
+   moved in, and the variable left NULL; otherwise a new list */
+MXY_FN mxy_list *mxy_list_refill(mxy_list **slot, const mxy_vw *vw, int64_t n, const void *elems) {
+    mxy_list *l = *slot;
+    if (!l || l->vw != vw || l->cap < n || !mxy_rc_unique(&l->rc) || __atomic_load_n(&l->views, __ATOMIC_RELAXED))
+        return mxy_list_from(vw, n, elems);
+    *slot = NULL;
+    if (vw->drop)
+        for (int64_t i = 0; i < l->len; i++) vw->drop(MXY_AT(l, i));
     if (n) memcpy(l->data, elems, (size_t)n * vw->size);
     l->len = n;
     return l;
@@ -270,6 +296,9 @@ MXY_FN void mxy_list_share(mxy_list *l) {
     if (l && mxy_rc_mark(&l->rc) && l->vw->share) mxy_share_deep(l, mxy_list_share_items);
 }
 MXY_FN void mxy_share_list(const void *p) { mxy_list_share(*(mxy_list *const *)p); }
+
+/* whether other threads may hold the list (as mxy_obj_is_shared for objects) */
+MXY_INLINE int mxy_list_is_shared(mxy_list *l) { return l && mxy_rc_shared(&l->rc); }
 static const mxy_vw mxy_vw_list __attribute__((unused)) = {sizeof(mxy_list *), mxy_copy_list, mxy_drop_list, mxy_eq_list, mxy_hash_list, NULL, mxy_fmtp_list, "list", mxy_share_list};
 
 MXY_FN mxy_list *mxy_str_split(mxy_str s, mxy_str sep) {

@@ -140,6 +140,7 @@ void gen_function(Node *fn) {
     buf_fmt(b, "%s%s {\n", st, s->is_async ? cdecl(ft->base, xfmt("%s(%s)", name, params)) : fn_head(fn, ft->base, name, params));
     gscopes.len = 0;
     gscope_push(GS_FUNC);
+    own_infer(fn);
     retain_params(&fn->params, b, 1);
     gen_block_body(&fn->a->list, b, 1);
     gscope_pop(b, 1);
@@ -245,6 +246,7 @@ static void gen_lambda(Node *lam) {
     if (!as_fnptr) raw_line(b, 1, "(void)__self;");
     gscopes.len = 0;
     gscope_push(GS_FUNC);
+    own_infer(lam);
     retain_params(&lam->params, b, 1);
     if (lam->flags & F_EXPRBODY) {
         Node ret_stmt = {0};

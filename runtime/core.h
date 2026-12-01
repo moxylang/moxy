@@ -90,6 +90,15 @@ MXY_INLINE int mxy_rc_mark(int64_t *rc) {
     return 1;
 }
 
+/* a variable's last use hands its reference on (ownership inference): reads the
+   pointer and leaves NULL behind, so the variable's own release does nothing */
+MXY_INLINE void *mxy_take(void *slot) {
+    void *v;
+    memcpy(&v, slot, sizeof v);
+    memset(slot, 0, sizeof v);
+    return v;
+}
+
 MXY_FN MXY_NORETURN void mxy_panic(const char *where, const char *fmt, ...) {
     fflush(stdout);
     va_list ap;

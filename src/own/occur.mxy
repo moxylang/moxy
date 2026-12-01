@@ -1,0 +1,97 @@
+#include "index.mxy"
+
+/* how many times n reads x. A lambda reads its captures where it is made; its body
+   is another function. Match arm bindings are declarations, not reads. */
+int own_count(Node *n, Sym *x) {
+    if (!n) return 0;
+    if (n->kind == N_IDENT) return n->sym == x;
+    if (n->kind == N_LAMBDA) {
+        for (int i = 0; i < n->captures.len; i++)
+            if (n->captures.items[i] == x) return 1;
+        return 0;
+    }
+    int k = own_count(n->a, x) + own_count(n->b, x) + own_count(n->c, x) + own_count(n->d, x);
+    if (n->kind != N_ARM)
+        for (int i = 0; i < n->list.len; i++) k += own_count(n->list.items[i], x);
+    return k;
+}
+
+/* a `?` in n: it leaves the function from inside an expression, before the rest of
+   the statement runs */
+int own_has_try(Node *n) {
+    if (!n || n->kind == N_LAMBDA) return 0;
+    if (n->kind == N_TRY) return 1;
+    if (own_has_try(n->a) || own_has_try(n->b) || own_has_try(n->c) || own_has_try(n->d)) return 1;
+    for (int i = 0; i < n->list.len; i++)
+        if (own_has_try(n->list.items[i])) return 1;
+    return 0;
+}
+
+/* how many `?` n has */
+int own_tries(Node *n) {
+    if (!n || n->kind == N_LAMBDA) return 0;
+    int k = n->kind == N_TRY;
+    k += own_tries(n->a) + own_tries(n->b) + own_tries(n->c) + own_tries(n->d);
+    for (int i = 0; i < n->list.len; i++) k += own_tries(n->list.items[i]);
+    return k;
+}
+
+/* the identifier reading x in n, if the read is an identifier and not a capture */
+Node *own_find(Node *n, Sym *x) {
+    if (!n || n->kind == N_LAMBDA) return NULL;
+    if (n->kind == N_IDENT) return n->sym == x ? n : NULL;
+    Node *kids[4] = {n->a, n->b, n->c, n->d};
+    for (int i = 0; i < 4; i++) {
+        Node *f = own_find(kids[i], x);
+        if (f) return f;
+    }
+    if (n->kind == N_ARM) return NULL;
+    for (int i = 0; i < n->list.len; i++) {
+        Node *f = own_find(n->list.items[i], x);
+        if (f) return f;
+    }
+    return NULL;
+}
+
+/* calls whose arguments code generation always evaluates, in order */
+static int plain_call(Node *n) {
+    switch (n->builtin) {
+    case B_FUNC: case B_ASYNC_CALL: case B_CLOSURE_CALL: case B_FNPTR_CALL: case B_ENUM_CTOR: case B_LIST_PUSH:
+    case B_MAP_SET: case B_CHAN_SEND:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* whether the one read of x in n runs whenever n does: it sits only under literals,
+   constructors, assignments and plain calls, never in a branch of ?:, &&, ??, a
+   default argument, or anything else evaluated on a condition */
+int own_uncond(Node *n, Sym *x) {
+    if (!n) return 0;
+    switch (n->kind) {
+    case N_IDENT:
+        return n->sym == x;
+    case N_LIST: case N_INITLIST:
+        for (int i = 0; i < n->list.len; i++)
+            if (own_count(n->list.items[i], x)) return own_uncond(n->list.items[i], x);
+        return 0;
+    case N_DESIG: case N_COMPOUND: case N_STRUCTLIT:
+        return own_uncond(n->b, x);
+    case N_KV:
+        return own_count(n->a, x) ? own_uncond(n->a, x) : own_uncond(n->b, x);
+    case N_OK: case N_ERR:
+        return own_uncond(n->a, x);
+    case N_UNWRAP:
+        return n->op == 1 && own_uncond(n->a, x);
+    case N_ASSIGN:
+        return n->op == P_ASSIGN && !own_count(n->a, x) && own_uncond(n->b, x);
+    case N_CALL:
+        if (!plain_call(n) || own_count(n->a, x)) return 0;
+        for (int i = 0; i < n->list.len; i++)
+            if (own_count(n->list.items[i], x)) return own_uncond(n->list.items[i], x);
+        return 0;
+    default:
+        return 0;
+    }
+}

@@ -1,0 +1,72 @@
+// a value moved at its last use into a crossing is still marked shared on the way:
+// sent on a channel, handed to a future, returned from one, or stored in a shared
+// ref struct under its lock (marked when the lock is left)
+shared ref struct Job {
+    string name;
+    int[] data;
+}
+
+shared ref struct Board {
+    int[] items;
+    Job? last;
+}
+
+bool shared_job(Job j) { return mxy_obj_is_shared((void *)j) != 0; }
+bool shared_list(int[] xs) { return mxy_list_is_shared(xs) != 0; }
+
+Future<bool> inspect(Job j, int[] xs) { return shared_job(j) && shared_list(xs); }
+
+// (a list, not a Job: a ref object returned from a future can still be counted by
+// the leak report at exit while the worker lets go of the finished task)
+Future<int[]> make(int n) {
+    int[] xs = [n, n + 1];
+    return xs;
+}
+
+Future<void> produce(chan<Job> c, chan<int[]> d) {
+    Job j = Job{ .name = "sent", .data = [1, 2] };
+    c.send(j);
+    int[] xs = [3, 4];
+    d.send(xs);
+}
+
+Future<long> touch(Board b) { return 0; }
+
+void main() {
+    chan<Job> c = chan<Job>(1);
+    chan<int[]> d = chan<int[]>(1);
+    {
+        Future<void> p = produce(c, d);
+        await p;
+    }
+    Job got = c.recv()!;
+    int[] ys = d.recv()!;
+    print(got.name, shared_job(got), shared_list(got.data), shared_list(ys));
+
+    Job local = Job{ .name = "local", .data = [5] };
+    int[] zs = [6];
+    print(shared_job(local), shared_list(zs));
+    {
+        Future<bool> f = inspect(local, zs);
+        print(await f);
+    }
+
+    int[] made = await make(7);
+    print(made[1], shared_list(made));
+
+    Board b = Board{ .items = [] };
+    {
+        Future<long> t = touch(b);
+        await t;
+    }
+    int[] fresh = [8, 9];
+    Job other = Job{ .name = "other", .data = [10] };
+    print(shared_list(fresh), shared_job(other));
+    lock (b) {
+        b.items = fresh;
+        b.last = other;
+    }
+    lock (b) {
+        print(shared_list(b.items), shared_job(b.last!), shared_list(b.last!.data));
+    }
+}

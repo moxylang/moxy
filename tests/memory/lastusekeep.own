@@ -1,0 +1,8 @@
+!moves 's'
+!moves 'd'
+!moves 't'
+!moves 'a'
+!moves 'c'
+!moves 'twice'
+!moves 'e'
+lastusekeep.mxy:60:22: moves 'b' (last use; its release is dropped)

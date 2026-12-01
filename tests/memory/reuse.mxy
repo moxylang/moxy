@@ -1,0 +1,55 @@
+// x = T{...} reuses the object x holds alone, and xs = [...] the buffer of a list xs
+// holds alone; anything shared is left alone and allocated afresh
+ref struct Cell {
+    long value;
+    string label;
+    Cell? next;
+    weak Cell? back;
+}
+
+ref struct Noisy {
+    int id;
+}
+
+impl Drop for Noisy {
+    void drop() { print("drop \(self.id)"); }
+}
+
+void main() {
+    Cell c = Cell{ .value = 1, .label = "one" };
+    Cell first = c;
+    long total = 0;
+    for (int i = 0; i < 4; i++) {
+        // the first round shares the cell with `first`, so a new one is made;
+        // later rounds own theirs alone and reuse it
+        c = Cell{ .value = c.value + 1, .label = "cell \(i)", .next = null };
+        total += c.value;
+    }
+    print(total, c.label, first.value, first.label);
+
+    // a field read from the old object before it is reused
+    Cell d = Cell{ .value = 10, .label = "d", .next = Cell{ .value = 11, .label = "inner" } };
+    d = Cell{ .value = d.value + 1, .label = d.label, .next = d.next };
+    print(d.value, d.label, d.next!.label);
+
+    // a weak reference to the old object: it must die, not become the new one
+    Cell e = Cell{ .value = 20, .label = "e" };
+    Cell f = Cell{ .value = 21, .label = "f", .back = e };
+    e = Cell{ .value = 22, .label = "e2" };
+    print(f.back == null, e.value);
+
+    int[] xs = [1, 2, 3];
+    int[] keep = xs;
+    xs = [4, 5, 6];
+    xs = [7, 8];
+    print(keep.len, keep[0], xs.len, xs[0], xs[1]);
+
+    string[] words = ["a", "b"];
+    words = [words[1], words[0], "c"];
+    print(words.join(""));
+
+    // a type with its own drop() is not reused: the old one is dropped as usual
+    Noisy n = Noisy{ .id = 1 };
+    n = Noisy{ .id = 2 };
+    print("end \(n.id)");
+}

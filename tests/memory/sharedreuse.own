@@ -1,0 +1,2 @@
+sharedreuse.mxy:36:9: reuses the Box 'b' holds when it is unique
+sharedreuse.mxy:48:10: refills the list 'xs' holds when it is unique

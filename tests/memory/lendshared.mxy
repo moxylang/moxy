@@ -1,0 +1,105 @@
+// lending across calls: a place another thread may change is retained for the call
+// even when the callee writes nothing itself. Here the callee waits while a future
+// replaces a shared ref struct's field (under its lock) and a global; borrowed, the
+// old values would be freed while the callee still reads them
+shared ref struct Account {
+    string[] history;
+    Note? head;
+}
+
+shared ref struct Note {
+    string text;
+    Note? next;
+}
+
+ref struct Cell {
+    string text;
+    Cell? next;
+}
+
+string[] entries = ["g1", "g2", "g3"];
+
+// writes nothing outside itself: only channel operations and reads
+long count(string[] xs, chan<int> go, chan<int> done) {
+    go.send(1);
+    done.recv();
+    long n = 0;
+    for x in xs { n += x.len; }
+    return n;
+}
+
+Future<void> rewrite(Account a, chan<int> go, chan<int> done) {
+    go.recv();
+    lock (a) {
+        a.history = ["z"];
+    }
+    done.send(1);
+}
+
+Future<void> reglobal(chan<int> go, chan<int> done) {
+    go.recv();
+    entries = ["fresh"];
+    done.send(1);
+}
+
+Future<void> again(Account a, chan<int> go, chan<int> done) {
+    go.recv();
+    lock (a) {
+        a.history = ["y"];
+    }
+    done.send(1);
+}
+
+// a callee that only reads, lent a field inside the lock
+long total(string[] xs) {
+    long n = 0;
+    for x in xs { n += x.len; }
+    return n;
+}
+
+void main() {
+    Account a = Account{ .history = ["one", "two", "three"] };
+    chan<int> go = chan<int>(1);
+    chan<int> done = chan<int>(1);
+    Future<void> f = rewrite(a, go, done);
+    print(count(a.history, go, done));
+    await f;
+    Future<void> h = reglobal(go, done);
+    print(count(entries, go, done));
+    await h;
+    lock (a) {
+        print(a.history[0], total(a.history), entries[0]);
+    }
+
+    // inside a lock on the object the place is still retained: the code generator
+    // does not tell which object a surrounding lock holds
+    Future<void> g = again(a, go, done);
+    lock (a) {
+        print(total(a.history));
+    }
+    print(count(a.history, go, done));
+    await g;
+
+    // a field read just before the same field is overwritten is taken (left NULL for
+    // the store) in a plain ref struct, but not in a shared one, which a thread
+    // reading without the lock could see empty
+    Cell c = Cell{ .next = Cell{ .text = "first" } };
+    Cell cs = Cell{ .text = "second" };
+    Cell? cold = c.next;
+    c.next = cs;
+    cs.next = cold;
+    print(c.next!.text, c.next!.next!.text);
+
+    lock (a) {
+        a.head = Note{ .text = "first" };
+    }
+    Note second = Note{ .text = "second" };
+    lock (a) {
+        Note? old = a.head;
+        a.head = second;
+        lock (second) {
+            second.next = old;
+        }
+        print(a.head!.text, a.head!.next!.text);
+    }
+}

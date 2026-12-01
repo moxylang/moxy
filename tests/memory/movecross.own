@@ -1,0 +1,4 @@
+movecross.mxy:28:12: moves 'j' (last use; its release is dropped)
+movecross.mxy:30:12: moves 'xs' (last use; its release is dropped)
+movecross.mxy:66:19: moves 'fresh' (last use; its release is dropped)
+movecross.mxy:67:18: moves 'other' (last use; its release is dropped)

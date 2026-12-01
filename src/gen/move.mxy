@@ -1,0 +1,227 @@
+#include <stdarg.h>
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Moves at a variable's last use. Reading an F_MOVE identifier offers its variable
+   along with the C text of the read; a store that takes ownership (consume, a
+   push, a map or list set) claims the offer by that text. The claim then either
+   drops the variable's release (F_MOVEFREE) or reads the variable through
+   mxy_take, which leaves NULL behind. A read that is only borrowed is never
+   claimed, and offers last one statement. */
+
+typedef struct {
+    char *text;
+    Node *id;
+} MoveOffer;
+
+static MoveOffer move_offers[8];
+static int move_noffers;
+
+void move_reset(void) { move_noffers = 0; }
+
+/* The statement being generated, and how many `?` it has (counted when first
+   asked). A temporary handed on is no longer released by the statement, so it would
+   leak if a `?` left before the code that takes it runs: hand-ons need a statement
+   with no `?`, or (for the value of that `?` itself) only the one. */
+static Node *own_stmt;
+static int own_stmt_tries = -1;
+
+Node *own_stmt_enter(Node *n) {
+    Node *saved = own_stmt;
+    own_stmt = n;
+    own_stmt_tries = -1;
+    return saved;
+}
+
+void own_stmt_leave(Node *saved) {
+    own_stmt = saved;
+    own_stmt_tries = -1;
+}
+
+int own_stmt_exits(void) {
+    if (own_stmt_tries < 0) own_stmt_tries = own_stmt ? own_tries(own_stmt) : 1;
+    return own_stmt_tries;
+}
+
+/* a T? stored as a pointer is copied and released as its T */
+Type *own_repr(Type *t) {
+    Type *u = type_unqual(t);
+    return type_opt_ptr(u) ? type_unqual(u->base) : u;
+}
+
+/* values whose C representation is one pointer, so mxy_take can clear it */
+static int move_pointer(Type *t) {
+    Type *u = own_repr(t);
+    switch (u->kind) {
+    case TY_STRING: case TY_LIST: case TY_MAP: case TY_CLOSURE: case TY_FUTURE: case TY_CHAN:
+        return 1;
+    case TY_STRUCT:
+        return u->is_ref;
+    default:
+        return 0;
+    }
+}
+
+/* a value holding a list in place: copying it copies a list that slices view, so a
+   move must too */
+static int move_viewable(Type *t) {
+    Type *u = own_repr(t);
+    switch (u->kind) {
+    case TY_LIST:
+        return 1;
+    case TY_STRUCT:
+        if (u->is_ref || !u->decl) return 0;
+        for (int i = 0; i < u->decl->list.len; i++) {
+            Node *f = u->decl->list.items[i];
+            if (f->kind == N_FIELD && move_viewable(f->type)) return 1;
+        }
+        return 0;
+    case TY_ENUM:
+        if (!u->decl) return 0;
+        for (int i = 0; i < u->decl->list.len; i++) {
+            Node *v = u->decl->list.items[i];
+            for (int j = 0; j < v->params.len; j++)
+                if (v->params.items[j].type && move_viewable(v->params.items[j].type->resolved)) return 1;
+        }
+        return 0;
+    case TY_RESULT:
+        return move_viewable(u->base) || (type_err(u) && move_viewable(type_err(u)));
+    case TY_OPT: case TY_ARRAY:
+        return move_viewable(u->base);
+    default:
+        return 0;
+    }
+}
+
+/* the variable's release in an enclosing scope, when this function owns it */
+static Cleanup *move_owner(Sym *s) {
+    for (int i = gscopes.len - 1; i >= 0; i--) {
+        GScope *g = &gscopes.items[i];
+        for (int j = 0; j < g->items.len; j++) {
+            Cleanup *cl = &g->items.items[j];
+            if (cl->kind == CL_VAR && cl->sym == s) return cl->moved ? NULL : cl;
+        }
+    }
+    return NULL;
+}
+
+/* a field the next statement overwrites (take.mxy) */
+void move_offer_field(Node *m, char *text) {
+    if (move_noffers < 8) move_offers[move_noffers++] = (MoveOffer){text, m};
+}
+
+void move_offer(Node *id, char *text) {
+    if (!(id->flags & F_MOVE) || !id->sym || move_noffers == 8) return;
+    if (capture_ref(id->sym) || !move_owner(id->sym)) return;
+    move_offers[move_noffers++] = (MoveOffer){text, id};
+}
+
+int move_claim(CExpr *e, Type *t) {
+    if (e->owned) return 0;
+    for (int i = 0; i < move_noffers; i++) {
+        MoveOffer o = move_offers[i];
+        if (o.text != e->s) continue;
+        if (o.id->kind == N_MEMBER) {
+            move_offers[i] = move_offers[--move_noffers];
+            if (!move_pointer(o.id->type) || !type_eq(own_repr(t), own_repr(o.id->type))) return 0;
+            e->s = xfmt("((%s)mxy_take(&%s))", ctype(o.id->type), o.text);
+            if (own_repr(o.id->type)->kind == TY_LIST) e->s = xfmt("mxy_list_moved(%s)", e->s);
+            own_note(o.id->loc, "moves field '%s' out (it is overwritten next)", o.id->name);
+            e->owned = 1;
+            return 1;
+        }
+        if (strcmp(o.text, o.id->sym->cname) != 0) continue;
+        move_offers[i] = move_offers[--move_noffers];
+        Sym *s = o.id->sym;
+        Cleanup *cl = move_owner(s);
+        if (!cl || !type_eq(own_repr(t), own_repr(s->type))) return 0;
+        int list = own_repr(s->type)->kind == TY_LIST;
+        if (!list && move_viewable(s->type)) return 0;
+        if (o.id->flags & F_MOVEFREE) {
+            cl->moved = 1;
+            own_note(o.id->loc, "moves '%s' (last use; its release is dropped)", s->name);
+        } else if (move_pointer(s->type)) {
+            e->s = xfmt("((%s)mxy_take(&%s))", ctype(s->type), s->cname);
+            own_note(o.id->loc, "moves '%s' (last use; the variable is cleared)", s->name);
+        } else {
+            return 0;
+        }
+        if (list) e->s = xfmt("mxy_list_moved(%s)", e->s);
+        e->owned = 1;
+        return 1;
+    }
+    return 0;
+}
+
+/* a string literal is a static object that is never freed, so it needs no retain */
+static int immortal(Type *t, const char *s) {
+    return own_repr(t)->kind == TY_STRING && strncmp(s, "((mxy_str)__mxy_s", 17) == 0;
+}
+
+/* takes a statement temporary out of the list released after the statement: its
+   reference goes to whoever consumes it instead (a retain and a release saved) */
+int own_steal_any(Ctx *c, const char *name, Type *t) {
+    for (int i = c->temps.len - 1; i >= 0; i--) {
+        if (strcmp(c->temps.items[i].name, name) != 0) continue;
+        if (t && !type_eq(own_repr(t), own_repr(c->temps.items[i].type))) return 0;
+        free(c->temps.items[i].name);
+        for (int j = i + 1; j < c->temps.len; j++) c->temps.items[j - 1] = c->temps.items[j];
+        c->temps.len--;
+        return 1;
+    }
+    return 0;
+}
+
+/* the same, in a statement no `?` can leave early */
+int own_steal(Ctx *c, const char *name, Type *t) { return !own_stmt_exits() && own_steal_any(c, name, t); }
+
+/* makes a borrowed value owned without a retain when that is free: a last use, a
+   string literal, or a temporary of this statement that nothing reads afterwards */
+int own_take(Ctx *c, CExpr *e, Type *t) {
+    if (e->owned || !managed(t)) return 0;
+    if (move_claim(e, t)) return 1;
+    if (!immortal(t, e->s) && !(c && own_steal(c, e->s, t))) return 0;
+    e->owned = 1;
+    return 1;
+}
+
+static int own_param(Sym *s) {
+    if (!cur_func) return 0;
+    for (int i = 0; i < cur_func->params.len; i++)
+        if (cur_func->params.items[i].sym == s) return 1;
+    return 0;
+}
+
+/* a local this function owns and never changes, reassigns or lends by address:
+   a loop or match over it can read it in place instead of holding a copy */
+int own_borrowable(Node *n) {
+    if (n->kind != N_IDENT) return 0;
+    Sym *s = n->sym;
+    if (!s || s->kind != S_VAR || s->global || s->mutated || s->addr_taken || capture_ref(s)) return 0;
+    if (move_owner(s)) return 1;
+    /* a parameter is lent for the whole call: callers retain what a callee could free.
+       Only a function that writes nothing outside itself also can't write through a
+       slice into the list the parameter holds */
+    Sym *fn = cur_func ? cur_func->sym : NULL;
+    return own_param(s) && own_params_stable() && fn && cur_func->kind == N_FUNC && !own_writes(fn);
+}
+
+static Buf own_log;
+
+void own_note(Loc loc, const char *fmt, ...) {
+    if (!gopts || !gopts->explain) return;
+    const SrcFile *f = diag_file(loc.file);
+    if (f) buf_fmt(&own_log, "%s:%d:%d: ", f->display, loc.line, loc.col);
+    va_list ap;
+    va_start(ap, fmt);
+    char *msg = xvfmt(fmt, ap);
+    va_end(ap);
+    buf_fmt(&own_log, "%s\n", msg);
+    free(msg);
+}
+
+const char *own_report(void) { return own_log.len ? buf_str(&own_log) : ""; }
+
+void own_report_reset(void) { buf_free(&own_log); }

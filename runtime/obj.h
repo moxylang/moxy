@@ -126,6 +126,32 @@ MXY_INLINE void mxy_obj_release(void *p) {
     if (!(c & MXY_OBJ_STRONG_MASK)) mxy_drop_deep(o, mxy_obj_finish);
 }
 
+/* `x = T{...}` (reuse in place): when the variable at `slot` holds the only
+   reference to an object of type t, the object's fields are dropped and its memory
+   is handed back zeroed for the new object, and the variable is left NULL.
+   Otherwise NULL, and the caller allocates as usual. The count word must be
+   exactly one strong reference plus the collective weak one: MXY_OBJ_SHARED
+   (another thread can reach it, even with one reference left), immortality and
+   outside weak references all make it differ */
+MXY_FN void *mxy_obj_reuse(void *slot, const mxy_type *t, mxy_site *site) {
+    mxy_obj *o;
+    memcpy(&o, slot, sizeof o);
+    if (!o || o->type != t || __atomic_load_n(&o->count, __ATOMIC_ACQUIRE) != (MXY_OBJ_STRONG | MXY_OBJ_WEAK)) return NULL;
+    memset(slot, 0, sizeof o);
+#if MXY_DEBUG
+    if (t->track) {
+        mxy_site_died(*mxy_obj_site(t, o));
+        *mxy_obj_site(t, o) = site;
+        mxy_site_born(site, t->name);
+    }
+#else
+    (void)site;
+#endif
+    if (t->drop) t->drop(o);
+    memset((char *)o + sizeof(mxy_obj), 0, t->size - sizeof(mxy_obj));
+    return o;
+}
+
 /* strong reference from a weak one, or NULL once the object is gone */
 MXY_FN void *mxy_obj_weak_load(void *p) {
     mxy_obj *o = (mxy_obj *)p;

@@ -1,0 +1,53 @@
+// reuse in place never takes an object or a list buffer another thread was handed,
+// even once this variable holds the only reference: what crossed stays marked
+// shared, so the new value gets fresh memory (and starts out unshared)
+shared ref struct Box {
+    long v;
+}
+
+Future<long> peek(Box b) { return b.v; }
+
+Future<long> sum(int[] xs) {
+    long t = 0;
+    for x in xs { t += x; }
+    return t;
+}
+
+void main() {
+    // not shared: the object and the buffer are reused
+    Box b = Box{ .v = 1 };
+    void *p = (void *)b;
+    b = Box{ .v = 2 };
+    print((void *)b == p, b.v, mxy_obj_is_shared((void *)b) != 0);
+
+    int[] xs = [1, 2, 3];
+    int *q = &xs[0];
+    xs = [4, 5, 6];
+    print(&xs[0] == q, xs[0]);
+
+    // handed to a future: once it is done (the block drops the future and the
+    // arguments it kept) this is the only reference, but it is marked shared
+    {
+        Future<long> f = peek(b);
+        print(await f);
+    }
+    print(mxy_obj_is_shared((void *)b) != 0);
+    p = (void *)b;
+    b = Box{ .v = 3 };
+    print((void *)b == p, b.v, mxy_obj_is_shared((void *)b) != 0);
+    // the new object is not shared, so it is reused again
+    p = (void *)b;
+    b = Box{ .v = 4 };
+    print((void *)b == p, b.v);
+
+    {
+        Future<long> g = sum(xs);
+        print(await g);
+    }
+    print(mxy_list_is_shared(xs) != 0);
+    xs = [7, 8, 9];
+    print(mxy_list_is_shared(xs) != 0, xs[0]);
+    q = &xs[0];
+    xs = [10, 11, 12];
+    print(&xs[0] == q, xs[0]);
+}

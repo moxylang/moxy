@@ -1,9 +1,11 @@
 #include "base/index.mxy"
 #include "sema/index.mxy"
+#include "own/index.mxy"
 
 typedef struct {
     int line_directives; /* map C lines back to .mxy sources */
     const char *c_name;  /* name of the generated C file, for #line resync */
+    int explain;         /* record ownership decisions for own_report() */
 } GenOptions;
 
 /* generate C for the program last checked by sema_check */
@@ -47,6 +49,7 @@ typedef struct {
     Type *type;
     Node *stmt;
     Sym *sym;
+    int moved; /* CL_VAR: its value was moved out for good, so it is not released */
 } Cleanup;
 
 typedef struct {
@@ -124,6 +127,23 @@ void ctx_free(Ctx *c);
 char *result_name(Type *t);
 char *struct_helpers(Type *t);
 
+/* move.mxy: last uses that hand their reference on (see own/index.mxy) */
+void move_reset(void);
+void move_offer(Node *id, char *text);
+void move_offer_field(Node *m, char *text);
+int move_claim(CExpr *e, Type *t);
+int own_take(Ctx *c, CExpr *e, Type *t);
+int own_steal(Ctx *c, const char *name, Type *t);
+int own_steal_any(Ctx *c, const char *name, Type *t);
+Node *own_stmt_enter(Node *n);
+void own_stmt_leave(Node *saved);
+int own_stmt_exits(void);
+int own_borrowable(Node *n);
+Type *own_repr(Type *t);
+void own_note(Loc loc, const char *fmt, ...);
+const char *own_report(void);
+void own_report_reset(void);
+
 /* helpers.mxy: which eq and hash functions a type's generated witness has */
 enum { HO_MADE = 1, HO_EQ = 2, HO_HASH = 4, HO_REF = 8 };
 int helper_ops(const char *m);
@@ -154,6 +174,15 @@ CExpr gen_init(Node *n, Type *t, Ctx *c);
 CExpr gen_conv(Node *n, Ctx *c);
 CExpr gen_interp(Node *n, Ctx *c);
 CExpr gen_enum_ctor(Node *n, Ctx *c);
+CExpr gen_ref_lit(Node *n, Type *u, Ctx *c, const char *slot);
+CExpr gen_list_lit(NodeList *items, Type *lt, Ctx *c, const char *slot);
+
+/* take.mxy: a field read just before it is overwritten moves out of the field */
+extern Node *own_field_take;
+Node *field_overwritten(Node *s, Node *next);
+
+/* reuse.mxy: `x = T{...}` and `xs = [...]` reuse the memory x holds alone */
+int reuse_assign(Node *target, Node *value, CExpr *out, Ctx *c);
 char *closure_invoke(const char *f, Type *ft, char **args, int nargs, Loc loc, Ctx *c);
 void fmt_into(Ctx *c, const char *buf, Node *arg, int nested);
 
@@ -165,6 +194,8 @@ CExpr gen_call(Node *n, Ctx *c);
 CExpr gen_member(Node *n, Ctx *c);
 char *gen_deref_base(Node *a, Ctx *c);
 CExpr gen_closure_call(const char *fexpr, Type *ft, NodeList *args, int first, Ctx *c, Loc loc);
+char *arg_list(NodeList *args, TypeList *params, int first, int writes, Ctx *c);
+char *lend(Node *a, CExpr e, Type *t, int writes, Ctx *c);
 
 /* arith.mxy: checked integer arithmetic (runtime/arith.h) */
 extern int unchecked_depth;
@@ -266,10 +297,13 @@ void dyn_gen_reset(void);
 #include "mapops.mxy"
 #include "match.mxy"
 #include "method.mxy"
+#include "move.mxy"
 #include "opt.mxy"
 #include "out.mxy"
 #include "own.mxy"
+#include "reuse.mxy"
 #include "slice.mxy"
 #include "select.mxy"
 #include "stmt.mxy"
+#include "take.mxy"
 #include "types.mxy"

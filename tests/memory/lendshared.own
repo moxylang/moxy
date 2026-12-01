@@ -1,0 +1,7 @@
+lendshared.mxy:65:19: retains an argument for the call (another thread may change where it was read from)
+lendshared.mxy:68:17: retains an argument for the call (another thread may change where it was read from)
+lendshared.mxy:71:37: retains an argument for the call (another thread may change where it was read from)
+lendshared.mxy:78:23: retains an argument for the call (another thread may change where it was read from)
+lendshared.mxy:80:19: retains an argument for the call (another thread may change where it was read from)
+lendshared.mxy:88:20: moves field 'next' out (it is overwritten next)
+!moves field 'head'

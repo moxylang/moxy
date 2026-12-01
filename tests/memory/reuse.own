@@ -1,0 +1,6 @@
+reuse.mxy:25:13: reuses the Cell 'c' holds when it is unique
+reuse.mxy:32:9: reuses the Cell 'd' holds when it is unique
+reuse.mxy:38:9: reuses the Cell 'e' holds when it is unique
+reuse.mxy:44:10: refills the list 'xs' holds when it is unique
+reuse.mxy:48:13: refills the list 'words' holds when it is unique
+!reuses the Noisy

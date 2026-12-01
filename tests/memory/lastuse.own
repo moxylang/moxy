@@ -1,0 +1,11 @@
+lastuse.mxy:16:21: moves 'head' (last use; the variable is cleared)
+lastuse.mxy:17:16: moves 'node' (last use; its release is dropped)
+lastuse.mxy:27:20: moves 'prev' (last use; the variable is cleared)
+lastuse.mxy:28:16: moves 'cur' (last use; the variable is cleared)
+lastuse.mxy:29:15: moves 'nxt' (last use; its release is dropped)
+lastuse.mxy:38:18: moves 's' (last use; its release is dropped)
+lastuse.mxy:46:31: moves 'b' (last use; its release is dropped)
+lastuse.mxy:53:16: moves 'one' (last use; its release is dropped)
+lastuse.mxy:60:17: moves 'list' (last use; its release is dropped)
+lastuse.mxy:79:16: moves 'xs' (last use; its release is dropped)
+!moves 'a'

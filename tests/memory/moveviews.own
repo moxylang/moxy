@@ -1,0 +1,3 @@
+moveviews.mxy:10:16: moves 'xs' (last use; its release is dropped)
+moveviews.mxy:21:16: moves 'zs' (last use; its release is dropped)
+!moves 'b'

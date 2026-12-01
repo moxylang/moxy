@@ -71,7 +71,7 @@ Moxy follows Swift's model: **automatic reference counting with value semantics 
 
 The trade-offs are honest ones:
 
-- Retain and release cost an increment and a decrement, atomic ones for values that crossed a thread boundary (about 14 ns a pair against 2 to 5 ns on an M1 Max). The compiler already skips them for borrowed values (parameters that aren't modified, loop variables, temporaries consumed in place), and the remaining cost is small next to the allocation it protects.
+- Retain and release cost an increment and a decrement, atomic ones for values that crossed a thread boundary (about 14 ns a pair against 2 to 5 ns on an M1 Max). The compiler skips them for borrowed values (parameters that aren't modified, loop variables, temporaries consumed in place), moves a variable at its last use instead of copying it, and reuses memory it holds alone ([What the compiler removes](#what-the-compiler-removes)); the remaining cost is small next to the allocation it protects.
 - A strong reference cycle between `ref struct` objects leaks unless one side is `weak` or `unowned`. There's no cycle collector; the compiler warns about the likely cycles and debug builds report what leaked ([Cycles](#cycles)).
 - Writing to a shared list copies it once. That's the price of value semantics, and you can avoid it by keeping one owner.
 
@@ -118,11 +118,12 @@ The compiler tracks whether each expression *owns* a reference (+1) or *borrows*
 From that:
 
 - **Storing** a value (into a variable, field, list, map, or a returned value) needs an owned reference. Borrowed values are retained first. Owned values are moved in.
-- **Passing** an argument lends it (+0). The callee retains a parameter only if it modifies, reassigns or takes the address of it, so ordinary calls cost nothing.
+- **Passing** an argument lends it (+0). The callee retains a parameter only if it modifies, reassigns or takes the address of it, so ordinary calls cost nothing. The caller keeps what it lends alive until the call returns: an argument read from a place the callee could change (a `ref struct` field, a global, a local whose address the callee has, an element of a slice) is retained for the call, but only when the callee, or something it calls, may write such places. A callee that only reads gets it as is.
 - **Temporaries** that are owned but only read (`print(make_list())`, `f(a + b)`) are released at the end of the statement.
 - **Returning** a local moves it out without a retain/release pair.
 - **Leaving a scope** releases its locals in reverse order. `return`, `break` and `continue` release exactly the scopes they leave, then run `defer` statements in reverse order.
-- **Iterating** with `for x in xs` holds a reference to the collection for the duration of the loop. Changing `xs` inside the loop modifies a copy, so the iteration stays consistent.
+- **Iterating** with `for x in xs` holds a reference to the collection for the duration of the loop. Changing `xs` inside the loop modifies a copy, so the iteration stays consistent. When nothing can change `xs` while the loop runs (a local the function never changes, or a parameter of a function that writes nothing outside itself), the loop reads it in place and holds nothing. A `match` on a variable works the same way.
+- **The last use** of a local moves it: storing a variable that is never read again hands its reference on instead of retaining a copy and releasing the original later.
 
 ### Copy-on-write
 
@@ -248,6 +249,36 @@ A deferred statement runs when the enclosing scope ends: at the closing brace, o
 - A managed local declared directly under a `case` label is an error. Give the case body its own block.
 - Unions can't hold managed values. Use a Moxy `enum` with payloads instead.
 
+### What the compiler removes
+
+The rules above say where references are counted. On top of them, code generation removes counting it can prove unnecessary, one function at a time (Perceus, as in Koka and Lean, adapted to statements and C):
+
+- **Last use moves.** A backward liveness pass over each function body finds the reads after which a variable's value is dead on every path: through `if`, loops (to a fixed point), `break`, `continue`, `return`, `match` arms and `?`. When such a read is stored (into a variable, field, list, map, returned value, literal, enum payload or channel), the reference moves:
+  - if the read runs whenever the variable's scope is entered and nothing in the scope mentions the variable again, its release at the end of the scope is dropped;
+  - otherwise the variable is read through `mxy_take`, which leaves it `NULL`, so its release later does nothing. This covers values moved in one branch, in a loop, or just before the variable is reassigned (`prev = cur; cur = next;`).
+
+  A variable is left alone when its address is taken, a `defer` reads it, a closure captures it later, the function uses `goto`, or the statement has a `?` (it could leave before the store runs). A list that a slice still views is copied at the move, as a retain would copy it. A move into a crossing is marked shared like a copy: a channel marks what it is sent, a future its arguments and result, and leaving a `lock` what the object's fields now hold.
+- **Fields read just before they are overwritten.** `Node? next = cur.next; cur.next = prev;` takes the field instead of retaining it for the store to release a moment later, when the store's value is a plain variable or constant (nothing that could read the field runs in between). A field of a `shared ref struct` is never taken: a thread reading it without the lock would see it empty.
+- **Dead pairs.** A string literal is never freed, so storing one needs no retain. A temporary that a statement would release at its end is handed to whatever consumes it instead (the value of `?`, `!` and `.unwrap()` on a temporary, a lowered `?:`), unless a `?` could leave the statement before the consumer runs.
+- **Borrowing across calls.** Every function gets an effect: it writes nothing outside its own locals, writes only through its own pointer parameters (`string *out`, a value method's `self`), or may write anything. Effects spread from callees to callers to a fixed point. Arguments read from places a writing callee could change are retained for the call (the rule under *Passing* above), and loops and matches over parameters of functions that write nothing read them in place. Arguments read from places another thread may change are retained whatever the callee does: a field reached through a `shared ref struct` (inside a `lock` too, since nothing checks that the lock holds that object) and, once the program starts threads, a global.
+- **Reuse in place.** `x = T{...}` on a `ref struct` that `x` holds alone (no other strong or weak reference) drops the old fields and builds the new object in the same memory; `xs = [...]` refills the buffer of a list `xs` holds alone when it is big enough. The new fields are computed first, so they may read the old object. Both check uniqueness when they run and allocate as usual otherwise. An object or list marked shared is never unique, even with one reference left, so it is not reused. A type with its own `drop()` is not reused.
+
+To see what was decided for a file:
+
+```sh
+moxy emit --explain-ownership main.mxy > /dev/null
+```
+
+```
+main.mxy:12:16: moves 'node' (last use; its release is dropped)
+main.mxy:22:20: moves 'prev' (last use; the variable is cleared)
+main.mxy:30:14: borrows 'xs' for the loop (never changed in this function)
+main.mxy:41:17: retains an argument for the call (the callee may change where it was read from)
+main.mxy:48:9: reuses the Cell 'c' holds when it is unique
+```
+
+A test `x.mxy` with an `x.own` file checks these decisions: each line must appear in the report, and a line starting with `!` must not.
+
 ## Checking it
 
 The test suite includes memory tests (`tests/memory/`), and CI runs every test under AddressSanitizer, UndefinedBehaviorSanitizer and LeakSanitizer for both the compiler and the generated programs. Run the same locally with:
@@ -261,6 +292,6 @@ On macOS, `leaks --atExit -- ./program` gives the same answer as LeakSanitizer.
 
 ## Future work
 
-- **Fewer retain/release pairs.** Borrow analysis across calls and Perceus-style reuse of uniquely owned storage.
+- **Fewer retain/release pairs.** Parameters passed owned (+1) where the callee changes them, so a caller's last use can hand over a unique value; reuse across loop rounds (`T t = T{...}` in a loop body), not only in one assignment.
 - **Optional cycle collection** for `ref struct` objects (as in Nim's ORC), for programs that would rather not think about `weak`, if the cycle warning turns out not to be enough.
 - **Custom allocators and arenas** for C-heavy code that wants bulk freeing.

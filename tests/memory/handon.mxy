@@ -1,0 +1,65 @@
+// a statement's own temporary handed to whatever takes it, instead of a retain now
+// and a release when the statement ends
+ref struct Node {
+    string name;
+}
+
+Result<string[]> parts(string s) {
+    if (s.len == 0) return Err("empty");
+    return Ok(s.split(","));
+}
+
+Result<string[]> twice(string s) {
+    string[] a = parts(s)?;
+    a.push("end");
+    return Ok(a);
+}
+
+string? find(string[] xs, string want) {
+    for x in xs {
+        if (x == want) return x;
+    }
+    return null;
+}
+
+Node? node(string name) {
+    if (name.len == 0) return null;
+    return Node{ .name = name };
+}
+
+Result<Node> make(string name) {
+    if (name.len == 0) return Err("no name");
+    return Ok(Node{ .name = name });
+}
+
+// the second ? leaves while the first value waits to go into the list: it is still
+// the statement's to release (the leak report would show it)
+Result<Node[]> pair(string a, string b) {
+    Node[] both = [make(a)?, make(b)?];
+    return Ok(both);
+}
+
+void main() {
+    print(twice("a,b").unwrap().join("|"));
+    print(twice("").is_err());
+
+    string[] got = parts("x,y").unwrap();
+    print(got.len);
+
+    string hit = find(["p", "q"], "q")!;
+    print(hit);
+
+    Node n = node("n")!;
+    print(n.name);
+
+    // a lowered ?: result is a temporary, moved into the variable
+    bool big = got.len > 1;
+    string pick = big ? "big" + "!" : got[0];
+    print(pick);
+
+    string[] holder = [];
+    holder.push(big ? got[1] : "none" + "?");
+    print(holder[0]);
+
+    print(pair("a", "b").unwrap().len, pair("a", "").is_err(), pair("", "b").is_err());
+}

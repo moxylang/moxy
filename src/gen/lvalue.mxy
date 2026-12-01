@@ -120,6 +120,7 @@ static CExpr assign_index(Node *n, Ctx *c) {
         int km = k.owned && managed(u->key);
         char *kt = hoist(c, k.s, u->key, 0);
         CExpr v = gen_init(n->b, u->base, c);
+        own_take(c, &v, u->base);
         if (v.s[0] == '{') v.s = xfmt("(%s)%s", ctype(u->base), v.s);
         int vm = v.owned || !managed(u->base);
         char *vt = hoist(c, v.s, u->base, 0);
@@ -133,6 +134,7 @@ static CExpr assign_index(Node *n, Ctx *c) {
     char *l = gen_lvalue(target->a, c);
     char *i = gen_value(target->b, c);
     CExpr v = gen_init(n->b, elem, c);
+    own_take(c, &v, elem);
     if (v.s[0] == '{') v.s = xfmt("(%s)%s", ctype(elem), v.s);
     if (!managed(elem)) return bor(xfmt("((*%s(&%s, %s, %s)) = %s)", list_op(elem, LO_AT_MUT), l, i, loc, v.s));
     char *vt = hoist(c, v.s, elem, 0);
@@ -162,7 +164,8 @@ CExpr gen_assign(Node *n, Ctx *c) {
         CExpr appended;
         if (type_unqual(t)->kind == TY_STRING && gen_append(target, n->b, c, &appended)) return appended;
         if (managed(t)) {
-            CExpr v = gen_init(n->b, t, c);
+            CExpr v;
+            if (!reuse_assign(target, n->b, &v, c)) v = gen_init(n->b, t, c);
             return store_managed(target, v, t, c);
         }
         CExpr v = gen_init(n->b, t, c);

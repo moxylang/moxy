@@ -14,12 +14,12 @@ void gscope_push(int kind) {
 }
 
 void add_cleanup_var(const char *name, Type *t, Sym *sym) {
-    Cleanup cl = {CL_VAR, xstrdup(name), t, NULL, sym};
+    Cleanup cl = {CL_VAR, xstrdup(name), t, NULL, sym, 0};
     vec_push(vec_last(gscopes).items, cl);
 }
 
 static void add_defer(Node *stmt) {
-    Cleanup cl = {CL_DEFER, NULL, NULL, stmt, NULL};
+    Cleanup cl = {CL_DEFER, NULL, NULL, stmt, NULL, 0};
     vec_push(vec_last(gscopes).items, cl);
 }
 
@@ -27,7 +27,7 @@ static void emit_cleanup(Buf *b, int indent, Cleanup *cl, const char *skip) {
     if (cl->kind == CL_RAW) {
         raw_line(b, indent, "%s", cl->name);
     } else if (cl->kind == CL_VAR) {
-        if (skip && strcmp(cl->name, skip) == 0) return;
+        if (cl->moved || (skip && strcmp(cl->name, skip) == 0)) return;
         release_into(b, indent, cl->type, cl->name);
     } else if (cl->kind == CL_DEFER) {
         /* deferred code runs against its own scope stack (it cannot jump out) */
@@ -77,7 +77,7 @@ static void gen_lock(Node *n, Buf *b, int indent) {
     free(line);
     ctx_free(&c);
     gscope_push(GS_BLOCK);
-    Cleanup cl = {CL_RAW, xfmt("mxy_obj_unlock(%s, &(%s)->__lock);", o, o), NULL, NULL, NULL};
+    Cleanup cl = {CL_RAW, xfmt("mxy_obj_unlock(%s, &(%s)->__lock);", o, o), NULL, NULL, NULL, 0};
     vec_push(vec_last(gscopes).items, cl);
     gen_block_body(&n->list, b, indent + 1);
     gscope_pop(b, indent + 1);
@@ -175,7 +175,11 @@ static void gen_body(Node *n, Buf *b, int indent) {
 }
 
 void gen_block_body(NodeList *list, Buf *b, int indent) {
-    for (int i = 0; i < list->len; i++) gen_stmt(list->items[i], b, indent);
+    for (int i = 0; i < list->len; i++) {
+        own_field_take = i + 1 < list->len ? field_overwritten(list->items[i], list->items[i + 1]) : NULL;
+        gen_stmt(list->items[i], b, indent);
+        own_field_take = NULL;
+    }
     if (!list->len || !gscopes.len) return;
     NodeKind last = list->items[list->len - 1]->kind;
     if (last == N_RETURN || last == N_BREAK || last == N_CONTINUE || last == N_GOTO) vec_last(gscopes).dead = 1;
@@ -296,6 +300,8 @@ static void gen_switch(Node *n, Buf *b, int indent) {
     raw_line(b, indent, "}");
 }
 
+static void gen_stmt_in(Node *n, Buf *b, int indent);
+
 /* statements that run code of their own; labels, blocks and jumps do not */
 static int runs_code(Node *n) {
     switch (n->kind) {
@@ -326,9 +332,12 @@ static void share_written(Node *n, Buf *b, int indent) {
 static void gen_stmt_in(Node *n, Buf *b, int indent);
 
 void gen_stmt(Node *n, Buf *b, int indent) {
+    move_reset();
+    Node *outer = own_stmt_enter(n);
     gen_stmt_in(n, b, indent);
     if ((n->flags & F_GLOBALS) && n->kind != N_RETURN && n->kind != N_BREAK && n->kind != N_CONTINUE && n->kind != N_GOTO)
         share_written(n, b, indent);
+    own_stmt_leave(outer);
 }
 
 static void gen_stmt_in(Node *n, Buf *b, int indent) {

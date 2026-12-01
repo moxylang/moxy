@@ -1,0 +1,46 @@
+// moves next to threads: a value sent on a channel or handed to a Future at its
+// last use is the other side's; values awaited or received are owned here
+shared ref struct Job {
+    string name;
+    int[] data;
+}
+
+Future<long> work(Job j, int[] extra) {
+    long t = 0;
+    for x in j.data { t += x; }
+    for x in extra { t += x; }
+    return t;
+}
+
+Future<void> produce(chan<Job> c, int n) {
+    for i in 0..n {
+        Job j = Job{ .name = "job \(i)", .data = [i, i + 1] };
+        c.send(j);
+    }
+    c.close();
+}
+
+void main() {
+    chan<Job> c = chan<Job>(2);
+    Future<void> p = produce(c, 4);
+    Job[] got = [];
+    for j in c {
+        Job mine = j;
+        got.push(mine);
+    }
+    await p;
+    print(got.len, got[3].name);
+
+    int[] extra = [100];
+    Job first = got[0];
+    Future<long> f = work(first, extra);
+    extra.push(5);
+    print(await f, extra.len);
+
+    string[] names = [];
+    for j in got {
+        string n = j.name;
+        names.push(n);
+    }
+    print(names.join(","));
+}

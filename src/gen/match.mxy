@@ -65,6 +65,11 @@ void gen_match(Node *n, Buf *b, int indent) {
     Ctx c;
     ctx_init(&c, in);
     int owned = managed(st) && !self_in_place(n->a);
+    if (owned && own_borrowable(n->a)) {
+        /* nothing changes the variable while the arms run: match it in place */
+        owned = 0;
+        own_note(n->a->loc, "borrows '%s' for the match (never changed in this function)", n->a->sym->name);
+    }
     char *v = owned ? gen_consume(n->a, &c) : gen_value(n->a, &c);
     char *m = fresh("m");
     if (c.pre.len) {

@@ -57,7 +57,11 @@ CExpr gen_unwrap(Node *n, Ctx *c) {
     }
     if (n->op == 1) {
         if (type_opt_ptr(u)) return e;
-        if (e.owned && managed(t)) e.s = hoist(c, e.s, t, 1);
+        if (e.owned && managed(t)) {
+            /* proved to have a value, which is all it holds: hand that on */
+            if (!own_stmt_exits()) return (CExpr){xfmt("%s.val", hoist(c, e.s, t, 0)), 1};
+            e.s = hoist(c, e.s, t, 1);
+        }
         return (CExpr){xfmt("%s.val", e.s), 0};
     }
     char *name = type_str(t);
@@ -69,7 +73,9 @@ CExpr gen_unwrap(Node *n, Ctx *c) {
     char *v = stable(c, e, t);
     raw_line(&c->pre, c->indent, "if (!%s.some) mxy_panic(%s, \"unwrapped a null %%s\", \"%s\");", v, loc_lit(n->loc), name);
     free(name);
-    return (CExpr){xfmt("%s.val", v), 0};
+    /* an owned optional that has a value holds nothing else: hand the value on */
+    int give = e.owned && managed(t) && own_steal(c, v, NULL);
+    return (CExpr){xfmt("%s.val", v), give};
 }
 
 /* the result of a ?? or ?. built in a variable, like a lowered ?: */
@@ -154,7 +160,9 @@ CExpr gen_optchain(Node *n, Ctx *c) {
 CExpr gen_try(Node *n, Ctx *c) {
     Type *t = n->a->type;
     Type *u = type_unqual(t);
-    char *v = stable(c, gen_expr(n->a, c), t);
+    CExpr ev = gen_expr(n->a, c);
+    int held = ev.owned && managed(t); /* v is this statement's temporary */
+    char *v = stable(c, ev, t);
     int is_result = u->kind == TY_RESULT;
     char *failed = is_result ? xfmt("!%s.ok", v) : xfmt("!%s", opt_has(t, v));
     raw_line(&c->pre, c->indent, "if (%s) {", failed);
@@ -167,7 +175,8 @@ CExpr gen_try(Node *n, Ctx *c) {
         char *err = xfmt("%s.err", v);
         char *conv;
         if (n->op == TRY_SAME) {
-            conv = retain_of(et, err);
+            /* a failed result holds only its error: move it out and skip the release */
+            conv = held ? err : retain_of(et, err);
         } else {
             n->sym->cname = err;
             Ctx sub;
@@ -187,14 +196,21 @@ CExpr gen_try(Node *n, Ctx *c) {
     }
     char *r = fresh("ret");
     raw_line(&c->pre, in, "%s = %s;", cdecl(cur_ret, r), ret);
+    int moved_err = held && is_result && n->op == TRY_SAME;
     for (Ctx *x = c; x; x = x->up)
-        for (int i = x->temps.len - 1; i >= 0; i--) release_into(&c->pre, in, x->temps.items[i].type, x->temps.items[i].name);
+        for (int i = x->temps.len - 1; i >= 0; i--) {
+            if (moved_err && x == c && strcmp(x->temps.items[i].name, v) == 0) continue;
+            release_into(&c->pre, in, x->temps.items[i].type, x->temps.items[i].name);
+        }
     emit_cleanups_to(&c->pre, in, 0, NULL);
     raw_line(&c->pre, in, "return %s;", r);
     raw_line(&c->pre, c->indent, "}");
     if (type_unqual(n->type)->kind == TY_VOID) return (CExpr){xstrdup("((void)0)"), 0};
-    if (is_result) return (CExpr){xfmt("%s.val", v), 0};
-    return (CExpr){opt_val(t, v), 0};
+    /* on success the value is all the temporary holds: hand it on */
+    int give = held && managed(n->type) && own_stmt_exits() == 1 && own_steal_any(c, v, NULL);
+    if (give) own_note(n->loc, "hands the value of ? on (no retain, no release)");
+    if (is_result) return (CExpr){xfmt("%s.val", v), give};
+    return (CExpr){opt_val(t, v), give};
 }
 
 /* x == null on an optional with a tag */

@@ -1,0 +1,62 @@
+// reads that look like a last use but aren't: the value is still needed afterwards
+string tag(string s) { return "<\(s)>"; }
+
+void main() {
+    // read again on the next round of the loop
+    string s = "loop";
+    string[] got = [];
+    for (int i = 0; i < 3; i++) {
+        got.push(s);
+    }
+    print(got.join(","), s);
+
+    // read by a deferred statement when the scope ends
+    {
+        string d = "deferred";
+        defer print(d);
+        string[] held = [d];
+        print(held.len);
+    }
+
+    // read after a branch that may not run
+    string t = "branch";
+    string[] u = [];
+    if (got.len > 5) {
+        u.push(t);
+    }
+    print(t, u.len);
+
+    // its address is taken
+    string a = "addr";
+    string *pa = &a;
+    string[] v = [a];
+    print(*pa, v[0]);
+
+    // captured by a closure made afterwards
+    string c = "captured";
+    string[] w = [c];
+    fn() -> string f = () => c;
+    print(w[0], f());
+
+    // read twice in one statement
+    string twice = "twice";
+    string[] tw = [twice, twice];
+    print(tw.join("+"));
+
+    // stored on one path, returned to on the other
+    string e = "either";
+    string[] kept = [];
+    for (int i = 0; i < 2; i++) {
+        if (i == 0) {
+            continue;
+        }
+        kept.push(e);
+    }
+    print(kept.len, e);
+
+    // lent to a call first, stored last: only the store moves it
+    string b = "borrowed";
+    print(tag(b));
+    string[] last = [b];
+    print(last[0]);
+}

@@ -6,8 +6,8 @@
    struct is Node_len(n). A receiver that isn't a variable is stored in a temporary
    first so it has an address. */
 
-static char *receiver(Node *recv, int by_addr, Ctx *c) {
-    if (!by_addr) return gen_borrow(recv, c);
+static char *receiver(Node *recv, int by_addr, int writes, Ctx *c) {
+    if (!by_addr) return lend(recv, gen_expr(recv, c), recv->type, writes, c);
     if (is_lvalue(recv)) return xfmt("&%s", gen_lvalue(recv, c));
     CExpr e = gen_init(recv, recv->type, c);
     if (e.s[0] == '{') e.s = xfmt("(%s)%s", ctype(recv->type), e.s);
@@ -25,9 +25,10 @@ static TypeList rest_params(Type *ft) {
 CExpr gen_method_call(Node *n, Ctx *c) {
     Node *callee = n->a;
     Sym *s = callee->sym;
-    char *self = receiver(callee->a, n->op, c);
+    int writes = own_writes(s);
+    char *self = receiver(callee->a, n->op, writes, c);
     TypeList rest = rest_params(s->type);
-    char *args = arg_list(&n->list, &rest, 0, c);
+    char *args = arg_list(&n->list, &rest, 0, writes, c);
     return (CExpr){xfmt("%s(%s%s%s)", s->cname, self, *args ? ", " : "", args), managed(n->type)};
 }
 

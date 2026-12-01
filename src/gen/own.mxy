@@ -180,7 +180,7 @@ char *borrow(Ctx *c, CExpr e, Type *t) {
 
 char *consume(Ctx *c, CExpr e, Type *t) {
     (void)c;
-    if (!managed(t) || e.owned) return e.s;
+    if (!managed(t) || e.owned || own_take(c, &e, t)) return e.s;
     if (strcmp(e.s, "NULL") == 0) return e.s;
     char *r = retain_of(t, e.s);
     free(e.s);
