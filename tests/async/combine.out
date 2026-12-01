@@ -4,13 +4,12 @@
 20
 the loser, awaited -1
 7
-pool losers stopped 2
+pool losers cancelled true true
 true
 50
 60
-true
+true true
 true false
-timed-out pool task stopped 3
 async 10 cancelled
 async 30 cancelled
 async 40 cancelled

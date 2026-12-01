@@ -43,10 +43,12 @@ void main() {
     print(await race([loser, after(20, 5), after(30, 100)]));
     print("the loser, awaited", await loser);
     Flag f = Flag{ .stopped = 0 };
-    print(await race([spin(7, 1, f), spin(8, 2000, f), spin(9, 2000, f)]));
-    double until = monotonic_ms() + 2000;
-    while (f.stopped < 2 && monotonic_ms() < until) { sleep_ms(1); }
-    print("pool losers stopped", f.stopped);
+    Future<int> w7 = spin(7, 1, f);
+    Future<int> l8 = spin(8, 2000, f);
+    Future<int> l9 = spin(9, 2000, f);
+    print(await race([w7, l8, l9]));
+    // a loser that had started returns -1 once cancelled; one that hadn't never runs, and gives 0
+    print("pool losers cancelled", await l8 <= 0, await l9 <= 0);
     // timeout: null and f cancelled when it runs late
     int? late = await after(40, 500).timeout(10);
     print(late == null);
@@ -54,11 +56,9 @@ void main() {
     print(soon!);
     int? pooled = await spin(60, 1, f).timeout(2000);
     print(pooled!);
-    int? slow = await spin(70, 3000, f).timeout(5);
-    print(slow == null);
+    Future<int> s70 = spin(70, 3000, f);
+    int? slow = await s70.timeout(5);
+    print(slow == null, await s70 <= 0);
     print(await nap(1).timeout(1000), await nap(500).timeout(1));
-    until = monotonic_ms() + 2000;
-    while (f.stopped < 3 && monotonic_ms() < until) { sleep_ms(1); }
-    print("timed-out pool task stopped", f.stopped);
     for e in events { print(e); }
 }
