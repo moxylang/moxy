@@ -227,6 +227,13 @@ void complete_struct(Node *decl) {
             else if ((f->flags & F_UNOWNED) && !t->is_ref) diag_error(f->loc, "unowned fields are only allowed in ref structs");
         }
         if (u == t && !t->is_ref) diag_error(f->loc, "struct '%s' cannot contain itself", t->name);
+        for (int j = 0; j < i && f->name; j++) {
+            Node *g = decl->list.items[j];
+            if (g->kind == N_FIELD && g->name && strcmp(g->name, f->name) == 0) {
+                diag_error(f->loc, "field '%s' is declared twice", f->name);
+                break;
+            }
+        }
     }
     if (t->is_union) {
         for (int i = 0; i < decl->list.len; i++) {
@@ -241,6 +248,11 @@ void complete_struct(Node *decl) {
 void complete_enum(Node *n) {
     for (int i = 0; i < n->list.len; i++) {
         Node *v = n->list.items[i];
+        for (int j = 0; j < i; j++)
+            if (strcmp(n->list.items[j]->name, v->name) == 0) {
+                diag_error(v->loc, "variant '%s' is declared twice", v->name);
+                break;
+            }
         for (int j = 0; j < v->params.len; j++) resolve_type(v->params.items[j].type);
     }
 }
@@ -261,6 +273,8 @@ void resolve_signature(Node *fn) {
     }
     cur_scope = saved;
     Type *ur = type_unqual(ret);
+    if (ur->kind == TY_FUNC || ur->kind == TY_ARRAY)
+        diag_error(fn->loc, "a function cannot return %s", ur->kind == TY_FUNC ? "a function" : "a C array");
     if (ur->kind == TY_FUTURE) {
         if (fn->a) s->is_async = 1;
         if (fn->flags & F_ASYNC) s->is_local = 1;

@@ -1,0 +1,4 @@
+field 'kind' is declared twice
+variant 'File' is declared twice
+a function cannot return a function
+a function cannot return a C array
