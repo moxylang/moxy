@@ -1,0 +1,44 @@
+// the value of xs[i] = f() is taken before the store, even when f grows xs
+struct Pt {
+    int x;
+    int y;
+}
+
+struct Bag {
+    int[] xs;
+    Pt[] ps;
+    int[][] nested;
+}
+
+impl Bag {
+    int grow(int n) {
+        for i in 0..n { self.xs.push(i); }
+        return n;
+    }
+
+    int grow_pts(int n) {
+        for i in 0..n { self.ps.push(Pt{ .x = i, .y = i }); }
+        return n;
+    }
+
+    int grow_nested(int n) {
+        for i in 0..n { self.nested[0].push(i); }
+        return n;
+    }
+
+    void run() {
+        self.xs[0] = self.grow(1000);
+        print(self.xs[0], self.xs.len);
+        self.xs[0] += self.grow(1000);
+        print(self.xs[0], self.xs.len);
+        self.ps[0].y = self.grow_pts(1000);
+        print(self.ps[0].x, self.ps[0].y, self.ps.len);
+        self.nested[0][0] = self.grow_nested(1000);
+        print(self.nested[0][0], self.nested[0].len);
+    }
+}
+
+void main() {
+    Bag b = Bag{ .xs = [7], .ps = [Pt{ .x = 0, .y = 0 }], .nested = [[1]] };
+    b.run();
+}
