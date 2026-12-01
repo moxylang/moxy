@@ -367,6 +367,13 @@ try {
   const none = (await request("textDocument/codeAction", { textDocument: { uri: clean.uri }, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, context: { diagnostics: [] } })).result;
   eq(none, [], "no code actions without diagnostics");
 
+  // ---- test blocks: listed as symbols, checked like functions ----
+  const bsrc = 'int test(int x) { return x; }\n\ntest "adds (one)" {\n    string s = test(1);\n}\n';
+  const bdoc = await open(join(dir, "blocks.mxy"), bsrc);
+  ok(bdoc.diags.some((d: any) => d.range.start.line === 3), "an error inside a test block", bdoc.diags);
+  const bsyms = (await request("textDocument/documentSymbol", { textDocument: { uri: bdoc.uri } })).result;
+  eq(bsyms.map((s: any) => s.name), ["test", 'test "adds (one)"'], "a test block is a symbol");
+
   // ---- unicode positions are UTF-16 ----
   const uni = 'void main() {\n    string s = "héllo 🙂";\n    int zed = 1;\n    print(s, zed);\n}\n';
   const udoc = await open(join(dir, "uni.mxy"), uni);

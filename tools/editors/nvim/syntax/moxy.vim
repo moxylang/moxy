@@ -18,6 +18,8 @@ syn keyword moxySelf self
 syn keyword moxyBuiltin print assert eprintln readln panic todo unreachable
 
 syn match moxyAnnotation "@\h\w*"
+" test "name" { ... }: a keyword only at file scope before a string
+syn match moxyKeyword "^test\ze\s\+\""
 
 syn match moxyTypeName "\%(\<\%(struct\|enum\|union\|interface\|namespace\|impl\)\s\+\)\@<=\h\w*"
 syn match moxyScope "\<\h\w*\ze::"

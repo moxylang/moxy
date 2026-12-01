@@ -59,6 +59,8 @@ const src = [
   "/* block", // 11
   "   still comment if */ int after;", // 12
   "@type FILE;", // 13
+  'test "adds" {', // 14
+  "int test = test2(test);", // 15
 ];
 
 has(src, 0, "include", "keyword.control.directive");
@@ -101,6 +103,9 @@ has(src, 12, "   still comment if ", "comment.block");
 not(src, 12, "int", "comment");
 has(src, 12, "int", "storage.type.builtin");
 has(src, 13, "type", "storage.type.annotation");
+has(src, 14, "test", "keyword.other.test");
+has(src, 14, "adds", "string.quoted.double");
+not(src, 15, "test", "keyword");
 
 console.log(`${checks - failures}/${checks} grammar checks passed`);
 process.exit(failures ? 1 : 0);

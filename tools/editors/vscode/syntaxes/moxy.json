@@ -121,6 +121,7 @@
     "keywords": {
       "patterns": [
         { "name": "keyword.control.moxy", "match": "\\b(if|else|for|while|do|return|match|switch|case|default|break|continue|goto|defer|await|in|using)\\b" },
+        { "name": "keyword.other.test.moxy", "match": "^test(?=\\s+\")" },
         { "name": "keyword.operator.sizeof.moxy", "match": "\\bsizeof\\b" },
         { "name": "storage.modifier.moxy", "match": "\\b(static|const|extern|volatile|register|inline|restrict|weak|unowned|strong|ref|dyn|signed|unsigned)\\b" },
         { "name": "variable.language.self.moxy", "match": "\\bself\\b" }

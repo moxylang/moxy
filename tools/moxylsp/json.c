@@ -438,6 +438,27 @@ JsonNode *scan_symbols(const char *content) {
                 json_object_set(sym, "selectionRange", make_range(line, 5, 5 + nlen));
                 json_array_push(syms, sym);
             }
+            /* test "name" { : listed under its name */
+            else if (strncmp(buf, "test \"", 6) == 0 && strchr(buf + 6, '"')) {
+                char *ne = buf + 6;
+                while (*ne && *ne != '"') {
+                    if (*ne == '\\' && ne[1]) ne++;
+                    ne++;
+                }
+                if (*ne == '"') {
+                    int nlen = (int)(ne + 1 - buf);
+                    char name[256];
+                    if (nlen > 255) nlen = 255;
+                    memcpy(name, buf, nlen);
+                    name[nlen] = '\0';
+                    JsonNode *sym = json_object();
+                    json_object_set(sym, "name", json_string(name));
+                    json_object_set(sym, "kind", json_int(12));
+                    json_object_set(sym, "range", make_range(line, 0, ll));
+                    json_object_set(sym, "selectionRange", make_range(line, 5, nlen));
+                    json_array_push(syms, sym);
+                }
+            }
             /* function? look for ( */
             else if (strchr(buf, '(')) {
                 char *paren = strchr(buf, '(');
