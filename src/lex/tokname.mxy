@@ -54,6 +54,8 @@ const char *tok_spell(TokKind kind) {
     case P_CARETEQ: return "^=";
     case P_SHLEQ: return "<<=";
     case P_SHREQ: return ">>=";
+    case P_QQ: return "??";
+    case P_QDOT: return "?.";
     default: return "?";
     }
 }

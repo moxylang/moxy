@@ -50,6 +50,7 @@ static void report_inferred(Node *n, Type *t) {
 
 static void local_var(Node *n) {
     Type *t;
+    Type *init = NULL;
     if (n->op == 1) {
         t = check_expr(&n->a, NULL);
         Type *u = type_unqual(t);
@@ -66,8 +67,10 @@ static void local_var(Node *n) {
     } else {
         t = resolve_type(n->tref);
         if (n->a) {
-            check_init(&n->a, t);
+            init = type_unqual(check_init(&n->a, t));
+            null_target_at(n->loc, n->name, n->tref);
             coerce(&n->a, t, "initializer");
+            null_target_clear();
             Type *u = type_unqual(t);
             if (u->kind == TY_ARRAY && u->len < 0 && !u->cname) {
                 long len = n->a->kind == N_INITLIST ? n->a->list.len : -1;
@@ -90,6 +93,10 @@ static void local_var(Node *n) {
     s->owner = cur_fn;
     n->sym = s;
     scope_declare(cur_scope, s);
+    if (!n->a && !(n->flags & F_EXTERN)) null_by_default(n->loc, n->name, t, n->tref, n->loc);
+    /* Node? n = make(); starts out non-null */
+    if (u->kind == TY_OPT && init && init->kind != TY_OPT && init->kind != TY_NULL && !type_is_unknownish(init))
+        narrow_push(s);
 }
 
 static void local_decls(Node *n) {
@@ -201,7 +208,10 @@ static void check_forin(Node *n) {
         if (type_is_managed(t)) cur_fn->has_cleanup = 1;
     }
     cur_fn->loops++;
+    narrow_kill_assigned(n->d);
+    int mark = narrow_mark();
     check_stmt(n->d);
+    narrow_reset(mark);
     cur_fn->loops--;
     pop_checked();
 }
@@ -230,8 +240,13 @@ static void check_return(Node *n) {
         return;
     }
     check_init(&n->a, ret);
+    if (!cur_fn->is_lambda && cur_fn->node->name) null_target_at(cur_fn->node->loc, cur_fn->node->name, cur_fn->node->tref);
     coerce(&n->a, ret, "return value");
+    null_target_clear();
 }
+
+/* the narrowing mark of the switch whose body is being checked, or -1 */
+static int switch_mark = -1;
 
 void check_block_list(NodeList *list) {
     for (int i = 0; i < list->len; i++) check_stmt(list->items[i]);
@@ -251,45 +266,65 @@ void check_stmt(Node *n) {
         check_expr(&n->a, NULL);
         break;
     case N_IF:
-        check_cond(&n->a);
         warn_empty(n->b, "if");
-        scope_push(SC_BLOCK);
-        check_stmt(n->b);
-        pop_checked();
-        if (n->c) {
-            scope_push(SC_BLOCK);
-            check_stmt(n->c);
-            pop_checked();
-        }
+        check_if(n);
         break;
-    case N_WHILE:
-        check_cond(&n->a);
+    case N_WHILE: {
         warn_empty(n->b, "while");
+        narrow_kill_assigned(n->a);
+        narrow_kill_assigned(n->b);
+        int mark = narrow_mark();
+        check_cond(&n->a);
+        SymList pos = {0};
+        narrow_facts(n->a, 1, &pos);
+        narrow_push_all(&pos);
+        vec_free(pos);
         cur_fn->loops++;
         scope_push(SC_BLOCK);
         check_stmt(n->b);
         pop_checked();
         cur_fn->loops--;
+        narrow_reset(mark);
+        narrow_after_loop(n, n->a, n->b);
         break;
-    case N_DO:
+    }
+    case N_DO: {
+        narrow_kill_assigned(n->a);
+        narrow_kill_assigned(n->b);
+        int mark = narrow_mark();
         cur_fn->loops++;
         scope_push(SC_BLOCK);
         check_stmt(n->a);
         pop_checked();
         cur_fn->loops--;
+        narrow_reset(mark);
         check_cond(&n->b);
+        narrow_after_loop(n, n->b, n->a);
         break;
-    case N_FOR:
+    }
+    case N_FOR: {
         warn_empty(n->d, "for");
         scope_push(SC_BLOCK);
         if (n->a) check_stmt(n->a);
+        narrow_kill_assigned(n->b);
+        narrow_kill_assigned(n->c);
+        narrow_kill_assigned(n->d);
+        int mark = narrow_mark();
         if (n->b) check_cond(&n->b);
-        if (n->c) check_expr(&n->c, NULL);
+        SymList pos = {0};
+        narrow_facts(n->b, 1, &pos);
+        narrow_push_all(&pos);
+        vec_free(pos);
         cur_fn->loops++;
         check_stmt(n->d);
         cur_fn->loops--;
+        /* the step runs after the body, where the condition still held */
+        if (n->c) check_expr(&n->c, NULL);
+        narrow_reset(mark);
         pop_checked();
+        narrow_after_loop(n, n->b, n->d);
         break;
+    }
     case N_FORIN:
         check_forin(n);
         break;
@@ -309,10 +344,15 @@ void check_stmt(Node *n) {
         break;
     case N_LABEL:
         cur_fn->has_goto = 1;
+        narrow_kill_all();
         check_stmt(n->a);
         break;
     case N_SWITCH: {
         Type *t = check_expr(&n->a, NULL);
+        narrow_kill_assigned(n->b);
+        int mark = narrow_mark();
+        int outer_switch = switch_mark;
+        switch_mark = mark;
         if (!type_is_integer(t) && !type_is_unknownish(t)) {
             char *s = type_str(t);
             diag_error(n->a->loc, "switch needs an integer, found %s", s);
@@ -322,6 +362,8 @@ void check_stmt(Node *n) {
         cur_fn->switches++;
         check_stmt(n->b);
         cur_fn->switches--;
+        narrow_reset(mark);
+        switch_mark = outer_switch;
         if (n->b->kind == N_BLOCK) {
             /* a case label can jump past an initialization; cleanup would see garbage */
             for (int i = 0; i < n->b->list.len; i++) {
@@ -339,18 +381,28 @@ void check_stmt(Node *n) {
         break;
     }
     case N_CASE:
+        /* a case label is reached by a jump from the switch */
+        if (switch_mark >= 0) narrow_reset(switch_mark);
         check_expr(&n->a, NULL);
         if (n->b) check_expr(&n->b, NULL);
+        break;
+    case N_DEFAULT:
+        if (switch_mark >= 0) narrow_reset(switch_mark);
         break;
     case N_MATCH:
         check_match(n);
         break;
-    case N_DEFER:
+    case N_DEFER: {
+        /* it runs at the end of the scope, after whatever happens in between */
+        int mark = narrow_mark();
+        narrow_kill_all();
         cur_fn->in_defer++;
         cur_fn->has_cleanup = 1;
         check_stmt(n->a);
         cur_fn->in_defer--;
+        narrow_reset(mark);
         break;
+    }
     case N_STATIC_ASSERT:
         check_expr(&n->a, NULL);
         break;

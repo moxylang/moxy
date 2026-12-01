@@ -211,7 +211,8 @@ void complete_struct(Node *decl) {
         }
         if (f->flags & F_REFQUAL) {
             const char *q = refqual_name(f->flags);
-            if (u->kind != TY_STRUCT || !u->is_ref) diag_error(f->loc, "%s fields must hold a ref struct", q);
+            Type *holds = u->kind == TY_OPT ? type_unqual(u->base) : u;
+            if (holds->kind != TY_STRUCT || !holds->is_ref) diag_error(f->loc, "%s fields must hold a ref struct", q);
             else if ((f->flags & F_UNOWNED) && !t->is_ref) diag_error(f->loc, "unowned fields are only allowed in ref structs");
         }
         if (u == t && !t->is_ref) diag_error(f->loc, "struct '%s' cannot contain itself", t->name);
@@ -306,7 +307,9 @@ static void check_global(Node *v) {
         v->type = t;
     } else if (v->a) {
         check_init(&v->a, s->type);
+        null_target_at(v->loc, v->name, v->tref);
         coerce(&v->a, s->type, "initializer");
+        null_target_clear();
         Type *u = type_unqual(s->type);
         if (u->kind == TY_ARRAY && u->len < 0 && !u->cname && v->a->kind == N_INITLIST) {
             s->type = type_array(u->base, v->a->list.len);
@@ -315,6 +318,7 @@ static void check_global(Node *v) {
     }
     if (v->flags & F_REFQUAL) diag_error(v->loc, "'%s' is only allowed on struct fields", refqual_name(v->flags));
     if (type_unqual(s->type)->kind == TY_VOID) diag_error(v->loc, "variables cannot have type void");
+    if (!v->a && !(v->flags & F_EXTERN) && s->decl == v) null_by_default(v->loc, v->name, s->type, v->tref, v->loc);
     cur_scope = saved;
     cur_fn = saved_fn;
 }
@@ -338,6 +342,7 @@ static void reset(void) {
     bounds_reset();
     impls_reset();
     dyn_reset();
+    opt_reset();
     memset(&prog, 0, sizeof(prog));
     global_scope = NULL;
     cur_scope = NULL;

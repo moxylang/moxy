@@ -1,0 +1,28 @@
+// match on an optional: Some(v) binds the value, None is the null case
+ref struct Node { string name; Node? next; }
+struct P { int x; }
+Node? find(bool b) { return b ? Node{ .name = "x" } : null; }
+string show(int? v) {
+    match v {
+        Some(n) => { return "got \(n + 1)"; },
+        None => { return "none"; },
+    }
+    return "?";
+}
+void main() {
+    Node? n = find(true);
+    match n {
+        Some(v) => print(v.name),
+        None => print("missing"),
+    }
+    match find(false) {
+        Some(v) => print(v.name),
+        None => print("missing"),
+    }
+    print(show(3), show(null));
+    P? p = P{ .x = 4 };
+    match p { Some(q) => print(q.x), None => print("no") }
+    Node m = n!;
+    print(m.name);
+    if (n != null) { print(n.next?.name ?? "end"); }
+}

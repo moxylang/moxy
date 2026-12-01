@@ -76,8 +76,19 @@ static Node *parse_binary(int min) {
     return left;
 }
 
+/* a ?? b, right to left, below || and above ?: */
+static Node *parse_coalesce(void) {
+    Node *left = parse_binary(1);
+    if (!at(P_QQ)) return left;
+    Token *op = next();
+    Node *n = mk(N_COALESCE, op->loc);
+    n->a = left;
+    n->b = parse_coalesce();
+    return n;
+}
+
 Node *parse_ternary(void) {
-    Node *cond = parse_binary(1);
+    Node *cond = parse_coalesce();
     if (!at(P_QUESTION)) return cond;
     Token *q = next();
     Node *n = mk(N_TERNARY, q->loc);
@@ -447,10 +458,79 @@ static int type_arg_ahead(void) {
     }
 }
 
+static int expr_start(TokKind k) {
+    switch (k) {
+    case T_IDENT: case T_INT: case T_FLOAT: case T_CHAR: case T_STR: case K_TRUE: case K_FALSE: case K_NULL:
+    case K_STRING: case K_SIZEOF: case K_ALIGNOF: case P_LPAREN: case P_LBRACKET: case P_LBRACE: case P_MINUS:
+    case P_PLUS: case P_BANG: case P_TILDE: case P_STAR: case P_AMP: case P_INC: case P_DEC:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* the '?' at i after an operand is postfix (return early on Err or null) unless an
+   expression follows it and then a ':' of its own, which makes it C's a ? b : c */
+static int postfix_question(int i) {
+    if (!expr_start(P.toks[i + 1].kind)) return 1;
+    int depth = 0, pending = 0;
+    for (int j = i + 1; j < P.len; j++) {
+        switch (P.toks[j].kind) {
+        case P_LPAREN: case P_LBRACKET: case P_LBRACE: depth++; break;
+        case P_RPAREN: case P_RBRACKET: case P_RBRACE:
+            if (--depth < 0) return 1;
+            break;
+        case P_SEMI: case T_EOF:
+            if (depth == 0) return 1;
+            break;
+        case P_QUESTION:
+            if (depth == 0 && expr_start(P.toks[j + 1].kind)) pending++;
+            break;
+        case P_COLON:
+            if (depth == 0) {
+                if (!pending) return 0;
+                pending--;
+            }
+            break;
+        default:
+            break;
+        }
+    }
+    return 1;
+}
+
 static Node *parse_postfix(void) {
     Node *e = parse_primary();
     for (;;) {
         Token *t = peek();
+        if (t->kind == P_QDOT) {
+            next();
+            Token *name = peek();
+            if (name->kind != T_IDENT && !(name->kind >= K_AUTO && name->kind <= K_NULL))
+                fail(name->loc, "expected a field or method name after '?.'");
+            next();
+            Node *n = mk(N_MEMBER, name->loc);
+            n->op = P_DOT;
+            n->flags |= F_OPTCHAIN;
+            n->a = e;
+            n->name = xstrdup(name->text);
+            e = n;
+            continue;
+        }
+        if (t->kind == P_QUESTION && postfix_question(P.pos)) {
+            next();
+            Node *n = mk(N_TRY, t->loc);
+            n->a = e;
+            e = n;
+            continue;
+        }
+        if (t->kind == P_BANG && !t->bol) {
+            next();
+            Node *n = mk(N_UNWRAP, t->loc);
+            n->a = e;
+            e = n;
+            continue;
+        }
         if (t->kind == P_LPAREN) {
             next();
             Node *call = mk(N_CALL, e->loc);

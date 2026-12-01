@@ -64,10 +64,13 @@ Sema resolves every name and computes a type for every expression.
 | `expr.mxy`, `init.mxy`, `call.mxy`, `method.mxy` | expressions, initializer lists, calls and enum constructors, builtin methods on `string`, lists, maps and `Result` |
 | `conv.mxy` | assignability; inserts `N_CONV` nodes for implicit conversions (C string to `string`, function to closure, capture-free lambda to C function pointer) |
 | `stmt.mxy`, `match.mxy`, `lambda.mxy` | statements, exhaustiveness checking, lambda return inference, lint checks |
-| `ints.mxy` | `wrapping_` and `saturating_` methods on integers |
+| `ints.mxy` | `wrapping_`, `saturating_` and `checked_` methods on integers (`checked_` gives a `T?`) |
+| `opt.mxy` | optionals: conversions to and from `T?`, `!`, `??`, `?.`, comparisons with `null`, `Some`/`None` arms, and the 0.4 warning for a non-optional `ref struct` that may be null |
+| `narrow.mxy` | flow-sensitive narrowing: a stack of facts about which optional locals are non-null, pushed by checks, early exits and non-null stores, killed by assignments; code that may run again first forgets what it assigns. A narrowed read becomes an `N_UNWRAP` that code generation reads as the value |
+| `try.mxy` | postfix `?` on a `Result` (with the error conversion: identity, `Into`, or `Format` to `string`) and on an optional |
 | `generic.mxy`, `infer.mxy` | generics: declarations, the instance cache, type-argument inference and target matching (see below) |
 | `cycle.mxy` | the strong reference cycle warning: a graph of `ref struct` types and their strong fields, split into strongly connected components (see [memory.md](memory.md#cycles)) |
-| `iface.mxy` | interfaces: the standard ones (`Eq`, `Ord`, `Hash`, `Format`, `Into`, `Drop`) built as if written in Moxy, user interfaces, lookup through namespaces, method signatures with `Self` bound, `dyn` types |
+| `iface.mxy` | interfaces: the standard ones (`Eq`, `Ord`, `Hash`, `Format`, `Into`, `Drop`, and `Num`, which has no methods and allows arithmetic on a type parameter) built as if written in Moxy, user interfaces, lookup through namespaces, method signatures with `Self` bound, `dyn` types |
 | `bound.mxy` | which types implement which interfaces (impls, built-in types, structural `Eq`/`Hash`/`Format`), bounds of type parameters, and bound checks at each instantiation |
 | `impl.mxy` | impl blocks: methods become functions named after their type, impls indexed by target (exact type or generic), clashes between impls, the standard methods each user type gets |
 | `conform.mxy` | an impl of an interface has every required method, nothing extra, and the declared signatures |
@@ -108,7 +111,9 @@ Functions are generated first and type definitions last, so every type a functio
 
 **Integer arithmetic** (`arith.mxy`): signed `+ - *`, all integer `/ %`, compound assignments and `++`/`--` become `MXY_ADD(a, b, loc)`-style macros from `runtime/arith.h`, which check in unoptimized builds and are the plain operators otherwise. Constant expressions (static initializers, `case`, `sizeof`, `_Static_assert`) and bounded `for` steps stay plain.
 
-**Types and helpers** (`types.mxy`, `helpers.mxy`): user structs, tagged enums and `Result<T>` structs are emitted in dependency order. Every type that is stored in a collection or printed gets a *value witness*, a table of copy, drop, equality, hash, compare and format functions. That lets one runtime implementation of lists and maps serve every element type.
+**Optionals** (`opt.mxy`): a `T?` for a `ref struct`, closure or pointer is the pointer itself; any other `T?` is a `struct mxy_opt_T { bool some; T val; }`. `??`, `?.`, `?` and `!` on a tagged optional are lowered into the statement's prelude (a temporary, a test, then the value); `?` releases the statement's temporaries and every scope, running `defer`s, as `return` does. `x!` on a pointer optional is `mxy_unwrap(x, loc, name)`, which panics on `NULL`.
+
+**Types and helpers** (`types.mxy`, `helpers.mxy`): user structs, tagged enums, optionals and `Result<T, E>` structs are emitted in dependency order. Every type that is stored in a collection or printed gets a *value witness*, a table of copy, drop, equality, hash, compare and format functions. That lets one runtime implementation of lists and maps serve every element type.
 
 **Methods** (`method.mxy`, `dyn.mxy`): a method call is a plain call with the receiver first (`Point_len(&p)`; a receiver that isn't a variable is stored in a temporary first). A user type's `eq`, `hash`, `cmp`, `format` and `drop` methods go into its value witness and release helper, so lists, maps, printing and releases use them. Each `dyn` interface gets a vtable struct (`mxy_vt_Shape`), and each interface and type a static vtable of thunks that take the boxed value as `void *`.
 

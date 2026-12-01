@@ -45,7 +45,7 @@ static void std_iface_new(int which, const char *name, Node *m) {
     Node *n = node_new(N_INTERFACE, (Loc){0});
     n->name = xstrdup(name);
     n->ns = xstrdup("");
-    vec_push(n->list, m);
+    if (m) vec_push(n->list, m);
     if (which == IF_INTO) {
         TypeParam u = {xstrdup("U"), (Loc){0}, {0}};
         vec_push(n->tparams, u);
@@ -66,6 +66,8 @@ void ifaces_reset(void) {
     std_iface_new(STD_FORMAT, "Format", builtin_method("void", "format", buf));
     std_iface_new(IF_INTO, "Into", builtin_method("U", "into", NULL));
     std_iface_new(STD_DROP, "Drop", builtin_method("void", "drop", NULL));
+    /* the number types: + - * / % and unary - in generic code; no methods */
+    std_iface_new(IF_NUM, "Num", NULL);
 }
 
 Iface *std_iface(int which) { return stds[which]; }
@@ -200,6 +202,10 @@ Type *resolve_dyn(TypeRef *tr) {
     }
     if (i->std == STD_DROP) {
         diag_error(tr->loc, "dyn Drop has no methods to call; every dyn value already drops what it holds");
+        return ty_unknown;
+    }
+    if (i->std == IF_NUM) {
+        diag_error(tr->loc, "dyn Num has no methods to call; Num only allows arithmetic in generic code");
         return ty_unknown;
     }
     if (!i->dyn) {

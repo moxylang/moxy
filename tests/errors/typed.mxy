@@ -1,0 +1,66 @@
+// Result<T, E> with typed errors; ? converts E to the function's error type with
+// Into, or to a string through Format
+enum ParseError { Empty, BadDigit(char c, int at) }
+
+struct IoError { string path; int code; }
+
+enum AppError { Parse(ParseError e), Io(IoError e) }
+
+impl Into<AppError> for ParseError { AppError into() { return AppError::Parse(*self); } }
+impl Into<AppError> for IoError { AppError into() { return AppError::Io(*self); } }
+
+Result<int, ParseError> parse(string s) {
+    if (s.len == 0) return Err(ParseError::Empty);
+    int n = 0;
+    for i, c in s {
+        if (c < '0' || c > '9') return Err(ParseError::BadDigit(c, (int)i));
+        n = n * 10 + (c - '0');
+    }
+    return Ok(n);
+}
+
+Result<string, IoError> fetch(string path) {
+    if (path == "missing") return Err(IoError{ .path = path, .code = 2 });
+    return Ok(path == "a" ? "12" : "x9");
+}
+
+Result<int, AppError> load(string path) {
+    defer print("load done", path);
+    string text = fetch(path)?;
+    int n = parse(text)?;
+    return Ok(n * 2);
+}
+
+Result<int> load_str(string s) {
+    int n = parse(s)?;
+    return Ok(n + 1);
+}
+
+Result<int, ParseError> sum(string a, string b) {
+    return Ok(parse(a)? + parse(b)?);
+}
+
+void main() {
+    print(load("a"));
+    print(load("b"));
+    print(load("missing"));
+    print(load_str("41"), load_str(""), load_str("4x"));
+    print(sum("1", "2"), sum("1", "q"));
+    Result<int, ParseError> r = parse("7");
+    match r {
+        Ok(v) => print("ok", v),
+        Err(e) => print("err", e),
+    }
+    match parse("") {
+        Ok(v) => print("ok", v),
+        Err(e) => {
+            match e {
+                ParseError::Empty => print("empty"),
+                ParseError::BadDigit(c, at) => print("bad", c, at),
+            }
+        },
+    }
+    print(parse("9").unwrap(), parse("z").is_err(), parse("z").error());
+    Result<string, IoError> io = fetch("missing");
+    print(io.error().code);
+}

@@ -1,4 +1,27 @@
+// checked_add, checked_sub and checked_mul give T?: null when the result doesn't fit
+i64 total(i32[] xs) {
+    i32 sum = 0;
+    for x in xs {
+        i32? next = sum.checked_add(x);
+        if (next == null) return -1;
+        sum = next;
+    }
+    return sum;
+}
+
 void main() {
     i32 x = 1;
     print(x.checked_add(2));
+    print(2147483647.checked_add(1), (-2147483647 - 1).checked_sub(1));
+    i8 b = 100;
+    print(b.checked_mul(2), b.checked_mul(-1));
+    u8 small = 200;
+    print(small.checked_add(55), small.checked_add(56), small.checked_sub(201));
+    u64 big = 18446744073709551615UL;
+    print(big.checked_mul(1) ?? 0, big.checked_add(1) ?? 0);
+    usize n = 3;
+    print(n.checked_sub(4) ?? 0);
+    print(total([1, 2, 3]), total([2147483647, 1]));
+    int? y = x.checked_mul(1000);
+    if (y != null) print(y + 1);
 }

@@ -354,6 +354,16 @@ try {
     eq(applyEdits(ring, racts[0].edit.changes[rdoc.uri]).split("\n")[2], "    weak Dir up;", "the field becomes weak");
   }
 
+  const nul = "ref struct Node { string name; }\nvoid main() {\n    Node n = null;\n    print(n == null);\n}\n";
+  const ndoc = await open(join(dir, "nul.mxy"), nul);
+  const maybe = ndoc.diags.find((d: any) => /may be null/.test(d.message));
+  ok(!!maybe && maybe.severity === 2, "a warning for a non-optional ref struct that may be null", ndoc.diags);
+  if (maybe) {
+    const nacts = (await request("textDocument/codeAction", { textDocument: { uri: ndoc.uri }, range: maybe.range, context: { diagnostics: [maybe] } })).result;
+    eq(nacts.map((a: any) => a.title), ["Make it optional"], "code action for a ref struct that may be null");
+    eq(applyEdits(nul, nacts[0].edit.changes[ndoc.uri]).split("\n")[2], "    Node? n = null;", "the declaration becomes optional");
+  }
+
   const none = (await request("textDocument/codeAction", { textDocument: { uri: clean.uri }, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, context: { diagnostics: [] } })).result;
   eq(none, [], "no code actions without diagnostics");
 

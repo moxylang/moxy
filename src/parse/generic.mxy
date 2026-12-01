@@ -70,7 +70,7 @@ static int angle_close(int open) {
         case K_DOUBLE: case K_SIGNED: case K_UNSIGNED: case K_BOOL: case K_STRING: case K_CONST:
         case K_VOLATILE: case K_STRUCT: case K_UNION: case K_ENUM: case P_STAR: case P_COMMA:
         case P_LBRACKET: case P_RBRACKET: case P_COLONCOLON: case P_LPAREN: case P_RPAREN: case P_ARROW:
-        case P_COLON: case P_PLUS: case P_DOTDOT:
+        case P_COLON: case P_PLUS: case P_DOTDOT: case P_QUESTION:
             break;
         default:
             return -1;

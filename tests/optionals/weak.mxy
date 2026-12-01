@@ -1,0 +1,28 @@
+// reading a weak field gives T?: a local copy is a strong reference that can be checked
+ref struct Dir { string name; Dir[] subdirs; weak Dir? parent; }
+
+string path(Dir d) {
+    Dir? p = d.parent;
+    if (p == null) return d.name;
+    return path(p) + "/" + d.name;
+}
+
+Dir add(Dir parent, string name) {
+    Dir d = Dir{ .name = name, .parent = parent };
+    parent.subdirs.push(d);
+    return d;
+}
+
+void main() {
+    Dir? root = Dir{ .name = "" };
+    Dir usr = add(root!, "usr");
+    Dir bin = add(usr, "bin");
+    print(path(bin));
+    print(bin.parent?.name, usr.parent?.name ?? "?");
+    root = null;
+    print(usr.parent == null, usr.parent);
+    usr.parent = bin;
+    print(usr.parent!.name);
+    usr.parent = null;
+    print(path(usr));
+}

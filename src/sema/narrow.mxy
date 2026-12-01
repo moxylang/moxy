@@ -1,0 +1,295 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* Flow-sensitive narrowing of optionals. A local or parameter of type T? reads as T
+   where the compiler has proved it isn't null:
+
+   - inside `if (x != null)` (and `if (x)` for nullable pointers), the right side of
+     `x != null && ...`, the true arm of `x != null ? a : b`;
+   - after `if (x == null) return ...;` or any branch that always leaves;
+   - after storing a non-optional value in it (`Node? x = make();`).
+
+   Facts live on a stack. The newest entry for a variable decides: live means
+   narrowed, dead means not. Assigning the variable pushes a dead entry (or a live one
+   when the value can't be null). Branches are checked from a mark and the stack is
+   rewound after them; what holds after an `if` is what holds at the end of every
+   path that gets there. Code that can run again or out of order (loop bodies,
+   switch cases, match arms, the right side of && and ||, defer bodies, labels)
+   first loses the facts for every variable it assigns, so a second pass through it
+   never sees a stale fact. Globals and variables whose address was taken are never
+   narrowed. */
+
+typedef struct {
+    Sym *sym;
+    int live;
+} Fact;
+
+static struct {
+    Fact *items;
+    int len;
+    int cap;
+} facts;
+
+/* above zero while checking a variable as itself: an assignment target, &x, x == null */
+int no_narrow;
+static int fn_mark;
+
+static int eligible(Sym *s) {
+    return s && s->kind == S_VAR && !s->global && !s->addr_taken && s->type && type_unqual(s->type)->kind == TY_OPT;
+}
+
+int narrow_mark(void) { return facts.len; }
+
+void narrow_reset(int mark) {
+    if (mark < facts.len) facts.len = mark;
+}
+
+int narrowed(Sym *s) {
+    for (int i = facts.len - 1; i >= 0; i--)
+        if (facts.items[i].sym == s) return facts.items[i].live;
+    return 0;
+}
+
+static void set_fact(Sym *s, int live) {
+    if (!s || narrowed(s) == live) return;
+    Fact f = {s, live};
+    vec_push(facts, f);
+}
+
+void narrow_push(Sym *s) {
+    if (eligible(s)) set_fact(s, 1);
+}
+
+void narrow_kill(Sym *s) {
+    if (s) set_fact(s, 0);
+}
+
+/* every variable narrowed right now */
+void narrow_snapshot(SymList *out) {
+    out->len = 0;
+    for (int i = facts.len - 1; i >= 0; i--) {
+        Sym *s = facts.items[i].sym;
+        int seen = 0;
+        for (int j = i + 1; j < facts.len; j++)
+            if (facts.items[j].sym == s) seen = 1;
+        if (!seen && facts.items[i].live) vec_push(*out, s);
+    }
+}
+
+static int has_sym(SymList *l, Sym *s) {
+    for (int i = 0; i < l->len; i++)
+        if (l->items[i] == s) return 1;
+    return 0;
+}
+
+/* make exactly `want` narrowed among the variables in `touched` */
+void narrow_apply(SymList *touched, SymList *want) {
+    for (int i = 0; i < touched->len; i++) {
+        Sym *s = touched->items[i];
+        set_fact(s, has_sym(want, s));
+    }
+}
+
+/* a label can be reached from anywhere: nothing narrowed in this function survives it */
+void narrow_kill_all(void) {
+    SymList now = {0};
+    narrow_snapshot(&now);
+    for (int i = 0; i < now.len; i++) narrow_kill(now.items[i]);
+    vec_free(now);
+}
+
+int narrow_fn_begin(void) {
+    int saved = fn_mark;
+    fn_mark = facts.len;
+    return saved;
+}
+
+void narrow_fn_end(int saved) {
+    narrow_reset(fn_mark);
+    fn_mark = saved;
+}
+
+/* names that may become null anywhere inside n: x = ..., &x. x += ... and x++ only
+   compile on a narrowed x and keep it non-null, so they don't count. Lambdas can't
+   assign what they capture, so their bodies don't count either */
+static int assigns_name(Node *n, const char *name) {
+    if (!n) return 0;
+    switch (n->kind) {
+    case N_ASSIGN:
+        if (n->op == P_ASSIGN && n->a->kind == N_IDENT && str_eq(n->a->name, name)) return 1;
+        break;
+    case N_UNARY:
+        if (n->op == P_AMP && n->a->kind == N_IDENT && str_eq(n->a->name, name)) return 1;
+        break;
+    case N_LAMBDA:
+        return 0;
+    default:
+        break;
+    }
+    if (assigns_name(n->a, name) || assigns_name(n->b, name) || assigns_name(n->c, name) || assigns_name(n->d, name))
+        return 1;
+    for (int i = 0; i < n->list.len; i++)
+        if (assigns_name(n->list.items[i], name)) return 1;
+    return 0;
+}
+
+/* before code that may run again, or only sometimes: forget what it assigns */
+void narrow_kill_assigned(Node *n) {
+    if (!n) return;
+    SymList now = {0};
+    narrow_snapshot(&now);
+    for (int i = 0; i < now.len; i++)
+        if (assigns_name(n, now.items[i]->name)) narrow_kill(now.items[i]);
+    vec_free(now);
+}
+
+/* the variable a condition tests against null, if it is one: x, x != null, null == x */
+static Sym *tested(Node *e) {
+    while (e && e->kind == N_UNWRAP && e->op == 1) e = e->a;
+    if (e && e->kind == N_IDENT && eligible(e->sym)) return e->sym;
+    return NULL;
+}
+
+static int is_null(Node *e) { return e && (e->kind == N_NULL || (e->type && type_unqual(e->type)->kind == TY_NULL)); }
+
+/* variables proved non-null when cond is true (positive) or false */
+void narrow_facts(Node *cond, int positive, SymList *out) {
+    if (!cond) return;
+    switch (cond->kind) {
+    case N_IDENT: {
+        Sym *s = tested(cond);
+        if (positive && s && type_opt_ptr(s->type)) vec_push(*out, s);
+        return;
+    }
+    case N_UNARY:
+        if (cond->op == P_BANG) narrow_facts(cond->a, !positive, out);
+        return;
+    case N_BINARY:
+        if (cond->op == P_EQ || cond->op == P_NE) {
+            Sym *s = is_null(cond->b) ? tested(cond->a) : is_null(cond->a) ? tested(cond->b) : NULL;
+            if (s && (cond->op == P_NE) == positive) vec_push(*out, s);
+            return;
+        }
+        if ((cond->op == P_ANDAND && positive) || (cond->op == P_OROR && !positive)) {
+            narrow_facts(cond->a, positive, out);
+            narrow_facts(cond->b, positive, out);
+        }
+        return;
+    default:
+        return;
+    }
+}
+
+void narrow_push_all(SymList *l) {
+    for (int i = 0; i < l->len; i++) narrow_push(l->items[i]);
+}
+
+/* a statement after which control never continues to the next one */
+int stmt_diverges(Node *n) {
+    if (!n) return 0;
+    switch (n->kind) {
+    case N_RETURN: case N_BREAK: case N_CONTINUE: case N_GOTO:
+        return 1;
+    case N_BLOCK:
+        for (int i = 0; i < n->list.len; i++)
+            if (stmt_diverges(n->list.items[i])) return 1;
+        return 0;
+    case N_IF:
+        return n->c && stmt_diverges(n->b) && stmt_diverges(n->c);
+    case N_EXPR: {
+        Node *e = n->a;
+        if (e->kind != N_CALL) return 0;
+        if (e->builtin == B_PANIC) return 1;
+        Node *f = e->a;
+        return f->kind == N_IDENT && !f->sym &&
+               (str_eq(f->name, "exit") || str_eq(f->name, "abort") || str_eq(f->name, "_Exit"));
+    }
+    default:
+        return 0;
+    }
+}
+
+/* a branch of an if: checked with `push` narrowed, then the stack rewound. `end` gets
+   what was narrowed when it finished */
+static void check_branch(Node *s, SymList *push, SymList *end, int *diverges) {
+    int mark = narrow_mark();
+    narrow_push_all(push);
+    scope_push(SC_BLOCK);
+    if (s->kind == N_BLOCK) check_block_list(&s->list);
+    else check_stmt(s);
+    narrow_snapshot(end);
+    pop_checked();
+    narrow_reset(mark);
+    *diverges = stmt_diverges(s);
+}
+
+static void merge_into(SymList *touched, SymList *l) {
+    for (int i = 0; i < l->len; i++)
+        if (!has_sym(touched, l->items[i])) vec_push(*touched, l->items[i]);
+}
+
+void check_if(Node *n) {
+    check_cond(&n->a);
+    SymList pos = {0}, neg = {0}, pre = {0}, end1 = {0}, end2 = {0};
+    narrow_facts(n->a, 1, &pos);
+    narrow_facts(n->a, 0, &neg);
+    narrow_snapshot(&pre);
+    int d1 = 0, d2 = 0;
+    check_branch(n->b, &pos, &end1, &d1);
+    if (n->c) {
+        check_branch(n->c, &neg, &end2, &d2);
+    } else {
+        int mark = narrow_mark();
+        narrow_push_all(&neg);
+        narrow_snapshot(&end2);
+        narrow_reset(mark);
+    }
+    SymList touched = {0}, after = {0};
+    merge_into(&touched, &pre);
+    merge_into(&touched, &end1);
+    merge_into(&touched, &end2);
+    if (d1 && d2) {
+        /* nothing follows */
+    } else if (d1) {
+        merge_into(&after, &end2);
+    } else if (d2) {
+        merge_into(&after, &end1);
+    } else {
+        for (int i = 0; i < end1.len; i++)
+            if (has_sym(&end2, end1.items[i])) vec_push(after, end1.items[i]);
+    }
+    if (!(d1 && d2)) narrow_apply(&touched, &after);
+    vec_free(pos);
+    vec_free(neg);
+    vec_free(pre);
+    vec_free(end1);
+    vec_free(end2);
+    vec_free(touched);
+    vec_free(after);
+}
+
+/* a break that leaves this loop (not one inside a nested loop or switch) */
+static int breaks_out(Node *n) {
+    if (!n) return 0;
+    switch (n->kind) {
+    case N_BREAK: return 1;
+    case N_WHILE: case N_DO: case N_FOR: case N_FORIN: case N_SWITCH: case N_LAMBDA: return 0;
+    default: break;
+    }
+    if (breaks_out(n->a) || breaks_out(n->b) || breaks_out(n->c) || breaks_out(n->d)) return 1;
+    for (int i = 0; i < n->list.len; i++)
+        if (breaks_out(n->list.items[i])) return 1;
+    return 0;
+}
+
+/* after a loop whose condition just failed: what its negation proves, unless a break
+   can leave it some other way */
+void narrow_after_loop(Node *loop, Node *cond, Node *body) {
+    if (!cond || breaks_out(body)) return;
+    SymList neg = {0};
+    narrow_facts(cond, 0, &neg);
+    narrow_push_all(&neg);
+    vec_free(neg);
+    (void)loop;
+}

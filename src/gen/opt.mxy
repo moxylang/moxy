@@ -1,0 +1,215 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* Optionals and `?` in C. A T? for a ref struct, closure or pointer is the pointer
+   (NULL for null); any other T? is `struct mxy_opt_T { bool some; T val; }`. */
+
+/* "is there a value" and "the value" of an optional held in the C expression v */
+static char *opt_has(Type *t, const char *v) {
+    return type_opt_ptr(t) ? xfmt("(%s != NULL)", v) : xfmt("%s.some", v);
+}
+
+static char *opt_val(Type *t, const char *v) {
+    return type_opt_ptr(t) ? xstrdup(v) : xfmt("%s.val", v);
+}
+
+static char *opt_none(Type *t) {
+    return type_opt_ptr(t) ? xstrdup("NULL") : xfmt("((%s){0})", ctype(t));
+}
+
+/* a name for a value that is read more than once; owned values become statement temporaries */
+static char *stable(Ctx *c, CExpr e, Type *t) {
+    if (e.owned && managed(t)) return hoist(c, e.s, t, 1);
+    for (const char *p = e.s; *p; p++)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '_'))
+            return hoist(c, e.s, t, 0);
+    return e.s;
+}
+
+/* a value, or null, stored in a T? with a tag */
+CExpr gen_opt_conv(Node *n, Ctx *c) {
+    Type *t = n->type;
+    Type *from = type_unqual(n->a->type);
+    if (from->kind == TY_NULL) return (CExpr){opt_none(t), 0};
+    if (from->kind == TY_OPT) {
+        char *v = stable(c, gen_expr(n->a, c), from);
+        char *T = ctype(t);
+        return (CExpr){xfmt("(%s.some ? (%s){ .some = 1, .val = (%s)%s.val } : (%s){0})", v, T, ctype(type_unqual(t)->base), v, T), 0};
+    }
+    CExpr e = gen_init(n->a, type_unqual(t)->base, c);
+    char *v = e.s;
+    if (v[0] == '{') v = xfmt("(%s)%s", ctype(type_unqual(t)->base), v);
+    return (CExpr){xfmt("((%s){ .some = 1, .val = %s })", ctype(t), v), e.owned};
+}
+
+/* x! panics on null; a narrowed read (op 1) is the value as it is */
+CExpr gen_unwrap(Node *n, Ctx *c) {
+    Type *t = n->a->type;
+    Type *u = type_unqual(t);
+    CExpr e = gen_expr(n->a, c);
+    if (u->kind != TY_OPT) {
+        if (n->op == 1 || !(u->kind == TY_STRUCT && u->is_ref)) return e;
+        char *name = type_str(t);
+        char *r = xfmt("((%s *)mxy_unwrap(%s, %s, \"%s\"))", u->cname, e.s, loc_lit(n->loc), name);
+        free(name);
+        return (CExpr){r, e.owned};
+    }
+    if (n->op == 1) {
+        if (type_opt_ptr(u)) return e;
+        if (e.owned && managed(t)) e.s = hoist(c, e.s, t, 1);
+        return (CExpr){xfmt("%s.val", e.s), 0};
+    }
+    char *name = type_str(t);
+    if (type_opt_ptr(u)) {
+        char *r = xfmt("((%s)mxy_unwrap(%s, %s, \"%s\"))", ctype(u->base), e.s, loc_lit(n->loc), name);
+        free(name);
+        return (CExpr){r, e.owned};
+    }
+    char *v = stable(c, e, t);
+    raw_line(&c->pre, c->indent, "if (!%s.some) mxy_panic(%s, \"unwrapped a null %%s\", \"%s\");", v, loc_lit(n->loc), name);
+    free(name);
+    return (CExpr){xfmt("%s.val", v), 0};
+}
+
+/* the result of a ?? or ?. built in a variable, like a lowered ?: */
+static CExpr result_var(Ctx *c, Type *t, const char *r) {
+    if (managed(t)) {
+        Temp tmp = {xstrdup(r), t};
+        vec_push(c->temps, tmp);
+    }
+    return (CExpr){xstrdup(r), 0};
+}
+
+/* a ?? b: b runs only when a is null */
+CExpr gen_coalesce(Node *n, Ctx *c) {
+    Type *ot = n->a->type, *rt = n->type;
+    char *v = stable(c, gen_expr(n->a, c), ot);
+    int keep_opt = type_unqual(rt)->kind == TY_OPT;
+    char *has = opt_has(ot, v);
+    char *val = keep_opt ? xstrdup(v) : opt_val(ot, v);
+    Ctx sub;
+    ctx_init(&sub, c->indent + 1);
+    sub.up = c;
+    CExpr b = gen_init(n->b, rt, &sub);
+    if (!managed(rt) && !sub.pre.len && !sub.temps.len) {
+        ctx_free(&sub);
+        char *bv = b.s[0] == '{' ? xfmt("(%s)%s", ctype(rt), b.s) : b.s;
+        return (CExpr){xfmt("(%s ? %s : %s)", has, val, bv), 0};
+    }
+    char *r = fresh("v");
+    raw_line(&c->pre, c->indent, "%s;", cdecl(rt, r));
+    raw_line(&c->pre, c->indent, "if (%s) {", has);
+    raw_line(&c->pre, c->indent + 1, "%s = %s;", r, retain_of(rt, val));
+    raw_line(&c->pre, c->indent, "} else {");
+    char *bv = managed(rt) ? consume(&sub, b, rt) : b.s;
+    if (bv[0] == '{') bv = xfmt("(%s)%s", ctype(rt), bv);
+    ctx_flush_pre(&sub, &c->pre);
+    raw_line(&c->pre, c->indent + 1, "%s = %s;", r, bv);
+    ctx_release(&sub, &c->pre);
+    raw_line(&c->pre, c->indent, "}");
+    ctx_free(&sub);
+    return result_var(c, rt, r);
+}
+
+/* a?.b: the access runs against a's value when there is one */
+CExpr gen_optchain(Node *n, Ctx *c) {
+    Type *ot = n->a->type, *rt = n->type;
+    char *v = stable(c, gen_expr(n->a, c), ot);
+    n->sym->cname = opt_val(ot, v);
+    char *has = opt_has(ot, v);
+    Ctx sub;
+    ctx_init(&sub, c->indent + 1);
+    sub.up = c;
+    CExpr b = gen_expr(n->b, &sub);
+    Type *ru = type_unqual(rt);
+    if (ru->kind == TY_VOID) {
+        raw_line(&c->pre, c->indent, "if (%s) {", has);
+        ctx_flush_pre(&sub, &c->pre);
+        if (strcmp(b.s, "((void)0)") != 0) raw_line(&c->pre, c->indent + 1, "%s;", b.s);
+        ctx_release(&sub, &c->pre);
+        raw_line(&c->pre, c->indent, "}");
+        ctx_free(&sub);
+        return (CExpr){xstrdup("((void)0)"), 0};
+    }
+    Type *inner = ru->kind == TY_OPT ? n->b->type : rt;
+    int wrap = ru->kind == TY_OPT && !type_opt_ptr(ru) && type_unqual(inner)->kind != TY_OPT;
+    char *r = fresh("v");
+    char *none = ru->kind == TY_OPT ? opt_none(rt) : xstrdup("{0}");
+    raw_line(&c->pre, c->indent, "%s = %s;", cdecl(rt, r), none);
+    raw_line(&c->pre, c->indent, "if (%s) {", has);
+    char *bv = managed(inner) ? consume(&sub, b, inner) : b.s;
+    if (bv[0] == '{') bv = xfmt("(%s)%s", ctype(inner), bv);
+    ctx_flush_pre(&sub, &c->pre);
+    if (wrap) raw_line(&c->pre, c->indent + 1, "%s = (%s){ .some = 1, .val = %s };", r, ctype(rt), bv);
+    else raw_line(&c->pre, c->indent + 1, "%s = %s;", r, bv);
+    ctx_release(&sub, &c->pre);
+    raw_line(&c->pre, c->indent, "}");
+    ctx_free(&sub);
+    return result_var(c, rt, r);
+}
+
+/* x?: on Err or null, release what the statement holds so far, run the cleanups of
+   every scope as a return would, and return the error (converted) or null */
+CExpr gen_try(Node *n, Ctx *c) {
+    Type *t = n->a->type;
+    Type *u = type_unqual(t);
+    char *v = stable(c, gen_expr(n->a, c), t);
+    int is_result = u->kind == TY_RESULT;
+    char *failed = is_result ? xfmt("!%s.ok", v) : xfmt("!%s", opt_has(t, v));
+    raw_line(&c->pre, c->indent, "if (%s) {", failed);
+    int in = c->indent + 1;
+    char *ret;
+    if (!is_result) {
+        ret = opt_none(cur_ret);
+    } else {
+        Type *et = type_err(u);
+        char *err = xfmt("%s.err", v);
+        char *conv;
+        if (n->op == TRY_SAME) {
+            conv = retain_of(et, err);
+        } else {
+            n->sym->cname = err;
+            Ctx sub;
+            ctx_init(&sub, in);
+            sub.up = c;
+            Type *ft = type_err(cur_ret);
+            CExpr e = gen_expr(n->b, &sub);
+            conv = consume(&sub, e, ft);
+            ctx_flush_pre(&sub, &c->pre);
+            char *tmp = fresh("e");
+            raw_line(&c->pre, in, "%s = %s;", cdecl(ft, tmp), conv);
+            ctx_release(&sub, &c->pre);
+            ctx_free(&sub);
+            conv = tmp;
+        }
+        ret = xfmt("((%s){ .ok = 0, .err = %s })", ctype(cur_ret), conv);
+    }
+    char *r = fresh("ret");
+    raw_line(&c->pre, in, "%s = %s;", cdecl(cur_ret, r), ret);
+    for (Ctx *x = c; x; x = x->up)
+        for (int i = x->temps.len - 1; i >= 0; i--) release_into(&c->pre, in, x->temps.items[i].type, x->temps.items[i].name);
+    emit_cleanups_to(&c->pre, in, 0, NULL);
+    raw_line(&c->pre, in, "return %s;", r);
+    raw_line(&c->pre, c->indent, "}");
+    if (type_unqual(n->type)->kind == TY_VOID) return (CExpr){xstrdup("((void)0)"), 0};
+    if (is_result) return (CExpr){xfmt("%s.val", v), 0};
+    return (CExpr){opt_val(t, v), 0};
+}
+
+/* x == null on an optional with a tag */
+CExpr gen_opt_null(Node *n, Ctx *c) {
+    Node *o = type_unqual(n->a->type)->kind == TY_OPT ? n->a : n->b;
+    char *v = gen_borrow(o, c);
+    return (CExpr){xfmt("(%s%s.some)", n->op == P_EQ ? "!" : "", v), 0};
+}
+
+/* x.checked_add(y) */
+CExpr gen_int_checked(Node *n, Ctx *c) {
+    Node *callee = n->a;
+    const char *op = callee->name + 8;
+    char *a = gen_value(callee->a, c);
+    char *b = gen_value(n->list.items[0], c);
+    Type *base = type_unqual(n->type)->base;
+    return (CExpr){xfmt("MXY_CHECKED(%s, %s, %s, %s, %s)", op, ctype(n->type), ctype(base), a, b), 0};
+}

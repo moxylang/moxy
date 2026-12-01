@@ -1,15 +1,17 @@
-// reading through a weak field whose object is gone panics with a location
+// a weak field reads as T?: null once its object is gone. Unwrapping a dead one with !
+// panics with a location
 ref struct Node {
     string name;
     weak Node parent;
 }
 
 void main() {
-    Node root = Node{ .name = "root" };
+    Node? root = Node{ .name = "root" };
     Node kid = Node{ .name = "kid", .parent = root };
-    print(kid.parent.name);
+    print(kid.parent!.name);
     root = null;
     print(kid.parent == null);
-    print(kid.parent.name);
+    print(kid.parent?.name ?? "gone");
+    print(kid.parent!.name);
     print("unreachable");
 }

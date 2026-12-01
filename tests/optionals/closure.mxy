@@ -1,0 +1,23 @@
+// fn?(A) -> R is an optional closure, a nullable pointer; call it once it's checked
+struct Hooks { fn?(int) -> int before; fn?(int) -> int after; }
+
+int run(Hooks h, int x) {
+    fn?(int) -> int b = h.before;
+    if (b != null) x = b(x);
+    fn?(int) -> int a = h.after;
+    return a != null ? a(x) : x;
+}
+
+fn(int) -> int? halver() { return (int x) => x % 2 == 0 ? x / 2 : null; }
+
+void main() {
+    Hooks none = Hooks{};
+    Hooks both = Hooks{ .before = (int x) => x + 1, .after = (int x) => x * 10 };
+    print(run(none, 4), run(both, 4));
+    fn?(int) -> int f = null;
+    print(f == null);
+    f = (int x) => x - 1;
+    print(f(3));
+    fn(int) -> int? h = halver();
+    print(h(4), h(5));
+}

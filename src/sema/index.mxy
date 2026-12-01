@@ -65,12 +65,12 @@ struct Generic {
 
 /* an interface: user-declared, or one of the standard ones the compiler knows */
 typedef struct Iface Iface;
-enum { IF_INTO = STD_COUNT, IF_USER };
+enum { IF_INTO = STD_COUNT, IF_NUM, IF_USER };
 struct Iface {
     char *name;      /* "Shape", "geo::Shape" */
     char *cname;     /* "Shape", "geo__Shape" */
     Node *decl;      /* N_INTERFACE */
-    int std;         /* STD_EQ .. STD_DROP, IF_INTO, or IF_USER */
+    int std;         /* STD_EQ .. STD_DROP, IF_INTO, IF_NUM, or IF_USER */
     Type *dyn;       /* dyn Name, made on first use */
 };
 
@@ -116,7 +116,11 @@ enum {
     CV_TO_STRING,       /* string(x): format any value */
     CV_CAST,            /* plain C conversion */
     CV_TO_DYN,          /* box a value with an interface's vtable */
+    CV_OPT,             /* a value (or null) stored in a T? that has a tag */
 };
+
+/* how a postfix ? turns the error it found into the function's own (N_TRY op) */
+enum { TRY_SAME, TRY_INTO, TRY_FORMAT, TRY_OPT };
 
 /* builtin operations recorded on node->builtin */
 enum {
@@ -142,6 +146,9 @@ enum {
     B_BUF_PUT,      /* b.put(value) on a Buf */
     B_OP_EQ, B_OP_CMP, /* == and < on user types, through eq() and cmp(): node->sym */
     B_SLICE_LEN, B_SLICE_IS_EMPTY, B_SLICE_TO_LIST, B_SLICE_CONTAINS, B_SLICE_INDEX_OF, B_SLICE_SORT,
+    B_HOLE,         /* N_IDENT standing for a value code generation names (?., ? conversions) */
+    B_OPT_NULL,     /* x == null on a T? with a tag */
+    B_INT_CHECKED,  /* x.checked_add(y) and friends: a T? */
 };
 
 /* how N_SLICE views a list (node->op) */
@@ -269,6 +276,7 @@ Iface *iface_declaring(const char *method);
 int satisfies(Type *t, Iface *i, TypeList *args);
 int check_bounds(Generic *g, TypeList *args, Loc site);
 int param_has(Type *p, Iface *i);
+int type_is_num(Type *t);
 int param_methods(Type *p, const char *name, Iface **found, TypeList *args);
 Impl *bound_impl(Type *recv, const char *method);
 void bounds_reset(void);
@@ -359,6 +367,50 @@ int slice_compare(Node *n, Type *a, Type *b);
 int slice_property(Node *member);
 Type *check_slice_method(Node *call, Type *t);
 
+/* narrow.mxy: flow-sensitive narrowing of optionals */
+extern int no_narrow;
+int narrow_mark(void);
+void narrow_reset(int mark);
+int narrowed(Sym *s);
+void narrow_push(Sym *s);
+void narrow_kill(Sym *s);
+void narrow_kill_all(void);
+void narrow_kill_assigned(Node *n);
+void narrow_snapshot(SymList *out);
+void narrow_facts(Node *cond, int positive, SymList *out);
+void narrow_push_all(SymList *l);
+int narrow_fn_begin(void);
+void narrow_fn_end(int saved);
+int stmt_diverges(Node *n);
+void check_if(Node *n);
+void narrow_after_loop(Node *loop, Node *cond, Node *body);
+
+/* opt.mxy: optionals */
+typedef struct {
+    Loc loc;          /* the declaration a value is stored into, for "may be null" warnings */
+    const char *name;
+    TypeRef *tref;    /* its type as written, when known */
+    int set;
+} NullTarget;
+extern NullTarget null_target;
+void opt_reset(void);
+void null_target_at(Loc loc, const char *name, TypeRef *tref);
+void null_target_clear(void);
+void may_be_null(Node *v, Type *to);
+void null_by_default(Loc decl, const char *name, Type *t, TypeRef *tref, Loc site);
+Type *check_raw(Node **slot, Type *expected);
+void opt_hint(Node *e);
+int coerce_opt(Node **slot, Type *to, const char *what);
+Type *check_unwrap(Node *n);
+Type *check_coalesce(Node *n, Type *expected);
+Type *check_optchain(Node **slot, Type *expected);
+Type *check_opt_compare(Node *n, Type *a, Type *b);
+void match_opt(Node *n, Type *t);
+
+/* try.mxy: postfix ? */
+Type *try_typed(Node *n, Type *t);
+Type *check_try(Node *n);
+
 /* staticfor.mxy, staticif.mxy */
 void check_static_for(Node *n);
 void check_static_if(Node *n);
@@ -383,6 +435,8 @@ int type_implements(Type *t, TypeRef *iface, Loc loc);
 #include "lambda.mxy"
 #include "match.mxy"
 #include "method.mxy"
+#include "narrow.mxy"
+#include "opt.mxy"
 #include "reflect.mxy"
 #include "resolve.mxy"
 #include "slice.mxy"
@@ -390,3 +444,4 @@ int type_implements(Type *t, TypeRef *iface, Loc loc);
 #include "staticfor.mxy"
 #include "staticif.mxy"
 #include "stmt.mxy"
+#include "try.mxy"

@@ -1,0 +1,17 @@
+// Num covers every integer and floating-point type, including the fixed-width names
+T clamp<T: Num + Ord>(T x, T lo, T hi) { return x < lo ? lo : x > hi ? hi : x; }
+T mean<T: Num>(T[] xs) {
+    T total = 0;
+    for x in xs { total += x; }
+    return total / (T)xs.len;
+}
+T neg<T: Num>(T x) { return -x; }
+bool is_num<T>() { static if (T: Num) { return true; } else { return false; } }
+
+void main() {
+    print(clamp(15, 0, 10), clamp(-2.5, -1.0, 1.0), clamp((u8)7, (u8)8, (u8)9));
+    print(mean([2, 4, 9]), mean([1.0, 2.0]));
+    i64 big = 9000000000;
+    print(neg(big), neg(2.5f), neg((i8)5));
+    print(is_num<int>(), is_num<double>(), is_num<u16>(), is_num<bool>(), is_num<string>());
+}

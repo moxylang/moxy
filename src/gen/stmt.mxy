@@ -109,7 +109,8 @@ static void gen_local_var(Node *n, Buf *b, int indent) {
         return;
     }
     if (!n->a) {
-        char *line = m ? xfmt("%s = {0};", d) : xfmt("%s;", d);
+        /* a T? starts out null, like a managed value */
+        char *line = m || u->kind == TY_OPT ? xfmt("%s = {0};", d) : xfmt("%s;", d);
         flush(&c, b, n->loc, line);
     } else {
         CExpr e = gen_init(n->a, t, &c);

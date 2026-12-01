@@ -21,6 +21,10 @@ static char *arm_cond(Node *arm, Type *st, const char *m, Ctx *c) {
         return u->simple ? xfmt("%s == %s", m, variant) : xfmt("%s.tag == %s", m, variant);
     }
     if (u->kind == TY_RESULT) return xfmt(arm->op == 0 ? "%s.ok" : "!%s.ok", m);
+    if (u->kind == TY_OPT) {
+        if (type_opt_ptr(u)) return xfmt(arm->op == 0 ? "%s != NULL" : "%s == NULL", m);
+        return xfmt(arm->op == 0 ? "%s.some" : "!%s.some", m);
+    }
     char *v = gen_value(arm->b, c);
     if (u->kind == TY_STRING) return xfmt("mxy_str_eq(%s, %s)", m, v);
     return xfmt("%s == (%s)", m, v);
@@ -35,12 +39,14 @@ static void arm_bindings(Node *arm, Type *st, const char *m, Buf *b, int indent)
         }
     } else if (u->kind == TY_RESULT && arm->list.len) {
         gen_bind(arm->list.items[0], xfmt(arm->op == 0 ? "%s.val" : "%s.err", m), b, indent, arm->loc);
+    } else if (u->kind == TY_OPT && arm->op == 0 && arm->list.len) {
+        gen_bind(arm->list.items[0], type_opt_ptr(u) ? xstrdup(m) : xfmt("%s.val", m), b, indent, arm->loc);
     }
 }
 
 static int exhaustive_kind(Type *t) {
     Type *u = type_unqual(t);
-    return u->kind == TY_ENUM || u->kind == TY_RESULT || u->kind == TY_BOOL;
+    return u->kind == TY_ENUM || u->kind == TY_RESULT || u->kind == TY_BOOL || u->kind == TY_OPT;
 }
 
 /* `match *self` in a method that never writes through self reads the receiver in place.

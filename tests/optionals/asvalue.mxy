@@ -1,0 +1,18 @@
+// a T? can't be used as a T until it's checked
+ref struct Node { string name; }
+
+int? digit(char c) { return c >= '0' && c <= '9' ? c - '0' : null; }
+
+void main() {
+    int? d = digit('4');
+    int x = d;
+    print(d + 1);
+    Node? n = null;
+    print(n.name);
+    string[]? names = null;
+    print(names[0]);
+    if (d) print("yes");
+    int? e = digit('x');
+    e++;
+    e += 1;
+}

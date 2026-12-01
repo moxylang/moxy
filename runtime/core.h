@@ -64,6 +64,12 @@ MXY_FN MXY_NORETURN void mxy_panic(const char *where, const char *fmt, ...) {
     exit(101);
 }
 
+/* x! on an optional stored as a pointer: the pointer, or a panic naming its type */
+MXY_FN void *mxy_unwrap(void *p, const char *where, const char *what) {
+    if (!p) mxy_panic(where, "unwrapped a null %s", what);
+    return p;
+}
+
 MXY_FN void *mxy_alloc(size_t n) {
     void *p = malloc(n ? n : 1);
     if (!p) mxy_panic(NULL, "out of memory");

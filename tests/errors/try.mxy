@@ -1,0 +1,47 @@
+// ? returns early like return: defers run, locals and the statement's temporaries are
+// released, and a returned Err carries its message
+ref struct Log { string[] lines; }
+
+Log trail = Log{};
+
+Result<int> half(int n) {
+    if (n % 2 != 0) return Err("\(n) is odd");
+    return Ok(n / 2);
+}
+
+Result<int> quarter(int n) {
+    string label = "q\(n)";
+    defer trail.lines.push("left \(label)");
+    int h = half(n)?;
+    return Ok(half(h)?);
+}
+
+Result<string> join(int a, int b) {
+    string[] parts = ["start"];
+    parts.push("\(quarter(a)?)" + "|" + "\(quarter(b)?)");
+    return Ok(parts.join(","));
+}
+
+Result<void> check(bool ok) {
+    if (!ok) return Err("not ok");
+    return Ok();
+}
+
+Result<void> both(bool a, bool b) {
+    check(a)?;
+    check(b)?;
+    return Ok();
+}
+
+Result<int> chained(string s) {
+    long n = s.to_int()?;
+    return Ok((int)n + 1);
+}
+
+void main() {
+    print(quarter(8), quarter(6), quarter(3));
+    print(join(8, 4), join(8, 2));
+    print(both(true, true), both(true, false), both(false, true));
+    print(chained("41"), chained("x").is_err());
+    print(trail.lines);
+}

@@ -1,0 +1,14 @@
+// !, ?? and ?. need an optional
+struct Point { int x; }
+
+void main() {
+    int n = 3;
+    print(n!);
+    print(n ?? 4);
+    Point p = Point{ .x = 1 };
+    print(p?.x);
+    int? m = null;
+    match m {
+        Some(v) => print(v),
+    }
+}

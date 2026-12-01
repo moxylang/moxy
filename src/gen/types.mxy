@@ -10,8 +10,12 @@ static StrMap visiting;
 void need_type(Type *t) {
     t = type_unqual(t);
     if (!t) return;
+    if (type_opt_ptr(t)) {
+        need_type(t->base);
+        return;
+    }
     switch (t->kind) {
-    case TY_RESULT: {
+    case TY_RESULT: case TY_OPT: {
         char *m = type_mangle(t);
         if (!strmap_get(&seen_results, m)) {
             strmap_put(&seen_results, m, t);
@@ -20,6 +24,7 @@ void need_type(Type *t) {
             buf_fmt(&out.fwd, "typedef struct %s %s;\n", name, name);
             free(name);
             need_type(t->base);
+            if (t->kind == TY_RESULT) need_type(type_err(t));
         }
         free(m);
         break;
@@ -55,7 +60,8 @@ static void value_deps(Type *t) {
     Type *u = type_unqual(t);
     while (u && u->kind == TY_ARRAY) u = type_unqual(u->base);
     if (!u) return;
-    if ((u->kind == TY_STRUCT && !u->is_ref && u->decl) || (u->kind == TY_ENUM && !u->simple) || u->kind == TY_RESULT)
+    if ((u->kind == TY_STRUCT && !u->is_ref && u->decl) || (u->kind == TY_ENUM && !u->simple) || u->kind == TY_RESULT ||
+        (u->kind == TY_OPT && !type_opt_ptr(u)))
         emit_def(u);
 }
 
@@ -146,6 +152,7 @@ static void emit_tagged_enum(Type *u) {
 
 static void emit_result(Type *u) {
     value_deps(u->base);
+    value_deps(type_err(u));
     char *name = result_name(u);
     Type *inner = type_unqual(u->base);
     buf_fmt(&out.types, "struct %s {\n    bool ok;\n", name);
@@ -154,12 +161,24 @@ static void emit_result(Type *u) {
         buf_fmt(&out.types, "    %s;\n", d);
         free(d);
     }
-    buf_put(&out.types, "    mxy_str err;\n};\n");
+    char *e = cdecl(type_err(u), "err");
+    buf_fmt(&out.types, "    %s;\n};\n", e);
+    free(e);
+    free(name);
+}
+
+/* T? for a value type: a tag and the value */
+static void emit_opt(Type *u) {
+    value_deps(u->base);
+    char *name = result_name(u);
+    char *d = cdecl(u->base, "val");
+    buf_fmt(&out.types, "struct %s {\n    bool some;\n    %s;\n};\n", name, d);
+    free(d);
     free(name);
 }
 
 static char *def_key(Type *u) {
-    if (u->kind == TY_RESULT) return result_name(u);
+    if (u->kind == TY_RESULT || u->kind == TY_OPT) return result_name(u);
     return xstrdup(u->cname);
 }
 
@@ -178,6 +197,7 @@ static void emit_def(Type *t) {
     if (u->kind == TY_STRUCT) emit_struct(u);
     else if (u->kind == TY_ENUM) emit_tagged_enum(u);
     else if (u->kind == TY_RESULT) emit_result(u);
+    else if (u->kind == TY_OPT) emit_opt(u);
     strmap_put(&emitted, key, (void *)1);
     free(key);
 }

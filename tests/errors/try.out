@@ -1,0 +1,5 @@
+Ok(2) Err("3 is odd") Err("3 is odd")
+Ok("start,2|1") Err("1 is odd")
+Ok() Err("not ok") Err("not ok")
+Ok(42) true
+["left q8", "left q6", "left q3", "left q8", "left q4", "left q8", "left q2"]

@@ -1,0 +1,26 @@
+// ? converts an error only through Into<F>, or through Format when F is string
+struct Raw { int code; }
+enum Kind { A, B }
+struct Wrapped { int code; }
+
+impl Format for Raw { void format(Buf *b) { b.put("raw \(self.code)"); } }
+
+Result<int, Raw> get() { return Err(Raw{ .code = 1 }); }
+Result<int, Kind> kind() { return Err(Kind::A); }
+
+Result<int, Wrapped> wrap() {
+    int n = get()?;
+    return Ok(n);
+}
+
+Result<int> as_text() {
+    int n = get()?;
+    int k = kind()?;
+    return Ok(n + k);
+}
+
+Result<int, Kind> wrong() { return Err("text"); }
+
+void main() {
+    print(wrap(), as_text(), wrong());
+}

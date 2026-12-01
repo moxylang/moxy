@@ -140,11 +140,20 @@ static int payloads_have(Node *decl, Iface *i) {
 }
 
 /* Eq, Ord, Hash and Format without an impl */
+/* the integer and floating-point types: not bool, enums or pointers */
+int type_is_num(Type *t) {
+    Type *u = type_unqual(t);
+    if (!u) return 0;
+    if (u->kind == TY_NAMED) return int_named_sign(u->cname) >= 0;
+    return u->kind >= TY_CHAR && u->kind <= TY_LDOUBLE;
+}
+
 static int builtin_has(Type *u, Iface *i) {
     int w = i->std;
+    if (w == IF_NUM) return type_is_num(u);
     if (w == STD_FORMAT) return u->kind != TY_VOID;
     if (w != STD_EQ && w != STD_ORD && w != STD_HASH) return 0;
-    if (type_is_arith(u) || u->kind == TY_STRING) return 1;
+    if (type_is_arith(u) || type_is_num(u) || u->kind == TY_STRING) return 1;
     switch (u->kind) {
     case TY_PTR: case TY_NULL: case TY_FUNC:
         return 1;
@@ -155,7 +164,10 @@ static int builtin_has(Type *u, Iface *i) {
     case TY_MAP:
         return w == STD_EQ && satisfies(u->key, i, NULL) && satisfies(u->base, i, NULL);
     case TY_RESULT:
-        return w != STD_ORD && (type_unqual(u->base)->kind == TY_VOID || satisfies(u->base, i, NULL));
+        return w != STD_ORD && (type_unqual(u->base)->kind == TY_VOID || satisfies(u->base, i, NULL)) &&
+               satisfies(type_err(u), i, NULL);
+    case TY_OPT:
+        return w != STD_ORD && satisfies(u->base, i, NULL);
     case TY_STRUCT:
         if (u->is_ref) return w != STD_ORD;
         if (w == STD_ORD) return 0;

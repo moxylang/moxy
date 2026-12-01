@@ -111,13 +111,6 @@ MXY_FN void *mxy_obj_weak_load(void *p) {
     return NULL;
 }
 
-/* a weak field read through (`n.parent.name`): the object must still be alive */
-MXY_FN void *mxy_obj_weak_get(void *p, const char *loc) {
-    void *o = mxy_obj_weak_load(p);
-    if (!o) mxy_panic(loc, "read through a %s weak reference", p ? "dead" : "null");
-    return o;
-}
-
 /* unowned fields. Release builds store a plain pointer and count nothing. Debug
    builds also hold a weak count, so an object whose last strong reference goes
    stays behind as a tombstone (fields dropped, memory kept) and a read through

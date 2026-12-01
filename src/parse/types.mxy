@@ -17,18 +17,26 @@ static TypeRef *name_ref(const char *name, Loc loc) {
     return t;
 }
 
-/* T[] and T[..], repeated: int[][], string[..][] */
+/* T[], T[..] and T?, in any order: Node?[] is a list of optionals, int[]? an optional list */
 static TypeRef *list_suffix(TypeRef *base) {
     for (;;) {
-        int slice = slice_brackets_at(0);
-        if (!slice && !(at(P_LBRACKET) && peek_at(1)->kind == P_RBRACKET)) return base;
         Loc loc = peek()->loc;
-        next();
-        if (slice) next();
-        next();
-        TypeRef *l = tref_new(slice ? TR_SLICE : TR_LIST, loc);
-        l->inner = base;
-        base = l;
+        int slice = slice_brackets_at(0);
+        if (slice || (at(P_LBRACKET) && peek_at(1)->kind == P_RBRACKET)) {
+            next();
+            if (slice) next();
+            next();
+            TypeRef *l = tref_new(slice ? TR_SLICE : TR_LIST, loc);
+            l->inner = base;
+            base = l;
+        } else if (at(P_QUESTION)) {
+            next();
+            TypeRef *o = tref_new(TR_OPT, loc);
+            o->inner = base;
+            base = o;
+        } else {
+            return base;
+        }
     }
 }
 
@@ -40,6 +48,7 @@ static TypeRef *moxy_type(void) {
         TypeRef *r = tref_new(t->text[0] == 'R' ? TR_RESULT : TR_FUTURE, loc);
         expect(P_LT, "'<'");
         r->inner = parse_type_name();
+        if (r->kind == TR_RESULT && accept(P_COMMA)) r->key = parse_type_name();
         if (at(P_SHR)) {
             /* `>>` closing two generics: split the token */
             peek()->kind = P_GT;
@@ -58,6 +67,8 @@ static TypeRef *moxy_type(void) {
         expect(P_RBRACKET, "']'");
         return r;
     }
+    /* fn?(A) -> R: an optional closure (fn(A) -> R? returns an optional) */
+    int optional = accept(P_QUESTION);
     TypeRef *r = tref_new(TR_CLOSURE, loc);
     expect(P_LPAREN, "'('");
     while (!at(P_RPAREN)) {
@@ -67,7 +78,10 @@ static TypeRef *moxy_type(void) {
     expect(P_RPAREN, "')'");
     if (accept(P_ARROW)) r->inner = parse_type_name();
     else r->inner = name_ref("void", loc);
-    return r;
+    if (!optional) return r;
+    TypeRef *o = tref_new(TR_OPT, loc);
+    o->inner = r;
+    return o;
 }
 
 /* the merged spelling of builtin arithmetic keywords */

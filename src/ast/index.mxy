@@ -53,6 +53,7 @@ typedef enum {
     TR_TAG,     /* struct/union/enum tag: tag = K_STRUCT..., name, def */
     TR_DYN,     /* dyn Iface: name, targs */
     TR_REFLECT, /* f.type inside static for: name = the loop variable */
+    TR_OPT,     /* inner? */
 } TypeRefKind;
 
 struct TypeRef {
@@ -160,6 +161,12 @@ typedef enum {
 
     N_TYPEARG,     /* tref: a type passed to a C macro such as va_arg(ap, int), or a type in a static if */
 
+    /* optionals and errors */
+    N_TRY,         /* a?: return early on Err or null */
+    N_UNWRAP,      /* a!: op = 0 panics on null; op = 1 is a use the compiler proved non-null (narrowing) */
+    N_COALESCE,    /* a ?? b */
+    N_OPTCHAIN,    /* inserted by sema for a?.b: a = the optional, b = the access, sym = its non-null value */
+
     /* compile-time reflection; sema replaces these before code generation */
     N_STATICFOR,   /* name = variable, a = source (T.fields, T.variants, c.fields), d = body */
     N_STATICIF,    /* a cond, b then, c else */
@@ -190,6 +197,7 @@ enum {
     F_METHOD = 1 << 17,   /* declared in an impl or interface block */
     F_SELF = 1 << 18,     /* a method with a receiver: params[0] is the implicit `self` */
     F_DEFAULT = 1 << 19,  /* an interface's default body, copied into an impl */
+    F_OPTCHAIN = 1 << 20, /* member access written `?.` */
 };
 
 /* the field qualifiers weak, unowned and strong */

@@ -72,6 +72,18 @@ static int needs_check(const char *name, Node *a, Node *b) {
     return 1;
 }
 
+/* x % y on floating-point operands, which C has no operator for: NULL otherwise */
+char *float_mod(Node *n, const char *a, const char *b) {
+    int op = n->op;
+    if (op != P_PERCENT && op != P_PERCENTEQ) return NULL;
+    Type *ta = type_unqual(n->a->type), *tb = type_unqual(n->b->type);
+    if (!type_is_float(ta) && !type_is_float(tb)) return NULL;
+    Type *t = type_unqual(type_common(ta, tb));
+    const char *f = t->kind == TY_FLOAT ? "fmodf" : t->kind == TY_LDOUBLE ? "fmodl" : "fmod";
+    if (op == P_PERCENTEQ) return xfmt("(%s = %s(%s, %s))", a, f, a, b);
+    return xfmt("%s(%s, %s)", f, a, b);
+}
+
 /* a + b, a / b ...: NULL when plain C is enough */
 char *arith_binary(Node *n, const char *a, const char *b) {
     const char *name = arith_name(n->op);

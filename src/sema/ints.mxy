@@ -3,7 +3,8 @@
 #include "diag/index.mxy"
 #include "index.mxy"
 
-/* integers with methods: C's integer types and <stdint.h> names, not bool or enums */
+/* integers with methods: C's integer types and <stdint.h> names, not bool or enums.
+   checked_ returns T?, empty on overflow */
 static int has_int_methods(Type *u) {
     if (u->kind == TY_NAMED) return int_named_sign(u->cname) >= 0;
     return u->kind >= TY_CHAR && u->kind <= TY_ULLONG;
@@ -25,10 +26,9 @@ Type *check_int_method(Node *call, Node *callee, Type *recv) {
     } else if (strncmp(name, "saturating_", 11) == 0) {
         builtin = B_INT_SATURATING;
         op = name + 11;
-    } else if (strncmp(name, "checked_", 8) == 0 && int_method_op(name + 8)) {
-        diag_error(callee->loc, "%s() needs optionals (T?), which Moxy doesn't have yet", name);
-        diag_hint("use wrapping_%s or saturating_%s", name + 8, name + 8);
-        return ty_unknown;
+    } else if (strncmp(name, "checked_", 8) == 0) {
+        builtin = B_INT_CHECKED;
+        op = name + 8;
     }
     if (!op || !int_method_op(op)) return NULL;
     if (call->list.len != 1) {
@@ -41,5 +41,5 @@ Type *check_int_method(Node *call, Node *callee, Type *recv) {
     call->builtin = builtin;
     callee->builtin = builtin;
     callee->type = ty_void;
-    return u;
+    return builtin == B_INT_CHECKED ? type_opt(u) : u;
 }

@@ -4,12 +4,13 @@
 // strings, lists and maps are values with copy-on-write (like Swift):
 // assigning or passing one never lets the other side see your changes.
 // ref structs are shared objects, freed when the last reference goes away.
-// weak references don't keep objects alive, which breaks cycles.
+// weak references don't keep objects alive, which breaks cycles; reading one gives an
+// optional (T?) that is null once the object is gone.
 
 ref struct Employee {
     string name;
     Employee[] reports;
-    weak Employee manager;
+    weak Employee? manager;
 }
 
 Employee hire(Employee manager, string name) {
@@ -19,9 +20,9 @@ Employee hire(Employee manager, string name) {
 }
 
 string chain(Employee e) {
-    Employee boss = e.manager;
+    Employee? boss = e.manager;
     if (boss == null) { return e.name; }
-    return chain(boss) + " > " + e.name;
+    return chain(boss) + " > " + e.name; // boss is checked, so it's an Employee here
 }
 
 int[] squares(int n) {

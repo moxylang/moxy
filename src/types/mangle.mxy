@@ -15,8 +15,10 @@ int type_has_param(Type *t) {
     if (!t) return 0;
     switch (t->kind) {
     case TY_PARAM: return 1;
-    case TY_PTR: case TY_ARRAY: case TY_LIST: case TY_SLICE: case TY_RESULT: case TY_FUTURE:
+    case TY_PTR: case TY_ARRAY: case TY_LIST: case TY_SLICE: case TY_FUTURE: case TY_OPT:
         return type_has_param(t->base);
+    case TY_RESULT:
+        return type_has_param(t->base) || type_has_param(type_err(t));
     case TY_MAP:
         return type_has_param(t->key) || type_has_param(t->base);
     case TY_FUNC: case TY_CLOSURE:
@@ -58,7 +60,15 @@ char *type_mangle_arg(Type *t, int exact) {
     case TY_PTR: return wrap("p", u->base, exact);
     case TY_LIST: return wrap("list_", u->base, exact);
     case TY_SLICE: return wrap("slice_", u->base, exact);
-    case TY_RESULT: return wrap("Result_", u->base, exact);
+    case TY_OPT: return wrap("opt_", u->base, exact);
+    case TY_RESULT:
+        if (type_unqual(type_err(u))->kind == TY_STRING) return wrap("Result_", u->base, exact);
+        a = type_mangle_arg(u->base, exact);
+        b = type_mangle_arg(type_err(u), exact);
+        r = xfmt("Result_%s__%s", a, b);
+        free(a);
+        free(b);
+        return r;
     case TY_FUTURE: return wrap("Future_", u->base, exact);
     case TY_ARRAY: {
         char *pre = xfmt("arr%ld_", u->len < 0 ? 0 : u->len);

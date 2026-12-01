@@ -225,7 +225,10 @@ static int moxy_type_at(int ahead) {
             if (P.toks[i].kind == P_COMMA) return 1;
         return 0;
     }
-    if (strcmp(t->text, "fn") == 0 && n == P_LPAREN) {
+    /* fn?(A) -> R is an optional closure */
+    int q = strcmp(t->text, "fn") == 0 && n == P_QUESTION && peek_at(ahead + 2)->kind == P_LPAREN;
+    if (q) ahead++;
+    if (strcmp(t->text, "fn") == 0 && (n == P_LPAREN || q)) {
         int close = match_paren(P.pos + ahead + 1);
         return close > 0 && (P.toks[close + 1].kind == P_ARROW || P.toks[close + 1].kind == T_IDENT ||
                              P.toks[close + 1].kind == P_RPAREN || P.toks[close + 1].kind == P_COMMA ||
@@ -248,6 +251,12 @@ int slice_brackets_at(int ahead) {
 static int string_type_at(int ahead) {
     TokKind n = peek_at(ahead + 1)->kind;
     if (n == P_LBRACKET) return peek_at(ahead + 2)->kind == P_RBRACKET || slice_brackets_at(ahead + 1);
+    if (n == P_QUESTION) {
+        /* `string? s = ...`, `string?[]`; not `string ? a : b` with a variable named string */
+        TokKind a = peek_at(ahead + 2)->kind, b = peek_at(ahead + 3)->kind;
+        if (a == T_IDENT) return b == P_ASSIGN || b == P_SEMI || b == P_COMMA || b == P_RPAREN;
+        return a == P_LBRACKET || a == P_COMMA || a == P_GT || a == P_RPAREN || a == P_RBRACKET;
+    }
     return n == T_IDENT || n == P_STAR || n == P_RPAREN || n == P_COMMA || n == P_GT || n == P_RBRACKET ||
            n == K_STRING || n == K_NULL || n == K_CONST || n == K_VOLATILE;
 }

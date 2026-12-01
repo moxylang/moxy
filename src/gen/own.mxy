@@ -14,8 +14,14 @@ char *cdecl(Type *t, const char *name) {
     return type_cdecl(t, name);
 }
 
-char *retain_of(Type *t, const char *e) {
+/* a T? stored as a pointer is copied, released and printed as its T */
+static Type *repr(Type *t) {
     Type *u = type_unqual(t);
+    return type_opt_ptr(u) ? type_unqual(u->base) : u;
+}
+
+char *retain_of(Type *t, const char *e) {
+    Type *u = repr(t);
     if (!managed(u)) return xstrdup(e);
     switch (u->kind) {
     case TY_STRING: return xfmt("mxy_str_retain(%s)", e);
@@ -38,7 +44,7 @@ char *retain_of(Type *t, const char *e) {
 }
 
 char *release_expr(Type *t, const char *e) {
-    Type *u = type_unqual(t);
+    Type *u = repr(t);
     switch (u->kind) {
     case TY_STRING: return xfmt("mxy_str_release(%s)", e);
     case TY_LIST: return xfmt("mxy_list_release(%s)", e);
@@ -164,7 +170,7 @@ static const char *prim_vw(TypeKind k) {
 }
 
 char *vw_of(Type *t) {
-    Type *u = type_unqual(t);
+    Type *u = repr(t);
     const char *p = prim_vw(u->kind);
     if (p) return xstrdup(p);
     if (u->kind == TY_STRUCT && u->is_ref && !u->std[STD_EQ] && !u->std[STD_HASH] && !u->std[STD_ORD])

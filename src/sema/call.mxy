@@ -55,7 +55,8 @@ Type *variant_ctor(Node *n, Sym *enum_sym, const char *variant, Type *expected) 
     return e;
 }
 
-static void check_args(Node *call, TypeList *params, int variadic, const char *fname) {
+/* decl: the function whose parameters these are, if known, for "may be null" warnings */
+static void check_args(Node *call, TypeList *params, int variadic, const char *fname, Node *decl) {
     int n = call->list.len;
     if (n < params->len || (n > params->len && !variadic)) {
         diag_error(call->loc, "%s takes %d argument%s, got %d", fname, params->len, params->len == 1 ? "" : "s", n);
@@ -65,7 +66,10 @@ static void check_args(Node *call, TypeList *params, int variadic, const char *f
         check_init(&call->list.items[i], pt);
         if (pt) {
             char *what = xfmt("argument %d of %s", i + 1, fname);
+            if (decl && i < decl->params.len && decl->params.items[i].name)
+                null_target_at(decl->params.items[i].loc, decl->params.items[i].name, decl->params.items[i].type);
             coerce(&call->list.items[i], pt, what);
+            null_target_clear();
             free(what);
         }
     }
@@ -149,7 +153,7 @@ static Type *call_function(Node *n, Sym *s) {
     Type *ft = type_unqual(s->type);
     if (!ft || ft->kind != TY_FUNC) return ty_unknown;
     n->a->type = s->type;
-    check_args(n, &ft->params, ft->variadic, s->name);
+    check_args(n, &ft->params, ft->variadic, s->name, s->decl && s->decl->kind == N_FUNC ? s->decl : NULL);
     if (ft->variadic) raw_variadic(n, ft->params.len);
     if (s->is_async) {
         n->builtin = B_ASYNC_CALL;
@@ -164,13 +168,13 @@ static Type *call_value(Node *n, Type *ct, const char *what) {
     Type *u = type_unqual(ct);
     if (u->kind == TY_CLOSURE) {
         n->builtin = B_CLOSURE_CALL;
-        check_args(n, &u->params, 0, what);
+        check_args(n, &u->params, 0, what, NULL);
         return u->base;
     }
     Type *fn = u->kind == TY_FUNC ? u : (u->kind == TY_PTR && type_unqual(u->base)->kind == TY_FUNC ? type_unqual(u->base) : NULL);
     if (fn) {
         n->builtin = B_FNPTR_CALL;
-        check_args(n, &fn->params, fn->variadic, what);
+        check_args(n, &fn->params, fn->variadic, what, NULL);
         raw_variadic(n, fn->params.len);
         return fn->base;
     }
@@ -181,6 +185,7 @@ static Type *call_value(Node *n, Type *ct, const char *what) {
     }
     char *s = type_str(ct);
     diag_error(n->loc, "%s is not callable (type %s)", what, s);
+    opt_hint(n->a);
     free(s);
     check_unknown_args(n);
     return ty_unknown;
