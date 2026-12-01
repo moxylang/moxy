@@ -1,7 +1,8 @@
 // lending across calls: a place another thread may change is retained for the call
 // even when the callee writes nothing itself. Here the callee waits while a future
 // replaces a global; borrowed, the old value would be freed while the callee still
-// reads it. A shared ref struct's field is read only inside lock (x)
+// reads it. A shared ref struct's field is read only inside lock (x), and lent
+// through x itself it needs no retain: other threads replace it under that lock
 shared ref struct Account {
     string[] history;
     Note? head;
