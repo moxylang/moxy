@@ -48,6 +48,8 @@ Loss numbers are published as they are. `nbody` and `listchurn` are the slowest 
 
 A benchmark that fails is measured again with three times the runs before it counts. Shared CI machines are still noisy, and the ratio of two noisy numbers is noisier: if the check is flaky on a benchmark, raise `--runs` before touching the threshold.
 
+Names listed under `informational` in `baseline.json` are reported when they pass the threshold but don't fail the check. `selfcompile` is there for now: its 2.22 baseline predates the compile-speed work, so it no longer says anything. Re-record it on the CI machine (`bun bench/run.ts --only selfcompile --runs 21 --update`), then take it out of `informational`. Until then the self-compile budget below is what guards compile speed.
+
 Update the baseline, with `--update` and a high `--runs`, only when a change makes Moxy faster, or when a slowdown is accepted on purpose. Commit the new `baseline.json` in the same change and say why.
 
 ## The self-compile budget

@@ -14,7 +14,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { build, measure } from "./lib/measure";
-import { describe, regressions, table, toBaseline, type Baseline, type Row } from "./lib/report";
+import { describe, drifts, regressions, table, toBaseline, type Baseline, type Row } from "./lib/report";
 import { suite, type Bench, type Lang } from "./lib/suite";
 import { machine } from "./lib/machine";
 import { page } from "./lib/page";
@@ -123,6 +123,7 @@ const main = async (): Promise<number> => {
       console.error(`${baselinePath} missing: run with --update first`);
       return 2;
     }
+    for (const r of drifts(rows, baseline)) console.error("informational, not failing: " + describe(r, baseline));
     const bad = regressions(rows, baseline);
     if (bad.length) {
       console.error("\nregressions:");

@@ -13,7 +13,8 @@ export type Row = {
   extra?: Partial<Record<"rust" | "zig", Extra>>;
 };
 
-export type Baseline = { threshold: number; ratios: Record<string, number> };
+// informational: names whose ratio is reported but never fails the check
+export type Baseline = { threshold: number; ratios: Record<string, number>; informational?: string[] };
 
 const mb = (b: number) => (b / (1024 * 1024)).toFixed(1);
 
@@ -32,12 +33,20 @@ export const toBaseline = (rows: Row[], threshold: number): Baseline => ({
   ratios: Object.fromEntries(rows.map((r) => [r.name, Number(r.ratio.toFixed(3))])),
 });
 
+const over = (r: Row, base: Baseline): boolean => {
+  const was = base.ratios[r.name];
+  return was !== undefined && r.ratio > was * (1 + base.threshold);
+};
+
+const informational = (r: Row, base: Baseline): boolean => (base.informational ?? []).includes(r.name);
+
 // Names whose ratio grew past the baseline by more than the threshold.
 export const regressions = (rows: Row[], base: Baseline): Row[] =>
-  rows.filter((r) => {
-    const was = base.ratios[r.name];
-    return was !== undefined && r.ratio > was * (1 + base.threshold);
-  });
+  rows.filter((r) => over(r, base) && !informational(r, base));
+
+// The same for the informational names, which are printed but don't fail.
+export const drifts = (rows: Row[], base: Baseline): Row[] =>
+  rows.filter((r) => over(r, base) && informational(r, base));
 
 export const describe = (r: Row, base: Baseline): string => {
   const was = base.ratios[r.name];
