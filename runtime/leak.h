@@ -22,6 +22,9 @@ typedef struct mxy_site {
 
 static mxy_site *mxy_sites __attribute__((unused));
 
+/* set by the task pool (pool.h): waits a moment for tasks still finishing */
+static void (*mxy_leaks_settle)(void) __attribute__((unused));
+
 /* counts are atomic only in programs that start threads */
 #ifdef MXY_THREADS
 #define MXY_SITE_ADD(s, n) __atomic_fetch_add(&(s)->live, n, __ATOMIC_RELAXED)
@@ -51,8 +54,15 @@ MXY_FN void mxy_leaks(void (*drop_globals)(void)) {
     if (env && strcmp(env, "0") == 0) return;
     if (drop_globals) drop_globals();
     int64_t n = 0, left = 0;
-    for (mxy_site *s = __atomic_load_n(&mxy_sites, __ATOMIC_ACQUIRE); s; s = s->next) n++;
-    if (!n) return;
+    for (mxy_site *s = __atomic_load_n(&mxy_sites, __ATOMIC_ACQUIRE); s; s = s->next) {
+        n++;
+        if (__atomic_load_n(&s->live, __ATOMIC_ACQUIRE) > 0) left++;
+    }
+    if (!left) return;
+    /* a task can hold objects for an instant after what main waited on (a
+       WaitGroup, a socket it closed) let it go: those aren't leaks */
+    if (mxy_leaks_settle) mxy_leaks_settle();
+    left = 0;
     mxy_site **all = (mxy_site **)mxy_alloc((size_t)n * sizeof(mxy_site *));
     int64_t i = n;
     for (mxy_site *s = __atomic_load_n(&mxy_sites, __ATOMIC_ACQUIRE); s; s = s->next) all[--i] = s;

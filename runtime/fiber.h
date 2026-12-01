@@ -132,48 +132,47 @@ MXY_FN void *mxy_ctx_frame(char *top, mxy_ctx *c) {
     return sp;
 }
 #else
-static __attribute__((naked, noinline, unused)) void mxy_ctx_jump(void **save, void *to) {
-    __asm__ volatile("sub sp, sp, #160\n\t"
-                     "stp x19, x20, [sp, #0]\n\t"
-                     "stp x21, x22, [sp, #16]\n\t"
-                     "stp x23, x24, [sp, #32]\n\t"
-                     "stp x25, x26, [sp, #48]\n\t"
-                     "stp x27, x28, [sp, #64]\n\t"
-                     "stp x29, x30, [sp, #80]\n\t"
-                     "stp d8, d9, [sp, #96]\n\t"
-                     "stp d10, d11, [sp, #112]\n\t"
-                     "stp d12, d13, [sp, #128]\n\t"
-                     "stp d14, d15, [sp, #144]\n\t"
+/* gcc before 15 ignores `naked` on arm64, so this is an ordinary function
+   and the compiler saves what the switch clobbers: every register but sp
+   and fp, which go on this stack with the resume address. The stack pointer
+   is stored in *save; `to` is a stack holding fp, pc, x0 and lr */
+#ifdef __APPLE__
+#define MXY_X18
+#else
+#define MXY_X18 "x18",
+#endif
+static __attribute__((noinline, unused)) void mxy_ctx_jump(void **save, void *to) {
+    register void **x0 __asm__("x0") = save;
+    register void *x1 __asm__("x1") = to;
+    __asm__ volatile("sub sp, sp, #32\n\t"
+                     "adr x9, 1f\n\t"
+                     "stp x29, x9, [sp]\n\t"
+                     "stp xzr, xzr, [sp, #16]\n\t"
                      "mov x9, sp\n\t"
                      "str x9, [x0]\n\t"
                      "mov sp, x1\n\t"
-                     "ldp x19, x20, [sp, #0]\n\t"
-                     "ldp x21, x22, [sp, #16]\n\t"
-                     "ldp x23, x24, [sp, #32]\n\t"
-                     "ldp x25, x26, [sp, #48]\n\t"
-                     "ldp x27, x28, [sp, #64]\n\t"
-                     "ldp x29, x30, [sp, #80]\n\t"
-                     "ldp d8, d9, [sp, #96]\n\t"
-                     "ldp d10, d11, [sp, #112]\n\t"
-                     "ldp d12, d13, [sp, #128]\n\t"
-                     "ldp d14, d15, [sp, #144]\n\t"
-                     "add sp, sp, #160\n\t"
-                     "ret\n\t");
+                     "ldp x29, x9, [sp]\n\t"
+                     "ldp x0, x30, [sp, #16]\n\t"
+                     "add sp, sp, #32\n\t"
+                     "ret x9\n"
+                     "1:\n\t"
+                     : "+r"(x0), "+r"(x1)
+                     :
+                     : "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+                       "x16", "x17", MXY_X18 "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+                       "x30", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13",
+                       "v14", "v15", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26",
+                       "v27", "v28", "v29", "v30", "v31", "cc", "memory");
 }
+#undef MXY_X18
 
-/* a new context's first return lands here: entry(ctx), from x20 and x19 */
-static __attribute__((naked, noinline, unused)) void mxy_ctx_start(void) {
-    __asm__ volatile("mov x0, x19\n\t"
-                     "blr x20\n\t"
-                     "brk #1\n\t");
-}
-
+/* a new context starts in entry(ctx), on a fresh frame, returning nowhere */
 MXY_FN void *mxy_ctx_frame(char *top, mxy_ctx *c) {
-    uint64_t *sp = (uint64_t *)(void *)(top - 160);
-    memset(sp, 0, 160);
-    sp[0] = (uint64_t)(uintptr_t)c;             /* x19 */
-    sp[1] = (uint64_t)(uintptr_t)mxy_ctx_entry; /* x20 */
-    sp[11] = (uint64_t)(uintptr_t)mxy_ctx_start; /* x30 */
+    uint64_t *sp = (uint64_t *)(void *)(top - 32);
+    sp[0] = 0;                                  /* fp */
+    sp[1] = (uint64_t)(uintptr_t)mxy_ctx_entry; /* pc */
+    sp[2] = (uint64_t)(uintptr_t)c;             /* x0 */
+    sp[3] = 0;                                  /* lr */
     return sp;
 }
 #endif

@@ -143,6 +143,57 @@ static CExpr assign_index(Node *n, Ctx *c) {
     return bor(vt);
 }
 
+/* storage inside a list, map or slice element: its address is only good
+   until the container next grows or is copied */
+static int in_container(Node *n) {
+    switch (n->kind) {
+    case N_INDEX: {
+        Type *u = type_unqual(n->a->type);
+        return u && (u->kind == TY_LIST || u->kind == TY_MAP || u->kind == TY_SLICE || in_container(n->a));
+    }
+    case N_MEMBER:
+        return !is_ref_or_ptr(n->a->type) && n->op != P_ARROW && in_container(n->a);
+    case N_UNWRAP:
+        return in_container(n->a);
+    default:
+        return 0;
+    }
+}
+
+/* evaluating it can't run code that changes a container */
+static int plain_value(Node *n) {
+    switch (n->kind) {
+    case N_INT:
+    case N_FLOAT:
+    case N_CHAR:
+    case N_BOOL:
+    case N_NULL:
+    case N_IDENT:
+    case N_SIZEOF:
+    case N_ALIGNOF:
+        return 1;
+    case N_MEMBER:
+    case N_CAST:
+    case N_CONV:
+        return plain_value(n->a);
+    case N_UNARY:
+        return n->op != P_INC && n->op != P_DEC && plain_value(n->a);
+    case N_BINARY:
+    case N_INDEX:
+        return plain_value(n->a) && plain_value(n->b);
+    default:
+        return 0;
+    }
+}
+
+/* `xs[i] = f()`: C leaves the order open, and gcc takes the element's
+   address before the call, which may grow xs and move it. The value goes
+   first, into a temporary */
+static char *value_first(Node *target, Node *value, char *v, Type *t, Ctx *c) {
+    if (!in_container(target) || plain_value(value) || !t) return v;
+    return hoist(c, v, t, 0);
+}
+
 CExpr gen_assign(Node *n, Ctx *c) {
     Node *target = n->a;
     Type *t = target->type;
@@ -171,6 +222,7 @@ CExpr gen_assign(Node *n, Ctx *c) {
         CExpr v = gen_init(n->b, t, c);
         char *val = v.s;
         if (val[0] == '{') val = xfmt("(%s)%s", ctype(t), val);
+        val = value_first(target, n->b, val, t, c);
         char *lv = gen_lvalue(target, c);
         return bor(xfmt("(%s = %s)", lv, val));
     }
@@ -190,8 +242,10 @@ CExpr gen_assign(Node *n, Ctx *c) {
         raw_line(&c->pre, c->indent, "*%s = %s;", p, nv);
         return bor(xfmt("(*%s)", p));
     }
+    int first = in_container(target) && !plain_value(n->b);
+    char *v = first ? value_first(target, n->b, gen_value(n->b, c), n->b->type, c) : NULL;
     char *lv = gen_lvalue(target, c);
-    char *v = gen_value(n->b, c);
+    if (!first) v = gen_value(n->b, c);
     char *fm = float_mod(n, lv, v);
     if (fm) return bor(fm);
     char *checked = arith_assign(n, lv, v);
