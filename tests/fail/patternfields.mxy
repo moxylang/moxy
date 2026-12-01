@@ -1,0 +1,29 @@
+struct Point {
+    int x;
+    int y;
+}
+
+struct Size {
+    int w;
+    int h;
+}
+
+ref struct Box {
+    int id;
+    weak Box? parent;
+}
+
+void main() {
+    Point p = Point{ .x = 1, .y = 2 };
+    match p {
+        Point{ .z = 0 } => print("z"),
+        Point{ .x = 0, .x = 1 } => print("twice"),
+        Size{ .w = 0 } => print("size"),
+        _ => print("other"),
+    }
+    Box b = Box{ .id = 1 };
+    match b {
+        Box{ .parent = None } => print("orphan"),
+        _ => print("child"),
+    }
+}

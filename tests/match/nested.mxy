@@ -1,0 +1,74 @@
+enum Shape {
+    Circle(double r),
+    Rect(int w, int h),
+    Empty
+}
+
+enum Tree {
+    Leaf(int value),
+    Pair(Shape left, Shape right)
+}
+
+Result<int> parse(string s) {
+    if (s == "") return Err("empty");
+    return Ok(s.len());
+}
+
+string first(Result<int>? r) {
+    match r {
+        Some(Ok(0)) => return "ok zero",
+        Some(Ok(n)) if n > 3 => return "ok big",
+        Some(Ok(n)) => return "ok \(n)",
+        Some(Err(e)) => return "error \(e)",
+        None => return "nothing",
+    }
+}
+
+string shape(Shape s) {
+    match s {
+        Shape::Rect(0, h) => return "flat \(h)",
+        Shape::Rect(w, 0) => return "thin \(w)",
+        Shape::Rect(1 | 2, _) => return "narrow",
+        Shape::Rect(_, _) => return "rect",
+        Shape::Circle(_) => return "circle",
+        Shape::Empty => return "empty",
+    }
+}
+
+string tree(Tree t) {
+    match t {
+        Tree::Leaf(0) => return "zero leaf",
+        Tree::Leaf(v) => return "leaf \(v)",
+        Tree::Pair(Shape::Empty, Shape::Empty) => return "empty pair",
+        Tree::Pair(Shape::Circle(r), Empty) | Tree::Pair(Empty, Shape::Circle(r)) => return "one circle \(r)",
+        Tree::Pair(_, _) => return "pair",
+    }
+}
+
+string flag(bool? b) {
+    match b {
+        Some(true) => return "yes",
+        Some(false) => return "no",
+        None => return "unset",
+    }
+}
+
+void main() {
+    assert(first(parse("")) == "error empty");
+    assert(first(parse("hello")) == "ok big");
+    assert(first(parse("ab")) == "ok 2");
+    Result<int> zero = Ok(0);
+    assert(first(zero) == "ok zero");
+    Result<int>? none = null;
+    assert(first(none) == "nothing");
+    assert(shape(Shape::Rect(0, 5)) == "flat 5" && shape(Shape::Rect(4, 0)) == "thin 4");
+    assert(shape(Shape::Rect(2, 9)) == "narrow" && shape(Shape::Rect(7, 9)) == "rect");
+    assert(shape(Shape::Circle(1.0)) == "circle" && shape(Shape::Empty) == "empty");
+    assert(tree(Tree::Leaf(0)) == "zero leaf" && tree(Tree::Leaf(3)) == "leaf 3");
+    assert(tree(Tree::Pair(Shape::Empty, Shape::Empty)) == "empty pair");
+    assert(tree(Tree::Pair(Shape::Empty, Shape::Circle(2.5))) == "one circle 2.5");
+    assert(tree(Tree::Pair(Shape::Circle(1.5), Shape::Empty)) == "one circle 1.5");
+    assert(tree(Tree::Pair(Shape::Circle(1.0), Shape::Circle(2.0))) == "pair");
+    bool? unset = null;
+    assert(flag(true) == "yes" && flag(false) == "no" && flag(unset) == "unset");
+}

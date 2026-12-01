@@ -1,0 +1,95 @@
+enum Shape {
+    Circle(double r),
+    Square(double side),
+    Rect(double w, double h),
+    Empty
+}
+
+enum Color { Red, Green, Blue }
+
+enum Token {
+    Num(int value),
+    Neg(int value),
+    Word(string text),
+    Quoted(string text),
+    End
+}
+
+string kind(int n) {
+    match n {
+        1 | 2 | 3 => return "small",
+        4 | 5 => return "medium",
+        _ => return "large",
+    }
+}
+
+bool rounded(Shape s) {
+    match s {
+        Circle(_) | Empty => return true,
+        Square(_) | Rect(_, _) => return false,
+    }
+}
+
+// every alternative binds the same names, with the same types
+double extent(Shape s) {
+    match s {
+        Shape::Circle(x) | Shape::Square(x) => return x,
+        Shape::Rect(w, h) => return w > h ? w : h,
+        Shape::Empty => return 0.0,
+    }
+}
+
+string text(Token t) {
+    match t {
+        Token::Word(s) | Token::Quoted(s) => return s,
+        Token::Num(n) | Token::Neg(n) if n == 0 => return "zero",
+        Token::Num(n) | Token::Neg(n) => return "number \(n)",
+        Token::End => return "",
+    }
+}
+
+string vowel(char c) {
+    match c {
+        'a' | 'e' | 'i' | 'o' | 'u' => return "vowel",
+        _ => return "consonant",
+    }
+}
+
+string color(string s) {
+    match s {
+        "red" | "green" | "blue" => return "primary",
+        _ => return "other",
+    }
+}
+
+void main() {
+    assert(kind(2) == "small" && kind(5) == "medium" && kind(9) == "large");
+    assert(rounded(Shape::Circle(1.0)) && rounded(Shape::Empty) && !rounded(Shape::Rect(1.0, 2.0)));
+    assert(extent(Shape::Circle(2.0)) == 2.0 && extent(Shape::Square(3.0)) == 3.0);
+    assert(extent(Shape::Rect(1.0, 4.0)) == 4.0);
+    assert(text(Token::Word("hi")) == "hi" && text(Token::Quoted("q")) == "q");
+    assert(text(Token::Neg(0)) == "zero" && text(Token::Num(4)) == "number 4");
+    assert(vowel('e') == "vowel" && vowel('z') == "consonant");
+    assert(color("green") == "primary" && color("pink") == "other");
+
+    // `|` inside parentheses is still C's bitwise or, and arm bodies are ordinary C
+    int flags = 4;
+    match flags {
+        (1 | 4) => print("both"),
+        1 | 4 => print("one of them"),
+        _ => print("neither"),
+    }
+    int bits = 0;
+    match bits {
+        0 => bits = bits | 8,
+        _ => bits = 0,
+    }
+    assert(bits == 8);
+    Color c = Color::Blue;
+    match c {
+        Red | Green => print("warm"),
+        Blue => print("cool"),
+    }
+    int combined = 2 | 1;
+    assert(combined == 3);
+}

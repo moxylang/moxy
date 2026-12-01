@@ -1,0 +1,36 @@
+enum Shape {
+    Circle(double r),
+    Rect(int w, int h),
+    Empty
+}
+
+struct Point {
+    int x;
+    int y;
+}
+
+void main() {
+    Shape s = Shape::Empty;
+    match s {
+        Shape::Rect("wide", _) => print("wide"),
+        Shape::Circle(Some(r)) => print("circle"),
+        Shape::Rect(Point{ .x = 0 }, _) => print("point"),
+        Shape::Rect(1, 2, 3) => print("three"),
+        Shape::Oval(_) => print("oval"),
+        Shape::Rect(w, w) => print("same"),
+        Missing => print("missing"),
+        3 => print("three"),
+        _ => print("other"),
+    }
+    int n = 4;
+    match n {
+        Some(v) => print("some"),
+        "four" => print("four"),
+        _ => print("other"),
+    }
+    Point p = Point{ .x = 1, .y = 2 };
+    match p {
+        Point{ .x = "one" } => print("one"),
+        _ => print("other"),
+    }
+}

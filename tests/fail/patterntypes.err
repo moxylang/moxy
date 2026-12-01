@@ -1,0 +1,10 @@
+pattern of type string cannot match int
+pattern 'Some' does not fit a value of type double
+a struct pattern cannot match a value of type int
+Shape::Rect carries 2 values, the pattern binds 3
+Shape has no variant 'Oval'
+Shape has no variant 'Missing'
+this pattern does not fit a value of type Shape
+pattern 'Some' does not fit a value of type int
+pattern of type string cannot match int
+'w' is bound twice in this pattern

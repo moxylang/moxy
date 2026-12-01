@@ -1,0 +1,102 @@
+#define LIMIT 10
+
+enum Option<T> {
+    Some(T value),
+    None
+}
+
+enum Pair<A, B> {
+    Both(A first, B second),
+    Neither
+}
+
+namespace geo {
+    struct Point { int x; int y; }
+}
+
+const int MAX = 100;
+
+// patterns in a generic function are checked per instance
+T pick<T>(Option<Option<T>> o, T fallback) {
+    match o {
+        Option::Some(Option::Some(v)) => return v,
+        Option::Some(Option::None) | Option::None => return fallback,
+    }
+}
+
+string pair(Pair<int, string> p) {
+    match p {
+        Pair::Both(0, s) => return "zero \(s)",
+        Pair::Both(n, "x") if n > 1 => return "x many",
+        Pair::Both(n, s) => return "\(n) \(s)",
+        Pair::Neither => return "neither",
+    }
+}
+
+// uppercase names compare against constants; lowercase names bind
+string scale(int n) {
+    match n {
+        MAX => return "max",
+        LIMIT => return "limit",
+        m if m > MAX => return "over",
+        _ => return "under",
+    }
+}
+
+bool has(int[] xs, fn(int) -> bool test) {
+    for x in xs {
+        if (test(x)) return true;
+    }
+    return false;
+}
+
+// a parenthesized guard is not a lambda, and a guard may hold one
+string guarded(int n, int[] xs) {
+    match n {
+        k if (k < 0) => return "negative",
+        k if has(xs, (int x) => x == k) => return "listed",
+        _ => return "other",
+    }
+}
+
+string where(geo::Point p) {
+    match p {
+        geo::Point{ .x = 0, .y = 0 } => return "origin",
+        _ => return "elsewhere",
+    }
+}
+
+// a binding shadows the outer name inside its arm; the guard reads the binding
+string shadow(int n) {
+    int x = 5;
+    match n {
+        x if x == 1 => return "one",
+        _ => return "x is \(x)",
+    }
+}
+
+// a string bound from either alternative, then changed in the arm
+string grow(Pair<string, string> p) {
+    match p {
+        Pair::Both(s, "left") | Pair::Both("right", s) => {
+            s = s + "+";
+            return s;
+        }
+        _ => return "-",
+    }
+}
+
+void main() {
+    Option<Option<int>> deep = Option::Some(Option::Some(4));
+    Option<Option<int>> shallow = Option::Some(Option::None);
+    assert(pick(deep, 0) == 4 && pick(shallow, 9) == 9);
+    assert(pair(Pair::Both(0, "a")) == "zero a" && pair(Pair::Both(2, "x")) == "x many");
+    assert(pair(Pair::Both(1, "x")) == "1 x" && pair(Pair::Neither) == "neither");
+    assert(scale(100) == "max" && scale(10) == "limit" && scale(200) == "over" && scale(3) == "under");
+    int[] xs = [3, 4];
+    assert(guarded(-1, xs) == "negative" && guarded(4, xs) == "listed" && guarded(7, xs) == "other");
+    assert(where(geo::Point{ .x = 0, .y = 0 }) == "origin" && where(geo::Point{ .x = 1, .y = 0 }) == "elsewhere");
+    assert(shadow(1) == "one" && shadow(2) == "x is 5");
+    assert(grow(Pair::Both("a", "left")) == "a+" && grow(Pair::Both("right", "b")) == "b+");
+    assert(grow(Pair::Both("a", "b")) == "-");
+}

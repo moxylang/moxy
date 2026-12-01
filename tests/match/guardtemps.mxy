@@ -1,0 +1,41 @@
+// guards that need temporaries run into a flag before the arm; the chain carries on below
+
+enum Msg {
+    Text(string body),
+    Count(int n),
+    Quit
+}
+
+string shout(string s) { return s.upper() + "!"; }
+
+string handle(Msg m) {
+    match m {
+        Msg::Text(b) if shout(b) == "HI!" => return "greeting",
+        Msg::Text(b) if (b + b).len() > 6 => return "long",
+        Msg::Text(b) => {
+            b = b + "?";
+            return b;
+        }
+        Msg::Count(n) if "\(n)".len() > 2 => return "many",
+        Msg::Count(n) => return "few \(n)",
+        Msg::Quit => return "bye",
+    }
+}
+
+void main() {
+    assert(handle(Msg::Text("hi")) == "greeting");
+    assert(handle(Msg::Text("abcd")) == "long");
+    assert(handle(Msg::Text("ab")) == "ab?");
+    assert(handle(Msg::Count(500)) == "many");
+    assert(handle(Msg::Count(5)) == "few 5");
+    assert(handle(Msg::Quit) == "bye");
+    string[] words = ["a", "stop", "b", "c"];
+    int seen = 0;
+    for w in words {
+        match w {
+            x if shout(x) == "STOP!" => break,
+            _ => seen += 1,
+        }
+    }
+    assert(seen == 1);
+}
