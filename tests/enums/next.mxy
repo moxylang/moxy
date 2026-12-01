@@ -1,0 +1,34 @@
+// a Moxy enum followed by a declaration that starts with a name stays a Moxy enum;
+// only a C declarator after the brace (`} x;`, `} f(void)`) makes it a C enum
+enum Color { Red, Green, Blue }
+
+namespace geo {
+    struct Point { int x; int y; }
+}
+
+enum Size { Small, Large }
+
+ref struct Node { int v; }
+
+enum Shade { Light, Dark }
+
+geo::Point origin() { return geo::Point{ .x = 0, .y = 0 }; }
+
+enum Tone { Warm, Cool }
+
+impl Tone {
+    bool warm() { return *self == Tone::Warm; }
+}
+
+enum Plain { One, Two } plain;
+
+enum Mode { Fast, Slow } mode(void) { return Fast; }
+
+void main() {
+    Color c = Color::Blue;
+    Size s = Size::Large;
+    Shade d = Shade::Dark;
+    Tone t = Tone::Warm;
+    plain = Two;
+    print((int)c, (int)s, (int)d, t.warm(), origin().x, (int)plain, (int)mode());
+}

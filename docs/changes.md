@@ -35,6 +35,7 @@
 - **Behavior change:** in a pattern, `|` separates alternatives; `1 | 2 =>` used to match the value 3. Parenthesize for C's bitwise or: `(A | B) =>`. A lowercase name that isn't a variant now binds the value (`x if x > 0 =>`) instead of comparing against a variable of that name.
 
 - `None` and `Some(v)` are values where an optional is expected (`p = None;`, `return Some(x);`, `x == None`), as they are patterns in `match`. Before, `None` passed the checker and reached the C compiler undeclared.
+- A Moxy enum followed by a declaration that starts with a name (`namespace`, `ref struct`, `impl`, a function returning a struct) is no longer read as a C enum with a declarator, which made `Color::Blue` an unknown name.
 
 ### Concurrency
 

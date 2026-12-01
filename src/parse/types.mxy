@@ -428,12 +428,13 @@ int moxy_enum_ahead(void) {
         if (k == P_ASSIGN && depth == 0) return 0;
     }
     TokKind after = P.toks[close + 1].kind;
-    if (after == T_IDENT && (strcmp(P.toks[close + 1].text, "impl") == 0 || strcmp(P.toks[close + 1].text, "interface") == 0)) {
-        /* `enum E { A, B } impl;` declares a variable named impl, as in C */
+    if (after == T_IDENT) {
+        /* a C declarator (`} x;`, `} f(void)`) or the start of the next declaration
+           (`} namespace geo {`, `} Point origin() {`, `} ref struct`, `} impl Eq for E`) */
         TokKind next = P.toks[close + 2].kind;
-        return next != P_SEMI && next != P_COMMA && next != P_ASSIGN && next != P_LBRACKET;
+        return next != P_SEMI && next != P_COMMA && next != P_ASSIGN && next != P_LBRACKET && next != P_LPAREN;
     }
-    return after != P_SEMI && after != T_IDENT && after != P_STAR;
+    return after != P_SEMI && after != P_STAR;
 }
 
 Node *parse_moxy_enum(void) {
