@@ -1017,7 +1017,7 @@ Values cross from one thread to another in three ways: as a `Future` function's 
 
 - Strings, lists, maps, structs, enums, optionals, `Result`s and closures are values. They cross freely; a list or map changed after crossing is copied first (copy-on-write), so no thread sees another's change.
 - A plain `ref struct` can't cross: its fields are written without any lock. `Future<int> count(Node n)`, `Future<Node> make()`, `chan<Node>(1)`, and a struct or list holding a `Node` are all errors that name the crossing.
-- A `shared ref struct` can cross, and its fields can only be written inside `lock (x) { ... }`, where `x` is a variable holding that object (`self` in a method).
+- A `shared ref struct` can cross. Its fields are written, and those holding counted values read, only inside `lock (x) { ... }`, where `x` is a variable holding that object (`self` in a method); [What a lock guards](#what-a-lock-guards) has the exact rule. `atomic` fields need no lock.
 - A slice (`T[..]`) can't cross: it views storage the sending thread keeps using. Copy it with `.to_list()`.
 - A `shared ref struct` can hold only fields that may cross.
 
@@ -1048,9 +1048,63 @@ lock (acct) { print(acct.balance); }   // 30
 - A task may lock an object it already holds, so a locked method can call another one on `self`.
 - A task that waits inside `lock` (an `await`, a channel, a socket) keeps the lock and sleeps its worker thread rather than parking, and the pool starts a stand-in worker meanwhile. The same holds while a `std/sync` lock is held.
 - Two tasks locking two objects in opposite orders can deadlock, as with any mutex.
-- Writing a field outside a lock is an error, and so are taking its address (`&a.balance`), calling a mutating method on it (`a.history.push(x)`), and calling a method of a struct field that receives it by address. Assigning the locked variable inside its own block is an error.
-- Reading a field doesn't need the lock. A field that another thread may be writing at the same time must be read inside `lock` too; the compiler does not check this.
+- Assigning the locked variable inside its own block is an error.
+- `print(x)` and `string(x)` on a `shared ref struct` without its own `Format` take its lock while they read the fields.
 - In a program that starts no threads, `lock` does nothing.
+
+#### What a lock guards
+
+"Inside `lock (x)`" means inside the block of a `lock (x) { ... }` in the same function, where `x` is the variable the field is reached through: `x.f`, or `self.f` in a method. A lambda's body is a function of its own that runs later, so a lambda written inside the block is not inside the lock. For a field `x.f` of a `shared ref struct`:
+
+| Access | Outside `lock (x)` |
+|---|---|
+| a write: `=`, `+=`, `++`, `&x.f`, a mutating method (`x.items.push(v)`) | error: `field 'f' of shared ref struct T is written outside a lock` |
+| a method of a struct field (`x.pos.len()`), which receives the field by address | error: `... is lent by address to a method outside a lock` |
+| a read of a counted field: `string`, list, map, closure, `Future`, `chan`, `dyn`, `Result`, a `ref struct` (also `weak` and `unowned`), a struct, enum, optional or C array that holds one, or a type parameter | error: `... is read outside a lock`, with a fix-it to read it inside `lock (x) { ... }` |
+| a read of any other field: numbers, `bool`, C pointers, C structs and arrays of them | allowed |
+| a read or write of an `atomic` field | allowed: one atomic operation |
+
+A counted field needs the lock to read because another thread replaces it under the lock and releases the old value; read without the lock, that value could be freed while it is being used. A field reached through another object (`x.head!.text`) is guarded by that object's lock, so copy the object into a variable and lock it:
+
+```c
+lock (board) {
+    Note pinned = board.pinned!;            // retained: the local keeps it alive
+    lock (pinned) { print(pinned.text); }
+}
+```
+
+Inside the lock, other threads can't replace the field until the block ends. What the block keeps (stored in a variable, returned, captured by a lambda) is retained first, so it stays alive after the lock is left; what it only passes along is lent without a retain, unless the callee may change that field itself.
+
+#### Atomic fields
+
+```c
+shared ref struct Stats {
+    atomic long hits;
+    atomic bool done;
+    string[] log;
+}
+
+Future<void> work(Stats s) {
+    s.hits += 1;          // no lock: one atomic add
+    s.done = true;
+    lock (s) { s.log.push("worked"); }
+}
+```
+
+- An `atomic` field is allowed only in a `shared ref struct`, holds an integer type, `bool` or a C pointer, and has no bit width.
+- A read is one atomic load, `=` one atomic store, and `+=`, `-=`, `&=`, `|=`, `^=`, `++` and `--` one atomic read-modify-write, all sequentially consistent and compiled to the `__atomic` builtins. Integer arithmetic on them wraps without the overflow check of debug builds.
+- An atomic `bool` or pointer is only read and assigned. `*=`, `/=`, `%=`, `<<=` and `>>=` are errors, since no single atomic operation does them: write a compare-exchange loop on the field's address instead.
+- `x.n = x.n + 1` is a load and a store: another thread's update in between is lost. Write `x.n += 1`.
+- `&x.n` is a plain pointer (`long *`) for the `__atomic` builtins (`__atomic_compare_exchange_n(&x.n, ...)`); reading or writing through it any other way is not atomic.
+- `T{ .n = 0 }` sets the field with a plain store, before any other thread can see the object.
+
+#### What the compiler doesn't check
+
+- A plain scalar field read without the lock while another thread writes it is a data race, as in C: the value may be stale or, on wide types, torn. Make it `atomic`, or read it inside the lock.
+- Raw pointers. `string *p = &x.name;` inside the lock, used after the block, can point at a value another thread has since freed; so can any C pointer into a shared object.
+- A global named by `lock (g)`: another thread may store a different object in `g` while the block runs, since globals aren't checked. Lock a local copy.
+- `Mutex.lock()` and `unlock()` (std/sync) held by hand are not a `lock (m)` block to the compiler.
+- Deadlocks: two tasks that lock two objects in opposite orders wait for each other forever.
 
 What the compiler can't see is checked as the value crosses: a closure or `dyn` value that holds a plain `ref struct` panics when it is passed to a task, returned from one or sent (`a plain ref struct Node crossed into another thread (passed to future run)`).
 
@@ -1640,12 +1694,12 @@ Errors from decoding name their location: `$.outline[1].x: expected number, foun
 #include "std/sync.mxy"
 ```
 
-Shared state for futures and threads. Everything here is a `shared ref struct` (or a generic one), so passing it to several futures shares one object. Their fields follow the [sharing rules](#sharing-between-threads): `Mutex.value` and `RwLock.value` are written inside `lock (m) { ... }`, which the methods take inside their own lock. The locks are pthreads on POSIX and SRW locks on Windows. Note that a `Future` that is dropped without being awaited is cancelled: keep the handles in a list, even when a `WaitGroup` is what you wait on.
+Shared state for futures and threads. Everything here is a `shared ref struct` (or a generic one), so passing it to several futures shares one object. Their fields follow the [sharing rules](#sharing-between-threads). A `Mutex`'s lock is the object's own, the one `lock (m) { ... }` takes: its methods, `lock()` and the lock statement all exclude each other, and `m.value` is used inside `lock (m)` or through the methods. `Atomic.v`, `Once`'s state and the sockets' descriptors are [`atomic` fields](#atomic-fields). `RwLock` adds a reader-writer lock, a pthread one on POSIX and an SRW lock on Windows. Note that a `Future` that is dropped without being awaited is cancelled: keep the handles in a list, even when a `WaitGroup` is what you wait on.
 
 | Type | Methods |
 |---|---|
-| `Mutex<T>` | `Mutex<T>::new(v)`, `lock()`, `try_lock()`, `unlock()`, `with(fn(T *))`, `get()`, `set(v)`, the public field `value`, and `locked(m, fn(T *) -> R)` for a result |
-| `RwLock<T>` | `new(v)`, `read(fn(T *))` (many at once, on a copy), `write(fn(T *))` (alone), `read_lock()`, `read_unlock()`, `write_lock()`, `write_unlock()`, `get()`, `set(v)`, `read_locked(l, f)`, `write_locked(l, f)` |
+| `Mutex<T>` | `Mutex<T>::new(v)`, `lock()`, `try_lock()` (true when it now holds the lock), `unlock()` (in a program that starts threads, panics in a task that doesn't hold it), `with(fn(T *))`, `get()` (a copy), `set(v)`, the public field `value`, and `locked(m, fn(T *) -> R)` for a result |
+| `RwLock<T>` | `new(v)`, `read(fn(T *))` (many at once, on a copy taken under the object's lock), `write(fn(T *))` (alone), `read_lock()`, `read_unlock()`, `write_lock()`, `write_unlock()`, `get()` (a copy), `set(v)`, `read_locked(l, f)`, `write_locked(l, f)` |
 | `Atomic<T>` | `T` an integer type or `bool`: `new(v)`, `load`, `store`, `swap`, `cas(expected, desired)` (bool), `compare_exchange` (returns the old value), `add`, `sub` (return the new value), `fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor` (return the old value). Sequentially consistent; arithmetic wraps |
 | `Once` | `Once::new()`, `run(fn())` (true for the call that ran it; the others wait for it), `done()` |
 | `WaitGroup` | `new()`, `add(n)`, `done()`, `wait()`, `pending()`. `done()` below zero panics. `wait()` blocks its thread: call it from main, and inside a pool task `await` the futures instead |
@@ -1655,12 +1709,13 @@ Mutex<long> total = Mutex<long>::new(0);
 total.with((long *p) => { *p += 1; });
 long n = locked(total, (long *p) => *p);
 
-total.lock();
+lock (total) { total.value += 5; }   // the same lock as the methods take
+
+total.lock();                        // held by hand until unlock()
 defer total.unlock();
-lock (total) { total.value += 5; }
 ```
 
-Locks are not reentrant (calling a Mutex's methods inside `lock (m)` without `m.lock()` takes the two locks in the other order), and holding one across an `await`, a channel operation or another lock invites a deadlock. A `Mutex` is for several tasks that update one value in place; a `chan<T>` is for handing values from one task to another, and needs no lock at all. Methods cannot take type parameters yet, so a result comes back through the function `locked` instead of a method.
+A `Mutex`'s lock is reentrant: the task that holds it may take it again, so a closure passed to `with` can call `get()` on the same `Mutex`, and `try_lock()` in the holder succeeds. `lock()` held by hand doesn't count as being inside `lock (m)` for the compiler, so read `m.value` inside `lock (m) { ... }` (which then just goes one level deeper) or through the methods. An `RwLock`'s reader-writer lock is not reentrant, and taking it again from the task that holds it deadlocks. Holding any lock across an `await`, a channel operation or another lock invites a deadlock. A `Mutex` is for several tasks that update one value in place; a `chan<T>` is for handing values from one task to another, and needs no lock at all. Methods cannot take type parameters yet, so a result comes back through the function `locked` instead of a method.
 
 ### std/net
 

@@ -88,7 +88,7 @@ print(x)           // fine
 | `variables cannot have type void`, `cannot store a void value` | |
 | `'auto' declarations need an initializer` | `auto x;` |
 | `cannot infer a type from null`, `cannot infer a type for '<name>'` | `auto x = null;` |
-| `'weak' is only allowed on struct fields` (also `'unowned'`, `'strong'`) | |
+| `'weak' is only allowed on struct fields` (also `'unowned'`, `'strong'`, `'atomic'`) | |
 | `weak fields must hold a ref struct` (also `unowned`, `strong`) | `weak Point p;` where `Point` is a value struct; `weak Node? p;` is fine |
 | `void can't be optional`, `a C array can't be optional; use a list (T[]) instead` | `void?`, `int buf[4]?` |
 | `a Result's error type can't be void` | `Result<int, void>` |
@@ -307,7 +307,13 @@ Values that cross into a task, out of one or through a channel must be safe to s
 | `<type> can't be captured by a lambda passed to future '<f>' ('<name>'): ...` | a lambda written as a `Future` argument that captures a plain `ref struct` |
 | `<type> can't be held by shared ref struct '<S>' (field '<f>'): ...` | a field of a `shared ref struct` that is or holds a plain `ref struct` |
 | `<type> can't be passed to future '<f>' (parameter '<p>'): it is a slice, a view of storage this thread keeps using` (+ help: `.to_list()`) | a slice parameter, or a type holding one, crossing threads |
-| `field '<f>' of shared ref struct <S> is written outside a lock` (+ help: write it inside `lock (x) { ... }`) | assigning a field, `++`/`--`, `&x.f`, a mutating method (`x.items.push(v)`) or a by-address method on a struct field, outside `lock` on that object. Copy an object reached through another (`a.b.c = 1`) into a local and lock that |
+| `field '<f>' of shared ref struct <S> is written outside a lock` (+ help: write the field inside `lock (x) { ... }`) | assigning a field, `++`/`--`, `&x.f` or a mutating method (`x.items.push(v)`), outside `lock` on that object. Copy an object reached through another (`a.b.c = 1`) into a local and lock that |
+| `field '<f>' of shared ref struct <S> is lent by address to a method outside a lock` (+ help: call the method inside `lock (x) { ... }`) | a value method called on a struct field (`x.pos.len()`) receives the field itself |
+| `field '<f>' of shared ref struct <S> is read outside a lock` (+ help: read it inside `lock (x) { ... }`) | reading a field that holds a counted value (string, list, map, closure, object, a value holding one, or a type parameter) outside `lock` on the variable it is reached through; another thread could replace it and free the value being read. A lambda's body is outside the lock it is written in. Scalars and `atomic` fields need no lock |
+| `atomic fields are only allowed in shared ref structs` | `atomic` in a plain `struct` or `ref struct` |
+| `atomic fields hold an integer, bool or C pointer, found <type>` | `atomic string s;`, `atomic double d;`; guard those with `lock` instead |
+| `an atomic field can't have a bit width` | `atomic int flags : 3;` |
+| `'<op>' on atomic field '<f>' is not one atomic operation` | `*=`, `/=`, `%=`, `<<=`, `>>=` on an atomic integer, or anything but `=` on an atomic `bool` or pointer; loop on `__atomic_compare_exchange_n(&x.f, ...)` |
 | `lock needs a shared ref struct, found <type>` | `lock` on a plain `ref struct` or anything else |
 | `lock needs a variable` | `lock (make()) { ... }`; store the object in a local first |
 | `lock needs an object, found an optional; check it for null first` | `lock (x)` where `x` is a `T?` that isn't narrowed |

@@ -165,11 +165,17 @@ select {
     timeout(100) => print("idle"),
 }
 
-shared ref struct Counter { long n; }   // may cross threads; fields need a lock to write
+shared ref struct Counter {            // may cross threads
+    long n;                            // written under lock (c) { ... }
+    string[] log;                      // written and read under lock (c) { ... }
+    atomic long hits;                  // read and written without a lock
+}
 ```
 
 - `Future<T>` calls run on a work-stealing pool sized to the CPU count (`MOXY_THREADS` to override), not one thread each.
 - Values crossing into a future or a channel are marked thread-shared (memory design, layer 2).
-- A plain `ref struct` can't be sent to another thread; a `shared ref struct` can, and its fields can only be written under `lock (obj) { ... }`.
+- A plain `ref struct` can't be sent to another thread; a `shared ref struct` can. Its fields are written only inside `lock (obj) { ... }`, where `obj` is the variable the field is reached through; so is a value method called on a struct field, which receives it by address. A field holding a counted value (string, list, map, closure, object, or a value holding one, or a type parameter) is also read only inside that lock, since another thread may replace it and free the old value. Plain scalar fields may be read without the lock, as a data race in C's sense. Each is a compile error with a fix-it.
+- `atomic` fields (integers, `bool`, C pointers) of a `shared ref struct` are read and written without a lock, each access one sequentially consistent `__atomic` builtin; `+= -= &= |= ^= ++ --` are single read-modify-writes and the other compound assignments are errors.
+- Not checked: raw pointers into a shared object used after its lock, a global named by `lock` that another thread reassigns, plain scalar fields read racily, deadlocks. The exact rule is in [Sharing between threads](../book/reference.md#sharing-between-threads).
 - Dropping a `Future` cancels it: `await`, channel operations and `cancelled()` checks in the callee return early.
 - `std/io` and `std/net` operations called inside a future park the task on the pool's event loop (kqueue, epoll, IOCP) instead of blocking the thread.
