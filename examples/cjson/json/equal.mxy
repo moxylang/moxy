@@ -1,0 +1,87 @@
+// A port of cJSON (https://github.com/DaveGamble/cJSON) to Moxy.
+// Copyright (c) 2009-2017 Dave Gamble and cJSON contributors. MIT License: see LICENSE.
+
+// cJSON_Compare: numbers within a relative DBL_EPSILON, arrays in order, and
+// objects as sets of members, each key looked up (first match) in the other.
+
+#include <ctype.h>
+
+static bool same_key(string a, string b, bool case_sensitive) {
+    if (case_sensitive) return a == b;
+    if (a.len != b.len) return false;
+    for i, c in a {
+        if (tolower((unsigned char)c) != tolower((unsigned char)b[i])) return false;
+    }
+    return true;
+}
+
+static Json? member(Member[] ms, string key, bool case_sensitive) {
+    for m in ms {
+        if (same_key(m.key, key, case_sensitive)) return m.value;
+    }
+    return null;
+}
+
+// every member of a has an equal value under the same key in b
+static bool covers(Member[] a, Member[] b, bool case_sensitive) {
+    for m in a {
+        Json? other = member(b, m.key, case_sensitive);
+        if (other == null || !m.value.equal(other, case_sensitive)) return false;
+    }
+    return true;
+}
+
+impl Json {
+    bool equal(Json other, bool case_sensitive) {
+        match *self {
+            Null => {
+                match other {
+                    Null => return true,
+                    _ => return false,
+                }
+            }
+            Bool(a) => {
+                match other {
+                    Bool(b) => return a == b,
+                    _ => return false,
+                }
+            }
+            Number(a) => {
+                match other {
+                    Number(b) => return close_enough(a, b),
+                    _ => return false,
+                }
+            }
+            String(a) => {
+                match other {
+                    String(b) => return a == b,
+                    _ => return false,
+                }
+            }
+            Raw(a) => {
+                match other {
+                    Raw(b) => return a == b,
+                    _ => return false,
+                }
+            }
+            Array(a) => {
+                match other {
+                    Array(b) => {
+                        if (a.len != b.len) return false;
+                        for i, x in a {
+                            if (!x.equal(b[i], case_sensitive)) return false;
+                        }
+                        return true;
+                    }
+                    _ => return false,
+                }
+            }
+            Object(a) => {
+                match other {
+                    Object(b) => return covers(a, b, case_sensitive) && covers(b, a, case_sensitive),
+                    _ => return false,
+                }
+            }
+        }
+    }
+}

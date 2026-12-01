@@ -1,0 +1,76 @@
+// A port of cJSON (https://github.com/DaveGamble/cJSON) to Moxy.
+// Copyright (c) 2009-2017 Dave Gamble and cJSON contributors. MIT License: see LICENSE.
+
+// Nodes, their strings, the allocator hooks and the error position.
+
+typedef struct {
+    void *(*allocate)(size_t size);
+    void(*deallocate)(void *pointer);
+    void *(*reallocate)(void *pointer, size_t size);
+} Hooks;
+
+static Hooks hooks = { malloc, free, realloc };
+
+// cJSON_GetErrorPtr: the text of the last failed parse, and where it stopped
+static const char *error_json = NULL;
+static size_t error_position = 0;
+
+static char *copy_bytes(const char *p, size_t n) {
+    char *copy = (char *)hooks.allocate(n + 1);
+    if (copy == NULL) return NULL;
+    memcpy(copy, p, n);
+    copy[n] = '\0';
+    return copy;
+}
+
+static char *copy_cstr(const char *s) {
+    if (s == NULL) return NULL;
+    return copy_bytes(s, strlen(s));
+}
+
+static char *copy_string(string s) { return copy_bytes(s, (size_t)s.len); }
+
+static cJSON *new_item() {
+    cJSON *node = (cJSON *)hooks.allocate(sizeof(cJSON));
+    if (node != NULL) memset(node, 0, sizeof(cJSON));
+    return node;
+}
+
+static int number_int(double d) { return saturated(d); }
+
+void cJSON_InitHooks(cJSON_Hooks *h) {
+    hooks.allocate = malloc;
+    hooks.deallocate = free;
+    hooks.reallocate = realloc;
+    if (h == NULL) return;
+    if (h->malloc_fn != NULL) hooks.allocate = h->malloc_fn;
+    if (h->free_fn != NULL) hooks.deallocate = h->free_fn;
+    // realloc only when both malloc and free are the C library's
+    if (hooks.allocate != malloc || hooks.deallocate != free) hooks.reallocate = NULL;
+}
+
+void *cJSON_malloc(size_t size) { return hooks.allocate(size); }
+
+void cJSON_free(void *object) { hooks.deallocate(object); }
+
+void cJSON_Delete(cJSON *item) {
+    while (item != NULL) {
+        cJSON *next = item->next;
+        if (!(item->type & cJSON_IsReference)) {
+            if (item->child != NULL) cJSON_Delete(item->child);
+            if (item->valuestring != NULL) hooks.deallocate(item->valuestring);
+        }
+        if (!(item->type & cJSON_StringIsConst) && item->string != NULL) hooks.deallocate(item->string);
+        hooks.deallocate(item);
+        item = next;
+    }
+}
+
+const char *cJSON_GetErrorPtr() { return error_json + error_position; }
+
+static char version[16];
+
+const char *cJSON_Version() {
+    snprintf(version, sizeof(version), "%i.%i.%i", 1, 7, 19);
+    return version;
+}

@@ -1,0 +1,83 @@
+// A port of cJSON (https://github.com/DaveGamble/cJSON) to Moxy.
+// Copyright (c) 2009-2017 Dave Gamble and cJSON contributors. MIT License: see LICENSE.
+
+// A JSON value. cJSON keeps a tree of linked nodes that the caller frees with
+// cJSON_Delete; here arrays and objects are lists, copies share storage until
+// one of them changes, and nothing is freed by hand.
+enum Json {
+    Null,
+    Bool(bool value),
+    Number(double value),
+    String(string value),
+    Array(Json[] items),
+    Object(Member[] members),
+    Raw(string text),
+}
+
+// Objects keep their members in order, duplicate keys included, as cJSON does.
+struct Member {
+    string key;
+    Json value;
+}
+
+// where parsing stopped, as a byte offset into the text
+struct JsonError {
+    long at;
+    string reason;
+}
+
+impl Format for JsonError {
+    void format(Buf *b) { b.put("\(self.reason) at byte \(self.at)"); }
+}
+
+// cJSON's limit on how deeply arrays and objects may nest
+const long JSON_NESTING_LIMIT = 1000;
+
+impl Json {
+    // items of an array, members' values of an object, otherwise 0
+    long len() {
+        match *self {
+            Array(items) => return items.len,
+            Object(members) => return members.len,
+            _ => return 0,
+        }
+    }
+
+    // the i-th item of an array
+    Json? at(long i) {
+        match *self {
+            Array(items) => {
+                if (i >= 0 && i < items.len) return items[i];
+            }
+            _ => {}
+        }
+        return null;
+    }
+
+    // the first member of an object with this key
+    Json? get(string key) {
+        match *self {
+            Object(members) => {
+                for m in members {
+                    if (m.key == key) return m.value;
+                }
+            }
+            _ => {}
+        }
+        return null;
+    }
+
+    double? number() {
+        match *self {
+            Number(n) => return n,
+            _ => return null,
+        }
+    }
+
+    string? text() {
+        match *self {
+            String(s) => return s,
+            _ => return null,
+        }
+    }
+}

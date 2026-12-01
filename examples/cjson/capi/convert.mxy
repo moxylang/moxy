@@ -1,0 +1,133 @@
+// A port of cJSON (https://github.com/DaveGamble/cJSON) to Moxy.
+// Copyright (c) 2009-2017 Dave Gamble and cJSON contributors. MIT License: see LICENSE.
+
+// Between Moxy values and cJSON node trees: a parse builds nodes from a Json,
+// and printing and comparing read a Json back out of nodes.
+
+static cJSON *build(Json v);
+
+// links built nodes under parent; false (and parent freed by the caller) when one can't be built
+static bool build_items(cJSON *parent, Json[] items) {
+    cJSON *last = NULL;
+    for x in items {
+        cJSON *n = build(x);
+        if (n == NULL) return false;
+        if (last == NULL) parent->child = n;
+        else {
+            last->next = n;
+            n->prev = last;
+        }
+        last = n;
+    }
+    if (last != NULL) parent->child->prev = last;
+    return true;
+}
+
+static bool build_members(cJSON *parent, Member[] members) {
+    cJSON *last = NULL;
+    for m in members {
+        cJSON *n = build(m.value);
+        if (n == NULL) return false;
+        if (last == NULL) parent->child = n;
+        else {
+            last->next = n;
+            n->prev = last;
+        }
+        last = n;
+        n->string = copy_string(m.key);
+        if (n->string == NULL) return false;
+    }
+    if (last != NULL) parent->child->prev = last;
+    return true;
+}
+
+// a node tree for v, or NULL when an allocation failed
+static cJSON *build(Json v) {
+    cJSON *n = new_item();
+    if (n == NULL) return NULL;
+    bool ok = true;
+    match v {
+        Null => n->type = cJSON_NULL,
+        Bool(b) => {
+            n->type = b ? cJSON_True : cJSON_False;
+            n->valueint = b ? 1 : 0;
+        }
+        Number(d) => {
+            n->type = cJSON_Number;
+            n->valuedouble = d;
+            n->valueint = number_int(d);
+        }
+        String(s) => {
+            n->type = cJSON_String;
+            n->valuestring = copy_string(s);
+            ok = n->valuestring != NULL;
+        }
+        Raw(s) => {
+            n->type = cJSON_Raw;
+            n->valuestring = copy_string(s);
+            ok = n->valuestring != NULL;
+        }
+        Array(items) => {
+            n->type = cJSON_Array;
+            ok = build_items(n, items);
+        }
+        Object(members) => {
+            n->type = cJSON_Object;
+            ok = build_members(n, members);
+        }
+    }
+    if (ok) return n;
+    cJSON_Delete(n);
+    return NULL;
+}
+
+// How a node tree is read back. Printing shows a missing string as "" and
+// fails past cJSON's nesting limit; comparing fails on a missing string,
+// where cJSON_Compare returns false.
+enum Reading { ForPrint, ForCompare }
+
+static Json? read_tree(const cJSON *n, long depth, Reading how);
+
+static string? read_text(const char *s, Reading how) {
+    if (s != NULL) return string(s);
+    match how {
+        ForPrint => return "",
+        ForCompare => return null,
+    }
+}
+
+static Json? read_children(const cJSON *n, long depth, Reading how, bool keyed) {
+    match how {
+        ForPrint => {
+            if (depth >= JSON_NESTING_LIMIT) return null;
+        }
+        ForCompare => {}
+    }
+    Json[] items = [];
+    Member[] members = [];
+    for (const cJSON *c = n->child; c != NULL; c = c->next) {
+        Json v = read_tree(c, depth + 1, how)?;
+        if (keyed) members.push(Member{ .key = read_text(c->string, how)?, .value = v });
+        else items.push(v);
+    }
+    if (keyed) return Json::Object(members);
+    return Json::Array(items);
+}
+
+// the value a node holds, or null when it can't be read (an invalid type)
+static Json? read_tree(const cJSON *n, long depth, Reading how) {
+    switch (n->type & 0xFF) {
+        case cJSON_NULL: return Json::Null;
+        case cJSON_False: return Json::Bool(false);
+        case cJSON_True: return Json::Bool(true);
+        case cJSON_Number: return Json::Number(n->valuedouble);
+        case cJSON_String: return Json::String(read_text(n->valuestring, how)?);
+        case cJSON_Raw: {
+            if (n->valuestring == NULL) return null;
+            return Json::Raw(string(n->valuestring));
+        }
+        case cJSON_Array: return read_children(n, depth, how, false);
+        case cJSON_Object: return read_children(n, depth, how, true);
+    }
+    return null;
+}

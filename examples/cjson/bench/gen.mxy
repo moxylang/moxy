@@ -1,0 +1,51 @@
+// Writes the benchmark document: an array of records with nested objects,
+// strings (some escaped, some non-ASCII), integers, floats, booleans and nulls.
+// The same seed gives the same file everywhere.
+// usage: moxy run bench/gen.mxy <records> <out.json>
+#include "std/io.mxy"
+#include "std/rand.mxy"
+
+#include "../json/index.mxy"
+
+string[] words = ["alpha", "beta", "gamma", "delta", "tab\there", "quote\"d", "naïve", "日本", "line\nbreak", "plain"];
+
+Json record(Rng *r, long id) {
+    Json[] tags = [];
+    for i in 0..r.range(0, 6) {
+        tags.push(Json::String(words[r.below(words.len)]));
+    }
+    Json[] scores = [];
+    for i in 0..r.range(1, 8) {
+        scores.push(Json::Number(r.f64_range(-1000.0, 1000.0)));
+    }
+    Member[] geo = [
+        Member{ .key = "lat", .value = Json::Number(r.f64_range(-90.0, 90.0)) },
+        Member{ .key = "lng", .value = Json::Number(r.f64_range(-180.0, 180.0)) },
+    ];
+    Member[] ms = [
+        Member{ .key = "id", .value = Json::Number(id) },
+        Member{ .key = "name", .value = Json::String("\(words[r.below(words.len)]) \(id)") },
+        Member{ .key = "active", .value = Json::Bool(r.coin()) },
+        Member{ .key = "parent", .value = r.chance(0.3) ? Json::Null : Json::Number(r.range(0, id + 1)) },
+        Member{ .key = "count", .value = Json::Number(r.range(0, 1000000)) },
+        Member{ .key = "tags", .value = Json::Array(tags) },
+        Member{ .key = "scores", .value = Json::Array(scores) },
+        Member{ .key = "geo", .value = Json::Object(geo) },
+    ];
+    return Json::Object(ms);
+}
+
+int main(string[] args) {
+    if (args.len != 3) {
+        print("usage: gen <records> <out.json>");
+        return 2;
+    }
+    long n = args[1].to_int().unwrap();
+    Rng r = Rng::seeded(2026);
+    Json[] items = [];
+    for id in 0..n {
+        items.push(record(&r, id));
+    }
+    write_file(args[2], Json::Array(items).pretty()).unwrap();
+    return 0;
+}

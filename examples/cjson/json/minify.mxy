@@ -1,0 +1,55 @@
+// A port of cJSON (https://github.com/DaveGamble/cJSON) to Moxy.
+// Copyright (c) 2009-2017 Dave Gamble and cJSON contributors. MIT License: see LICENSE.
+
+// cJSON_Minify: drop whitespace and // and /* */ comments outside strings. It
+// keeps cJSON's quirks: a lone '/' is dropped, and inside a string only \" is
+// treated as an escape, so "a\\" runs on past its closing quote.
+
+impl Json {
+    static string minify(string text) {
+        string out = "";
+        long run = -1; // start of bytes copied as they are
+        long i = 0;
+        long n = text.len;
+        while (i < n) {
+            char c = text[i];
+            bool keep = c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != '/' && c != '"';
+            if (keep) {
+                if (run < 0) run = i;
+                i++;
+                continue;
+            }
+            if (run >= 0) {
+                out += text[run..i];
+                run = -1;
+            }
+            if (c == '/') {
+                char d = i + 1 < n ? text[i + 1] : '\0';
+                if (d == '/') {
+                    i += 2;
+                    while (i < n && text[i] != '\n') i++;
+                    if (i < n) i++;
+                } else if (d == '*') {
+                    i += 2;
+                    while (i < n && !(text[i] == '*' && i + 1 < n && text[i + 1] == '/')) i++;
+                    if (i < n) i += 2;
+                } else {
+                    i++;
+                }
+            } else if (c == '"') {
+                long start = i;
+                i++;
+                while (i < n && text[i] != '"') {
+                    if (text[i] == '\\' && i + 1 < n && text[i + 1] == '"') i++;
+                    i++;
+                }
+                if (i < n) i++;
+                out += text[start..i];
+            } else {
+                i++;
+            }
+        }
+        if (run >= 0) out += text[run..n];
+        return out;
+    }
+}
