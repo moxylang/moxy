@@ -39,6 +39,7 @@ MXY_WINIMPORT void *__stdcall CreateFiberEx(size_t commit, size_t reserve, unsig
                                             void(__stdcall *start)(void *), void *param);
 MXY_WINIMPORT void *__stdcall ConvertThreadToFiberEx(void *param, unsigned long flags);
 MXY_WINIMPORT void __stdcall SwitchToFiber(void *fiber);
+MXY_WINIMPORT void __stdcall DeleteFiber(void *fiber);
 MXY_WINIMPORT void *__stdcall VirtualAlloc(void *addr, size_t size, unsigned long type, unsigned long protect);
 MXY_WINIMPORT int __stdcall VirtualFree(void *addr, size_t size, unsigned long type);
 MXY_WINIMPORT int __stdcall VirtualProtect(void *addr, size_t size, unsigned long protect, unsigned long *old);

@@ -164,10 +164,7 @@ MXY_FN mxy_future *mxy_async_spawn(const mxy_vw *vw, void *args, void (*run)(voi
         fb->start = f;
         fb->held++;
         mxy_fiber_queue(me, 1);
-        mxy_ctx *s = fb->spares;
-        if (s) fb->spares = s->next;
-        else s = mxy_ctx_new(fb);
-        mxy_fiber_switch(fb, s);
+        mxy_fiber_switch(fb, mxy_ctx_spare(fb));
         return f;
     }
 #endif

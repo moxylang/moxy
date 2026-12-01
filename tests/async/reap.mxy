@@ -1,0 +1,41 @@
+// a burst of waiting tasks gives its stacks back once it is over: each thread
+// keeps a few spare contexts with stacks (MXY_FIBER_KEEP, 16), not one for
+// every task that waited at once
+#include "std/time.mxy"
+#include <stdlib.h>
+
+extern i64 mxy_fiber_stacks();
+
+async int nap(int i) {
+    sleep_ms(5);
+    return i;
+}
+
+Future<int> pooled(int i) {
+    sleep_ms(5);
+    return i;
+}
+
+void main() {
+#ifdef _WIN32
+    _putenv("MOXY_THREADS=4");
+#else
+    setenv("MOXY_THREADS", "4", 1);
+#endif
+    // async calls on this thread
+    for round in 0..3 {
+        Future<int>[] fs = [];
+        for i in 0..5000 { fs.push(nap(i)); }
+        int[] rs = await all(fs);
+        print("burst", round, rs.len, "stacks kept", mxy_fiber_stacks() <= 17);
+    }
+    // pool tasks, parked across the workers
+    Future<int>[] ps = [];
+    for i in 0..5000 { ps.push(pooled(i)); }
+    long sum = 0;
+    for p in ps { sum += await p; }
+    ps = [];
+    // 4 workers and main, each with at most 16 spares and the context it runs on
+    print("pool", sum, "stacks kept", mxy_fiber_stacks() <= 17 * 5);
+    if (mxy_fiber_stacks() > 17 * 5) { print("stacks:", mxy_fiber_stacks()); }
+}

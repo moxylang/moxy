@@ -24,6 +24,13 @@
    targets, tcc) a waiting task sleeps its thread, and the pool starts a
    stand-in, as before.
 
+   A context that finishes its task becomes a spare. A thread keeps at most
+   MXY_FIBER_KEEP spares with stacks; past that, the stacks of the others go
+   back to the system, so a burst of waiting tasks doesn't hold its memory
+   once it's over. The context itself stays, without a stack, for the next
+   one: its parker may still be woken by whoever last knew it (a cancel, a
+   socket), and parkers live as long as the program (thread.h).
+
    A thread outside the pool gets the same machinery the first time it calls
    an async function (loop.h): its own stack becomes its first context, and
    its spare contexts run that thread's loop instead of the pool's. */
@@ -63,10 +70,19 @@ void __sanitizer_finish_switch_fiber(void *fake_stack_save, const void **bottom_
 void *__tsan_get_current_fiber(void);
 void *__tsan_create_fiber(unsigned flags);
 void __tsan_switch_to_fiber(void *fiber, unsigned flags);
+void __tsan_destroy_fiber(void *fiber);
 #endif
 
 /* reserved address space; pages are only committed as the stack grows */
 #define MXY_FIBER_STACK ((size_t)8 << 20)
+
+/* spare contexts a thread keeps with their stacks */
+#ifndef MXY_FIBER_KEEP
+#define MXY_FIBER_KEEP 16
+#endif
+
+/* stacks mapped now, across threads */
+static int64_t mxy_fiber_mapped;
 
 typedef struct mxy_fibers mxy_fibers;
 
@@ -84,6 +100,8 @@ typedef struct mxy_ctx {
     mxy_gate_state gates; /* the gates open in the task parked here (runtime/arena.h) */
 #endif
     struct mxy_ctx *next;
+    char *map;         /* the stack's mapping (the Win32 fiber is sp), or NULL: a thread's own stack, or none */
+    size_t mapsize;
 #ifdef MXY_TSAN
     void *tsan;
 #endif
@@ -97,6 +115,8 @@ typedef struct mxy_ctx {
 struct mxy_fibers {
     mxy_ctx *cur;           /* running now */
     mxy_ctx *spares;        /* idle in the worker loop: resuming one continues the loop */
+    int nspares;
+    mxy_ctx *bare;          /* contexts whose stacks were given back, to reuse */
     mxy_ctx *from;          /* the context the last switch left */
     int held;               /* contexts parked in the middle of a task */
     int napping;            /* the worker sleeps waiting for work */
@@ -217,12 +237,22 @@ MXY_FN mxy_ctx *mxy_ctx_alloc(mxy_fibers *fb) {
     return c;
 }
 
-/* a context that starts by running the worker loop */
+/* a context that starts by running the worker loop: a bare one given a new stack, or a new one */
 MXY_FN mxy_ctx *mxy_ctx_new(mxy_fibers *fb) {
-    mxy_ctx *c = mxy_ctx_alloc(fb);
+    mxy_ctx *c = fb->bare;
+    if (c) {
+        fb->bare = c->next;
+        c->next = NULL;
+#ifdef MXY_TSAN
+        c->tsan = __tsan_create_fiber(0);
+#endif
+    } else {
+        c = mxy_ctx_alloc(fb);
+    }
 #ifdef _WIN32
     c->sp = CreateFiberEx((size_t)64 << 10, MXY_FIBER_STACK, 1 /* FIBER_FLAG_FLOAT_SWITCH */, mxy_ctx_entry_win, c);
     if (!c->sp) mxy_panic(NULL, "cannot create a fiber for a task");
+    c->map = (char *)c->sp;
 #else
     size_t page = (size_t)sysconf(_SC_PAGESIZE);
     size_t size = MXY_FIBER_STACK + page;
@@ -231,13 +261,61 @@ MXY_FN mxy_ctx *mxy_ctx_new(mxy_fibers *fb) {
     mprotect(m, page, PROT_NONE); /* a guard page: overflowing faults instead of corrupting */
     char *top = (char *)((uintptr_t)(m + size) & ~(uintptr_t)15);
     c->sp = mxy_ctx_frame(top, c);
+    c->map = m;
+    c->mapsize = size;
 #ifdef MXY_ASAN
     c->bottom = m + page;
     c->extent = (size_t)(top - (m + page));
 #endif
 #endif
+    __atomic_fetch_add(&mxy_fiber_mapped, 1, __ATOMIC_RELAXED);
     return c;
 }
+
+/* gives a spare's stack back; the context is kept bare. Never the running one */
+MXY_FN void mxy_ctx_unmap(mxy_fibers *fb, mxy_ctx *c) {
+#ifdef _WIN32
+    DeleteFiber(c->map);
+#else
+    munmap(c->map, c->mapsize);
+#endif
+#ifdef MXY_TSAN
+    __tsan_destroy_fiber(c->tsan);
+    c->tsan = NULL;
+#endif
+    c->map = NULL;
+    c->sp = NULL;
+    c->next = fb->bare;
+    fb->bare = c;
+    __atomic_fetch_sub(&mxy_fiber_mapped, 1, __ATOMIC_RELAXED);
+}
+
+/* past MXY_FIBER_KEEP spares, the others (not `keep`, the one running) lose their stacks */
+MXY_FN void mxy_fibers_trim(mxy_fibers *fb, mxy_ctx *keep) {
+    mxy_ctx **at = &fb->spares;
+    while (fb->nspares > MXY_FIBER_KEEP && *at) {
+        mxy_ctx *c = *at;
+        if (c == keep || !c->map) {
+            at = &c->next;
+            continue;
+        }
+        *at = c->next;
+        fb->nspares--;
+        mxy_ctx_unmap(fb, c);
+    }
+}
+
+/* a spare context to switch to, made if there is none */
+MXY_FN mxy_ctx *mxy_ctx_spare(mxy_fibers *fb) {
+    mxy_ctx *s = fb->spares;
+    if (!s) return mxy_ctx_new(fb);
+    fb->spares = s->next;
+    fb->nspares--;
+    return s;
+}
+
+/* task stacks mapped now, for tests and soak runs */
+MXY_FN int64_t mxy_fiber_stacks(void) { return __atomic_load_n(&mxy_fiber_mapped, __ATOMIC_RELAXED); }
 
 /* the worker thread's own stack becomes its first context */
 MXY_FN void mxy_fibers_init(mxy_fibers *fb, void (*loop)(void *), void *arg) {
@@ -311,9 +389,7 @@ MXY_FN void mxy_ctx_entry(mxy_ctx *c) {
 
 /* the running context parks: the worker carries on in a spare context */
 MXY_FN void mxy_fiber_suspend(mxy_fibers *fb) {
-    mxy_ctx *s = fb->spares;
-    if (s) fb->spares = s->next;
-    else s = mxy_ctx_new(fb);
+    mxy_ctx *s = mxy_ctx_spare(fb);
     fb->held++;
     mxy_fiber_switch(fb, s);
 }
@@ -333,6 +409,7 @@ MXY_FN int mxy_fiber_resume(mxy_fibers *fb) {
     mxy_ctx *me = fb->cur;
     me->next = fb->spares;
     fb->spares = me;
+    if (++fb->nspares > MXY_FIBER_KEEP) mxy_fibers_trim(fb, me);
     mxy_fiber_switch(fb, r);
     return 1;
 }
