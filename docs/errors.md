@@ -156,7 +156,7 @@ print(x)           // fine
 | `cannot cast <T>? to <U>` | casts don't unwrap optionals with a tag; use `!` or a check |
 | `<context>: expected <T>?, found <U>?` | optionals of unrelated types; number optionals (`i32?` to `long?`) convert |
 | `patterns for an optional are Some(value), None and _`, `Some binds one value`, `None binds nothing` | |
-| `match is not exhaustive; missing None` / `Some(...)` / `Some and None` | |
+| `match is not exhaustive; missing None` / `Some(_)` / `Some(_), None` | |
 | warning `'<name>' may be null, but <Type> is not optional` (+ note where null comes from, + help `make it optional: <Type>? <name>`) | a non-optional `ref struct` declaration that can hold null: `Node n = null;`, `Node n;`, a literal that leaves a `Node` field out, `return null;` from a function returning `Node`, `null` for a `Node` parameter, or a `Node?` stored in a `Node`. A warning in 0.4, an error from 0.5. The language server offers the fix |
 | warning `a value that may be null is used as a non-optional <Type>` | the same, where Moxy can't point at a declaration |
 
@@ -257,17 +257,30 @@ Narrowing ends at an assignment, so `if (n != null) { n = find(); print(n.name);
 
 | Message | Cause |
 |---|---|
-| `match is not exhaustive; missing <Enum>::<V>, ...` (+ help) | add the missing arms or `_ =>` |
-| `match is not exhaustive; missing Err(...)` / `Ok(...)` / `Ok and Err` | |
-| `match on strings needs a '_ =>' arm`, `match on this value needs a '_ =>' arm` | numbers, chars and strings can't be exhausted |
-| `cannot match on a value of type <type>` | e.g. structs or lists |
+| `match is not exhaustive; missing <Enum>::<V>, ...` (+ help) | add the missing arms or `_ =>`. Nested gaps are spelled out: `missing Some(Err(_))`, `missing Shape::Rect(_, _)` |
+| `match is not exhaustive; missing Err(_)` / `Ok(_)` / `false` | |
+| `match on strings needs a '_ =>' arm`, `match on this value needs a '_ =>' arm`, `match on <Struct> needs a '_ =>' arm` | numbers, chars, strings and struct fields holding them can't be exhausted |
+| help `a guarded arm never counts as covering its pattern` | the match would be exhaustive if the guards always held; add an unguarded arm |
+| `cannot match on a value of type <type>` | e.g. lists, maps or unions |
 | `pattern '<path>' does not belong to <Enum>` | `Color::Red` used to match a `Shape` |
-| `<Enum>::<V> carries <n> value(s), the pattern binds <n>` | too many bindings |
+| `<Enum> has no variant '<name>'` | an unknown variant, or a capitalized name that is neither a variant nor a constant |
+| `<Enum>::<V> carries <n> value(s), the pattern binds <n>` | too many values in the pattern |
 | `patterns for a Result are Ok(value), Err(error) and _` | |
 | `Ok binds one value`, `Err binds one error` | |
-| `pattern of type <type> cannot match <type>`, `this pattern does not fit a value of this type` | |
-| warning `<Enum>::<V> is matched more than once` | |
-| warning `unreachable match arm after '_'` | |
+| `pattern of type <type> cannot match <type>`, `this pattern does not fit a value of type <type>` | a literal of the wrong type, or a literal where a variant is expected |
+| `pattern '<name>' does not fit a value of type <type>` | `Some(x)` or `Circle(r)` against a value that has no such constructor |
+| `'<name>' is bound twice in this pattern` | `Rect(w, w)`; compare with a guard: `Rect(w, h) if w == h` |
+| `'<name>' would bind a void value` | `Ok(v)` on a `Result<void>` |
+| `'<name>' is not bound by the first alternative`, `this alternative does not bind '<name>'` (+ help) | every alternative of `p1 \| p2` binds the same names |
+| `'<name>' is <type> here but <type> in the first alternative` | the same name bound at different types |
+| `a struct pattern cannot match a value of type <type>` | `Point{ ... }` against something that isn't a struct |
+| `pattern '<Name>' cannot match a value of type <type>` | `Size{ ... }` against a `Point` |
+| `<Struct> has no field '<name>'`, `field '<name>' is named twice in this pattern` | |
+| `a pattern cannot read the weak field '<name>'` / `atomic field` | read it into a local first |
+| `'<name>' is a field of an anonymous member; a pattern cannot name it` | |
+| `a pattern cannot read the fields of a shared ref struct` (+ help) | read them inside `lock` |
+| `unreachable match arm: the arms above already match every value it does` (+ help) | an arm after `_`, a repeated variant, or a case an earlier unguarded arm covers. The first two used to be warnings |
+| `this alternative never matches: earlier patterns cover it` | `1 \| 2 => ..., 3 \| 2 => ...` |
 
 ## Control flow
 

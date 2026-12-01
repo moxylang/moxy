@@ -42,7 +42,8 @@ The parser is a recursive-descent parser for C11 declarations and statements plu
 | `state.mxy` | token cursor, and the type-name table: a prescan registers every struct, union and enum tag, typedef and `@type` name, so declarations parse before their types are defined |
 | `types.mxy` | declaration specifiers, C declarators (pointers, arrays, nested function pointers), Moxy types, struct and enum bodies |
 | `expr.mxy` | precedence climbing, casts and compound literals, lambdas, interpolation (sub-lexed), pipes desugared to calls |
-| `stmt.mxy` | statements, `for`-in, `match` arms and patterns, `defer`, labels |
+| `stmt.mxy` | statements, `for`-in, `match` arms, `defer`, labels |
+| `pattern.mxy` | match patterns (`N_PAT`): literals parsed above `\|` so `1 \| 2` is two alternatives, constructor and struct patterns, guards; a `( ... )` just before the arm's `=>` is not a lambda |
 | `top.mxy` | declarations, namespaces, `using`, and conditional directives |
 | `alias.mxy` | the contextual integer names (`i8` ... `u64`, `isize`, `usize`, `f32`, `f64`): a prescan drops a name the program declares as a value; elsewhere it is a type where a type can follow |
 | `span.mxy` | the source text between two tokens; an `assert` call keeps its condition's text for the failure message |
@@ -64,9 +65,10 @@ Sema resolves every name and computes a type for every expression.
 | `decl.mxy` | three passes: declare everything, resolve signatures and fields, then check initializers and bodies |
 | `expr.mxy`, `init.mxy`, `call.mxy`, `method.mxy` | expressions, initializer lists, calls and enum constructors, builtin methods on `string`, lists, maps and `Result` |
 | `conv.mxy` | assignability; inserts `N_CONV` nodes for implicit conversions (C string to `string`, function to closure, capture-free lambda to C function pointer) |
-| `stmt.mxy`, `match.mxy`, `lambda.mxy` | statements, exhaustiveness checking, lambda return inference, lint checks |
+| `stmt.mxy`, `match.mxy`, `lambda.mxy` | statements, `match` arms and guards, lambda return inference, lint checks |
+| `pattern.mxy`, `cover.mxy` | patterns: a bare name becomes a constructor, a binding or a constant; alternatives must bind the same names. Coverage uses the usefulness algorithm over constructor sets (enum variants, `Ok`/`Err`, `Some`/`None`, `true`/`false`, one per struct): an arm useless after the unguarded arms above it is unreachable, and a match is exhaustive when `_` would be useless. The missing cases are spelled out from a witness |
 | `ints.mxy` | `wrapping_`, `saturating_` and `checked_` methods on integers (`checked_` gives a `T?`) |
-| `opt.mxy` | optionals: conversions to and from `T?`, `!`, `??`, `?.`, comparisons with `null`, `Some`/`None` arms, and the 0.4 warning for a non-optional `ref struct` that may be null |
+| `opt.mxy` | optionals: conversions to and from `T?`, `!`, `??`, `?.`, comparisons with `null`, and the 0.4 warning for a non-optional `ref struct` that may be null |
 | `narrow.mxy` | flow-sensitive narrowing: a stack of facts about which optional locals are non-null, pushed by checks, early exits and non-null stores, killed by assignments; code that may run again first forgets what it assigns. A narrowed read becomes an `N_UNWRAP` that code generation reads as the value |
 | `try.mxy` | postfix `?` on a `Result` (with the error conversion: identity, `Into`, or `Format` to `string`) and on an optional |
 | `generic.mxy`, `infer.mxy` | generics: declarations, the instance cache, type-argument inference and target matching (see below) |
@@ -112,6 +114,8 @@ Functions are generated first and type definitions last, so every type a functio
 - leaving a block releases its scope;
 - `return` releases all scopes, moving out a returned local;
 - `break` and `continue` release only the scopes they leave.
+
+A `match` becomes an `if`/`else if` chain over a copy of the value. A pattern turns into a condition on it (tags, flags and comparisons joined with `&&`, alternatives with `||`) and its bindings into declarations of the parts it names; a binding from alternatives reads `t1 ? v1 : v2`. A guard joins the condition, with each binding's name temporarily standing for that part of the value (as `?.` does); a guard that needs a prelude runs into a `bool` flag inside an `if` on the pattern's condition, and the chain continues under an `else`. The last unguarded arm is a plain `else`, since sema proved the match exhaustive.
 
 **Ownership inference** (`src/own`, `move.mxy`, `reuse.mxy`; see [memory.md](memory.md#what-the-compiler-removes)):
 

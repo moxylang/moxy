@@ -423,23 +423,37 @@ match     = "match" expr "{" { arm } "}" ;
                or IDENT ";"). Type{...} literals are not parsed in the
                subject. *)
 
-arm       = pattern "=>" arm_body ;
+arm       = pattern [ "if" assign_expr ] "=>" arm_body ;
+            (* the guard sees the pattern's bindings. A "(" ... ")" right
+               before "=>" is part of the pattern or guard, not a lambda's
+               parameter list. *)
 
-pattern   = "_" | "default" | "else"                         (* wildcard *)
-          | variant_path "(" [ binding { "," binding } ] ")"
-          | variant_path
-          | cond_expr ;                                      (* literal or constant *)
+pattern   = alt_pattern { "|" alt_pattern } ;
+            (* alternatives; each binds the same names at the same types.
+               A literal is parsed above "|", so 1 | 2 is two alternatives
+               and (A | B) is one value, C's bitwise or. *)
+
+alt_pattern = "_" | "default" | "else"                       (* wildcard; the last two only at top level *)
+          | variant_path "(" [ pattern { "," pattern } ] ")"
+          | variant_path "{" [ field_pattern { "," field_pattern } [ "," ] ] "}"
+          | variant_path                                     (* before "=>" "|" "," ")" "}" or "if" *)
+          | xor_expr ;                                       (* literal or constant, above "|" *)
+
+field_pattern = "." IDENT "=" pattern ;                      (* fields not named match anything *)
 
 variant_path = IDENT { "::" IDENT } ;
-            (* read as a variant when it contains "::", is Ok or Err, or
-               starts with an uppercase letter and is followed by "(".
-               Otherwise the tokens are reparsed as a cond_expr; a bare
-               IDENT such as Red then names a variant when the subject
-               is a Moxy enum, and None does when it is an optional:
+            (* "(" after it makes a constructor pattern when the path
+               contains "::", is Ok or Err, or starts with an uppercase
+               letter; "{" "." or "{" "}" after it makes a struct pattern
+               when the path contains "::" or starts with an uppercase
+               letter. Otherwise the tokens are reparsed as an operand.
+               A bare name means, in order: a constructor of the matched
+               type (a variant, Some, None, Ok, Err); a binding when it
+               starts with a lowercase letter or "_"; a constant compared
+               by value otherwise:
                Shape::Circle(r)  Circle(r)  Red  Ok(v)  Err(e)  Some(v)
-               None  0  'a'  "text"  MAX_SIZE *)
-
-binding   = IDENT ;                                          (* "_" skips a value *)
+               None  0  'a'  "text"  MAX_SIZE  n  Some(Ok(0))
+               Point{ .x = 0, .y = y }  1 | 2 | 3 *)
 
 arm_body  = block [ "," ]
           | arm_stmt [ "," ]

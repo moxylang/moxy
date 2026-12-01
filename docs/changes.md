@@ -30,6 +30,10 @@
 - `checked_add`, `checked_sub` and `checked_mul` return `T?`. A built-in `Num` interface allows arithmetic on type parameters (`<T: Num>`).
 - Names starting with `mxy_` are reserved for the runtime: defining a function or global with one is a compile error.
 
+- Richer `match` patterns. Guards (`n if n > 0 =>`, seeing the pattern's bindings), alternatives (`1 | 2 =>`, `Circle(x) | Square(x) =>`, each binding the same names at the same types), nested patterns in payloads (`Some(Ok(v))`, `Shape::Rect(0, h)`), and struct patterns on structs and `ref struct`s (`Point{ .x = 0, .y = y }`, unlisted fields match anything). Structs can be matched.
+- Exhaustiveness looks through nested patterns and names what is missing (`missing Some(Err(_))`); a guarded arm never counts as covering its pattern. **Behavior change:** an unreachable arm (after `_`, a repeated variant, or anything earlier arms cover) is now a compile error instead of a warning, and so is an alternative earlier patterns cover.
+- **Behavior change:** in a pattern, `|` separates alternatives; `1 | 2 =>` used to match the value 3. Parenthesize for C's bitwise or: `(A | B) =>`. A lowercase name that isn't a variant now binds the value (`x if x > 0 =>`) instead of comparing against a variable of that name.
+
 ### Concurrency
 
 - Reference counts are plain (non-atomic) until a value crosses threads through a future, a channel or a lock; only then is it marked shared and counted atomically. A plain `ref struct` can't cross threads; declare it `shared ref struct`.
