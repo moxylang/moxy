@@ -18,6 +18,7 @@ Moxy is C11 plus a small set of additions: managed strings, lists and maps, tagg
 - [Concurrency](#concurrency)
 - [Modules](#modules)
 - [Working with C](#working-with-c)
+- [Diagnostics](#diagnostics)
 - [Testing](#testing)
 - [Targets and platforms](#targets-and-platforms)
 - [Standard library](#standard-library)
@@ -339,7 +340,7 @@ fn(int) -> int f = id<int>;                   // one instance as a function valu
 Inference looks at the arguments first, then at the type the result is assigned to, then at lambdas and other values that need a type from context (`(x) => ...`, `{...}`, `[]`, `null`, `Enum::Variant`). When two arguments give a type parameter different number types, the wider one wins (`int` and `double` give `double`); any other disagreement is an error. A type parameter nothing determines is an error that names it:
 
 ```
-error: cannot infer type parameter T of make
+error[E0639]: cannot infer type parameter T of make
   = help: name the type at the call, as in make<int>(...)
 ```
 
@@ -871,7 +872,7 @@ if (p != null) { print(p.name); }
 A `Node` is never null. Fields of `ref struct` type that aren't optional must be set in the struct literal, and a `Node` variable needs a value. In the 0.4 release, a non-optional `ref struct` that may be null is a warning, not yet an error, reported at the declaration that should be optional, with a fix-it (also offered by the language server) that adds the `?`:
 
 ```
-warning: 'next' may be null, but Node is not optional
+warning[W0204]: 'next' may be null, but Node is not optional
   --> list.mxy:1:30
   = help: make it optional: Node? next
 note: it is left null here
@@ -1580,6 +1581,14 @@ Moxy parses your C, so it reads only the C it understands. These extensions are 
 | K&R function definitions `int f(a) int a; {}` | prototype-style parameters |
 | `bool`, `true`, `false` as names | they're keywords, as in C23; rename the variable |
 | inline assembly with operands (`asm("..." : "=r"(x))`) | put it in a C file listed under `sources` in `moxy.yaml` |
+
+## Diagnostics
+
+Every compiler error and warning carries a stable code: `error[E0805]: match is not exhaustive; missing Color::Blue`. `E` codes are errors and `W` codes warnings; the first two digits name the phase (`E01` lexing, `E02` syntax, `E04` expressions, `W01` lint, and so on). A code always means the same mistake and is never reused, so it is the thing to search for, link to, or match in a `.err` test; the wording of a message may improve between releases.
+
+`moxy explain E0805` prints what the code means, a program that gets it, and the fix: the entry for that code in [docs/errors.md](../errors.md), which is built into the compiler. `moxy explain --list` lists every code with its message. The language server attaches the code, with a link to its entry, to each diagnostic.
+
+A crash inside the compiler is reported as `error: internal compiler error`, with the location being compiled and a request to report the bug, and exits with code 70. Code nested deeper than the compiler's stack can take (parentheses, blocks or operator chains tens of thousands deep) is error E0003 at the innermost construct, not a crash.
 
 ## Testing
 

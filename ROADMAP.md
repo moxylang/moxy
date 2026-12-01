@@ -175,7 +175,7 @@ Nothing new to learn; everything gets more solid, faster and lighter.
 - [ ] Soak tests: long-running server, actor and channel workloads for hours, with flat memory, file descriptors and threads.
 - [ ] Resource budgets checked in CI: compiler memory, self-compile time, binary size, runtime header size, idle memory and threads of a hello-world and an async server, cache size on disk.
 - [ ] Benchmarks published with every release from a quiet machine, with a regression gate.
-- [ ] Every compiler error has a test, a stable code and a docs entry; no internal errors reach users.
+- [ ] Every compiler error has a test, a stable code and a docs entry; no internal errors reach users. Codes, docs and tests are done: 317 codes, each with a docs/errors.md entry (`moxy explain`) and a test, checked by `make test`; a crash in the compiler is an internal compiler error with a location instead of a signal. Open until fuzzing stops finding crashes.
 - [ ] Panics, leaks and races in the standard library: run std's tests under every sanitizer on every platform.
 - [ ] Performance passes on what real programs do: startup, string and collection heavy code, I/O, the pool.
 - [ ] A 1.0 release checklist, run on a release candidate.
