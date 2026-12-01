@@ -236,7 +236,7 @@ static const struct { const char *op; TokKind kind; } ops[] = {
     {"&&", P_ANDAND}, {"||", P_OROR}, {"<<", P_SHL}, {">>", P_SHR},
     {"++", P_INC}, {"--", P_DEC}, {"+=", P_PLUSEQ}, {"-=", P_MINUSEQ},
     {"*=", P_STAREQ}, {"/=", P_SLASHEQ}, {"%=", P_PERCENTEQ}, {"&=", P_AMPEQ},
-    {"|=", P_PIPEEQ}, {"^=", P_CARETEQ},
+    {"|=", P_PIPEEQ}, {"^=", P_CARETEQ}, {"??", P_QQ},
     {"{", P_LBRACE}, {"}", P_RBRACE}, {"(", P_LPAREN}, {")", P_RPAREN},
     {"[", P_LBRACKET}, {"]", P_RBRACKET}, {";", P_SEMI}, {",", P_COMMA},
     {".", P_DOT}, {":", P_COLON}, {"?", P_QUESTION}, {"@", P_AT},
@@ -295,6 +295,15 @@ static void run(Lexer *l) {
                 }
             }
             emit(l, kind, start, at);
+            continue;
+        }
+        /* `?.` is optional chaining, but `c ?.5 : 1` is C's ternary with a number */
+        if (c == '?' && lpeek(l, 1) == '.' && !isdigit((unsigned char)lpeek(l, 2)) && lpeek(l, 2) != '.') {
+            Loc at = here(l);
+            int start = l->pos;
+            advance(l);
+            advance(l);
+            emit(l, P_QDOT, start, at);
             continue;
         }
         int matched = 0;

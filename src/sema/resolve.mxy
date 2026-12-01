@@ -342,8 +342,26 @@ Type *resolve_type(TypeRef *tr) {
         t = type_map(resolve_type(tr->key), resolve_type(tr->inner));
         break;
     case TR_RESULT:
-        t = type_result(resolve_type(tr->inner));
+        t = type_result_err(resolve_type(tr->inner), tr->key ? resolve_type(tr->key) : ty_string);
+        if (tr->key && type_unqual(t->key)->kind == TY_VOID) {
+            diag_error(tr->key->loc, "a Result's error type can't be void");
+            t->key = ty_string;
+        }
         break;
+    case TR_OPT: {
+        Type *inner = resolve_type(tr->inner);
+        Type *iu = type_unqual(inner);
+        if (iu->kind == TY_VOID) {
+            diag_error(tr->loc, "void can't be optional");
+            t = ty_unknown;
+        } else if (iu->kind == TY_ARRAY) {
+            diag_error(tr->loc, "a C array can't be optional; use a list (T[]) instead");
+            t = ty_unknown;
+        } else {
+            t = type_opt(inner);
+        }
+        break;
+    }
     case TR_FUTURE:
         t = type_future(resolve_type(tr->inner));
         prog.threads = 1;

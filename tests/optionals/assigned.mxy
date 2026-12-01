@@ -1,0 +1,31 @@
+// narrowing ends at an assignment, and a loop that assigns loses it before its first pass
+ref struct Node { int v; Node? next; }
+
+Node? make(int v) { return v > 0 ? Node{ .v = v } : null; }
+
+int after_assign(Node? n) {
+    if (n == null) return 0;
+    n = make(0);
+    return n.v;
+}
+
+int in_loop(Node? n) {
+    if (n == null) return 0;
+    int total = 0;
+    while (total < 10) {
+        total += n.v;
+        n = n.next;
+    }
+    return total;
+}
+
+int in_defer(Node? n) {
+    if (n == null) return 0;
+    defer print(n.v);
+    n = null;
+    return 1;
+}
+
+void main() {
+    print(after_assign(make(1)), in_loop(make(1)), in_defer(make(1)));
+}

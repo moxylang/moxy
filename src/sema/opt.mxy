@@ -1,0 +1,353 @@
+#include <stdio.h>
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Optionals in sema: conversions to and from T?, `!`, `??`, `?.`, comparisons with
+   null, and the 0.4 migration warning for a non-optional ref struct that may be null. */
+
+NullTarget null_target;
+static StrMap null_warned;
+
+void opt_reset(void) {
+    strmap_free(&null_warned);
+    null_target.set = 0;
+}
+
+void null_target_at(Loc loc, const char *name, TypeRef *tref) {
+    null_target.loc = loc;
+    null_target.name = name;
+    null_target.tref = tref;
+    null_target.set = name != NULL;
+}
+
+void null_target_clear(void) { null_target.set = 0; }
+
+static int nonopt_ref(Type *t) {
+    Type *u = type_unqual(t);
+    return u && u->kind == TY_STRUCT && u->is_ref;
+}
+
+/* a declaration's type as written (Tree<T>, not the instance Tree<int>) */
+static char *written(TypeRef *tr, Type *t) {
+    if (!tr) return type_str(t);
+    switch (tr->kind) {
+    case TR_NAME: {
+        if (!tr->targs.len) return xstrdup(tr->name);
+        Buf b = {0};
+        buf_fmt(&b, "%s<", tr->name);
+        for (int i = 0; i < tr->targs.len; i++) {
+            char *a = written(tr->targs.items[i], NULL);
+            buf_fmt(&b, "%s%s", i ? ", " : "", a);
+            free(a);
+        }
+        buf_putc(&b, '>');
+        return buf_take(&b);
+    }
+    case TR_LIST: {
+        char *a = written(tr->inner, NULL);
+        char *r = xfmt("%s[]", a);
+        free(a);
+        return r;
+    }
+    case TR_OPT: {
+        char *a = written(tr->inner, NULL);
+        char *r = xfmt("%s?", a);
+        free(a);
+        return r;
+    }
+    default:
+        return t ? type_str(t) : xstrdup("?");
+    }
+}
+
+static int warned_at(Loc at) {
+    char key[64];
+    snprintf(key, sizeof key, "%d:%d:%d", at.file, at.line, at.col);
+    if (strmap_get(&null_warned, key)) return 1;
+    strmap_put(&null_warned, key, (void *)1);
+    return 0;
+}
+
+/* a non-optional ref struct receives null, or a value that may be null. An error from
+   0.5; for now a warning at the declaration that should say `?` */
+void may_be_null(Node *v, Type *to) {
+    int lit = v->kind == N_NULL || (v->type && type_unqual(v->type)->kind == TY_NULL);
+    if (null_target.set) {
+        if (warned_at(null_target.loc)) return;
+        char *ts = written(null_target.tref, to);
+        diag_warn(null_target.loc, "'%s' may be null, but %s is not optional", null_target.name, ts);
+        /* the help belongs to the warning, so it comes before the note (the language
+           server reads it that way) */
+        diag_hint("make it optional: %s? %s", ts, null_target.name);
+        diag_note(v->loc, lit ? "null is stored here" : "a value that may be null is stored here");
+        free(ts);
+        return;
+    }
+    if (warned_at(v->loc)) return;
+    char *ts = type_str(to);
+    diag_warn(v->loc, "a value that may be null is used as a non-optional %s", ts);
+    diag_hint("check it for null first, or unwrap it with !");
+    free(ts);
+}
+
+/* a declaration of a non-optional ref struct left null: Node n; or a literal without it */
+void null_by_default(Loc decl, const char *name, Type *t, TypeRef *tref, Loc site) {
+    if (!nonopt_ref(t) || warned_at(decl)) return;
+    char *ts = written(tref, t);
+    diag_warn(decl, "'%s' may be null, but %s is not optional", name, ts);
+    diag_hint("make it optional: %s? %s", ts, name);
+    if (site.line != decl.line || site.col != decl.col || site.file != decl.file)
+        diag_note(site, "it is left null here");
+    free(ts);
+}
+
+/* x == null keeps x's own type: the comparison is about the optional, not its value */
+Type *check_raw(Node **slot, Type *expected) {
+    int raw = (*slot)->kind == N_IDENT;
+    if (raw) no_narrow++;
+    Type *t = check_expr(slot, expected);
+    if (raw) no_narrow--;
+    return t;
+}
+
+/* the hint after an error about using T? where a T is needed */
+void opt_hint(Node *e) {
+    Type *u = type_unqual(e->type);
+    if (!u || u->kind != TY_OPT) return;
+    Node *id = e;
+    while (id->kind == N_CONV) id = id->a;
+    if (id->kind == N_IDENT)
+        diag_hint("'%s' may be null: check it with if (%s != null), or use ?., ?? or !", id->name, id->name);
+    else if (id->kind == N_MEMBER && (id->flags & F_WEAK))
+        diag_hint("weak field '%s' is null once its object is gone: unwrap it with %s!, use %s?., or check a local copy",
+                  id->name, id->name, id->name);
+    else
+        diag_hint("this value may be null: store it in a variable and check it, or use ?., ?? or !");
+}
+
+/* the value side of coerce() for optionals; returns -1 when it doesn't apply */
+int coerce_opt(Node **slot, Type *to, const char *what) {
+    Node *n = *slot;
+    Type *t = type_unqual(to), *f = type_unqual(n->type);
+    if (t->kind == TY_OPT) {
+        if (f->kind == TY_OPT) {
+            if (type_eq(t, f)) return 1;
+            /* i32? to long?: the value converts as numbers do */
+            if ((type_is_arith(t->base) || type_is_num(t->base)) && (type_is_arith(f->base) || type_is_num(f->base))) {
+                *slot = wrap_conv(n, to, CV_OPT);
+                return 1;
+            }
+            char *ts = type_str(to), *fs = type_str(n->type);
+            diag_error(n->loc, "%s: expected %s, found %s", what, ts, fs);
+            free(ts);
+            free(fs);
+            return 0;
+        }
+        if (f->kind == TY_NULL) {
+            if (!type_opt_ptr(t)) *slot = wrap_conv(n, to, CV_OPT);
+            return 1;
+        }
+        /* a narrowed read going back into an optional is just the optional */
+        if (n->kind == N_UNWRAP && n->op == 1 && type_eq(n->a->type, to)) {
+            *slot = n->a;
+            return 1;
+        }
+        if (!coerce(slot, t->base, what)) return 0;
+        if (!type_opt_ptr(t)) *slot = wrap_conv(*slot, to, CV_OPT);
+        return 1;
+    }
+    if (f->kind == TY_OPT) {
+        if (nonopt_ref(t) && type_eq(t, f->base)) {
+            may_be_null(n, to);
+            return 1;
+        }
+        char *ts = type_str(to), *fs = type_str(n->type);
+        diag_error(n->loc, "%s: expected %s, found %s, which may be null", what, ts, fs);
+        opt_hint(n);
+        free(ts);
+        free(fs);
+        return 0;
+    }
+    if (f->kind == TY_NULL && nonopt_ref(t)) {
+        may_be_null(n, to);
+        return 1;
+    }
+    return -1;
+}
+
+/* x! */
+Type *check_unwrap(Node *n) {
+    if (n->builtin) return n->type;
+    n->builtin = 1;
+    Type *t = check_raw(&n->a, NULL);
+    Type *u = type_unqual(t);
+    if (u->kind == TY_OPT) return u->base;
+    /* a non-optional ref struct can still be null in 0.4, so '!' checks it */
+    if (nonopt_ref(u) || type_is_unknownish(u)) return t;
+    char *s = type_str(t);
+    diag_error(n->loc, "'!' needs an optional value; this is %s, which is never null", s);
+    free(s);
+    return t;
+}
+
+/* a ?? b */
+Type *check_coalesce(Node *n, Type *expected) {
+    if (n->builtin) return n->type;
+    n->builtin = 1;
+    Type *a = check_raw(&n->a, NULL);
+    Type *ua = type_unqual(a);
+    if (ua->kind != TY_OPT) {
+        if (!type_is_unknownish(ua)) {
+            char *s = type_str(a);
+            diag_error(n->loc, "'\?\?' needs an optional on its left; %s is never null", s);
+            free(s);
+        }
+        check_init(&n->b, a);
+        return a;
+    }
+    Type *base = ua->base;
+    narrow_kill_assigned(n->b);
+    int mark = narrow_mark();
+    Type *ex = expected && type_unqual(expected)->kind == TY_OPT ? a : base;
+    Type *b = check_init(&n->b, ex);
+    narrow_reset(mark);
+    Type *ub = type_unqual(b);
+    if (ub->kind == TY_OPT || ub->kind == TY_NULL) {
+        coerce(&n->b, a, "'\?\?' fallback");
+        return a;
+    }
+    coerce(&n->b, base, "'\?\?' fallback");
+    return base;
+}
+
+/* a?.b and a?.m(args): `b` is checked against a stand-in for a's value (n->sym), and runs
+   only when a isn't null. On a Result, `?.` is `?` followed by `.` */
+Type *check_optchain(Node **slot, Type *expected) {
+    Node *e = *slot;
+    Node *m = e->kind == N_CALL ? e->a : e;
+    m->flags &= ~F_OPTCHAIN;
+    Type *ot = check_raw(&m->a, NULL);
+    Node *obj = m->a;
+    Type *ou = type_unqual(ot);
+    if (ou->kind == TY_RESULT) {
+        Node *t = node_new(N_TRY, obj->loc);
+        t->a = obj;
+        t->type = try_typed(t, ot);
+        m->a = t;
+        return check_expr(slot, expected);
+    }
+    if (ou->kind != TY_OPT) {
+        if (!type_is_unknownish(ou)) {
+            char *s = type_str(ot);
+            diag_error(m->loc, "'?.' needs an optional on its left; %s is never null", s);
+            diag_hint("use '.'");
+            free(s);
+        }
+        return check_expr(slot, expected);
+    }
+    Sym *s = sym_new(S_VAR, "__opt", obj->loc);
+    s->type = ou->base;
+    s->owner = cur_fn;
+    s->used = 1;
+    Node *hole = node_new(N_IDENT, obj->loc);
+    hole->name = xstrdup("__opt");
+    hole->sym = s;
+    hole->builtin = B_HOLE;
+    hole->type = ou->base;
+    m->a = hole;
+    narrow_kill_assigned(e);
+    int mark = narrow_mark();
+    Type *r = check_expr(slot, NULL);
+    narrow_reset(mark);
+    Node *oc = node_new(N_OPTCHAIN, e->loc);
+    oc->a = obj;
+    oc->b = *slot;
+    oc->sym = s;
+    oc->builtin = 1;
+    *slot = oc;
+    Type *ru = type_unqual(r);
+    if (ru->kind == TY_VOID) return ty_void;
+    if (ru->kind == TY_UNKNOWN || ru->kind == TY_NAMED) return r;
+    return type_opt(r);
+}
+
+/* == and != with an optional on one side; NULL when neither side is optional */
+Type *check_opt_compare(Node *n, Type *a, Type *b) {
+    Type *ua = type_unqual(a), *ub = type_unqual(b);
+    if (ua->kind != TY_OPT && ub->kind != TY_OPT) return NULL;
+    int eq = n->op == P_EQ || n->op == P_NE;
+    Node **other = ua->kind == TY_OPT ? &n->b : &n->a;
+    Type *o = ua->kind == TY_OPT ? a : b;
+    if (!eq) {
+        char *s = type_str(o);
+        diag_error(n->loc, "'%s' is not defined on %s", tok_spell((TokKind)n->op), s);
+        opt_hint(ua->kind == TY_OPT ? n->a : n->b);
+        free(s);
+        return ty_bool;
+    }
+    Type *ot = type_unqual((*other)->type);
+    if (ot->kind == TY_NULL) {
+        if (!type_opt_ptr(o)) n->builtin = B_OPT_NULL;
+        return ty_bool;
+    }
+    if (!type_eq(ot, type_unqual(o)) && !coerce(other, o, "comparison")) return ty_bool;
+    if (type_opt_ptr(o)) return ty_bool;
+    if (!satisfies(o, std_iface(STD_EQ), NULL)) {
+        char *s = type_str(o);
+        diag_error(n->loc, "'%s' is not defined on %s", tok_spell((TokKind)n->op), s);
+        free(s);
+        return ty_bool;
+    }
+    n->builtin = B_VAL_EQ;
+    return ty_bool;
+}
+
+/* match on T?: Some(v), None and _ */
+void match_opt(Node *n, Type *t) {
+    Type *u = type_unqual(t);
+    int some = 0, none = 0, wildcard = 0;
+    for (int i = 0; i < n->list.len; i++) {
+        Node *arm = n->list.items[i];
+        scope_push(SC_BLOCK);
+        if (!arm->name && arm->b && arm->b->kind == N_IDENT && str_eq(arm->b->name, "None")) {
+            arm->name = xstrdup("None");
+            arm->b = NULL;
+        }
+        const char *name = arm->name ? arm->name : "";
+        if (str_eq(name, "_")) {
+            wildcard = 1;
+        } else if (str_eq(name, "Some")) {
+            some = 1;
+            arm->op = 0;
+            if (arm->list.len != 1) diag_error(arm->loc, "Some binds one value");
+            if (arm->list.len) {
+                Node *b = arm->list.items[0];
+                if (!str_eq(b->name, "_")) {
+                    Sym *s = sym_new(S_VAR, b->name, b->loc);
+                    s->type = u->base;
+                    s->owner = cur_fn;
+                    b->sym = s;
+                    b->type = u->base;
+                    scope_declare(cur_scope, s);
+                }
+            }
+        } else if (str_eq(name, "None")) {
+            none = 1;
+            arm->op = 1;
+            if (arm->list.len) diag_error(arm->loc, "None binds nothing");
+        } else {
+            diag_error(arm->loc, "patterns for an optional are Some(value), None and _");
+        }
+        narrow_kill_assigned(arm->a);
+        int mark = narrow_mark();
+        check_stmt(arm->a);
+        narrow_reset(mark);
+        scope_pop();
+    }
+    if (!wildcard && !(some && none)) {
+        diag_error(n->loc, "match is not exhaustive; missing %s", some ? "None" : none ? "Some(...)" : "Some and None");
+        diag_hint("add the missing arm or a '_ =>' arm");
+    }
+}

@@ -217,6 +217,13 @@ JsonNode *edit_actions(const char *uri, const char *content, JsonNode *diagnosti
             while (start < a && (s->text[start] == ' ' || s->text[start] == '\t')) start++;
             json_array_push(out, action(uri, "Make the field weak", d, text_edit(s, start, start, "weak ")));
             json_array_push(out, action(uri, "Keep the field strong", d, text_edit(s, start, start, "strong ")));
+        } else if (strncmp(help, "make it optional: ", 18) == 0) {
+            /* a non-optional ref struct that may be null: `?` after the declared type,
+               which ends where the blanks before the name begin */
+            int at = a;
+            while (at > 0 && (s->text[at - 1] == ' ' || s->text[at - 1] == '\t')) at--;
+            if (at == a || at == 0 || s->text[at - 1] == '?') continue;
+            json_array_push(out, action(uri, "Make it optional", d, text_edit(s, at, at, "?")));
         } else if (strncmp(help, "convert with string(value)", 26) == 0) {
             int e = b;
             while (e < s->len && (s->text[e] == ' ' || s->text[e] == '\t')) e++;

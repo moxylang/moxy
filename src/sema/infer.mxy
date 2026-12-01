@@ -58,8 +58,18 @@ static void infer_unify(Infer *in, Type *pat, Type *act, Loc loc) {
     case TY_PTR: case TY_ARRAY:
         if (act->kind == TY_PTR || act->kind == TY_ARRAY) infer_unify(in, pat->base, act->base, loc);
         return;
-    case TY_LIST: case TY_RESULT: case TY_FUTURE:
+    case TY_LIST: case TY_FUTURE:
         if (act->kind == pat->kind) infer_unify(in, pat->base, act->base, loc);
+        return;
+    case TY_RESULT:
+        if (act->kind == TY_RESULT) {
+            infer_unify(in, pat->base, act->base, loc);
+            infer_unify(in, type_err(pat), type_err(act), loc);
+        }
+        return;
+    case TY_OPT:
+        /* a T passed where T? is taken binds T too */
+        infer_unify(in, pat->base, act->kind == TY_OPT ? act->base : act, loc);
         return;
     case TY_MAP:
         if (act->kind == TY_MAP) {
@@ -131,7 +141,8 @@ static Type *subst(Infer *in, Type *t, int loose, Loc loc) {
         r->cname = u->cname;
         break;
     case TY_LIST: r = type_list(subst(in, u->base, loose, loc)); break;
-    case TY_RESULT: r = type_result(subst(in, u->base, loose, loc)); break;
+    case TY_RESULT: r = type_result_err(subst(in, u->base, loose, loc), subst(in, type_err(u), loose, loc)); break;
+    case TY_OPT: r = type_opt(subst(in, u->base, loose, loc)); break;
     case TY_FUTURE: r = type_future(subst(in, u->base, loose, loc)); break;
     case TY_MAP: r = type_map(subst(in, u->key, loose, loc), subst(in, u->base, loose, loc)); break;
     case TY_FUNC: case TY_CLOSURE: {

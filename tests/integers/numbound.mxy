@@ -1,0 +1,13 @@
+// arithmetic on a type parameter needs Num; comparisons need Ord; only numbers are Num
+struct Point { int x; }
+
+T add<T>(T a, T b) { return a + b; }
+bool less<T: Num>(T a, T b) { return a < b; }
+T half<T: Num>(T a) { return a * 0.5; }
+
+impl Num for Point { }
+
+void main() {
+    print(add(1, 2), less(1, 2), half(4));
+    print(add(Point{ .x = 1 }, Point{ .x = 2 }));
+}

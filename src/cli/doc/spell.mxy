@@ -40,7 +40,17 @@ static char *dc_spell_inner(const TypeRef *t) {
     case TR_NAME: return dc_join_targs(t, xstrdup(t->name));
     case TR_PTR: return dc_wrap("%s*", t->inner);
     case TR_LIST: return dc_wrap("%s[]", t->inner);
-    case TR_RESULT: return dc_wrap("Result<%s>", t->inner);
+    case TR_RESULT:
+        if (t->key) {
+            a = doc_tref(t->inner);
+            b = doc_tref(t->key);
+            r = xfmt("Result<%s, %s>", a, b);
+            free(a);
+            free(b);
+            return r;
+        }
+        return dc_wrap("Result<%s>", t->inner);
+    case TR_OPT: return dc_wrap("%s?", t->inner);
     case TR_FUTURE: return dc_wrap("Future<%s>", t->inner);
     case TR_ARRAY:
         a = doc_tref(t->inner);

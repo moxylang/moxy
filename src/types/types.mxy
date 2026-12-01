@@ -67,10 +67,33 @@ Type *type_map(Type *key, Type *val) {
     return t;
 }
 
-Type *type_result(Type *inner) {
+Type *type_result(Type *inner) { return type_result_err(inner, ty_string); }
+
+Type *type_result_err(Type *inner, Type *err) {
     Type *t = type_new(TY_RESULT);
     t->base = inner;
+    t->key = err ? err : ty_string;
     return t;
+}
+
+Type *type_err(Type *t) {
+    t = type_unqual(t);
+    return t && t->kind == TY_RESULT && t->key ? t->key : ty_string;
+}
+
+Type *type_opt(Type *inner) {
+    Type *u = type_unqual(inner);
+    if (u && u->kind == TY_OPT) return inner;
+    Type *t = type_new(TY_OPT);
+    t->base = inner;
+    return t;
+}
+
+int type_opt_ptr(Type *t) {
+    t = type_unqual(t);
+    if (!t || t->kind != TY_OPT) return 0;
+    Type *b = type_unqual(t->base);
+    return b && ((b->kind == TY_STRUCT && b->is_ref) || b->kind == TY_CLOSURE || b->kind == TY_PTR || b->kind == TY_FUTURE);
 }
 
 Type *type_future(Type *inner) {
@@ -127,8 +150,10 @@ int type_eq(Type *a, Type *b) {
     if (a == b) return 1;
     if (!a || !b || a->kind != b->kind) return 0;
     switch (a->kind) {
-    case TY_PTR: case TY_LIST: case TY_RESULT: case TY_FUTURE:
+    case TY_PTR: case TY_LIST: case TY_FUTURE: case TY_OPT:
         return type_eq(a->base, b->base);
+    case TY_RESULT:
+        return type_eq(a->base, b->base) && type_eq(type_err(a), type_err(b));
     case TY_ARRAY:
         return a->len == b->len && type_eq(a->base, b->base);
     case TY_MAP:
@@ -214,6 +239,8 @@ int type_is_managed(Type *t) {
     switch (t->kind) {
     case TY_RESULT:
         return 1;
+    case TY_OPT:
+        return type_is_managed(t->base);
     case TY_ARRAY:
         return type_is_managed(t->base);
     case TY_STRUCT: {

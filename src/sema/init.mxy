@@ -45,6 +45,30 @@ static Node *nth_field(Type *s, int idx) {
     return NULL;
 }
 
+/* a weak field holds null once its object is gone, so it takes T? values */
+static Type *field_store_type(Node *f, Type *ft) {
+    return f && (f->flags & F_WEAK) ? type_opt(ft) : ft;
+}
+
+static void field_value(Node **slot, Node *f, Type *ft) {
+    if (f && f->name) null_target_at(f->loc, f->name, f->tref);
+    coerce(slot, field_store_type(f, ft), "field initializer");
+    null_target_clear();
+}
+
+/* fields a literal leaves out start as zero: null for a ref struct, which isn't optional */
+static void unset_fields(Node *list, Type *t, NodeList *set) {
+    Type *u = type_unqual(t);
+    for (int k = 0; k < u->decl->list.len; k++) {
+        Node *f = u->decl->list.items[k];
+        if (f->kind != N_FIELD || !f->name || !f->type || (f->flags & F_WEAK)) continue;
+        int found = 0;
+        for (int j = 0; j < set->len; j++)
+            if (set->items[j] == f) found = 1;
+        if (!found) null_by_default(f->loc, f->name, f->type, f->tref, list->loc);
+    }
+}
+
 static void init_struct(Node *list, Type *t) {
     Type *u = type_unqual(t);
     if (!u->decl) {
@@ -56,14 +80,16 @@ static void init_struct(Node *list, Type *t) {
         return;
     }
     int pos = 0;
+    NodeList set = {0};
     for (int i = 0; i < list->list.len; i++) {
         Node *item = list->list.items[i];
         if (item->kind == N_DESIG && item->name) {
             Type *ft = field_path_type(t, item->name, item->loc);
             if (!ft) continue;
-            if (!init_prechecked || !item->b->type) check_init(&item->b, ft);
-            coerce(&item->b, ft, "field initializer");
-            Node *f = type_field(t, item->name, NULL, NULL);
+            Node *f = strchr(item->name, '.') ? NULL : type_field(t, item->name, NULL, NULL);
+            if (!init_prechecked || !item->b->type) check_init(&item->b, field_store_type(f, ft));
+            field_value(&item->b, f, ft);
+            if (f) vec_push(set, f);
             if (f) {
                 for (int k = 0; k < u->decl->list.len; k++)
                     if (u->decl->list.items[k] == f) pos = k + 1;
@@ -80,9 +106,12 @@ static void init_struct(Node *list, Type *t) {
             diag_error(item->loc, "too many values for %s", u->name);
             break;
         }
-        if (!init_prechecked || !list->list.items[i]->type) check_init(&list->list.items[i], f->type);
-        coerce(&list->list.items[i], f->type, "field initializer");
+        if (!init_prechecked || !list->list.items[i]->type) check_init(&list->list.items[i], field_store_type(f, f->type));
+        field_value(&list->list.items[i], f, f->type);
+        vec_push(set, f);
     }
+    if (!u->is_union) unset_fields(list, t, &set);
+    vec_free(set);
 }
 
 static void init_array(Node *list, Type *t) {

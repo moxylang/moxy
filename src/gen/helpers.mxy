@@ -4,9 +4,10 @@
 
 static StrMap made;
 
+/* the C struct behind a Result or a value optional: mxy_res_int, mxy_opt_Point */
 char *result_name(Type *t) {
-    char *m = type_mangle(type_unqual(t)->base);
-    char *r = xfmt("mxy_res_%s", m);
+    char *m = type_mangle(type_unqual(t));
+    char *r = xfmt("mxy_%s", m);
     free(m);
     return r;
 }
@@ -346,6 +347,7 @@ static void gen_enum(Type *u, const char *m, Buf *b) {
 static void gen_result(Type *u, const char *m, Buf *b) {
     char *T = result_name(u);
     Type *inner = type_unqual(u->base);
+    Type *et = type_unqual(type_err(u));
     int has_val = inner->kind != TY_VOID;
     buf_fmt(b, "static %s __mxy_cp_%s(%s v) {\n", T, m, T);
     if (has_val && managed(inner)) {
@@ -353,35 +355,81 @@ static void gen_result(Type *u, const char *m, Buf *b) {
         buf_fmt(b, "    if (v.ok) v.val = %s;\n", r);
         free(r);
     }
-    buf_put(b, "    if (!v.ok) v.err = mxy_str_retain(v.err);\n    return v;\n}\n");
+    if (managed(et)) {
+        char *r = retain_of(et, "v.err");
+        buf_fmt(b, "    if (!v.ok) v.err = %s;\n", r);
+        free(r);
+    }
+    buf_put(b, "    return v;\n}\n");
     buf_fmt(b, "static void __mxy_rl_%s(%s v) {\n", m, T);
     if (has_val && managed(inner)) {
         char *r = release_expr(inner, "v.val");
         buf_fmt(b, "    if (v.ok) %s;\n", r);
         free(r);
     }
-    buf_put(b, "    if (!v.ok) mxy_str_release(v.err);\n}\n");
+    if (managed(et)) {
+        char *r = release_expr(et, "v.err");
+        buf_fmt(b, "    if (!v.ok) %s;\n", r);
+        free(r);
+    }
+    buf_put(b, "    (void)v;\n}\n");
     char *vw = has_val ? vw_of(inner) : NULL;
+    char *evw = vw_of(et);
     buf_fmt(b, "static bool __mxy_vweq_%s(const void *a, const void *b) {\n", m);
     buf_fmt(b, "    const %s *x = (const %s *)a, *y = (const %s *)b;\n", T, T, T);
     buf_put(b, "    if (x->ok != y->ok) return false;\n");
     if (has_val) buf_fmt(b, "    if (x->ok) return mxy_vw_eq(%s, &x->val, &y->val);\n", vw);
     else buf_put(b, "    if (x->ok) return true;\n");
-    buf_put(b, "    return mxy_str_eq(x->err, y->err);\n}\n");
+    buf_fmt(b, "    return mxy_vw_eq(%s, &x->err, &y->err);\n}\n", evw);
     buf_fmt(b, "static uint64_t __mxy_vwhash_%s(const void *p) {\n    const %s *x = (const %s *)p;\n", m, T, T);
-    if (has_val) buf_fmt(b, "    return x->ok ? mxy_vw_hash(%s, &x->val) : mxy_hash_str(&x->err);\n}\n", vw);
-    else buf_put(b, "    return x->ok ? 1 : mxy_hash_str(&x->err);\n}\n");
+    if (has_val) buf_fmt(b, "    return x->ok ? mxy_vw_hash(%s, &x->val) : mxy_vw_hash(%s, &x->err);\n}\n", vw, evw);
+    else buf_fmt(b, "    return x->ok ? 1 : mxy_vw_hash(%s, &x->err);\n}\n", evw);
     buf_fmt(b, "static void __mxy_vwfmt_%s(mxy_buf *b, const void *p, int nested) {\n", m);
     buf_fmt(b, "    const %s *x = (const %s *)p;\n    (void)nested;\n", T, T);
     if (has_val)
         buf_fmt(b, "    if (x->ok) { mxy_buf_puts(b, \"Ok(\"); mxy_vw_fmt(%s, b, &x->val, 1); mxy_buf_putc(b, ')'); }\n", vw);
     else
         buf_put(b, "    if (x->ok) mxy_buf_puts(b, \"Ok()\");\n");
-    buf_put(b, "    else { mxy_buf_puts(b, \"Err(\"); mxy_fmtp_str(b, &x->err, 1); mxy_buf_putc(b, ')'); }\n}\n");
+    buf_fmt(b, "    else { mxy_buf_puts(b, \"Err(\"); mxy_vw_fmt(%s, b, &x->err, 1); mxy_buf_putc(b, ')'); }\n}\n", evw);
     buf_fmt(&out.hproto, "static const mxy_vw __mxy_vw_%s;\n", m);
     buf_fmt(b, "static const mxy_vw __mxy_vw_%s __attribute__((unused)) = {sizeof(%s), __mxy_vwcopy_%s, "
                "__mxy_vwdrop_%s, __mxy_vweq_%s, __mxy_vwhash_%s, NULL, __mxy_vwfmt_%s, \"Result\"};\n",
             m, T, m, m, m, m, m);
+    free(vw);
+    free(evw);
+    free(T);
+}
+
+/* T? with a tag: copies, releases, compares and hashes its value when there is one,
+   and prints it, or null */
+static void gen_opt(Type *u, const char *m, Buf *b) {
+    char *T = result_name(u);
+    Type *inner = type_unqual(u->base);
+    int is_managed = managed(inner);
+    if (is_managed) {
+        char *r = retain_of(inner, "v.val");
+        buf_fmt(b, "static %s __mxy_cp_%s(%s v) {\n    if (v.some) v.val = %s;\n    return v;\n}\n", T, m, T, r);
+        free(r);
+        r = release_expr(inner, "v.val");
+        buf_fmt(b, "static void __mxy_rl_%s(%s v) {\n    if (v.some) %s;\n}\n", m, T, r);
+        free(r);
+    }
+    char *vw = vw_of(inner);
+    buf_fmt(b, "static bool __mxy_vweq_%s(const void *a, const void *b) {\n", m);
+    buf_fmt(b, "    const %s *x = (const %s *)a, *y = (const %s *)b;\n", T, T, T);
+    buf_fmt(b, "    if (x->some != y->some) return false;\n    return !x->some || mxy_vw_eq(%s, &x->val, &y->val);\n}\n", vw);
+    buf_fmt(b, "static uint64_t __mxy_vwhash_%s(const void *p) {\n    const %s *x = (const %s *)p;\n", m, T, T);
+    buf_fmt(b, "    return x->some ? mxy_vw_hash(%s, &x->val) : 0;\n}\n", vw);
+    buf_fmt(b, "static void __mxy_vwfmt_%s(mxy_buf *b, const void *p, int nested) {\n", m);
+    buf_fmt(b, "    const %s *x = (const %s *)p;\n", T, T);
+    buf_fmt(b, "    if (x->some) mxy_vw_fmt(%s, b, &x->val, nested);\n    else mxy_buf_puts(b, \"null\");\n}\n", vw);
+    char *name = type_str(u);
+    buf_fmt(&out.hproto, "static const mxy_vw __mxy_vw_%s;\n", m);
+    buf_fmt(b, "static const mxy_vw __mxy_vw_%s __attribute__((unused)) = {sizeof(%s), ", m, T);
+    if (is_managed) buf_fmt(b, "__mxy_vwcopy_%s, __mxy_vwdrop_%s, ", m, m);
+    else buf_put(b, "NULL, NULL, ");
+    buf_fmt(b, "__mxy_vweq_%s, __mxy_vwhash_%s, NULL, __mxy_vwfmt_%s, \"%s\"};\n", m, m, m, name);
+    free(name);
     free(vw);
     free(T);
 }
@@ -421,6 +469,7 @@ char *struct_helpers(Type *t) {
     if (u->kind == TY_STRUCT && u->decl && !u->is_ref) gen_struct_value(u, m, &b);
     else if (u->kind == TY_ENUM && u->decl) gen_enum(u, m, &b);
     else if (u->kind == TY_RESULT) gen_result(u, m, &b);
+    else if (u->kind == TY_OPT) gen_opt(u, m, &b);
     else gen_opaque(u, m, &b);
     if (is_managed) {
         buf_fmt(&b, "static void __mxy_vwcopy_%s(void *d, const void *s) { *(%s *)d = __mxy_cp_%s(*(const %s *)s); }\n",

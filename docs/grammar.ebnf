@@ -35,7 +35,7 @@ keyword = "auto" | "break" | "case" | "char" | "const" | "continue"
    positions named by the rules below, so they remain usable as variable
    and function names:
      match in await defer namespace using ref weak unowned strong fn map
-     Result Future Ok Err impl interface dyn self Self, "type" after '@',
+     Result Future Ok Err Some None impl interface dyn self Self, "type" after '@',
      and "_" / "default" / "else" in patterns.
    "static" before "for" or "if" starts compile-time reflection (6a). *)
 
@@ -53,7 +53,7 @@ DIRECTIVE = "#" { any } newline ;
 (* Comments are // to end of line and /* ... */. A /// line or a /** */ block
    directly above a declaration is a documentation comment for `moxy doc`; to
    the parser it is an ordinary comment. On top of the C
-   punctuation, Moxy adds  ..  ..=  =>  ::  |>  and  @ . *)
+   punctuation, Moxy adds  ..  ..=  =>  ::  |>  ??  ?.  and  @ . *)
 
 
 (* ---- 2. Program and top level -------------------------------------- *)
@@ -189,8 +189,13 @@ init_decl  = declarator [ "=" initializer ] ;
    the initializer, which is then required:  auto n = xs.len;
    "auto" followed by a type is the C storage class. *)
 
-specifiers = spec_item { spec_item } { "[" "]" } ;
-             (* each trailing "[]" makes a Moxy list: int[] xs, string[][] grid *)
+specifiers = spec_item { spec_item } { "[" "]" | "?" } ;
+             (* each trailing "[]" makes a Moxy list: int[] xs, string[][] grid;
+                each "?" an optional: int? x, Node?[] xs (a list of optionals),
+                int[]? xs (an optional list). i8 ... f64 and string take "?"
+                only when what follows reads as a declaration (IDENT then
+                "=" ";" "," ")", or "[" "," ">" ")"), so `string ? a : b`
+                on a variable named string is still C *)
 
 spec_item  = storage | qualifier
            | "void" | "char" | "short" | "int" | "long" | "float" | "double"
@@ -230,10 +235,11 @@ type_path  = IDENT { "::" IDENT } [ type_args ] ;   (* type_args: generic types 
                 as a variable, field or function. *)
 
 moxy_type  = "map" "[" type_name "," type_name "]"
-           | "Result" "<" type_name ">"
+           | "Result" "<" type_name [ "," type_name ] ">"   (* Result<T> is Result<T, string> *)
            | "Future" "<" type_name ">"          (* ">>" closing two types is split *)
-           | "fn" "(" [ type_name { "," type_name } ] ")" [ "->" type_name ] ;
-             (* closure type; without "->" it returns void.
+           | "fn" [ "?" ] "(" [ type_name { "," type_name } ] ")" [ "->" type_name ] ;
+             (* closure type; without "->" it returns void. fn?(A) -> R is
+                an optional closure; fn(A) -> R? returns an optional.
                 These words are types only in these shapes and only when
                 no user type has the same name. *)
 
@@ -381,8 +387,9 @@ variant_path = IDENT { "::" IDENT } ;
                starts with an uppercase letter and is followed by "(".
                Otherwise the tokens are reparsed as a cond_expr; a bare
                IDENT such as Red then names a variant when the subject
-               is a Moxy enum:  Shape::Circle(r)  Circle(r)  Red  Ok(v)
-               Err(e)  0  'a'  "text"  MAX_SIZE *)
+               is a Moxy enum, and None does when it is an optional:
+               Shape::Circle(r)  Circle(r)  Red  Ok(v)  Err(e)  Some(v)
+               None  0  'a'  "text"  MAX_SIZE *)
 
 binding   = IDENT ;                                          (* "_" skips a value *)
 
@@ -402,7 +409,9 @@ assign_expr = cond_expr [ assign_op ( brace_init | assign_expr ) ] ;
 assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^="
             | "<<=" | ">>=" ;
 
-cond_expr   = pipe_expr [ "?" expr ":" cond_expr ] ;
+cond_expr   = coalesce_expr [ "?" expr ":" cond_expr ] ;
+
+coalesce_expr = pipe_expr [ "??" coalesce_expr ] ;       (* right associative *)
 
 (* Binary operators from src/parse/expr.c, lowest to highest precedence.
    All are left associative.
@@ -450,9 +459,17 @@ unary_expr  = ( "-" | "+" | "!" | "~" | "*" | "&" | "++" | "--" ) unary_expr
 
 postfix_expr = primary { "(" [ arg { "," arg } ] ")"
                        | "[" expr "]"
-                       | ( "." | "->" ) ( IDENT | keyword )
+                       | ( "." | "->" | "?." ) ( IDENT | keyword )
                        | ( "." | "->" ) "[" IDENT "]"     (* v.[f], p->[f] *)
-                       | "++" | "--" } ;
+                       | "++" | "--"
+                       | "!"                              (* unwrap *)
+                       | "?" } ;                          (* return early on Err or null *)
+               (* "?." is one token unless a digit follows ("c ?.5 : 1" is C).
+                  A postfix "?" is one not followed by an expression and then
+                  a ":" of its own at the same nesting depth, so C's
+                  c ? a : b keeps its meaning; "c ? f()? : g" reads the inner
+                  "?" as postfix. "!" after an operand is postfix unless it
+                  starts a line ("!=" is its own token). *)
 arg          = brace_init | type_name | assign_expr ;
                (* type_name when the argument starts with a type keyword,
                   or a known type name followed by "," ")" or "*": a type

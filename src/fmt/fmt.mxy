@@ -14,6 +14,7 @@ typedef struct {
     int space_before; /* whitespace before it on the same line */
     int newlines;     /* line breaks before it */
     int angle;        /* 1 opens a type-argument list, 2 closes one */
+    int postfix;      /* a `?` or `!` after an operand: T?, x?, x! */
 } FTok;
 
 typedef struct {
@@ -26,11 +27,11 @@ typedef struct {
 
 static const char *fmt_ops[] = {
     "<<=", ">>=", "...", "..=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=",
-    "%=", "&=", "|=", "^=", "|>", "++", "--", "->", "=>", "::", "..", NULL,
+    "%=", "&=", "|=", "^=", "|>", "++", "--", "->", "=>", "::", "..", "??", NULL,
 };
 
 static void push(FTokVec *v, FKind k, const char *s, size_t n, int sp, int nl) {
-    FTok t = {k, xstrndup(s, n), sp, nl, 0};
+    FTok t = {k, xstrndup(s, n), sp, nl, 0, 0};
     vec_push(*v, t);
 }
 
@@ -107,13 +108,16 @@ static FTokVec scan(const char *src) {
             push(&out, F_WORD, s, (size_t)(p - s), sp, nl);
         } else {
             size_t n = 1;
-            for (int i = 0; fmt_ops[i]; i++) {
+            /* `?.` is optional chaining unless a number follows: c ?.5 : 1 */
+            if (p[0] == '?' && p[1] == '.' && !isdigit((unsigned char)p[2]) && p[2] != '.') n = 0;
+            for (int i = 0; n && fmt_ops[i]; i++) {
                 size_t l = strlen(fmt_ops[i]);
                 if (strncmp(p, fmt_ops[i], l) == 0) {
                     n = l;
                     break;
                 }
             }
+            if (!n) n = 2;
             p += n;
             push(&out, F_OP, s, n, sp, nl);
         }
@@ -121,7 +125,7 @@ static FTokVec scan(const char *src) {
         nl = 0;
         bol = 0;
     }
-    FTok end = {F_OP, xstrdup(""), 0, nl, 0};
+    FTok end = {F_OP, xstrdup(""), 0, nl, 0, 0};
     vec_push(out, end);
     out.len--;
     return out;
@@ -141,15 +145,67 @@ static const char *const paren_words[] = {"if", "for", "while", "switch", "match
 
 static int valueish(const FTok *t) {
     if (!t) return 0;
+    if (t->postfix) return 1;
     if (t->kind == F_NUM || t->kind == F_STR || t->kind == F_CHAR) return 1;
     if (t->kind == F_WORD) return !word_in(t, op_words);
     return is(t, ")") || is(t, "]");
 }
 
+static int expr_starts(const FTok *t) {
+    if (!t) return 0;
+    if (t->kind == F_WORD || t->kind == F_NUM || t->kind == F_STR || t->kind == F_CHAR) return 1;
+    static const char *const ops[] = {"(", "[", "{", "-", "+", "!", "~", "*", "&", "++", "--", NULL};
+    for (int i = 0; ops[i]; i++)
+        if (strcmp(t->text, ops[i]) == 0) return 1;
+    return 0;
+}
+
+/* the same rule as the parser: a `?` after an operand is postfix unless an expression
+   and then a ':' of its own follow; a `!` after an operand is always postfix */
+static void mark_postfix(FTokVec *v) {
+    for (int i = 1; i < v->len; i++) {
+        FTok *t = &v->items[i], *p = &v->items[i - 1];
+        int after = valueish(p) || p->angle == 2;
+        if (strcmp(t->text, "!") == 0) {
+            t->postfix = after && !t->newlines;
+            continue;
+        }
+        if (strcmp(t->text, "?") != 0 || !after) continue;
+        FTok *n = i + 1 < v->len ? &v->items[i + 1] : NULL;
+        /* fn?(A) -> R, an optional closure type */
+        if (p->kind == F_WORD && strcmp(p->text, "fn") == 0 && n && strcmp(n->text, "(") == 0) {
+            t->postfix = 2;
+            continue;
+        }
+        if (!expr_starts(n)) {
+            t->postfix = 1;
+            continue;
+        }
+        int depth = 0, pending = 0, colon = 0;
+        for (int j = i + 1; j < v->len && !colon; j++) {
+            const char *x = v->items[j].text;
+            /* Point{ ... } inside the middle operand is a literal; a `{` after `)` opens a body */
+            int literal = !strcmp(x, "{") && (v->items[j - 1].kind == F_WORD || v->items[j - 1].angle == 2);
+            if (!strcmp(x, "(") || !strcmp(x, "[") || v->items[j].angle == 1 || literal) depth++;
+            else if (!strcmp(x, ")") || !strcmp(x, "]") || !strcmp(x, "}") || v->items[j].angle == 2) {
+                if (--depth < 0) break;
+            } else if ((!strcmp(x, ";") || !strcmp(x, "{")) && depth == 0) {
+                break;
+            } else if (!strcmp(x, "?") && depth == 0 && j + 1 < v->len && expr_starts(&v->items[j + 1])) {
+                pending++;
+            } else if (!strcmp(x, ":") && depth == 0) {
+                if (!pending) colon = 1;
+                else pending--;
+            }
+        }
+        t->postfix = !colon;
+    }
+}
+
 static int binary_op(const char *s) {
     static const char *const bin[] = {"=", "==", "!=", "<", ">", "<=", ">=", "+", "-", "*", "/", "%", "&&", "||",
                                       "&", "|", "^", "<<", ">>", "|>", "+=", "-=", "*=", "/=", "%=", "&=",
-                                      "|=", "^=", "<<=", ">>=", "=>", NULL};
+                                      "|=", "^=", "<<=", ">>=", "=>", "??", NULL};
     for (int i = 0; bin[i]; i++)
         if (strcmp(s, bin[i]) == 0) return 1;
     return 0;
@@ -172,7 +228,7 @@ static int space_between(const FTok *p, const FTok *t, const FTok *n, LineState 
     if (maybe_unary && (!p || !valueish(p)) && !(p && (is(t, "++") || is(t, "--")) && valueish(p)))
         ls->unary_prev = 1;
     if (is(t, "(")) {
-        if (ls->depth < 32) ls->fnparen[ls->depth] = p && is(p, "fn");
+        if (ls->depth < 32) ls->fnparen[ls->depth] = p && (is(p, "fn") || p->postfix == 2);
         ls->depth++;
     } else if (is(t, ")")) {
         if (ls->depth > 0) ls->depth--;
@@ -197,9 +253,11 @@ static int space_between(const FTok *p, const FTok *t, const FTok *n, LineState 
     if (is(t, ")") || is(t, "]")) return 0;
     /* `{ .x = 1, .y = 2 }`: a designator, not member access */
     if (is(t, ".") && (is(p, "{") || is(p, ","))) return 1;
-    if (is(t, ".") || is(t, "->") || is(t, "::") || is(t, "..") || is(t, "..=") || is(t, "...")) return is(t, "...") && is(p, ",");
-    if (is(p, ".") || is(p, "->") || is(p, "::") || is(p, "(") || is(p, "[") || is(p, "@") || is(p, "..") ||
-        is(p, "..=") || is(p, "!") || is(p, "~"))
+    if (is(t, ".") || is(t, "?.") || is(t, "->") || is(t, "::") || is(t, "..") || is(t, "..=") || is(t, "..."))
+        return is(t, "...") && is(p, ",");
+    if (t->postfix) return 0;
+    if (is(p, ".") || is(p, "?.") || is(p, "->") || is(p, "::") || is(p, "(") || is(p, "[") || is(p, "@") || is(p, "..") ||
+        is(p, "..=") || (is(p, "!") && !p->postfix) || is(p, "~"))
         return 0;
     if (was_unary) return 0;
     if (is(p, ",")) return cfg->space_after_comma;
@@ -214,6 +272,7 @@ static int space_between(const FTok *p, const FTok *t, const FTok *n, LineState 
         return 0;
     }
     if (is(t, "(")) {
+        if (p->postfix) return 0;
         if (word_in(p, paren_words)) return cfg->space_after_keyword;
         if (p->kind == F_WORD || is(p, ")") || is(p, "]")) return 0;
         return 1;
@@ -259,6 +318,7 @@ static int space_between(const FTok *p, const FTok *t, const FTok *n, LineState 
 char *fmt_source(const char *src, const MoxyConfig *cfg) {
     FTokVec toks = scan(src);
     mark_angles(&toks);
+    mark_postfix(&toks);
     Buf out = {0};
     int depth = 0, parens = 0;
     LineState ls = {0};

@@ -45,6 +45,13 @@ int alias_type_at(Token *t) {
     case T_IDENT: case P_STAR: case P_RPAREN: case P_COMMA: case P_GT: case P_SHR: case P_LBRACKET:
     case P_RBRACKET: case K_CONST: case K_VOLATILE: case K_RESTRICT:
         return 1;
+    case P_QUESTION:
+        /* `u8? x = ...`, `u8?[]`, `Pair<u8?>`; not `u8 ? a : b` */
+        switch (t[2].kind) {
+        case T_IDENT: return t[3].kind == P_ASSIGN || t[3].kind == P_SEMI || t[3].kind == P_COMMA || t[3].kind == P_RPAREN;
+        case P_LBRACKET: case P_COMMA: case P_GT: case P_SHR: case P_RPAREN: return 1;
+        default: return 0;
+        }
     default:
         return 0;
     }

@@ -1,0 +1,100 @@
+// a T? reads as T where the compiler proved it isn't null: checks, early returns,
+// && and ||, ?:, loops, and storing a non-null value; any other assignment ends it
+ref struct Node { int v; Node? next; }
+
+Node? make(int v) { return v > 0 ? Node{ .v = v } : null; }
+
+int len(Node? head) {
+    int n = 0;
+    Node? cur = head;
+    while (cur != null) {
+        n++;
+        cur = cur.next;
+    }
+    return n;
+}
+
+int sum(Node? head) {
+    int s = 0;
+    for (Node? p = head; p != null; p = p.next) s += p.v;
+    return s;
+}
+
+int first(Node? n) {
+    if (n == null) return -1;
+    return n.v;
+}
+
+int both(Node? a, Node? b) {
+    if (a == null || b == null) return 0;
+    return a.v + b.v;
+}
+
+int pick(Node? a) { return a != null && a.v > 2 ? a.v : 0; }
+
+int fill(Node? a) {
+    if (a == null) { a = Node{ .v = 9 }; }
+    return a.v;
+}
+
+int deep(Node? n) {
+    if (n == null || n.next == null) return 0;
+    Node? second = n.next;
+    if (second == null) return 0;
+    return second.v;
+}
+
+int retry(int start) {
+    Node? got = make(start);
+    int tries = 0;
+    while (got == null) {
+        tries++;
+        got = make(start + tries);
+    }
+    return got.v * 10 + tries;
+}
+
+int counted(Node? n) {
+    int k = 0;
+    do {
+        k++;
+        if (n == null) break;
+        n = n.next;
+    } while (n != null);
+    return k;
+}
+
+int value(int? x) {
+    if (x != null) return x * 2;
+    return 0;
+}
+
+int falls(int? x) {
+    if (!(x != null)) return -1;
+    return x;
+}
+
+void main() {
+    Node a = Node{ .v = 1, .next = Node{ .v = 2, .next = Node{ .v = 3 } } };
+    print(len(a), sum(a), len(null));
+    print(first(make(5)), first(make(0)));
+    print(both(make(1), make(2)), both(make(1), null));
+    print(pick(make(3)), pick(make(1)), pick(null));
+    print(fill(null), fill(make(4)));
+    print(value(21), value(null), falls(3), falls(null));
+    print(deep(a), deep(make(1)), retry(-2), counted(a), counted(null));
+    Node? m = make(7);
+    if (m) print("truthy", m.v);
+    int? q = 4;
+    print(q + 1);
+    q = null;
+    print(q ?? 100);
+    switch (a.v) {
+    case 1:
+        if (m == null) break;
+        print("case", m.v);
+        break;
+    default:
+        break;
+    }
+}

@@ -22,8 +22,12 @@ static void bind(Node *arm, int i, Type *t) {
     scope_declare(cur_scope, s);
 }
 
+/* each arm is reached from the match, not from the arm before it */
 static void arm_body(Node *arm) {
+    narrow_kill_assigned(arm->a);
+    int mark = narrow_mark();
     check_stmt(arm->a);
+    narrow_reset(mark);
 }
 
 static int variant_index(Type *e, Node *v) {
@@ -113,10 +117,10 @@ static void match_result(Node *n, Type *t) {
         } else if (strcmp(name, "Err") == 0) {
             err = 1;
             arm->op = 1;
-            if (arm->list.len > 1) diag_error(arm->loc, "Err binds one message");
-            if (arm->list.len) bind(arm, 0, ty_string);
+            if (arm->list.len > 1) diag_error(arm->loc, "Err binds one error");
+            if (arm->list.len) bind(arm, 0, type_err(u));
         } else {
-            diag_error(arm->loc, "patterns for a Result are Ok(value), Err(message) and _");
+            diag_error(arm->loc, "patterns for a Result are Ok(value), Err(error) and _");
         }
         arm_body(arm);
         scope_pop();
@@ -163,9 +167,12 @@ static void match_values(Node *n, Type *t) {
 }
 
 void check_match(Node *n) {
-    Type *t = check_expr(&n->a, NULL);
+    Type *t = check_raw(&n->a, NULL);
     Type *u = type_unqual(t);
     switch (u->kind) {
+    case TY_OPT:
+        match_opt(n, t);
+        break;
     case TY_ENUM:
         match_enum(n, t);
         break;

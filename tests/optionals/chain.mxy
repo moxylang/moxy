@@ -1,0 +1,57 @@
+// a?.b reads b only when a isn't null and gives b's type, made optional; a ?? b gives
+// a's value or b, which runs only when a is null
+ref struct User { string name; Address? address; int[] scores; }
+ref struct Address { string city; int? zip; }
+struct Size { int w; int h; }
+
+impl User {
+    string greet(string greeting) { return "\(greeting), \(self.name)"; }
+    void bump() { self.scores.push(1); }
+}
+
+impl Size {
+    int area() { return self.w * self.h; }
+}
+
+int calls;
+string fallback() {
+    calls++;
+    return "nobody";
+}
+
+User? lookup(string name) {
+    if (name == "ann") return User{ .name = "ann", .address = Address{ .city = "Oslo", .zip = 150 } };
+    if (name == "bob") return User{ .name = "bob" };
+    return null;
+}
+
+Size? size_of(int w) { return w > 0 ? Size{ .w = w, .h = 2 } : null; }
+
+void main() {
+    User? ann = lookup("ann");
+    User? bob = lookup("bob");
+    User? nobody = lookup("zed");
+
+    print(ann?.name, nobody?.name);
+    print(ann?.address?.city, bob?.address?.city, nobody?.address?.city);
+    print(ann?.address?.zip, bob?.address?.zip);
+    print(ann?.address?.zip ?? 0, bob?.address?.zip ?? 0);
+    print(ann?.greet("hi"), nobody?.greet("hi"));
+    print(ann?.scores?.len, nobody?.scores?.len);
+
+    ann?.bump();
+    nobody?.bump();
+    print(ann?.scores);
+
+    print(nobody?.name ?? fallback(), ann?.name ?? fallback(), calls);
+    string city = bob?.address?.city ?? ann?.address?.city ?? "nowhere";
+    print(city);
+
+    Size? s = size_of(3);
+    print(s?.area(), size_of(0)?.area(), s?.w);
+
+    int? n = null;
+    int m = n ?? 7;
+    int? k = n ?? null;
+    print(m, k);
+}

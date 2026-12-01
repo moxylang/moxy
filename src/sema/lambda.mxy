@@ -54,6 +54,7 @@ Type *check_lambda(Node *n, Type *expected) {
     ctx->infer_ret = want == NULL;
     FnCtx *saved = cur_fn;
     cur_fn = ctx;
+    int lmark = narrow_mark();
     scope_push(SC_FUNC);
     declare_params(&n->params, ctx);
     if (n->flags & F_EXPRBODY) {
@@ -68,6 +69,7 @@ Type *check_lambda(Node *n, Type *expected) {
         if (!ctx->ret) ctx->ret = ty_void;
     }
     scope_pop();
+    narrow_reset(lmark);
     cur_fn = saved;
     n->id = prog.lambdas.len;
     vec_push(prog.lambdas, n);
@@ -85,10 +87,15 @@ void check_function(Node *fn) {
     Scope *saved_scope = cur_scope;
     cur_fn = ctx;
     cur_scope = sym->members ? sym->members : ns_scope(fn->ns);
+    int narrowing = narrow_fn_begin();
+    int raw = no_narrow;
+    no_narrow = 0;
     scope_push(SC_FUNC);
     declare_params(&fn->params, ctx);
     if ((fn->flags & F_SELF) && fn->params.len && fn->params.items[0].sym) fn->params.items[0].sym->is_self = 1;
     check_block_list(&fn->a->list);
+    narrow_fn_end(narrowing);
+    no_narrow = raw;
     if (ctx->has_goto && ctx->has_cleanup)
         diag_warn(fn->loc, "'%s' uses goto together with managed values or defer; goto skips automatic cleanup",
                   fn->name);

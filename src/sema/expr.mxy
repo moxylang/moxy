@@ -97,10 +97,18 @@ static Type *check_ident(Node *n, Type *expected) {
 }
 
 static Type *check_unary(Node *n) {
-    Type *t = check_expr(&n->a, NULL);
+    Type *t = n->op == P_AMP ? check_raw(&n->a, NULL) : check_expr(&n->a, NULL);
     Type *u = type_unqual(t);
+    if (u->kind == TY_OPT && n->op != P_AMP && n->op != P_BANG) {
+        char *s = type_str(t);
+        diag_error(n->loc, "'%s' is not defined on %s", tok_spell((TokKind)n->op), s);
+        opt_hint(n->a);
+        free(s);
+        return ty_unknown;
+    }
     switch (n->op) {
     case P_MINUS: case P_PLUS:
+        if (u->kind == TY_PARAM && param_has(u, std_iface(IF_NUM))) return t;
         if (!type_is_arith(u) && !type_is_unknownish(u)) {
             char *s = type_str(t);
             diag_error(n->loc, "'%s' needs a number, found %s", tok_spell((TokKind)n->op), s);
@@ -126,7 +134,10 @@ static Type *check_unary(Node *n) {
     case P_AMP: {
         Node *target = n->a;
         while (target->kind == N_CONV) target = target->a;
-        if (target->kind == N_IDENT && target->sym) target->sym->addr_taken = 1;
+        if (target->kind == N_IDENT && target->sym) {
+            target->sym->addr_taken = 1;
+            narrow_kill(target->sym);
+        }
         mark_mutated(target);
         if (target->kind == N_INDEX && type_unqual(target->a->type)->kind == TY_LIST) target->lvalue = 2;
         return type_ptr(t);
@@ -146,21 +157,40 @@ static int variant_path(Node *e) {
     return id->kind == N_IDENT && strstr(id->name, "::") != NULL;
 }
 
+/* T op T, or T op an integer literal, which C converts to T in every instance */
+static int num_operands(Node *n, Type *ua, Type *ub) {
+    if (type_eq(ua, ub)) return 1;
+    Node *lit = ua->kind == TY_PARAM ? n->b : n->a;
+    while (lit->kind == N_UNARY && lit->op == P_MINUS) lit = lit->a;
+    return lit->kind == N_INT;
+}
+
 static Type *check_binary(Node *n) {
-    Type *a = check_expr(&n->a, NULL);
-    int eq = n->op == P_EQ || n->op == P_NE;
-    Type *b = check_expr(&n->b, eq && variant_path(n->b) ? a : NULL);
-    Type *ua = type_unqual(a), *ub = type_unqual(b);
     int op = n->op;
     if (op == P_ANDAND || op == P_OROR) {
+        /* the right side runs only when the left is true (&&) or false (||) */
         check_cond(&n->a);
+        SymList known = {0};
+        narrow_facts(n->a, op == P_ANDAND, &known);
+        narrow_kill_assigned(n->b);
+        int mark = narrow_mark();
+        narrow_push_all(&known);
         check_cond(&n->b);
+        narrow_reset(mark);
+        vec_free(known);
         return ty_bool;
     }
+    int eq = op == P_EQ || op == P_NE;
+    int nulls = eq && (n->a->kind == N_NULL || n->b->kind == N_NULL);
+    Type *a = nulls ? check_raw(&n->a, NULL) : check_expr(&n->a, NULL);
+    Type *b = nulls ? check_raw(&n->b, NULL) : check_expr(&n->b, eq && variant_path(n->b) ? a : NULL);
+    Type *ua = type_unqual(a), *ub = type_unqual(b);
     int cmp = op == P_EQ || op == P_NE || op == P_LT || op == P_GT || op == P_LE || op == P_GE;
     if (ua->kind == TY_PARAM || ub->kind == TY_PARAM) {
         Type *p = ua->kind == TY_PARAM ? ua : ub;
-        int need = op == P_EQ || op == P_NE ? STD_EQ : cmp ? STD_ORD : -1;
+        int arith = op == P_PLUS || op == P_MINUS || op == P_STAR || op == P_SLASH || op == P_PERCENT;
+        int need = op == P_EQ || op == P_NE ? STD_EQ : cmp ? STD_ORD : arith ? IF_NUM : -1;
+        if (need == IF_NUM && num_operands(n, ua, ub) && param_has(p, std_iface(IF_NUM))) return p;
         if (need >= 0 && type_eq(ua, ub) && param_has(p, std_iface(need))) return ty_bool;
         char *as = type_str(a), *bs = type_str(b);
         diag_error(n->loc, "'%s' is not defined between %s and %s", tok_spell((TokKind)op), as, bs);
@@ -181,6 +211,8 @@ static Type *check_binary(Node *n) {
         free(bs);
         return cmp ? ty_bool : ty_unknown;
     }
+    Type *oc = check_opt_compare(n, a, b);
+    if (oc) return oc;
     if (cmp && ua->kind != TY_NULL && ub->kind != TY_NULL) {
         Type *r = check_op_method(n, a, b);
         if (r) return r;
@@ -277,8 +309,22 @@ static int compound_op_base(int op) {
     }
 }
 
+/* the declaration behind an assignment target, for "may be null" warnings */
+static void assign_target(Node *target) {
+    if (target->kind == N_IDENT && target->sym && target->sym->kind == S_VAR) {
+        null_target_at(target->sym->loc, target->sym->name, target->sym->decl && target->sym->decl->kind == N_VAR ? target->sym->decl->tref : NULL);
+        return;
+    }
+    if (target->kind != N_MEMBER || !target->a->type) return;
+    Type *s = type_unqual(target->a->type);
+    if (s->kind == TY_PTR) s = type_unqual(s->base);
+    Node *f = type_field(s, target->name, NULL, NULL);
+    if (f && f->name) null_target_at(f->loc, f->name, f->tref);
+}
+
 static Type *check_assign(Node *n) {
-    Type *t = check_expr(&n->a, NULL);
+    /* x += 1 reads x, so a narrowed x is updated in place and stays narrowed */
+    Type *t = n->op == P_ASSIGN ? check_raw(&n->a, NULL) : check_expr(&n->a, NULL);
     Node *target = n->a;
     if (!is_lvalue(target)) {
         if (target->kind == N_INDEX && type_unqual(target->a->type)->kind == TY_STRING)
@@ -296,11 +342,19 @@ static Type *check_assign(Node *n) {
     }
     mark_mutated(target);
     Type *u = type_unqual(t);
+    Sym *vs = target->kind == N_IDENT ? target->sym : NULL;
     if (n->op == P_ASSIGN) {
-        check_init(&n->b, t);
+        Type *vt = type_unqual(check_init(&n->b, t));
+        assign_target(target);
         coerce(&n->b, t, "assignment");
+        null_target_clear();
+        if (vs) {
+            narrow_kill(vs);
+            if (vt->kind != TY_OPT && vt->kind != TY_NULL && !type_is_unknownish(vt)) narrow_push(vs);
+        }
         return t;
     }
+    if (vs) narrow_kill(vs);
     Type *v = check_expr(&n->b, u->kind == TY_STRING ? ty_string : NULL);
     if (u->kind == TY_STRING) {
         if (n->op != P_PLUSEQ) diag_error(n->loc, "only '+=' works on strings");
@@ -315,19 +369,46 @@ static Type *check_assign(Node *n) {
     }
     int base = compound_op_base(n->op);
     if ((u->kind == TY_PTR) && (base == P_PLUS || base == P_MINUS)) return t;
+    if (u->kind == TY_PARAM && param_has(u, std_iface(IF_NUM)) &&
+        (base == P_PLUS || base == P_MINUS || base == P_STAR || base == P_SLASH || base == P_PERCENT)) {
+        Type *uv = type_unqual(v);
+        if (type_eq(u, uv) || n->b->kind == N_INT) return t;
+    }
     if ((!type_is_arith(u) && !type_is_unknownish(u)) ||
         (!type_is_arith(type_unqual(v)) && !type_is_unknownish(v))) {
         char *ts = type_str(t), *vs = type_str(v);
         diag_error(n->loc, "'%s' is not defined between %s and %s", tok_spell((TokKind)n->op), ts, vs);
+        if (u->kind == TY_OPT) opt_hint(n->a);
+        else if (type_unqual(v)->kind == TY_OPT) opt_hint(n->b);
         free(ts);
         free(vs);
     }
     return t;
 }
 
+/* c ? x : null and c ? x : maybe are optionals when x is a value or a ref struct */
+static Type *unify_opt(Node *n, Type *ua, Type *ub) {
+    Type *o = NULL;
+    if (ua->kind == TY_OPT) o = ua;
+    else if (ub->kind == TY_OPT) o = ub;
+    else {
+        Type *other = ua->kind == TY_NULL ? ub : ub->kind == TY_NULL ? ua : NULL;
+        if (!other) return NULL;
+        int value = type_is_arith(other) || (other->kind == TY_STRUCT && other->decl) || (other->kind == TY_ENUM && !other->simple) ||
+                    other->kind == TY_RESULT || other->kind == TY_DYN;
+        if (!value) return NULL;
+        o = type_opt(other);
+    }
+    coerce(&n->b, o, "conditional branch");
+    coerce(&n->c, o, "conditional branch");
+    return o;
+}
+
 static Type *unify(Node *n, Type *a, Type *b) {
     Type *ua = type_unqual(a), *ub = type_unqual(b);
     if (type_eq(ua, ub)) return a;
+    Type *o = unify_opt(n, ua, ub);
+    if (o) return o;
     if (type_is_arith(ua) && type_is_arith(ub)) return type_common(a, b);
     if (ua->kind == TY_NULL) return b;
     if (ub->kind == TY_NULL) return a;
@@ -371,6 +452,7 @@ static Type *check_index(Node *n) {
         {
             char *s = type_str(t);
             diag_error(n->loc, "cannot index a value of type %s", s);
+            opt_hint(n->a);
             free(s);
         }
         return ty_unknown;
@@ -383,6 +465,11 @@ static Type *check_cast(Node *n) {
     Type *ut = type_unqual(to), *uf = type_unqual(from);
     if (ut->kind == TY_PARAM || uf->kind == TY_PARAM) {
         if (type_eq(ut, uf)) return to;
+        /* between numbers and a Num parameter, a cast means what it means in C for every instance */
+        Type *p = ut->kind == TY_PARAM ? ut : uf, *o = ut->kind == TY_PARAM ? uf : ut;
+        if (param_has(p, std_iface(IF_NUM)) && (type_is_arith(o) || type_is_num(o) ||
+                                                 (o->kind == TY_PARAM && param_has(o, std_iface(IF_NUM)))))
+            return to;
         char *a = type_str(from), *b = type_str(to);
         diag_error(n->loc, "cannot cast %s to %s", a, b);
         diag_hint("a type parameter has no conversions; give it a bound with a method that converts");
@@ -398,6 +485,15 @@ static Type *check_cast(Node *n) {
             return to;
         }
         diag_error(n->loc, "cannot cast to string; use string(value) to format a value");
+        return to;
+    }
+    if ((ut->kind == TY_OPT && !type_opt_ptr(ut)) || (uf->kind == TY_OPT && !type_opt_ptr(uf))) {
+        if (type_eq(ut, uf)) return to;
+        char *a = type_str(from), *b = type_str(to);
+        diag_error(n->loc, "cannot cast %s to %s", a, b);
+        opt_hint(n->a);
+        free(a);
+        free(b);
         return to;
     }
     if (type_is_managed(ut) && !type_eq(ut, uf) && uf->kind != TY_NULL && !type_is_unknownish(uf)) {
@@ -454,11 +550,12 @@ static Type *check_result_ctor(Node *n, Type *expected) {
             coerce(&n->a, ex->base, "Ok value");
         }
     } else {
+        Type *e = type_err(ex);
         if (!n->a) {
-            diag_error(n->loc, "Err(...) needs a message");
+            diag_error(n->loc, type_unqual(e)->kind == TY_STRING ? "Err(...) needs a message" : "Err(...) needs an error value");
         } else {
-            check_expr(&n->a, ty_string);
-            coerce(&n->a, ty_string, "Err message");
+            check_init(&n->a, e);
+            coerce(&n->a, e, type_unqual(e)->kind == TY_STRING ? "Err message" : "Err value");
         }
     }
     return expected;
@@ -504,10 +601,33 @@ static Type *check_inner(Node **slot, Type *expected) {
         n->name = xstrdup("null");
         return check_ident(n, expected);
     }
-    case N_IDENT: return check_ident(n, expected);
+    case N_IDENT: {
+        if (n->builtin == B_HOLE) return n->sym->type;
+        Type *t = check_ident(n, expected);
+        if (!no_narrow && n->sym && n->sym->kind == S_VAR && type_unqual(t)->kind == TY_OPT && narrowed(n->sym)) {
+            /* proved non-null here: read it as its value */
+            n->type = t;
+            Node *u = node_new(N_UNWRAP, n->loc);
+            u->pos = n->pos;
+            u->a = n;
+            u->op = 1;
+            u->builtin = 1;
+            u->type = type_unqual(t)->base;
+            *slot = u;
+            return u->type;
+        }
+        return t;
+    }
     case N_UNARY: return check_unary(n);
     case N_POSTFIX:
         check_expr(&n->a, NULL);
+        if (n->a->type && type_unqual(n->a->type)->kind == TY_OPT) {
+            char *s = type_str(n->a->type);
+            diag_error(n->loc, "'%s' is not defined on %s", tok_spell((TokKind)n->op), s);
+            opt_hint(n->a);
+            free(s);
+            return ty_unknown;
+        }
         if (!is_lvalue(n->a)) diag_error(n->loc, "'%s' needs a variable", tok_spell((TokKind)n->op));
         mark_mutated(n->a);
         return n->a->type;
@@ -515,8 +635,20 @@ static Type *check_inner(Node **slot, Type *expected) {
     case N_ASSIGN: return check_assign(n);
     case N_TERNARY: {
         check_cond(&n->a);
+        SymList pos = {0}, neg = {0};
+        narrow_facts(n->a, 1, &pos);
+        narrow_facts(n->a, 0, &neg);
+        narrow_kill_assigned(n->b);
+        narrow_kill_assigned(n->c);
+        int mark = narrow_mark();
+        narrow_push_all(&pos);
         Type *a = check_expr(&n->b, expected);
+        narrow_reset(mark);
+        narrow_push_all(&neg);
         Type *b = check_expr(&n->c, expected);
+        narrow_reset(mark);
+        vec_free(pos);
+        vec_free(neg);
         if (expected && !type_is_unknownish(expected)) {
             coerce(&n->b, expected, "conditional branch");
             coerce(&n->c, expected, "conditional branch");
@@ -527,9 +659,12 @@ static Type *check_inner(Node **slot, Type *expected) {
     case N_COMMA:
         check_expr(&n->a, NULL);
         return check_expr(&n->b, expected);
-    case N_CALL: return check_call(slot, expected);
+    case N_CALL:
+        if (n->a->kind == N_MEMBER && (n->a->flags & F_OPTCHAIN)) return check_optchain(slot, expected);
+        return check_call(slot, expected);
     case N_INDEX: return check_index(n);
     case N_MEMBER: {
+        if (n->flags & F_OPTCHAIN) return check_optchain(slot, expected);
         Type *folded = NULL;
         int r = reflect_member(slot, &folded);
         if (r == 2) return check_inner(slot, expected);
@@ -608,6 +743,10 @@ static Type *check_inner(Node **slot, Type *expected) {
         diag_error(n->loc, "ranges are only valid in for-in loops");
         return ty_unknown;
     case N_CONV: return n->type;
+    case N_TRY: return check_try(n);
+    case N_UNWRAP: return check_unwrap(n);
+    case N_COALESCE: return check_coalesce(n, expected);
+    case N_OPTCHAIN: return n->type;
     case N_TYPEARG:
         resolve_type(n->tref);
         return ty_unknown;

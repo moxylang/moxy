@@ -15,6 +15,6 @@ void main() {
     Doc d = Doc{};
     d.sections.push(Section{ .doc = d });
     Gen<string> g = Gen<string>{ .value = "x" };
-    print(t.kids[0].parent.name);
+    print(t.kids[0].parent!.name);
     print(d.sections.len);
 }

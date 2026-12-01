@@ -55,7 +55,7 @@ void main() {
     Node<string> a = add(root, "a");
     add(a, "a1");
     add(root, "b");
-    print(size(root), a.parent.value, root.children.len);
+    print(size(root), a.parent!.value, root.children.len);
 
     Tree<double> single = leaf(1.5);
     print(single.value, single.left == null);

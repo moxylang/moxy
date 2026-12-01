@@ -1,0 +1,122 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Postfix `?`. On a Result inside a function returning Result<U, F>, an Err(e) returns
+   Err(conv(e)) and an Ok gives its value. conv is nothing when the error types match,
+   e.into() when E implements Into<F>, and formatting when F is string and E implements
+   Format. On a T? inside a function returning U?, null returns null. */
+
+static char *fn_title(void) {
+    Node *fn = cur_fn->node;
+    if (cur_fn->is_lambda || !fn->name) return xstrdup("this lambda");
+    return xfmt("%s()", fn->name);
+}
+
+/* the error value inside the failure branch, as an expression the conversion can use */
+static Node *err_hole(Node *n, Type *e) {
+    Sym *s = sym_new(S_VAR, "__err", n->loc);
+    s->type = e;
+    s->owner = cur_fn;
+    s->used = 1;
+    Node *hole = node_new(N_IDENT, n->loc);
+    hole->name = xstrdup("__err");
+    hole->sym = s;
+    hole->builtin = B_HOLE;
+    hole->type = e;
+    n->sym = s;
+    return hole;
+}
+
+static void convert_err(Node *n, Type *e, Type *f, Type *ret) {
+    if (type_eq(e, f)) {
+        n->op = TRY_SAME;
+        return;
+    }
+    Node *hole = err_hole(n, e);
+    TypeList args = {0};
+    vec_push(args, f);
+    if (satisfies(e, std_iface(IF_INTO), &args)) {
+        Node *m = node_new(N_MEMBER, n->loc);
+        m->op = P_DOT;
+        m->a = hole;
+        m->name = xstrdup("into");
+        Node *call = node_new(N_CALL, n->loc);
+        call->a = m;
+        n->b = call;
+        check_expr(&n->b, f);
+        coerce(&n->b, f, "error conversion");
+        n->op = TRY_INTO;
+        return;
+    }
+    if (type_unqual(f)->kind == TY_STRING && satisfies(e, std_iface(STD_FORMAT), NULL)) {
+        n->b = wrap_conv(hole, ty_string, CV_TO_STRING);
+        n->op = TRY_FORMAT;
+        return;
+    }
+    char *es = type_str(e), *fs = type_str(f), *rs = type_str(ret), *fn = fn_title();
+    diag_error(n->loc, "'?' can't convert the error type %s to %s, which %s returns (%s)", es, fs, fn, rs);
+    diag_hint("implement Into<%s> for %s: impl Into<%s> for %s { %s into() { ... } }", fs, es, fs, es, fs);
+    free(es);
+    free(fs);
+    free(rs);
+    free(fn);
+}
+
+/* `?` on an operand already checked as t */
+Type *try_typed(Node *n, Type *t) {
+    n->builtin = 1;
+    Type *u = type_unqual(t);
+    if (type_is_unknownish(u)) return ty_unknown;
+    if (u->kind != TY_RESULT && u->kind != TY_OPT) {
+        char *s = type_str(t);
+        diag_error(n->loc, "'?' needs a Result or an optional; this is %s", s);
+        free(s);
+        return t;
+    }
+    Type *val = u->base;
+    if (!cur_fn) {
+        diag_error(n->loc, "'?' returns from a function; it can only be used inside one");
+        return val;
+    }
+    if (cur_fn->in_defer) {
+        diag_error(n->loc, "'?' can't return from inside defer");
+        return val;
+    }
+    if (cur_fn->is_lambda && cur_fn->infer_ret && !cur_fn->ret) {
+        diag_error(n->loc, "'?' in a lambda needs its return type known");
+        diag_hint("pass the lambda where its type is declared, as in fn(string) -> Result<int>");
+        return val;
+    }
+    Type *ret = cur_fn->ret;
+    Type *ru = type_unqual(ret);
+    char *fn = fn_title();
+    if (u->kind == TY_RESULT) {
+        if (!ru || ru->kind != TY_RESULT) {
+            char *rs = type_str(ret);
+            diag_error(n->loc, "'?' on a Result needs the function to return a Result; %s returns %s", fn, rs);
+            diag_hint("handle the error here with match, or use .unwrap_or(...)");
+            free(rs);
+        } else {
+            convert_err(n, type_err(u), type_err(ru), ret);
+        }
+    } else {
+        if (!ru || ru->kind != TY_OPT) {
+            char *rs = type_str(ret);
+            diag_error(n->loc, "'?' on an optional needs the function to return an optional; %s returns %s", fn, rs);
+            diag_hint("give a fallback with ??, or check it with if (x != null)");
+            free(rs);
+        } else {
+            n->op = TRY_OPT;
+        }
+    }
+    free(fn);
+    return type_unqual(val)->kind == TY_VOID ? ty_void : val;
+}
+
+Type *check_try(Node *n) {
+    if (n->builtin) return n->type;
+    Type *t = check_raw(&n->a, NULL);
+    return try_typed(n, t);
+}

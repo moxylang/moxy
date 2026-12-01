@@ -41,7 +41,15 @@ int coerce(Node **slot, Type *to, const char *what) {
     if (!to || !from) return 1;
     Type *t = type_unqual(to), *f = type_unqual(from);
     if (t->kind == TY_UNKNOWN || type_eq(t, f)) return 1;
+    int o = coerce_opt(slot, to, what);
+    if (o >= 0) return o;
     if (t->kind == TY_DYN) return dyn_convert(slot, to, what);
+    /* an integer literal becomes any Num type: T total = 0; */
+    if (t->kind == TY_PARAM && param_has(t, std_iface(IF_NUM))) {
+        Node *lit = n;
+        while (lit->kind == N_UNARY && lit->op == P_MINUS) lit = lit->a;
+        if (lit->kind == N_INT) return 1;
+    }
     switch (t->kind) {
     case TY_STRING:
         if (f->kind == TY_NULL) return 1;
@@ -117,6 +125,8 @@ int coerce(Node **slot, Type *to, const char *what) {
     char *ts = type_str(to), *fs = type_str(from);
     diag_error(n->loc, "%s: expected %s, found %s", what, ts, fs);
     if (t->kind == TY_STRING && type_is_arith(f)) diag_hint("convert with string(value) or use \"\\(value)\"");
+    if (t->kind == TY_PARAM && type_is_arith(f) && param_has(t, std_iface(IF_NUM)))
+        diag_hint("only integer literals become %s by themselves", t->name);
     free(ts);
     free(fs);
     return 0;
@@ -134,6 +144,9 @@ int is_lvalue(Node *n) {
         return n->builtin == B_NONE;
     case N_COMPOUND:
         return 1;
+    case N_UNWRAP:
+        /* a narrowed variable: its value is stored in place */
+        return n->op == 1 && is_lvalue(n->a);
     default:
         return n->type && type_is_unknownish(n->type) && n->kind == N_CALL;
     }
@@ -144,6 +157,9 @@ static Sym *root_sym(Node *n) {
         switch (n->kind) {
         case N_IDENT:
             return n->sym;
+        case N_UNWRAP:
+            n = n->a;
+            continue;
         case N_MEMBER:
             if (n->op == P_ARROW) return NULL;
             if (n->a->type && type_unqual(n->a->type)->kind == TY_STRUCT && type_unqual(n->a->type)->is_ref)
@@ -191,6 +207,11 @@ Type *check_cond(Node **slot) {
     } else if (u->kind == TY_RESULT) {
         diag_error((*slot)->loc, "a Result cannot be used as a condition");
         diag_hint("use .is_ok() or match on it");
+    } else if (u->kind == TY_OPT && !type_opt_ptr(u)) {
+        char *s = type_str(t);
+        diag_error((*slot)->loc, "an optional %s cannot be used as a condition", s);
+        diag_hint("compare it with null: if (x != null)");
+        free(s);
     } else if (u->kind == TY_PARAM) {
         diag_error((*slot)->loc, "a value of type parameter %s cannot be used as a condition", u->name);
     } else if (u->kind == TY_DYN) {

@@ -1,0 +1,12 @@
+load done a
+Ok(24)
+load done b
+Err(AppError::Parse(ParseError::BadDigit('x', 0)))
+load done missing
+Err(AppError::Io(IoError { path: "missing", code: 2 }))
+Ok(42) Err("ParseError::Empty") Err("ParseError::BadDigit('x', 1)")
+Ok(3) Err(ParseError::BadDigit('q', 0))
+ok 7
+empty
+9 true ParseError::BadDigit('z', 0)
+2

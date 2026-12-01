@@ -1,0 +1,48 @@
+// T? works for type parameters: a value T gets a tag, a ref struct T stays a pointer
+ref struct Tree<T: Ord> { T value; Tree<T>? left; Tree<T>? right; }
+ref struct Item { string name; }
+
+T? first<T>(T[] xs) {
+    if (xs.len == 0) return null;
+    return xs[0];
+}
+
+T? find<T>(T[] xs, fn(T) -> bool want) {
+    for x in xs {
+        if (want(x)) return x;
+    }
+    return null;
+}
+
+T or<T>(T? x, T fallback) { return x ?? fallback; }
+
+Tree<T> insert<T: Ord>(Tree<T>? t, T v) {
+    if (t == null) return Tree<T>{ .value = v };
+    if (v < t.value) t.left = insert(t.left, v);
+    else t.right = insert(t.right, v);
+    return t;
+}
+
+T? smallest<T: Ord>(Tree<T>? t) {
+    if (t == null) return null;
+    Tree<T>? l = t.left;
+    if (l == null) return t.value;
+    return smallest(l);
+}
+
+void main() {
+    int[] none = [];
+    print(first([3, 4]), first(none));
+    print(first(["a"]), find([1, 5, 9], (int x) => x > 4), find([1, 2], (int x) => x > 4));
+    Item[] items = [Item{ .name = "pen" }, Item{ .name = "cup" }];
+    Item? cup = find(items, (Item i) => i.name == "cup");
+    print(cup?.name, find(items, (Item i) => i.name == "mug")?.name);
+    print(or(first(none), -1), or(first([8]), -1));
+
+    Tree<int>? t = null;
+    for x in [5, 2, 8, 1, 9] { t = insert(t, x); }
+    print(smallest(t), smallest<int>(null));
+    Tree<string>? words = null;
+    for w in ["pear", "apple", "fig"] { words = insert(words, w); }
+    print(smallest(words));
+}

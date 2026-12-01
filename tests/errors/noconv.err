@@ -1,0 +1,3 @@
+'?' can't convert the error type Raw to Wrapped, which wrap() returns (Result<int, Wrapped>)
+implement Into<Wrapped> for Raw: impl Into<Wrapped> for Raw { Wrapped into() { ... } }
+Err value: expected Kind, found string

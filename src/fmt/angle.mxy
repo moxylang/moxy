@@ -7,7 +7,7 @@
 
 static int angle_token(const FTok *t) {
     if (t->kind == F_WORD) return 1;
-    static const char *const ok[] = {",", "*", "[", "]", "::", "(", ")", "->", ":", "+", "<", ">", ">>", NULL};
+    static const char *const ok[] = {",", "*", "[", "]", "::", "(", ")", "->", ":", "+", "<", ">", ">>", "?", NULL};
     for (int i = 0; ok[i]; i++)
         if (strcmp(t->text, ok[i]) == 0) return 1;
     return 0;

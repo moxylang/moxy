@@ -1,0 +1,43 @@
+// x? on a T? inside a function returning U? returns null early, running defers and
+// releasing what the function holds, like return
+ref struct Conf { map[string, string] values; Conf? parent; }
+
+string? get(Conf c, string key) {
+    if (c.values.has(key)) return c.values[key];
+    Conf? p = c.parent;
+    if (p == null) return null;
+    return get(p, key);
+}
+
+int? port(Conf c) {
+    string text = get(c, "port")?;
+    Result<long> n = text.to_int();
+    if (n.is_err()) return null;
+    return (int)n.unwrap();
+}
+
+string? describe(Conf c) {
+    string[] parts = [];
+    defer print("described", parts.len);
+    parts.push(get(c, "host")?);
+    parts.push("\(port(c)?)");
+    return parts.join(":");
+}
+
+int? add(int? a, int? b) { return a? + b?; }
+
+Conf? root_of(Conf c) {
+    Conf? p = c.parent?;
+    return root_of(p!) ?? p;
+}
+
+void main() {
+    Conf base = Conf{ .values = {"host": "example.org", "port": "80"} };
+    Conf child = Conf{ .values = {"port": "8080"}, .parent = base };
+    Conf lone = Conf{ .values = {"port": "x"} };
+    print(port(base), port(child), port(lone));
+    print(describe(child));
+    print(describe(lone));
+    print(add(1, 2), add(1, null), add(null, 2));
+    print(root_of(child) == base, root_of(base) == null);
+}

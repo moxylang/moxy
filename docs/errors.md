@@ -22,7 +22,7 @@ The path is relative to the current directory, and errors inside included files 
 
 **Runtime errors.** Bounds and key checks happen at run time and stop the program with a *panic* (exit code 101). A failed `assert` exits with code 1. See [Runtime panics](#runtime-panics).
 
-In the messages below, `<name>`, `<type>` and `<n>` stand for the actual values. Types are written in Moxy syntax: `int[]`, `map[string, int]`, `Result<int>`, `fn(int) -> int`.
+In the messages below, `<name>`, `<type>` and `<n>` stand for the actual values. Types are written in Moxy syntax: `int[]`, `map[string, int]`, `Result<int>`, `Result<int, ParseError>`, `Node?`, `fn(int) -> int`.
 
 ## Lexing and includes
 
@@ -83,7 +83,9 @@ print(x)           // fine
 | `'auto' declarations need an initializer` | `auto x;` |
 | `cannot infer a type from null`, `cannot infer a type for '<name>'` | `auto x = null;` |
 | `'weak' is only allowed on struct fields` (also `'unowned'`, `'strong'`) | |
-| `weak fields must hold a ref struct` (also `unowned`, `strong`) | `weak Point p;` where `Point` is a value struct |
+| `weak fields must hold a ref struct` (also `unowned`, `strong`) | `weak Point p;` where `Point` is a value struct; `weak Node? p;` is fine |
+| `void can't be optional`, `a C array can't be optional; use a list (T[]) instead` | `void?`, `int buf[4]?` |
+| `a Result's error type can't be void` | `Result<int, void>` |
 | `unowned fields are only allowed in ref structs` | `unowned` in a plain `struct` |
 | `unions cannot hold managed values like strings, lists or maps` | use a Moxy `enum` with payloads instead |
 | `ref unions are not supported` | |
@@ -112,7 +114,7 @@ print(x)           // fine
 | `cannot cast <type> to <type>` | casts between managed types, or from a managed type to a plain one |
 | `cannot cast to string; use string(value) to format a value` | `(string)42` |
 | `the branches of '?:' have different types: <type> and <type>` | |
-| `a void value cannot be used as a condition`, `a list cannot be used as a condition` (+ help: use `.is_empty()`), `a Result cannot be used as a condition`, `a struct value cannot be used as a condition` | |
+| `a void value cannot be used as a condition`, `a list cannot be used as a condition` (+ help: use `.is_empty()`), `a Result cannot be used as a condition`, `a struct value cannot be used as a condition`, `an optional <type> cannot be used as a condition` (+ help: compare it with null) | `if (x)` works on an optional `ref struct`, closure or pointer, not on an `int?` |
 | `cannot infer the element type of an empty list` | `auto xs = [];`; write `int[] xs = [];` |
 | `cannot infer the type of this initializer` | a `{...}` where no type is known |
 | `map literals need 'key: value' entries` | `map[string, int] m = {1, 2};` |
@@ -126,6 +128,25 @@ print(x)           // fine
 | `unknown name 'A::B'`, `unknown function 'A::B'` | a path that resolves to nothing |
 | `cannot interpolate a void value`, `cannot print a void value`, `cannot convert a void value to a string` | |
 | `ranges are only valid in for-in loops` | `int[] r = 0..5;` |
+
+### Optionals
+
+| Message | Cause |
+|---|---|
+| `<context>: expected <T>, found <T>?, which may be null` (+ help: check it with `if (x != null)`, or use `?.`, `??` or `!`) | a `T?` used where a `T` is needed, outside any check that narrows it |
+| `<T>? may be null; it has no '<name>'` | `x.name` or `x.m()` on an optional; check it, or write `x?.name` or `x!.name`. For a `weak` field the help suggests `!`, `?.` or a local copy |
+| `'<op>' is not defined on <T>?`, `cannot index a value of type <T>?`, `<name> is not callable (type <T>?)` | arithmetic, `[i]` or a call on an optional |
+| `'!' needs an optional value; this is <type>, which is never null` | `x!` on a value type that isn't optional |
+| `'??' needs an optional on its left; <type> is never null` | |
+| `'?.' needs an optional on its left; <type> is never null` (+ help: use `.`) | |
+| `cannot cast <T>? to <U>` | casts don't unwrap optionals with a tag; use `!` or a check |
+| `<context>: expected <T>?, found <U>?` | optionals of unrelated types; number optionals (`i32?` to `long?`) convert |
+| `patterns for an optional are Some(value), None and _`, `Some binds one value`, `None binds nothing` | |
+| `match is not exhaustive; missing None` / `Some(...)` / `Some and None` | |
+| warning `'<name>' may be null, but <Type> is not optional` (+ note where null comes from, + help `make it optional: <Type>? <name>`) | a non-optional `ref struct` declaration that can hold null: `Node n = null;`, `Node n;`, a literal that leaves a `Node` field out, `return null;` from a function returning `Node`, `null` for a `Node` parameter, or a `Node?` stored in a `Node`. A warning in 0.4, an error from 0.5. The language server offers the fix |
+| warning `a value that may be null is used as a non-optional <Type>` | the same, where Moxy can't point at a declaration |
+
+Narrowing ends at an assignment, so `if (n != null) { n = find(); print(n.name); }` reports `may be null` at `n.name`; a loop that assigns the variable checks its body as if the variable had just been assigned.
 
 **Warning** `'<name>' is not declared in Moxy code; assuming it comes from C` (+ help: `did you mean '<other>'?`) appears when an unknown name is one or two edits away from a Moxy name. If it really is a C name you can ignore it; otherwise it's almost always a typo.
 
@@ -152,7 +173,9 @@ print(x)           // fine
 |---|---|
 | `<type> does not implement <Iface>` (+ note: required by the bound `T: <Iface>` on `<generic>`) | a generic's argument doesn't meet a bound; the help suggests the impl or the bound to add |
 | `<T> has no method '<name>'` (+ help: add a bound that declares it) | a method on a type parameter that none of its bounds declares |
-| `'<op>' is not defined between <T> and <T>` | `==` needs `Eq`, `<` needs `Ord` on a type parameter; other operators don't apply |
+| `'<op>' is not defined between <T> and <T>` (+ help: add `Eq`, `Ord` or `Num` to the bounds) | `==` needs `Eq`, `<` needs `Ord`, `+ - * / %` need `Num` on a type parameter; with `Num`, the other operand must be a `T` or an integer literal |
+| `Num is built in: only the integer and floating-point types implement it` | `impl Num for Point` |
+| `dyn Num has no methods to call; Num only allows arithmetic in generic code` | |
 | `impl <Iface> for <type> is missing method '<name>'` | a required method isn't in the impl |
 | `method '<name>' doesn't match interface <Iface>: expected <sig>, found <sig>` | |
 | `'<name>' is not a method of interface <Iface>` | an impl of an interface has an extra method |
@@ -179,7 +202,14 @@ print(x)           // fine
 | `<Enum>::<V> takes <n> value(s), got <n>` | constructor arity |
 | `<Enum>::<V> carries <n> value(s); pass them in parentheses` | `Shape::Circle` without its payload |
 | `Ok(...) needs a Result<T> context` (+ help) | `auto r = Ok(5);`; give `r` a type or return it from a `Result` function |
-| `Ok(...) needs a value`, `Ok() of Result<void> takes no value`, `Err(...) needs a message` | |
+| `Ok(...) needs a value`, `Ok() of Result<void> takes no value`, `Err(...) needs a message`, `Err(...) needs an error value` | |
+| `Err value: expected <E>, found <type>` | an `Err` of the wrong type for `Result<T, E>` |
+| `'?' on a Result needs the function to return a Result; <f>() returns <type>` (+ help) | `?` returns early, so the function must return a `Result` |
+| `'?' on an optional needs the function to return an optional; <f>() returns <type>` (+ help: give a fallback with `??`) | |
+| `'?' can't convert the error type <E> to <F>, which <f>() returns (<type>)` (+ help: `impl Into<F> for E { F into() { ... } }`) | the errors differ, `E` doesn't implement `Into<F>`, and `F` isn't `string` (or `E` can't be formatted) |
+| `'?' needs a Result or an optional; this is <type>` | |
+| `'?' can't return from inside defer`, `'?' returns from a function; it can only be used inside one` | |
+| `'?' in a lambda needs its return type known` (+ help) | a lambda whose return type is inferred |
 | `this function must return a value` | `return;` in a non-void function |
 | `a void function cannot return a value` | |
 
@@ -193,8 +223,8 @@ print(x)           // fine
 | `cannot match on a value of type <type>` | e.g. structs or lists |
 | `pattern '<path>' does not belong to <Enum>` | `Color::Red` used to match a `Shape` |
 | `<Enum>::<V> carries <n> value(s), the pattern binds <n>` | too many bindings |
-| `patterns for a Result are Ok(value), Err(message) and _` | |
-| `Ok binds one value`, `Err binds one message` | |
+| `patterns for a Result are Ok(value), Err(error) and _` | |
+| `Ok binds one value`, `Err binds one error` | |
 | `pattern of type <type> cannot match <type>`, `this pattern does not fit a value of this type` | |
 | warning `<Enum>::<V> is matched more than once` | |
 | warning `unreachable match arm after '_'` | |
@@ -250,9 +280,9 @@ panic: index 10 out of range for list of length 3
 | `pop from an empty list` | |
 | `key <key> not found in map` | `m[k]` or `m.get(k)` with a missing key; use `get_or` or `has` |
 | `string index <i> out of range (length <n>)`, `string slice [<a>, <b>) out of range (length <n>)` | |
-| `unwrap of Err: <message>` | `r.unwrap()` on an error |
+| `unwrap of Err: <message>` | `r.unwrap()` on an error; a typed error is formatted as `print` would |
+| `unwrapped a null <type>?` | `x!` when `x` is null, including a `weak` field whose object is gone |
 | `call of a null closure` | calling an unset `fn(...)` variable |
-| `read through a dead weak reference` | `n.parent.name` after the parent was freed |
 | `read through a dead unowned reference` | reading an `unowned` field after its object was freed (debug builds only) |
 | `call through an empty dyn value` | calling a method on a `dyn` variable that was never given a value |
 | `await on a null future` | |

@@ -116,6 +116,10 @@ static int target_ok(Impl *im) {
                            "use a ref struct for resources that must be released once");
         return 0;
     }
+    if (im->iface && im->iface->std == IF_NUM) {
+        diag_error(n->loc, "Num is built in: only the integer and floating-point types implement it");
+        return 0;
+    }
     if (im->iface && im->iface->std != IF_USER && im->iface->std != IF_INTO) {
         int user = (u->kind == TY_STRUCT && u->decl && !u->is_union) || (u->kind == TY_ENUM && u->decl);
         if (!user) {

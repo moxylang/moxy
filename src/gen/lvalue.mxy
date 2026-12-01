@@ -36,6 +36,10 @@ char *gen_lvalue(Node *n, Ctx *c) {
         }
         return xfmt("%s[%s]", gen_value(n->a, c), gen_value(n->b, c));
     }
+    case N_UNWRAP:
+        /* a narrowed read: the optional's own storage */
+        if (n->op == 1) return type_opt_ptr(n->a->type) ? gen_lvalue(n->a, c) : xfmt("%s.val", gen_lvalue(n->a, c));
+        break;
     case N_MEMBER: {
         if (is_ref_or_ptr(n->a->type) || n->op == P_ARROW) return xfmt("%s->%s", gen_deref_base(n->a, c), n->name);
         Type *u = type_unqual(n->a->type);
@@ -185,6 +189,8 @@ CExpr gen_assign(Node *n, Ctx *c) {
     }
     char *lv = gen_lvalue(target, c);
     char *v = gen_value(n->b, c);
+    char *fm = float_mod(n, lv, v);
+    if (fm) return bor(fm);
     char *checked = arith_assign(n, lv, v);
     if (checked) return bor(checked);
     return bor(xfmt("(%s %s %s)", lv, tok_spell((TokKind)n->op), v));

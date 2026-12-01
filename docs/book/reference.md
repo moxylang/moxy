@@ -1,6 +1,6 @@
 # Moxy language reference
 
-Moxy is C11 plus a small set of additions: managed strings, lists and maps, tagged enums with `match`, `Result` error values, closures, futures, namespaces, `defer`, and automatic memory management. Any C you write inside a `.mxy` file means what it means in C. This reference covers what Moxy adds and how it interacts with C.
+Moxy is C11 plus a small set of additions: managed strings, lists and maps, tagged enums with `match`, optionals (`T?`), `Result` error values, closures, futures, namespaces, `defer`, and automatic memory management. Any C you write inside a `.mxy` file means what it means in C. This reference covers what Moxy adds and how it interacts with C.
 
 - [Lexical structure](#lexical-structure)
 - [Types](#types)
@@ -11,6 +11,7 @@ Moxy is C11 plus a small set of additions: managed strings, lists and maps, tagg
 - [Expressions](#expressions)
 - [Statements](#statements)
 - [Pattern matching](#pattern-matching)
+- [Optionals](#optionals)
 - [Errors and Result](#errors-and-result)
 - [Built-ins and methods](#built-ins-and-methods)
 - [Closures](#closures)
@@ -28,7 +29,7 @@ Memory management has its own chapter: [memory.md](memory.md).
 
 **Reserved words**: every C11 keyword, plus `bool`, `true` and `false` (keywords in C23 too). `string` and `null` are the string type and the null pointer, but they can also name a variable, parameter, field or function, as they can in C.
 
-**Contextual words**: `match`, `in`, `defer`, `await`, `namespace`, `using`, `ref`, `weak`, `unowned`, `strong`, `fn`, `map`, `Result`, `Future`, `Ok`, `Err`, `impl`, `interface`, `dyn`, `self` and `Self` have meaning only in their own syntax. They remain valid identifiers elsewhere, so C code that uses `map`, `in` or `match` as variable names keeps compiling.
+**Contextual words**: `match`, `in`, `defer`, `await`, `namespace`, `using`, `ref`, `weak`, `unowned`, `strong`, `fn`, `map`, `Result`, `Future`, `Ok`, `Err`, `Some`, `None`, `impl`, `interface`, `dyn`, `self` and `Self` have meaning only in their own syntax. They remain valid identifiers elsewhere, so C code that uses `map`, `in` or `match` as variable names keeps compiling.
 
 **Literals**
 
@@ -84,8 +85,11 @@ Explicit forms, on every integer type (`char` through `unsigned long long` and t
 |---|---|
 | `x.wrapping_add(y)`, `wrapping_sub`, `wrapping_mul` | the result modulo 2<sup>bits</sup>: with `i8 x = 127`, `x.wrapping_add(1)` is `-128` |
 | `x.saturating_add(y)`, `saturating_sub`, `saturating_mul` | the result clamped to the type's range: with `u8 b = 250`, `b.saturating_add(10)` is `255` |
+| `x.checked_add(y)`, `checked_sub`, `checked_mul` | a [`T?`](#optionals): the result, or `null` when it doesn't fit: with `i8 x = 100`, `x.checked_mul(2)` is `null` |
 
-`y` converts to `x`'s type first. `checked_add` and friends need optionals (`T?`) and are not available yet.
+`y` converts to `x`'s type first.
+
+`%` on floating-point operands is C's `fmod` (C has no `%` for them): `7.5 % 2` is `1.5`.
 
 ### `bool`
 
@@ -134,9 +138,13 @@ int z = ages.get_or("zed", 0);   // default instead of panic
 if (ages.has("grace")) { ... }
 ```
 
-### `Result<T>`
+### Optionals: `T?`
 
-A success value of type `T` or an error message. See [Errors and Result](#errors-and-result).
+A `T` or `null`. `int?`, `Node?`, `string[]?`, `Pair<int, string>?`. A `T?` can't be used as a `T` until the compiler knows it isn't null. See [Optionals](#optionals).
+
+### `Result<T, E>`
+
+A success value of type `T` or an error of type `E`; `Result<T>` is `Result<T, string>`, an error message. See [Errors and Result](#errors-and-result).
 
 ### `Future<T>`
 
@@ -170,7 +178,7 @@ A shared, reference-counted object.
 ref struct Node {
     string name;
     Node[] children;
-    weak Node parent;      // does not keep the parent alive
+    weak Node? parent;     // does not keep the parent alive
 }
 
 Node root = Node{ .name = "root" };
@@ -178,14 +186,14 @@ Node same = root;          // same object
 same.name = "renamed";     // root.name is "renamed" too
 ```
 
-Use `.` to access fields (Moxy dereferences automatically). `==` compares identity. A ref variable can be `null`.
+Use `.` to access fields (Moxy dereferences automatically). `==` compares identity. A `Node` is never meant to be null; a variable or field that can be null is a `Node?` (see [Optionals](#optionals)). For the 0.4 release, storing `null` in a non-optional `ref struct`, or leaving one unset, is a warning rather than an error.
 
 Fields that hold a `ref struct` take one of three qualifiers:
 
 | Field | Keeps the object alive | Reading it after the object is gone |
 |---|---|---|
 | `Node next;` (strong, the default) | yes | can't happen |
-| `weak Node parent;` | no | the field reads `null`; reading *through* it (`n.parent.name`) panics |
+| `weak Node? parent;` | no | the field reads as `Node?`, `null` once the object is gone (with or without the `?`) |
 | `unowned Node owner;` | no | debug builds panic with the location; release builds read freed memory |
 | `strong Node next;` | yes | can't happen; the same as no qualifier, but the cycle check leaves the field alone |
 
@@ -221,7 +229,7 @@ An enum with an `=` value or a trailing `;` is a plain C enum, and its constants
 
 ### Variables
 
-C declarations, including several declarators per line and fixed arrays. A managed local without an initializer starts empty (`null`).
+C declarations, including several declarators per line and fixed arrays. A managed local or an optional without an initializer starts empty (`null`). A non-optional `ref struct` without one is null too, which is a warning (see [Optionals](#optionals)).
 
 Global variables can have any initializer. Initializers that aren't C constants run once at startup, before `main`.
 
@@ -310,7 +318,20 @@ T add<T>(T a, T b) { return a + b; }
 // error: '+' is not defined between T and T
 ```
 
-A bound names interfaces after a colon: `<T: Ord>`, `<K: Hash + Eq>`, `<T: Into<string>>`, `<T: geo::Sized>`. Inside the body a bounded parameter has the methods its bounds declare, `==` and `!=` with `Eq`, `<`, `<=`, `>` and `>=` with `Ord`, and `.sort()` on a `T[]` with `Ord`. Every instantiation is checked against the bounds, and an argument that doesn't implement one is an error at the use, naming the type, the interface and the bound:
+A bound names interfaces after a colon: `<T: Ord>`, `<K: Hash + Eq>`, `<T: Into<string>>`, `<T: geo::Sized>`. Inside the body a bounded parameter has the methods its bounds declare, `==` and `!=` with `Eq`, `<`, `<=`, `>` and `>=` with `Ord`, `+ - * / %` and unary `-` with `Num`, and `.sort()` on a `T[]` with `Ord`.
+
+`Num` is implemented by every integer and floating-point type (`char` through `unsigned long long`, `float`, `double`, `long double` and the fixed-width names), and by nothing else; it has no methods. With `T: Num`, both operands of an arithmetic operator are `T` (or one is an integer literal, which C converts), an integer literal initializes a `T` (`T total = 0;`), and casts between `T` and number types are allowed. Comparisons still need `Ord`. Each instance is ordinary C arithmetic on its type, checked for overflow like any other:
+
+```c
+T sum<T: Num>(T[] xs) {
+    T total = 0;
+    for x in xs { total += x; }
+    return total;
+}
+T clamp<T: Num + Ord>(T x, T lo, T hi) { return x < lo ? lo : x > hi ? hi : x; }
+```
+
+Every instantiation is checked against the bounds, and an argument that doesn't implement one is an error at the use, naming the type, the interface and the bound:
 
 ```c
 T bigger<T: Ord>(T a, T b) { return a > b ? a : b; }
@@ -418,10 +439,11 @@ double total<T: Shape>(T[] xs) {
 | `Ord` | `int cmp(Self other)` (negative, zero, positive) | `<`, `<=`, `>`, `>=`, `sort()` |
 | `Hash` | `uint64_t hash()` | map keys |
 | `Format` | `void format(Buf *b)` | `print`, interpolation, `string(x)`, nested values |
-| `Into<U>` | `U into()` | explicit conversions |
+| `Into<U>` | `U into()` | explicit conversions, and error conversion by `?` |
 | `Drop` | `void drop()` | runs when a `ref struct` object is released, before its fields |
+| `Num` | none | `+ - * / %` and unary `-` on a type parameter; only the number types implement it |
 
-Built-in types implement `Eq`, `Hash` and `Format` (numbers, `string`, pointers, lists of `Eq` elements, `Result`s, and `Eq` for maps), and numbers, `string` and pointers implement `Ord`. Structs and enums implement `Eq`, `Hash` and `Format` structurally when every field or payload does, with no impl needed. A `ref struct` compares and hashes by identity. The standard methods can be called directly: `(3).cmp(5)`, `"a".hash()`, `p.eq(q)`.
+Built-in types implement `Eq`, `Hash` and `Format` (numbers, `string`, pointers, lists of `Eq` elements, `Result`s and optionals of such types, and `Eq` for maps), and numbers, `string` and pointers implement `Ord`. Structs and enums implement `Eq`, `Hash` and `Format` structurally when every field or payload does, with no impl needed. A `ref struct` compares and hashes by identity. The standard methods can be called directly: `(3).cmp(5)`, `"a".hash()`, `p.eq(q)`.
 
 An `impl` replaces the structural version:
 
@@ -567,7 +589,7 @@ Precedence, highest first:
 
 | Level | Operators | Associativity |
 |---|---|---|
-| postfix | `f(x)` `a[i]` `a.b` `a->b` `x++` `x--` | left |
+| postfix | `f(x)` `a[i]` `a.b` `a->b` `a?.b` `x++` `x--` `x!` `x?` | left |
 | unary | `-` `+` `!` `~` `*` `&` `++x` `--x` `sizeof` `_Alignof` `(T)x` `await` | right |
 | multiplicative | `*` `/` `%` | left |
 | additive | `+` `-` | left |
@@ -577,6 +599,7 @@ Precedence, highest first:
 | bitwise | `&`, then `^`, then `\|` | left |
 | logical | `&&`, then `\|\|` | left |
 | pipe | `\|>` | left |
+| null coalescing | `a ?? b` | right |
 | conditional | `c ? a : b` | right |
 | assignment | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` | right |
 | comma | `,` | left |
@@ -588,6 +611,7 @@ Moxy-specific meanings:
 - `==` and `!=` compare lists, maps, `Result`s, enums and structs by value, through `eq()` when the type implements `Eq` (see [Standard interfaces](#standard-interfaces)). On `ref struct`s they compare identity unless the type implements `Eq`.
 - `<`, `<=`, `>` and `>=` on a struct or enum call its `cmp()` when it implements `Ord`.
 - `a |> f(b)` means `f(a, b)`, and `a |> f` means `f(a)`.
+- `x!`, `x?`, `a?.b` and `a ?? b` are described under [Optionals](#optionals) and [Errors and Result](#errors-and-result). A `?` right after an operand is postfix unless an expression and then its own `:` follow, so C's `c ? a : b` keeps its meaning; `!` right after an operand (not at the start of a line) is always postfix, since C has no binary `!`.
 
 ### Literals for composite values
 
@@ -649,7 +673,7 @@ defer fclose(f);
 
 ## Pattern matching
 
-`match` branches on enums, `Result`s, integers, chars, strings and bools:
+`match` branches on enums, `Result`s, optionals, integers, chars, strings and bools:
 
 ```c
 match shape {
@@ -670,12 +694,79 @@ match code {
 
 - A pattern binds each payload value by position. Use `_` to skip a value.
 - An arm's body is a statement or a block, followed by `,` or a newline.
-- Matching an enum, `Result` or `bool` must cover every case or include `_ =>`; anything else must include `_ =>`. A missing case is a compile error that names it.
+- An optional matches `Some(v) =>` and `None =>`.
+- Matching an enum, `Result`, optional or `bool` must cover every case or include `_ =>`; anything else must include `_ =>`. A missing case is a compile error that names it.
 - `break` and `continue` inside an arm apply to the enclosing loop.
+
+## Optionals
+
+`T?` holds a `T` or `null`, for any Moxy type: `int?`, `string?`, `Point?`, `Node?`, `int[]?`, `T?` inside a generic. `fn?(A) -> R` is an optional closure (`fn(A) -> R?` is a closure that returns an optional).
+
+```c
+ref struct Node { string name; Node? parent; Node[] children; }
+
+Node? find(Node root, string name) { ... return null; }
+
+Node? n = find(root, "x");
+if (n != null) { print(n.name); }          // n is a Node inside this branch
+string label = n?.name ?? "none";
+match n { Some(v) => print(v.name), None => print("missing") }
+Node m = n!;                                // panics with a location if null
+```
+
+- A value converts to its optional where one is expected (`int? x = 5;`, `return node;`), and so does `null`. Optionals of different number types convert like the numbers (`i32?` to `long?`).
+- A `T?` can't be used as a `T`: `x + 1`, `x.name`, `x[0]`, `x(1)` and `int y = x;` on an `int?` are errors until the compiler has proved `x` isn't null.
+- `==` and `!=` compare an optional with `null`, with another optional of the same type (two nulls are equal), or with a value. `print` shows the value or `null`.
+- An optional `ref struct`, closure or C pointer is a nullable pointer, with no extra storage. Any other `T?` is a struct holding a flag and the value (`mxy_opt_int`, with fields `some` and `val`).
+
+### Narrowing
+
+A local variable or parameter of type `T?` reads as a `T` wherever the compiler can see it isn't null:
+
+- inside `if (x != null)` (and `if (x)` for a `ref struct`, closure or pointer), and in its `else` after `if (x == null)`;
+- after `if (x == null) return ...;`, or any `if` whose null branch always leaves (`return`, `break`, `continue`, `goto`, `panic(...)`, `exit(...)`);
+- on the right of `x != null && ...` and `x == null || ...`, and in the matching arm of `x != null ? a : b`;
+- in a `while (x != null)` or `for (...; x != null; ...)` body, and after a loop whose condition `x == null` failed without a `break`;
+- after storing a value that can't be null: `Node? n = make();`, `x = 5;`;
+- at the end of an `if`, a variable stays narrowed when every path that reaches the end narrowed it: `if (x == null) { x = fallback(); }` leaves `x` non-null.
+
+Narrowing ends at any assignment to the variable, except `x += ...`, `x++` and the other compound forms on a narrowed `x`, which update its value in place and leave it narrowed (on an unchecked `int?` they are errors). Code that can run more than once or out of order (a loop body, a `switch` case, a `match` arm, the right side of `&&` and `||`, a `defer` body, a label) starts without narrowing for every variable it assigns, so a second pass never relies on a stale check. Globals, fields and variables whose address is taken (`&x`) are never narrowed; copy a field into a local to check it.
+
+### `?.`, `??` and `!`
+
+- `a?.b` and `a?.m(args)` evaluate the access only when `a` isn't null, and give its result as an optional (`string?` for a `string` field). The arguments run only when `a` isn't null. A `void` method call gives nothing. `?.` doesn't skip the rest of a chain: `a?.b.c` reads `.c` of an optional and is an error; write `a?.b?.c`.
+- `a ?? b` is `a`'s value, or `b` when `a` is null; `b` runs only then. Its type is `T`, or `T?` when `b` is optional too: `user?.address?.city ?? "nowhere"`.
+- `x!` is `x`'s value, and panics when `x` is null: `panic: unwrapped a null Node?` with the location. It is the only run-time null check on optionals; everywhere else the compiler has checked. On a non-optional `ref struct` (which can still be null during 0.4) `!` checks too.
+- `x?` inside a function that returns an optional returns `null` early when `x` is null, and is `x`'s value otherwise; see [Errors and Result](#errors-and-result) for `?` on a `Result`.
+
+### Weak fields
+
+Reading a `weak` field gives an optional, whether or not the field is declared with `?`: a weak reference is null once its object is gone. `n.parent.name` is an error; write `n.parent!.name`, `n.parent?.name`, or copy it to a local and check it. A local copy is a strong reference, so the object stays alive while it's in use:
+
+```c
+Node? p = n.parent;
+if (p != null) { print(p.name); }
+```
+
+### Non-optional `ref struct`
+
+A `Node` is never null. Fields of `ref struct` type that aren't optional must be set in the struct literal, and a `Node` variable needs a value. In the 0.4 release, a non-optional `ref struct` that may be null is a warning, not yet an error, reported at the declaration that should be optional, with a fix-it (also offered by the language server) that adds the `?`:
+
+```
+warning: 'next' may be null, but Node is not optional
+  --> list.mxy:1:30
+  = help: make it optional: Node? next
+note: it is left null here
+  --> list.mxy:5:14
+```
+
+It is reported for `Node n = null;`, `Node n;`, a `Node` field a literal leaves out, `return null;` from a function returning `Node`, `null` passed for a `Node` parameter, and a `Node?` stored in a `Node`. From 0.5 these are errors.
+
+C pointers stay C: `T *` is unchecked, as in C, so existing C code keeps compiling; a null C pointer dereference is reported by the fault handler with the location of the statement.
 
 ## Errors and Result
 
-A function that can fail returns `Result<T>`:
+A function that can fail returns `Result<T, E>`: an `Ok(value)` of type `T`, or an `Err(error)` of type `E`. `Result<T>` is `Result<T, string>`, an error message:
 
 ```c
 Result<int> parse_digit(char c) {
@@ -687,6 +778,13 @@ Result<void> save(string path, string data) {
     if (!store(path, data)) { return Err("cannot write \(path)"); }
     return Ok();
 }
+
+enum ParseError { Empty, BadDigit(char c, int at) }
+
+Result<int, ParseError> parse(string s) {
+    if (s.len == 0) { return Err(ParseError::Empty); }
+    ...
+}
 ```
 
 Using the result:
@@ -694,17 +792,39 @@ Using the result:
 ```c
 match parse_digit('7') {
     Ok(n) => print(n),
-    Err(e) => print("error:", e),
+    Err(e) => print("error:", e),       // e is the error type: string, ParseError, ...
 }
 
 int n = parse_digit('x').unwrap_or(0);
 if (r.is_err()) { print(r.error()); }
-int v = r.unwrap();                 // panics with the error message on Err
+int v = r.unwrap();                 // panics with the error on Err
 ```
 
 `Ok(...)` and `Err(...)` need a known `Result` type from their context: a return, an assignment, an argument, or a typed declaration.
 
-A **panic** stops the program with a message and exit code 101. It happens on `panic("message")`, an out-of-range index, a missing map key, `unwrap()` of an `Err`, calling a null closure, reading through a `weak` field whose object is gone, or (in debug builds) reading an `unowned` field whose object is gone. A failed **assert** exits with code 1. It prints the condition as written and, when the condition is a comparison (`==`, `!=`, `<`, `>`, `<=`, `>=`), the value of each side formatted as `print` would:
+### `?`
+
+Postfix `?` on a `Result` returns the error early and otherwise gives the `Ok` value. It runs `defer`s and releases what the function holds, as `return` does:
+
+```c
+Result<Config> load(string path) {         // Result<T> is Result<T, string>
+    string text = read_file(path)?;        // returns early on Err
+    int port = parse(text)?;               // ParseError becomes a string through Format
+    return Ok(Config{ .port = port });
+}
+```
+
+In a function returning `Result<U, F>`, `x?` on a `Result<T, E>` returns `Err(conv(e))`, where `conv` is:
+
+- nothing, when `E` and `F` are the same type;
+- `e.into()`, when `E` implements `Into<F>` (`impl Into<AppError> for ParseError { AppError into() { ... } }`);
+- formatting, when `F` is `string` and `E` implements `Format` (every enum and struct of formattable fields does), so `ParseError::BadDigit('x', 1)` becomes the message `"ParseError::BadDigit('x', 1)"`.
+
+On a `Result`, `r?.field` and `r?.method()` mean `r?` followed by `.field`: the error returns early.
+
+Anything else is an error that names the missing conversion: `'?' can't convert the error type Raw to Wrapped, which wrap() returns`. `?` in a function that doesn't return a `Result` (or, for an optional, an optional) is an error, and so is `?` inside a `defer`.
+
+A **panic** stops the program with a message and exit code 101. It happens on `panic("message")`, an out-of-range index, a missing map key, `unwrap()` of an `Err`, `x!` on a null optional, calling a null closure, or (in debug builds) reading an `unowned` field whose object is gone. A failed **assert** exits with code 1. It prints the condition as written and, when the condition is a comparison (`==`, `!=`, `<`, `>`, `<=`, `>=`), the value of each side formatted as `print` would:
 
 ```
 assertion failed: x + 1 == 4 (left: 3, right: 4)
@@ -739,7 +859,7 @@ The `at` line names the statement that was running. Debug builds record it as ea
 - integers in decimal;
 - floats in the shortest form that reads back exactly (`0.1`, `3.0`, `10.0`), with an exponent from `1e16` up and below `1e-4` (`1e+20`, `1.5e-07`);
 - `bool` as `true` or `false`, and `char` as the character;
-- lists as `[1, 2]`, maps as `{"a": 1}`, structs as `Point { x: 1, y: 2 }`, enums as `Shape::Circle(1.5)`, and `Result`s as `Ok(1)` or `Err("...")`;
+- lists as `[1, 2]`, maps as `{"a": 1}`, structs as `Point { x: 1, y: 2 }`, enums as `Shape::Circle(1.5)`, `Result`s as `Ok(1)` or `Err("...")`, and optionals as their value or `null`;
 - values of unknown C types through C's `_Generic`;
 - any type that implements `Format` through its `format()` method, wherever it appears (inside lists, maps, fields and payloads too).
 
@@ -787,9 +907,9 @@ The `at` line names the statement that was running. Debug builds record it as ea
 | `m.keys()`, `m.values()` | lists, in insertion order |
 | `m.clear()` | removes everything |
 
-### Result<T>
+### Result<T, E>
 
-`is_ok()`, `is_err()`, `unwrap()`, `unwrap_or(default)`, `error()`.
+`is_ok()`, `is_err()`, `unwrap()`, `unwrap_or(default)`, and `error()`, which gives the `E` (an empty string, or a zero `E`, on `Ok`). `unwrap()` of an `Err` panics with the error formatted as `print` would.
 
 ## Closures
 

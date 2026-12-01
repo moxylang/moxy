@@ -1,12 +1,17 @@
-// arithmetic reached through a bounded type parameter is checked per instance
-interface Num { Self plus(Self other); }
+// arithmetic on a type parameter bounded by Num is checked per instance
+T twice<T: Num>(T x) { return x + x; }
 
-impl Num for int { int plus(int other) { return *self + other; } }
-impl Num for double { double plus(double other) { return *self + other; } }
+T sum<T: Num>(T[] xs) {
+    T total = 0;
+    for x in xs { total += x; }
+    return total;
+}
 
-T twice<T: Num>(T x) { return x.plus(x); }
+T poly<T: Num>(T x) { return -x * x / 2 + x % 3 - 1; }
 
 void main() {
     print(twice(2.5), twice(21));
+    print(sum([1, 2, 3]), sum([0.5, 0.25]));
+    print(poly(4), poly(4.0));
     print(twice(2000000000));
 }

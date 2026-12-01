@@ -171,7 +171,7 @@ static Type *res_method(Node *call, const Method *m, Type *rt) {
     case B_RES_IS_OK: case B_RES_IS_ERR: return ty_bool;
     case B_RES_UNWRAP: return u->base;
     case B_RES_UNWRAP_OR: arg(call, 0, u->base, "unwrap_or"); return u->base;
-    case B_RES_ERROR: return ty_string;
+    case B_RES_ERROR: return type_err(u);
     default: return ty_unknown;
     }
 }
@@ -189,10 +189,20 @@ static Type *struct_of(Type *t, int arrow, int *is_ptr) {
 }
 
 /* field access or a builtin property such as `.len` */
+/* a.b or a.m() where a may be null */
+static Type *opt_receiver(Node *n, Node *recv, Type *t) {
+    char *s = type_str(t);
+    diag_error(n->loc, "%s may be null; it has no '%s'", s, n->name);
+    opt_hint(recv);
+    free(s);
+    return ty_unknown;
+}
+
 Type *check_member(Node **slot) {
     Node *n = *slot;
     Type *t = self_through(&n->a, check_expr(&n->a, NULL));
     Type *u = type_unqual(t);
+    if (u->kind == TY_OPT) return opt_receiver(n, n->a, t);
     const Method *m = NULL;
     if (u->kind == TY_STRING) m = find_method(str_methods, n->name);
     else if (u->kind == TY_LIST) m = find_method(list_methods, n->name);
@@ -223,6 +233,8 @@ Type *check_member(Node **slot) {
         }
         n->flags |= f->flags & (F_WEAK | F_UNOWNED);
         n->lvalue = 1;
+        /* the object behind a weak field may be gone */
+        if (f->flags & F_WEAK) return type_opt(ft);
         return ft;
     }
     if (type_is_unknownish(u)) return ty_unknown;
@@ -283,6 +295,10 @@ Type *check_method(Node **slot, Type *expected) {
     Node *callee = call->a;
     Type *t = check_expr(&callee->a, NULL);
     Type *u = type_unqual(t);
+    if (u->kind == TY_OPT) {
+        for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
+        return opt_receiver(callee, callee->a, t);
+    }
     if (u->kind == TY_DYN) return check_dyn_call(call, t, expected);
     if (u->kind == TY_PARAM) return check_param_method(call, t, expected);
     Type *user = check_user_method(call, t, expected);

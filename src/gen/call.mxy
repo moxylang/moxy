@@ -270,8 +270,18 @@ static CExpr gen_res_method(Node *n, Node *recv, Ctx *c) {
     case B_RES_IS_OK: return bor(xfmt("(%s.ok)", r));
     case B_RES_IS_ERR: return bor(xfmt("(!%s.ok)", r));
     case B_RES_UNWRAP:
-        raw_line(&c->pre, c->indent, "if (!%s.ok) mxy_panic(%s, \"unwrap of Err: %%s\", %s.err ? %s.err : \"\");", r,
-                 loc_lit(n->loc), r, r);
+        if (type_unqual(type_err(rt))->kind == TY_STRING) {
+            raw_line(&c->pre, c->indent, "if (!%s.ok) mxy_panic(%s, \"unwrap of Err: %%s\", %s.err ? %s.err : \"\");", r,
+                     loc_lit(n->loc), r, r);
+        } else {
+            /* any other error type is printed as print() would */
+            char *b = fresh("b");
+            raw_line(&c->pre, c->indent, "if (!%s.ok) {", r);
+            raw_line(&c->pre, c->indent + 1, "mxy_buf %s = {0};", b);
+            raw_line(&c->pre, c->indent + 1, "mxy_vw_fmt(%s, &%s, &%s.err, 0);", vw_of(type_err(rt)), b, r);
+            raw_line(&c->pre, c->indent + 1, "mxy_panic(%s, \"unwrap of Err: %%s\", mxy_str_from_buf(&%s));", loc_lit(n->loc), b);
+            raw_line(&c->pre, c->indent, "}");
+        }
         if (type_unqual(rt->base)->kind == TY_VOID) return bor(xstrdup("((void)0)"));
         return bor(xfmt("%s.val", r));
     case B_RES_UNWRAP_OR: {
@@ -282,7 +292,9 @@ static CExpr gen_res_method(Node *n, Node *recv, Ctx *c) {
         }
         return bor(xfmt("(%s.ok ? %s : %s)", r, val, gen_value(n->list.items[0], c)));
     }
-    case B_RES_ERROR: return bor(xfmt("(%s.ok ? %s : %s.err)", r, lit_ref(""), r));
+    case B_RES_ERROR:
+        if (type_unqual(type_err(rt))->kind == TY_STRING) return bor(xfmt("(%s.ok ? %s : %s.err)", r, lit_ref(""), r));
+        return bor(xfmt("(%s.ok ? (%s){0} : %s.err)", r, ctype(type_err(rt)), r));
     default: return bor(xstrdup("0"));
     }
 }
@@ -295,6 +307,7 @@ CExpr gen_call(Node *n, Ctx *c) {
     case B_PANIC: return gen_panic(n, c);
     case B_ENUM_CTOR: return gen_enum_ctor(n, c);
     case B_INT_WRAPPING: case B_INT_SATURATING: return gen_int_method(n, c);
+    case B_INT_CHECKED: return gen_int_checked(n, c);
     case B_METHOD: return gen_method_call(n, c);
     case B_DYN_CALL: return gen_dyn_call(n, c);
     case B_STD_EQ: case B_STD_CMP: case B_STD_HASH: case B_STD_FORMAT: return gen_std_call(n, c);
@@ -349,14 +362,13 @@ static char *member_access(Node *n, Ctx *c) {
     return xfmt("%s%s%s", o, arrow ? "->" : ".", n->name);
 }
 
-/* the object a member access reads through. A weak field read this way must
-   still be alive: `n.parent.name` panics with a location instead of crashing */
-char *gen_deref_base(Node *a, Ctx *c) {
-    if (a->kind != N_MEMBER || !(a->flags & F_WEAK)) return gen_borrow(a, c);
-    Type *ft = type_unqual(a->type);
-    char *access = member_access(a, c);
-    char *at = loc_lit(a->loc);
-    return borrow(c, own(xfmt("((%s *)mxy_obj_weak_get(%s, %s))", ft->cname, access, at)), a->type);
+/* the object a member access reads through */
+char *gen_deref_base(Node *a, Ctx *c) { return gen_borrow(a, c); }
+
+/* the ref struct a weak or unowned field holds, whether or not it is declared T? */
+static Type *held(Type *t) {
+    Type *u = type_unqual(t);
+    return u->kind == TY_OPT ? type_unqual(u->base) : u;
 }
 
 CExpr gen_member(Node *n, Ctx *c) {
@@ -365,12 +377,12 @@ CExpr gen_member(Node *n, Ctx *c) {
     if (n->builtin == B_MAP_LEN) return bor(xfmt("mxy_map_len(%s)", gen_borrow(n->a, c)));
     char *access = member_access(n, c);
     if (n->flags & F_WEAK) {
-        Type *ft = type_unqual(n->type);
+        Type *ft = held(n->type);
         return own(xfmt("((%s *)mxy_obj_weak_load(%s))", ft->cname, access));
     }
     /* an unowned field is a plain pointer; debug builds check its object is alive */
     if (n->flags & F_UNOWNED) {
-        Type *ft = type_unqual(n->type);
+        Type *ft = held(n->type);
         return bor(xfmt("((%s *)mxy_obj_unowned_get(%s, %s))", ft->cname, access, loc_lit(n->loc)));
     }
     return bor(access);

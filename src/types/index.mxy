@@ -35,6 +35,7 @@ typedef enum {
     TY_NULL,    /* type of null */
     TY_PARAM,   /* a generic's type parameter while its body is checked: name, bound */
     TY_DYN,     /* dyn Iface: a boxed value and a vtable; decl = N_INTERFACE, args */
+    TY_OPT,     /* T?: base; a nullable pointer for ref struct, closures and pointers, else a tag and a value */
 } TypeKind;
 
 /* the standard interfaces a user type can implement with its own methods */
@@ -84,6 +85,14 @@ Type *type_array(Type *base, long len);
 Type *type_list(Type *elem);
 Type *type_map(Type *key, Type *val);
 Type *type_result(Type *inner);
+/* Result<T, E>; Result<T> is Result<T, string> */
+Type *type_result_err(Type *inner, Type *err);
+/* T?; an optional of an optional is the same optional */
+Type *type_opt(Type *inner);
+/* T? stored as a plain (nullable) pointer: ref structs, closures, C pointers, futures */
+int type_opt_ptr(Type *t);
+/* the error type of a Result */
+Type *type_err(Type *t);
 Type *type_future(Type *inner);
 Type *type_closure(Type *ret, TypeList params);
 Type *type_func(Type *ret, TypeList params, int variadic);

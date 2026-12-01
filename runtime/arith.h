@@ -25,6 +25,14 @@ MXY_FN MXY_NORETURN void mxy_divzero(const char *where, const char *op) {
 /* x.wrapping_add(y): the result in T, modulo 2^bits, in every build */
 #define MXY_WRAPPING(OP, T, a, b) ({ T mxy_r_; (void)__builtin_##OP##_overflow((T)(a), (T)(b), &mxy_r_); mxy_r_; })
 
+/* x.checked_add(y): an optional OT holding the result in T, empty on overflow */
+#define MXY_CHECKED(OP, OT, T, a, b) ({ OT mxy_o_; T mxy_r_; mxy_o_.some = !__builtin_##OP##_overflow((T)(a), (T)(b), &mxy_r_); mxy_o_.val = mxy_r_; mxy_o_; })
+
+/* % on floating-point values, which C spells fmod; declared here so <math.h> isn't needed */
+double fmod(double, double);
+float fmodf(float, float);
+long double fmodl(long double, long double);
+
 /* the largest and smallest values of integer type T */
 #define MXY_TMAX(T) ((T)(MXY_SIGNED((T)0) ? ((((T)1 << (sizeof(T) * 8 - 2)) - 1) * 2 + 1) : (T)-1))
 #define MXY_TMIN(T) ((T)(MXY_SIGNED((T)0) ? -MXY_TMAX(T) - 1 : 0))

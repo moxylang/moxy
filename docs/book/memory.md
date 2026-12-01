@@ -16,7 +16,7 @@ Moxy manages memory automatically. You never call `malloc` or `free` for Moxy va
 ref struct Node {
     string name;
     Node[] children;
-    weak Node parent;
+    weak Node? parent;
 }
 
 void main() {
@@ -140,8 +140,8 @@ Strings are immutable. Operations that "change" a string return a new one. The o
 
 - Assigning or storing a `T` retains it. Releasing the last strong reference releases its fields and then frees the memory, unless weak references remain.
 - Releasing never recurses deeply: a million-node linked list is freed without growing the stack, and so are deeply nested lists and maps.
-- A `weak T` field adds to the weak count only. Reading it yields a strong reference if the object is still alive, or `null` if it's gone. Memory is reclaimed once both counts reach zero.
-- Reading *through* a weak field (`n.parent.name`) when the object is gone panics with the location, rather than crashing.
+- A `weak T` field adds to the weak count only. Reading it yields a `T?`: a strong reference if the object is still alive, or `null` if it's gone. Memory is reclaimed once both counts reach zero.
+- Reading *through* a weak field (`n.parent.name`) is a compile error, since the field may be null. Check a local copy (`Node? p = n.parent; if (p != null) ...`), or use `n.parent?.name`, or `n.parent!.name`, which panics with the location when the object is gone. See [Optionals](reference.md#optionals).
 - `==` on ref objects compares identity.
 
 ### Cycles

@@ -1,0 +1,6 @@
+'+' is not defined between T and T
+add Num to the bounds of T: <T: Num>
+'<' is not defined between T and T
+add Ord to the bounds of T: <T: Ord>
+'*' is not defined between T and double
+Num is built in: only the integer and floating-point types implement it

@@ -1,0 +1,33 @@
+// x += 1, x++ and ++x on a narrowed optional update its value in place, and it stays
+// narrowed, since the result can't be null
+int? get(int x) { return x > 0 ? x : null; }
+
+int bump(int? n) {
+    if (n == null) return 0;
+    n += 10;
+    n--;
+    return n * 2;
+}
+
+int count(int? start, int n) {
+    if (start == null) return -1;
+    for (int i = 0; i < n; i++) start += i;
+    while (start < 100) start *= 2;
+    return start;
+}
+
+void main() {
+    int? a = 3;
+    a++;
+    ++a;
+    a *= 2;
+    print(a, a + 1);
+    print(bump(get(1)), bump(get(0)));
+    string? s = "x";
+    s += "y";
+    print(s, s.len);
+    double? d = 1.5;
+    d /= 2;
+    print(d);
+    print(count(get(1), 4), count(null, 4));
+}

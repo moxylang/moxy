@@ -31,11 +31,13 @@ typedef struct {
 } TempList;
 
 /* per-statement state: code that must run first, and temporaries to release */
-typedef struct {
+typedef struct Ctx Ctx;
+struct Ctx {
     Buf pre;
     TempList temps;
     int indent;
-} Ctx;
+    Ctx *up;  /* the enclosing context when this one is a branch of an expression */
+};
 
 enum { CL_VAR, CL_DEFER, CL_RAW };
 
@@ -146,6 +148,7 @@ CExpr gen_closure_call(const char *fexpr, Type *ft, NodeList *args, int first, C
 /* arith.mxy: checked integer arithmetic (runtime/arith.h) */
 extern int unchecked_depth;
 char *arith_binary(Node *n, const char *a, const char *b);
+char *float_mod(Node *n, const char *a, const char *b);
 char *arith_assign(Node *n, const char *lv, const char *v);
 char *arith_step(Node *n, const char *lv);
 CExpr gen_int_method(Node *n, Ctx *c);
@@ -198,6 +201,15 @@ CExpr gen_std_call(Node *n, Ctx *c);
 CExpr gen_buf_put(Node *n, Ctx *c);
 CExpr gen_op_method(Node *n, Ctx *c);
 
+/* opt.mxy: optionals and ? */
+CExpr gen_opt_conv(Node *n, Ctx *c);
+CExpr gen_unwrap(Node *n, Ctx *c);
+CExpr gen_coalesce(Node *n, Ctx *c);
+CExpr gen_optchain(Node *n, Ctx *c);
+CExpr gen_try(Node *n, Ctx *c);
+CExpr gen_opt_null(Node *n, Ctx *c);
+CExpr gen_int_checked(Node *n, Ctx *c);
+
 /* dyn.mxy */
 CExpr gen_dyn_call(Node *n, Ctx *c);
 CExpr gen_to_dyn(Node *n, Ctx *c);
@@ -217,6 +229,7 @@ void dyn_gen_reset(void);
 #include "macros.mxy"
 #include "match.mxy"
 #include "method.mxy"
+#include "opt.mxy"
 #include "out.mxy"
 #include "own.mxy"
 #include "stmt.mxy"

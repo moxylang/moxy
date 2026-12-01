@@ -1,0 +1,63 @@
+// T? for value types (a tag and the value) and ref structs (a nullable pointer)
+ref struct Node { string name; Node[] children; }
+struct Point { int x; int y; }
+
+Node? find(Node root, string name) {
+    if (root.name == name) return root;
+    for c in root.children {
+        Node? f = find(c, name);
+        if (f != null) return f;
+    }
+    return null;
+}
+
+int? digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    return null;
+}
+
+Point? at(int i) { return i >= 0 ? Point{ .x = i, .y = i * 2 } : null; }
+
+string? lookup(map[string, string] m, string k) {
+    if (m.has(k)) return m[k];
+    return null;
+}
+
+void main() {
+    Node root = Node{ .name = "root", .children = [Node{ .name = "kid" }] };
+    Node? kid = find(root, "kid");
+    Node? none = find(root, "nobody");
+    print(kid != null, none == null, none);
+
+    int? d = digit('7');
+    int? bad = digit('x');
+    print(d, bad, d == 7, bad == null, d != bad);
+
+    Point? p = at(3);
+    Point? q = at(-1);
+    print(p, q);
+
+    map[string, string] env = {"home": "/root"};
+    string? home = lookup(env, "home");
+    string? shell = lookup(env, "shell");
+    print(home, shell);
+
+    int? empty;
+    print(empty);
+    empty = 5;
+    print(empty);
+
+    int?[] maybe = [1, null, 3];
+    print(maybe, maybe.len);
+    string?[] names = ["a", null];
+    print(names);
+    map[string, int?] counts = {"a": 1, "b": null};
+    print(counts);
+
+    Node?[] nodes = [kid, none];
+    print(nodes.len, nodes[1] == null);
+
+    long? wide = d;
+    print(wide);
+    print(string(d), "\(bad)");
+}

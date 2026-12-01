@@ -72,7 +72,18 @@ char *type_mangle(Type *t) {
         return r;
     case TY_RESULT:
         a = type_mangle(t->base);
-        r = xfmt("res_%s", a);
+        if (type_unqual(type_err(t))->kind == TY_STRING) {
+            r = xfmt("res_%s", a);
+        } else {
+            b = type_mangle(type_err(t));
+            r = xfmt("res_%s__%s", a, b);
+            free(b);
+        }
+        free(a);
+        return r;
+    case TY_OPT:
+        a = type_mangle(t->base);
+        r = xfmt("opt_%s", a);
         free(a);
         return r;
     case TY_FUTURE:
@@ -132,7 +143,18 @@ char *type_str(Type *t) {
         return r;
     case TY_RESULT:
         a = type_str(u->base);
-        r = xfmt("Result<%s>", a);
+        if (type_unqual(type_err(u))->kind == TY_STRING) {
+            r = xfmt("Result<%s>", a);
+        } else {
+            b = type_str(type_err(u));
+            r = xfmt("Result<%s, %s>", a, b);
+            free(b);
+        }
+        free(a);
+        return r;
+    case TY_OPT:
+        a = type_str(u->base);
+        r = xfmt("%s?", a);
         free(a);
         return r;
     case TY_FUTURE:
@@ -172,6 +194,7 @@ char *type_cdecl(Type *t, const char *name) {
     const char *cq = is_const ? "const " : "";
     const char *vq = is_volatile ? "volatile " : "";
     char *inner, *res;
+    if (type_opt_ptr(u)) return type_cdecl(type_qual(u->base, t->quals), name);
     switch (u->kind) {
     case TY_PTR: {
         inner = xfmt("*%s%s%s", is_const ? "const " : "", is_volatile ? "volatile " : "", name);
@@ -218,9 +241,9 @@ char *type_cdecl(Type *t, const char *name) {
         case TY_CLOSURE: base = "mxy_fn *"; break;
         case TY_FUTURE: base = "mxy_future *"; break;
         case TY_DYN: base = "mxy_dyn"; break;
-        case TY_RESULT: {
-            char *m = type_mangle(u->base);
-            owned = xfmt("mxy_res_%s", m);
+        case TY_RESULT: case TY_OPT: {
+            char *m = type_mangle(u);
+            owned = xfmt("mxy_%s", m);
             free(m);
             base = owned;
             break;

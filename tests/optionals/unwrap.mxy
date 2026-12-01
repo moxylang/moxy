@@ -1,0 +1,15 @@
+// x! gives the value or panics with a location when x is null
+int? parse(string s) {
+    Result<long> r = s.to_int();
+    if (r.is_err()) return null;
+    return (int)r.unwrap();
+}
+
+void main() {
+    print(parse("12")! + 1);
+    string? name = "moxy";
+    print(name!.len);
+    int? bad = parse("x");
+    print(bad!);
+    print("unreachable");
+}

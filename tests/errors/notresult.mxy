@@ -1,0 +1,19 @@
+// ? returns from the function, so the function must return a Result (or an optional)
+Result<int> parse(string s) { return s == "" ? Err("empty") : Ok(1); }
+int? find(int x) { return x > 0 ? x : null; }
+
+int total(string s) {
+    int n = parse(s)?;
+    return n;
+}
+
+Result<int> mixed(int x) {
+    int y = find(x)?;
+    return Ok(y);
+}
+
+void main() {
+    int x = parse("1")?;
+    defer { int z = parse("2")?; }
+    print(x, total("1"));
+}
