@@ -21,9 +21,12 @@ impl Account {
 
 void main() {
     Account a = await Account::open("ada");
+    // both wait the same time, so either may finish first: 10 then 30, or 30 then 20
     Future<long> d1 = a.deposit(10);
     Future<long> d2 = a.deposit(20);
-    print(await d1, await d2, a.balance);
+    long r1 = await d1;
+    long r2 = await d2;
+    print((r1 == 10 && r2 == 30) || (r1 == 30 && r2 == 20), a.balance);
     fn(long) -> Future<long> add = async (long n) => {
         sleep_ms(1);
         a.balance += n;
