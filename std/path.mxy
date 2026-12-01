@@ -1,0 +1,198 @@
+// std/path.mxy — path strings: join, split, normalize, extension, parent
+//
+// Pure string work, no file access. Paths use `/`; on Windows `\` is a separator
+// too, and a drive prefix (`C:`) is a root. Results use `PATH_SEP`.
+//
+//     path_join("a", "b.txt")          // "a/b.txt"
+//     path_parent("/a/b.txt")          // "/a"
+//     path_extension("x.tar.gz")       // "gz"
+//     path_normalize("a/./b/../c")     // "a/c"
+#ifdef _WIN32
+#define PATH_SEP '\\'
+#define PATH_SEP_STR "\\"
+#else
+#define PATH_SEP '/'
+#define PATH_SEP_STR "/"
+#endif
+
+bool path_is_sep(char c) {
+#ifdef _WIN32
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
+}
+
+// length of the root prefix: "/" is 1, "C:\" is 3 on Windows, a relative path is 0
+long path_root_len(string p) {
+#ifdef _WIN32
+    if (p.len >= 2 && p[1] == ':') {
+        if (p.len >= 3 && path_is_sep(p[2])) { return 3; }
+        return 2;
+    }
+#endif
+    if (p.len >= 1 && path_is_sep(p[0])) { return 1; }
+    return 0;
+}
+
+// true when the path starts at a root; "C:x" on Windows is drive-relative, not absolute
+bool path_is_abs(string p) {
+    long r = path_root_len(p);
+#ifdef _WIN32
+    if (r == 2) { return false; }
+#endif
+    return r > 0;
+}
+
+// the end of the last component, ignoring trailing separators (never before the root)
+long path_trim_end(string p) {
+    long root = path_root_len(p);
+    long e = p.len;
+    while (e > root && path_is_sep(p[e - 1])) { e = e - 1; }
+    return e;
+}
+
+// the start of the last component in p[..end]
+long path_name_start(string p, long end) {
+    long root = path_root_len(p);
+    long i = end;
+    while (i > root && !path_is_sep(p[i - 1])) { i = i - 1; }
+    return i;
+}
+
+// joins two paths with one separator; an absolute `b` replaces `a`
+string path_join(string a, string b) {
+    if (a.len == 0) { return b; }
+    if (b.len == 0) { return a; }
+    if (path_is_abs(b)) { return b; }
+    if (path_is_sep(a[a.len - 1])) { return a + b; }
+#ifdef _WIN32
+    if (a.len == 2 && a[1] == ':') { return a + b; }
+#endif
+    return a + PATH_SEP_STR + b;
+}
+
+string path_join_all(string[..] parts) {
+    string out = "";
+    for (long i = 0; i < parts.len; i++) { out = path_join(out, parts[i]); }
+    return out;
+}
+
+// the last component, or null for "", a root or a path ending in ".."
+string? path_file_name(string p) {
+    long e = path_trim_end(p);
+    long s = path_name_start(p, e);
+    if (e <= s) { return null; }
+    string n = p.slice(s, e);
+    if (n == "..") { return null; }
+    return n;
+}
+
+// everything before the last component: "/a/b" -> "/a", "/a" -> "/", "a" -> ""; null for "" and roots
+string? path_parent(string p) {
+    long e = path_trim_end(p);
+    long root = path_root_len(p);
+    if (e <= root) { return null; }
+    long s = path_name_start(p, e);
+    long d = s;
+    while (d > root && path_is_sep(p[d - 1])) { d = d - 1; }
+    if (d <= root) { return p.slice(0, root); }
+    return p.slice(0, d);
+}
+
+struct PathSplit { string dir; string name; }
+
+// (parent, file name); either is "" when absent
+PathSplit path_split(string p) {
+    string? d = path_parent(p);
+    string? n = path_file_name(p);
+    string dir = "";
+    string name = "";
+    if (d != null) { dir = d; }
+    if (n != null) { name = n; }
+    return PathSplit{ .dir = dir, .name = name };
+}
+
+// the file name without its final extension: "a.tar.gz" -> "a.tar", ".bashrc" -> ".bashrc"
+string? path_stem(string p) {
+    string? n = path_file_name(p);
+    if (n == null) { return null; }
+    long dot = path_last_dot(n);
+    if (dot <= 0) { return n; }
+    return n.slice(0, dot);
+}
+
+long path_last_dot(string n) {
+    long i = n.len - 1;
+    while (i >= 0 && n[i] != '.') { i = i - 1; }
+    return i;
+}
+
+// the text after the last dot of the file name, "" for "a."; null when there is no dot or the name starts with it
+string? path_extension(string p) {
+    string? n = path_file_name(p);
+    if (n == null) { return null; }
+    long dot = path_last_dot(n);
+    if (dot <= 0) { return null; }
+    return n.slice(dot + 1, n.len);
+}
+
+// replaces (or adds) the extension; `ext` has no leading dot, "" removes it
+string path_with_extension(string p, string ext) {
+    string? n = path_file_name(p);
+    if (n == null) { return p; }
+    long e = path_trim_end(p);
+    long s = path_name_start(p, e);
+    long dot = path_last_dot(n);
+    long keep = dot <= 0 ? e : s + dot;
+    string base = p.slice(0, keep);
+    if (ext.len == 0) { return base; }
+    return base + "." + ext;
+}
+
+// the components, without separators or the root: "/a//b/" -> ["a", "b"]
+string[] path_components(string p) {
+    string[] out = [];
+    long i = path_root_len(p);
+    long n = p.len;
+    while (i < n) {
+        while (i < n && path_is_sep(p[i])) { i = i + 1; }
+        long s = i;
+        while (i < n && !path_is_sep(p[i])) { i = i + 1; }
+        if (i > s) { out.push(p.slice(s, i)); }
+    }
+    return out;
+}
+
+// removes "." and empty components, resolves ".." lexically (symlinks are not consulted).
+// ".." above a root is dropped; above a relative start it is kept. "" and "a/.." give "."
+string path_normalize(string p) {
+    long root = path_root_len(p);
+    string prefix = "";
+    if (root > 0) {
+        prefix = p.slice(0, root);
+#ifdef _WIN32
+        prefix = prefix.replace("/", "\\");
+#endif
+    }
+    bool rooted = root > 0;
+    string[] parts = [];
+    string[] src = path_components(p);
+    for (long i = 0; i < src.len; i++) {
+        string c = src[i];
+        if (c == ".") { continue; }
+        if (c == "..") {
+            if (parts.len > 0 && parts[parts.len - 1] != "..") { parts.pop(); }
+            else if (!rooted) { parts.push(c); }
+            continue;
+        }
+        parts.push(c);
+    }
+    string out = prefix;
+    for (long i = 0; i < parts.len; i++) {
+        if (i > 0 || (out.len > 0 && !path_is_sep(out[out.len - 1]) && out[out.len - 1] != ':')) { out = out + PATH_SEP_STR; }
+        out = out + parts[i];
+    }
+    if (out.len == 0) { return "."; }
+    return out;
+}

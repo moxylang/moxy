@@ -1258,6 +1258,10 @@ Include with `#include "std/<module>.mxy"`.
 | `std/hash.mxy` | `hash_fnv1a`, `hash_wyhash`, `hash_siphash` (SipHash-1-3), `hash_combine`, `hash_mix`, `Hasher`, `hash_of`, `hash_all` (see [std/hash](#stdhash)) |
 | `std/rand.mxy` | `Rng` (xoshiro256\*\*), unbiased `below`/`range`, floats, `rand_shuffle`, `rand_choice`, `rand_sample`, OS entropy, a default generator (see [std/rand](#stdrand)) |
 | `std/fmt.mxy` | `fmt_fixed`, `fmt_sci`, `fmt_thousands`, `fmt_hex`/`fmt_bin`/`fmt_oct`/`fmt_radix`, `fmt_align`, `fmt_bytes`, methods on numbers and strings, `Format` wrappers (see [std/fmt](#stdfmt)) |
+| `std/path.mxy` | `path_join`, `path_parent`, `path_file_name`, `path_stem`, `path_extension`, `path_with_extension`, `path_split`, `path_components`, `path_normalize`, `path_is_abs` (see [std/path](#stdpath)) |
+| `std/fs.mxy` | `namespace fs`: `metadata`, `exists`, `read_dir`, `walk`, `mkdir_all`, `remove_all`, `rename`, `copy`, `read_text`, `write_text`, `read_bytes`, `make_temp_dir`, `current_dir`, all returning `Result<T, IoError>` (see [std/fs](#stdfs)) |
+| `std/process.mxy` | `namespace process`: `Command`, `Child`, `Output`, `ExitStatus`, `Stdio`, `env_get`/`env_set`/`env_list` (see [std/process](#stdprocess)) |
+| `std/ioerror.mxy` | `IoError`, the error type of `std/fs` and `std/process` |
 | `std/test.mxy` | `assert_eq_int`, `assert_eq_float`, `assert_eq_str`, `assert_true`, `assert_false` |
 | `std/debug.mxy` | `todo`, `unreachable` |
 
@@ -1381,3 +1385,108 @@ print("total: \(fmt_aligned(fixed(total, 2), 10, Align::Right))");
 ```
 
 Because `Duration`, `Date`, `Time` and `DateTime` implement `Format` too, `fmt_aligned(duration, 8, Align::Left)` pads them the same way.
+
+### IoError
+
+`std/fs.mxy` and `std/process.mxy` include `std/ioerror.mxy`:
+
+```c
+enum IoError {
+    NotFound(string path), Permission(string path), Exists(string path),
+    NotDir(string path), IsDir(string path), NotEmpty(string path),
+    Other(int code, string msg)
+}
+```
+
+`path` is what the failed call was given (the program name for `process`). `Other` carries the system error code and its message. `IoError` implements `Format` (`not found: a/b`), `==` works on it, and `io_error(errno, path)` builds one from an errno value. Match it with `match e { NotFound(p) => ..., Exists(p) => ..., _ => ... }`; patterns do not nest, so `Err(NotFound(p))` is written as a `match` on `r.error()`.
+
+### std/path
+
+```c
+#include "std/path.mxy"
+```
+
+String work only; no file is touched. `/` separates components; on Windows `\` does too, and a drive prefix such as `C:\` is a root. Joined and normalized results use the platform separator.
+
+| Function | Result |
+|---|---|
+| `path_join(a, b)`, `path_join_all(parts)` | joined with one separator; an absolute `b` replaces `a`; `""` is skipped |
+| `path_parent(p)` | `string?`: `"/a/b"` gives `"/a"`, `"/a"` gives `"/"`, `"a"` gives `""`; `null` for `""` and a root |
+| `path_file_name(p)` | `string?`: the last component, ignoring trailing separators; `null` for `""`, a root or a path ending in `..` |
+| `path_stem(p)`, `path_extension(p)` | `string?`: `x.tar.gz` gives `x.tar` and `gz`; a leading dot (`.bashrc`) is not an extension |
+| `path_with_extension(p, ext)` | replaces or adds the extension; `""` removes it |
+| `path_split(p)` | a `PathSplit` with `dir` and `name` (`""` when absent) |
+| `path_components(p)` | the names between separators, without the root |
+| `path_normalize(p)` | drops `.` and empty components and resolves `..` lexically (symlinks are not consulted); `".."` above a root is dropped, above a relative start kept; the empty result is `"."` |
+| `path_is_abs(p)`, `path_is_sep(c)`, `path_root_len(p)` | |
+
+### std/fs
+
+```c
+#include "std/fs.mxy"
+```
+
+Everything is in `namespace fs` and returns `Result<T, IoError>` when it can fail. Windows paths use the ANSI code page, so a path with characters outside it is not supported there.
+
+```c
+fs::mkdir_all("out/logs")?;
+fs::write_text("out/logs/a.txt", "hi")?;
+for e in fs::read_dir("out/logs")? { print(e.name, e.kind); }
+fs::remove_all("out")?;
+```
+
+| Function | Result |
+|---|---|
+| `metadata(p)`, `symlink_metadata(p)` | `fs::Metadata`: `size`, `mtime_ms` (ms since the epoch), `mode` (permission bits), `kind`; `is_file()`, `is_dir()`, `is_symlink()`. The second does not follow a final symlink (POSIX) |
+| `exists(p)`, `is_file(p)`, `is_dir(p)` | `bool`, following symlinks |
+| `read_dir(p)` | `fs::DirEntry[]` (`name`, `path`, `kind`, `depth`), sorted by name, without `.` and `..` |
+| `walk(root, max_depth, keep)`, `walk_all(root)` | every entry below `root`, depth first, parents before children, names sorted. `max_depth` 1 lists the children, -1 is unlimited. `keep` is an `fn(fs::DirEntry) -> bool`; a rejected entry is left out and a rejected directory is not entered. Symlinks are listed, not followed; a subdirectory that cannot be read is skipped |
+| `mkdir(p)`, `mkdir_all(p)` | one directory; or with missing parents (an existing directory is fine) |
+| `remove(p)`, `remove_all(p)` | a file, symlink or empty directory; or a whole tree (symlinks are removed, not followed) |
+| `rename(from, to)` | replaces an existing destination file |
+| `copy(from, to)` | the bytes copied; keeps permission bits on POSIX |
+| `read_text(p)`, `write_text(p, s)`, `append_text(p, s)` | whole files as `string` |
+| `read_bytes(p)`, `write_bytes(p, bytes)`, `append_bytes(p, bytes)` | `u8[]`; `bytes` is a `u8[..]`, so lists and slices both work |
+| `current_dir()`, `set_current_dir(p)`, `absolute(p)` | the working directory; a path made absolute and normalized lexically |
+| `temp_dir()`, `make_temp_dir(prefix)`, `make_temp_file(prefix)` | `$TMPDIR`/`$TEMP`/`$TMP` or `/tmp`; a new unique directory or empty file under it, which the caller removes |
+
+`std/io`'s `read_file`, `write_file` and `append_file` keep working and report errors as strings.
+
+### std/process
+
+```c
+#include "std/process.mxy"
+```
+
+Programs are started directly, never through a shell, so arguments reach the program as given. POSIX uses `posix_spawn`; Windows uses `CreateProcess` with the command line quoted for the Microsoft C runtime (a program that parses its own command line differently, such as a `.bat` file run through `cmd.exe`, may see arguments differently). The Windows side is compile-checked only; it has not been run.
+
+```c
+process::Output o = process::Command::new("git").arg("status").arg("--short").output()?;
+if (o.status.success()) { print(o.out); }
+
+process::Child c = process::Command::new("sort").pipe_in().pipe_out().spawn()?;
+c.write("b\na\n")?;
+c.close_stdin();
+print(c.read_out_all()?);     // ["a", "b"] as lines
+print(c.wait()?);             // exit 0
+```
+
+A `process::Command` is a value; each builder returns an adjusted copy: `arg`, `args(list)`, `setenv`, `unsetenv`, `clear_env`, `cwd`, `stdin_is`, `stdout_is`, `stderr_is`, and the shorthands `pipe_in`, `pipe_out`, `pipe_err`. A stream is a `process::Stdio`: `Inherit` (the default), `Pipe`, `Null`, `File(path)` (stdin reads it; stdout and stderr replace it), `Append(path)`, and `ToStdout` (stderr only).
+
+| Call | Result |
+|---|---|
+| `cmd.status()` | runs to the end and returns the `ExitStatus` |
+| `cmd.output()`, `cmd.output_with_input(s)` | a `process::Output` (`status`, `out`, `err`). Stdout and stderr are piped unless set otherwise, stdin is null (or `s`), and both streams are read at once, so large outputs cannot stall the child. Output is binary-safe |
+| `cmd.spawn()` | a `process::Child` (a `ref struct`; dropping it closes its pipes but does not wait or kill) |
+| `process::run(program, args)` | `Command::new(program).args(args).output()` |
+| `child.wait()`, `child.try_wait()` | the `ExitStatus`, repeatable; `try_wait` gives `null` while the child runs. `wait` closes the child's stdin first |
+| `child.kill()`, `child.terminate()` | SIGKILL and SIGTERM; both are `TerminateProcess` on Windows. A child that already ended is not an error |
+| `child.write(s)`, `child.close_stdin()` | the child's stdin pipe |
+| `child.read_out_chunk()`, `child.read_err_chunk()` | `string?`: what is available (up to 64 KB), `null` at the end of the stream |
+| `child.read_out_all()`, `child.read_err_all()` | until the stream ends. Reading one of two piped streams to the end can stall the child; use `communicate` |
+| `child.communicate(s)` | feeds `s` to stdin, closes it, collects stdout and stderr and waits |
+| `child.id()`, `process::id()` | process ids |
+
+`ExitStatus` has `code`, `signal` (POSIX; 0 when the process exited), `success()` and `shell_code()` (128 plus the signal). It prints as `exit 3` or `signal 9`. A program that cannot be started gives `IoError::NotFound(program)` (or `Permission`). Ignoring `SIGPIPE` in the parent happens once a stdin pipe is created, so writing to a child that has exited returns an error instead of ending the program; the child still starts with the default. `cwd` needs `posix_spawn_file_actions_addchdir_np` (glibc 2.29, macOS 10.15, musl).
+
+Environment: `process::env_get(name)` (`string?`), `env_set`, `env_remove`, `env_list()` (a `map[string, string]`), and `process::exit(code)`.

@@ -1,0 +1,66 @@
+// std/ioerror.mxy — the error type of std/fs and std/process
+//
+//     match read_text("missing.txt") {
+//         Ok(s) => print(s),
+//         Err(IoError::NotFound(p)) => print("no such file: \(p)"),
+//         Err(e) => print("failed: \(e)"),
+//     }
+//
+// `path` is the path (or program name) the failed call was given. `Other` keeps the
+// system error code (errno, or the Win32 error code) and its message.
+#include <errno.h>
+#include <string.h>
+
+#ifdef _WIN32
+unsigned long GetLastError(void);
+
+// an errno value for a Win32 error code
+int std_win_errno(unsigned long e) {
+    if (e == 2 || e == 3 || e == 15 || e == 123) return ENOENT;
+    if (e == 5 || e == 19 || e == 32 || e == 33) return EACCES;
+    if (e == 80 || e == 183) return EEXIST;
+    if (e == 145) return ENOTEMPTY;
+    if (e == 109 || e == 232) return EPIPE;
+    if (e == 87) return EINVAL;
+    if (e == 193 || e == 216) return ENOEXEC;
+    return EIO;
+}
+#endif
+
+enum IoError {
+    NotFound(string path),
+    Permission(string path),
+    Exists(string path),
+    NotDir(string path),
+    IsDir(string path),
+    NotEmpty(string path),
+    Other(int code, string msg)
+}
+
+impl Format for IoError {
+    void format(Buf *b) {
+        match *self {
+            NotFound(p) => b.put("not found: \(p)"),
+            Permission(p) => b.put("permission denied: \(p)"),
+            Exists(p) => b.put("already exists: \(p)"),
+            NotDir(p) => b.put("not a directory: \(p)"),
+            IsDir(p) => b.put("is a directory: \(p)"),
+            NotEmpty(p) => b.put("directory not empty: \(p)"),
+            Other(c, m) => b.put("\(m) (code \(c))"),
+        }
+    }
+}
+
+// the IoError for an errno value; `path` names what the call was working on
+IoError io_error(int code, string path) {
+    if (code == ENOENT) { return IoError::NotFound(path); }
+    if (code == EACCES || code == EPERM || code == EROFS) { return IoError::Permission(path); }
+    if (code == EEXIST) { return IoError::Exists(path); }
+    if (code == ENOTDIR) { return IoError::NotDir(path); }
+    if (code == EISDIR) { return IoError::IsDir(path); }
+    if (code == ENOTEMPTY) { return IoError::NotEmpty(path); }
+    return IoError::Other(code, string(strerror(code)));
+}
+
+// the IoError for the current errno
+IoError io_last_error(string path) { return io_error(errno, path); }

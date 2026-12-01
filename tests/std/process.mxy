@@ -1,0 +1,106 @@
+// std/process: spawn, pipes, exit codes and signals, environment, cwd, redirection, kill
+// (POSIX tools: sh, cat, sort, env, pwd, sleep, echo)
+#include "std/process.mxy"
+#include "std/fs.mxy"
+
+
+void main() {
+    // arguments arrive untouched: no shell, no splitting
+    process::Output o = process::Command::new("echo").arg("hi there").arg("a'b\"c").arg("$HOME *").output().unwrap();
+    print(o.status, o.status.success(), o.out, o.err.len);
+
+    // exit codes and signals
+    print(process::Command::new("sh").arg("-c").arg("exit 3").status().unwrap());
+    process::ExitStatus k = process::Command::new("sh").arg("-c").arg("kill -9 $$").status().unwrap();
+    print(k, k.success(), k.shell_code());
+
+    // stdout and stderr stay apart; ToStdout merges them
+    process::Command both = process::Command::new("sh").arg("-c").arg("echo out; echo err 1>&2");
+    process::Output s = both.output().unwrap();
+    print(s.out, s.err);
+    process::Output m = both.stderr_is(process::Stdio::ToStdout).stdout_is(process::Stdio::Pipe).output().unwrap();
+    print(m.out.lines().len, m.err.len);
+
+    // feeding stdin through output_with_input, a megabyte both ways without stalling
+    string big = "0123456789abcdef".repeat(65536);
+    process::Output c = process::Command::new("cat").output_with_input(big).unwrap();
+    print(c.out == big, c.out.len, c.status);
+
+    // environment of the child
+    process::Output e1 = process::Command::new("sh").arg("-c").arg("echo $FOO-$BAR").setenv("FOO", "one").setenv("BAR", "two").setenv("FOO", "uno").output().unwrap();
+    print(e1.out);
+    process::env_set("MOXY_PARENT_VAR", "parent").unwrap();
+    process::Output e2 = process::Command::new("sh").arg("-c").arg("echo [$MOXY_PARENT_VAR]").output().unwrap();
+    process::Output e3 = process::Command::new("sh").arg("-c").arg("echo [$MOXY_PARENT_VAR]").unsetenv("MOXY_PARENT_VAR").output().unwrap();
+    print(e2.out, e3.out);
+    process::Output e4 = process::Command::new("/usr/bin/env").clear_env().setenv("ONLY", "x").output().unwrap();
+    print(e4.out);
+
+    // working directory
+    string dir = fs::make_temp_dir("moxyproc").unwrap();
+    string dirname = path_file_name(dir)!;
+    process::Output w = process::Command::new("pwd").cwd(dir).output().unwrap();
+    print(w.out.trim().ends_with(dirname), w.status);
+
+    // files: stdout to a file, appended to, stdin from a file
+    string log = path_join(dir, "log.txt");
+    process::Command::new("echo").arg("first").stdout_is(process::Stdio::File(log)).status().unwrap();
+    process::Command::new("echo").arg("second").stdout_is(process::Stdio::Append(log)).status().unwrap();
+    print(fs::read_text(log).unwrap());
+    process::Output fi = process::Command::new("cat").stdin_is(process::Stdio::File(log)).output().unwrap();
+    print(fi.out == fs::read_text(log).unwrap());
+    process::Output nu = process::Command::new("cat").stdin_is(process::Stdio::Null).output().unwrap();
+    print(nu.out.len, nu.status);
+    process::Command::new("sh").arg("-c").arg("echo oops 1>&2").stderr_is(process::Stdio::File(path_join(dir, "err.txt"))).status().unwrap();
+    print(fs::read_text(path_join(dir, "err.txt")).unwrap());
+
+    // interactive: write, close, read
+    process::Child sorter = process::Command::new("sort").pipe_in().pipe_out().spawn().unwrap();
+    sorter.write("pear\napple\nfig\n").unwrap();
+    sorter.close_stdin();
+    print(sorter.read_out_all().unwrap().lines());
+    print(sorter.wait().unwrap(), sorter.wait().unwrap());
+
+    // streaming chunks until the end of the stream
+    process::Child ch = process::Command::new("sh").arg("-c").arg("echo a; sleep 0.2; echo b").pipe_out().spawn().unwrap();
+    string got = "";
+    while (true) {
+        string? part = ch.read_out_chunk().unwrap();
+        if (part == null) { break; }
+        got = got + part;
+    }
+    print(got.lines(), ch.wait().unwrap().success());
+
+    // kill and try_wait
+    process::Child sl = process::Command::new("sleep").arg("30").spawn().unwrap();
+    print(sl.try_wait().unwrap() == null, sl.id() > 0);
+    sl.kill().unwrap();
+    process::ExitStatus ks = sl.wait().unwrap();
+    print(ks, sl.try_wait().unwrap() != null);
+    process::Child tm = process::Command::new("sleep").arg("30").spawn().unwrap();
+    tm.terminate().unwrap();
+    print(tm.wait().unwrap());
+
+    // a program that is not there, a stream that is not piped
+    Result<process::Output, IoError> bad = process::Command::new("moxy-no-such-program").output();
+    print(bad.is_err(), bad.error());
+    process::Child np = process::Command::new("true").spawn().unwrap();
+    print(np.write("x").is_err(), np.read_out_chunk().is_err());
+    np.wait().unwrap();
+
+    // inherit: the child writes to our stdout
+    print("before");
+    process::Command::new("echo").arg("from child").status().unwrap();
+    print("after");
+
+    // the environment and the process
+    process::env_set("MOXY_T", "1").unwrap();
+    print(process::env_get("MOXY_T"), process::env_get("MOXY_UNSET_ZZZ") == null);
+    print(process::env_list().has("MOXY_T"), process::env_list().get("MOXY_T"));
+    process::env_remove("MOXY_T").unwrap();
+    print(process::env_get("MOXY_T") == null, process::id() > 0);
+    Result<process::Output, IoError> run = process::run("echo", ["via", "run"]);
+    print(run.unwrap().out);
+
+    fs::remove_all(dir).unwrap();
+}

@@ -1,0 +1,11 @@
+a/b a/b b a /b
+x/y/z.txt
+'/a' '/' null '' null 'a'
+'b.txt' 'b' null null null
+'gz' null '' null
+'x.tar' '.bashrc' 'b'
+a/b.md a/b.md a/b
+/usr/lib libc.so
+["a", "b", "c"]
+a/c / .. . a/b / ../../x
+true false false

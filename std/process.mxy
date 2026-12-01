@@ -1,0 +1,422 @@
+// std/process.mxy — running programs, pipes, exit codes and the environment
+//
+// Programs are started directly, never through a shell: every argument reaches the
+// program as one string, with no quoting or expansion to get wrong.
+//
+//     #include "std/process.mxy"
+//     process::Output o = process::Command::new("git").arg("status").arg("--short").output()?;
+//     if (o.status.success()) { print(o.out); }
+//
+//     process::Child c = process::Command::new("sort").pipe_in().pipe_out().spawn()?;
+//     c.write("b\na\n")?;
+//     c.close_stdin();
+//     print(c.read_out_all()?);
+//     print(c.wait()?);
+//
+// A Command is a value: each builder method returns an adjusted copy. Standard
+// streams default to inherit, except in output(), which pipes stdout and stderr, and
+// in communicate(), where stdin is whatever was piped. POSIX uses posix_spawn;
+// Windows uses CreateProcess with the command line quoted for the Microsoft C
+// runtime (a program that parses its own command line differently, such as a .bat
+// file run through cmd.exe, may not see the arguments as given).
+//
+// SIGPIPE is ignored in the parent once a stdin pipe exists, so a write to a child
+// that has exited fails with an error instead of ending the program; the child
+// still gets the default disposition.
+#include "std/ioerror.mxy"
+#include "std/procsys.mxy"
+
+extern string mxy_str_fromn(const char *p, int64_t n);
+
+void std_proc_ignore_sigpipe() {
+#ifndef _WIN32
+    signal(SIGPIPE, SIG_IGN);
+#endif
+}
+
+// the collected bytes as a string, releasing the buffer
+string std_bytes_take(StdBytes *b) {
+    string s = "";
+    if (b->data != null) { s = mxy_str_fromn(b->data, b->len); }
+    free(b->data);
+    b->data = null;
+    return s;
+}
+
+void std_proc_exit(int code) { exit(code); }
+
+namespace process {
+    // where one of the child's standard streams goes
+    enum Stdio {
+        Inherit, // the parent's own stream
+        Pipe, // a pipe the parent reads or writes through the Child
+        Null, // /dev/null (NUL on Windows)
+        File(string path), // stdin reads the file; stdout and stderr replace it
+        Append(string path), // stdout or stderr append to the file
+        ToStdout // stderr only: the same place as stdout
+    }
+
+    // how a process ended: the exit code, or the signal that killed it (POSIX; 0 if none)
+    struct ExitStatus { int code; int signal; }
+
+    impl ExitStatus {
+        bool success() { return self.signal == 0 && self.code == 0; }
+        // the code as a shell shows it: 128 + the signal when a signal ended it
+        int shell_code() { return self.signal != 0 ? 128 + self.signal : self.code; }
+    }
+
+    impl Format for ExitStatus {
+        void format(Buf *b) {
+            if (self.signal != 0) { b.put("signal \(self.signal)"); }
+            else { b.put("exit \(self.code)"); }
+        }
+    }
+
+    struct Output { ExitStatus status; string out; string err; }
+
+    struct Command {
+        string program;
+        string[] argv;
+        string[] set_keys;
+        string[] set_values;
+        string[] unset_keys;
+        bool fresh_env;
+        string? dir;
+        Stdio in_mode;
+        Stdio out_mode;
+        Stdio err_mode;
+    }
+
+    // ---- building a command ----
+
+    impl Command {
+        static Command new(string program) {
+            return Command{ .program = program, .argv = [], .set_keys = [], .set_values = [], .unset_keys = [],
+                .fresh_env = false, .dir = null, .in_mode = Stdio::Inherit, .out_mode = Stdio::Inherit, .err_mode = Stdio::Inherit };
+        }
+
+        Command arg(string a) { Command c = *self; c.argv.push(a); return c; }
+
+        Command args(string[..] more) {
+            Command c = *self;
+            for (long i = 0; i < more.len; i++) { c.argv.push(more[i]); }
+            return c;
+        }
+
+        // sets a variable for the child (later calls win)
+        Command setenv(string key, string value) {
+            Command c = *self;
+            c.set_keys.push(key);
+            c.set_values.push(value);
+            return c;
+        }
+
+        Command unsetenv(string key) { Command c = *self; c.unset_keys.push(key); return c; }
+
+        // the child starts with an empty environment plus what setenv adds
+        Command clear_env() { Command c = *self; c.fresh_env = true; return c; }
+
+        Command cwd(string path) { Command c = *self; c.dir = path; return c; }
+
+        Command stdin_is(Stdio s) { Command c = *self; c.in_mode = s; return c; }
+        Command stdout_is(Stdio s) { Command c = *self; c.out_mode = s; return c; }
+        Command stderr_is(Stdio s) { Command c = *self; c.err_mode = s; return c; }
+
+        Command pipe_in() { return self.stdin_is(Stdio::Pipe); }
+        Command pipe_out() { return self.stdout_is(Stdio::Pipe); }
+        Command pipe_err() { return self.stderr_is(Stdio::Pipe); }
+    }
+
+    // ---- environment of the child ----
+
+    // the entries of the environment the child gets, or null when it is the parent's own
+    string[]? child_env(Command c) {
+        if (!c.fresh_env && c.set_keys.len == 0 && c.unset_keys.len == 0) { return null; }
+        string[] out = [];
+        if (!c.fresh_env) {
+            char **cur = std_env_block();
+            for (int i = 0; cur[i] != null; i++) { out.push(string(cur[i])); }
+        }
+        for (long i = 0; i < c.unset_keys.len; i++) { env_drop(&out, c.unset_keys[i]); }
+        for (long i = 0; i < c.set_keys.len; i++) {
+            env_drop(&out, c.set_keys[i]);
+            out.push(c.set_keys[i] + "=" + c.set_values[i]);
+        }
+        return out;
+    }
+
+    void env_drop(string[] *entries, string key) {
+        string prefix = key + "=";
+        string[] kept = [];
+        for (long i = 0; i < (*entries).len; i++) {
+            string e = (*entries)[i];
+            if (!e.starts_with(prefix)) { kept.push(e); }
+        }
+        *entries = kept;
+    }
+
+    // ---- a running child ----
+
+    ref struct Child {
+        string program;
+        long long pid;
+        long long proc; // the process handle (Windows)
+        long long hin; // parent's end of the pipes, -1 when not piped or closed
+        long long hout;
+        long long herr;
+        bool done;
+        ExitStatus status;
+    }
+
+    impl Drop for Child {
+        void drop() {
+            std_proc_close(self.hin);
+            std_proc_close(self.hout);
+            std_proc_close(self.herr);
+#ifdef _WIN32
+            if (!self.done) { std_proc_close(self.proc); }
+#endif
+        }
+    }
+
+    int mode_of(Stdio s) {
+        match s {
+            Inherit => return STD_PIPE_INHERIT,
+            Pipe => return STD_PIPE_PIPE,
+            Null => return STD_PIPE_NULL,
+            File(p) => return STD_PIPE_FILE,
+            Append(p) => return STD_PIPE_APPEND,
+            ToStdout => return STD_PIPE_STDOUT,
+        }
+    }
+
+    string path_of(Stdio s) {
+        match s {
+            File(p) => return p,
+            Append(p) => return p,
+            _ => return "",
+        }
+    }
+
+    // starts the program; the child runs on while the parent continues
+    Result<Child, IoError> spawn(Command c) {
+        string[] words = [c.program];
+        for (long i = 0; i < c.argv.len; i++) { words.push(c.argv[i]); }
+        char **argv = (char **)calloc((size_t)words.len + 1, sizeof(char *));
+        for (long i = 0; i < words.len; i++) { argv[i] = (char *)words[i]; }
+
+        string[]? entries = child_env(c);
+        char **envp = null;
+        if (entries != null) {
+            envp = (char **)calloc((size_t)entries.len + 1, sizeof(char *));
+            for (long i = 0; i < entries.len; i++) { envp[i] = (char *)entries[i]; }
+        }
+        string[] dummy = [];
+        string[] paths = [path_of(c.in_mode), path_of(c.out_mode), path_of(c.err_mode)];
+        int modes[3] = { mode_of(c.in_mode), mode_of(c.out_mode), mode_of(c.err_mode) };
+        const char *cpaths[3] = { (const char *)paths[0], (const char *)paths[1], (const char *)paths[2] };
+        string? dir = c.dir;
+        const char *cdir = null;
+        if (dir != null) { cdir = (const char *)dir; }
+        if (modes[0] == STD_PIPE_PIPE) { std_proc_ignore_sigpipe(); }
+
+        long long pid = 0;
+        long long proc = -1;
+        long long mine[3] = { -1, -1, -1 };
+        int err = std_proc_spawn(argv, envp, cdir, modes, cpaths, &pid, &proc, mine);
+        free(argv);
+        if (envp != null) { free(envp); }
+        if (err != 0) { return Err(io_error(err, c.program)); }
+        return Ok(Child{ .program = c.program, .pid = pid, .proc = proc, .hin = mine[0], .hout = mine[1], .herr = mine[2],
+                .done = false, .status = ExitStatus{ .code = 0, .signal = 0 } });
+    }
+
+    impl Command {
+        Result<Child, IoError> spawn() { return process::spawn(*self); }
+
+        // runs it to the end with the standard streams as set, and returns how it ended
+        Result<ExitStatus, IoError> status() {
+            Child ch = process::spawn(*self)?;
+            return ch.wait();
+        }
+
+        // runs it, feeds it `input`, and collects stdout and stderr (piped unless set to something else)
+        Result<Output, IoError> output_with_input(string input) {
+            Command c = *self;
+            if (input.len > 0) { c.in_mode = Stdio::Pipe; }
+            c.out_mode = process::default_pipe(c.out_mode);
+            c.err_mode = process::default_pipe(c.err_mode);
+            if (c.in_mode == Stdio::Inherit) { c.in_mode = Stdio::Null; }
+            Child ch = process::spawn(c)?;
+            return ch.communicate(input);
+        }
+
+        Result<Output, IoError> output() { return self.output_with_input(""); }
+    }
+
+    Stdio default_pipe(Stdio s) {
+        match s {
+            Inherit => return Stdio::Pipe,
+            _ => return s,
+        }
+    }
+
+    // run a program and collect its output
+    Result<Output, IoError> run(string program, string[..] args) {
+        return Command::new(program).args(args).output();
+    }
+
+    ExitStatus status_of(int code, int sig) { return ExitStatus{ .code = code, .signal = sig }; }
+
+    impl Child {
+        int id() { return (int)self.pid; }
+
+        // closes the child's stdin, so a program reading until end of input can finish
+        void close_stdin() {
+            std_proc_close(self.hin);
+            self.hin = -1;
+        }
+
+        // waits for the child to end (closing its stdin first); calling again returns the same status
+        Result<ExitStatus, IoError> wait() {
+            if (self.done) { return Ok(self.status); }
+            self.close_stdin();
+            int code = 0;
+            int sig = 0;
+            int r = std_proc_wait(self.pid, self.proc, 0, &code, &sig);
+            if (r < 0) { return Err(io_error(-r, self.program)); }
+            self.status = status_of(code, sig);
+            self.done = true;
+            return Ok(self.status);
+        }
+
+        // the status if the child has ended, else null
+        Result<ExitStatus?, IoError> try_wait() {
+            if (self.done) { return Ok(self.status); }
+            int code = 0;
+            int sig = 0;
+            int r = std_proc_wait(self.pid, self.proc, 1, &code, &sig);
+            if (r < 0) { return Err(io_error(-r, self.program)); }
+            if (r == 1) { return Ok(null); }
+            self.status = status_of(code, sig);
+            self.done = true;
+            return Ok(self.status);
+        }
+
+        // SIGKILL (TerminateProcess on Windows); a child that already ended is not an error
+        Result<void, IoError> kill() {
+            if (self.done) { return Ok(); }
+            int err = std_proc_kill(self.pid, self.proc, 1);
+            if (err != 0 && err != ESRCH) { return Err(io_error(err, self.program)); }
+            return Ok();
+        }
+
+        // SIGTERM, the polite request (the same as kill() on Windows)
+        Result<void, IoError> terminate() {
+            if (self.done) { return Ok(); }
+            int err = std_proc_kill(self.pid, self.proc, 0);
+            if (err != 0 && err != ESRCH) { return Err(io_error(err, self.program)); }
+            return Ok();
+        }
+
+        // writes to the child's stdin; it must have been piped and not closed
+        Result<void, IoError> write(string data) {
+            if (self.hin < 0) { return Err(IoError::Other(EBADF, "stdin is not piped")); }
+            int err = std_proc_write(self.hin, (const char *)data, (long)data.len);
+            if (err != 0) { return Err(io_error(err, self.program)); }
+            return Ok();
+        }
+
+        // up to 64 KB from stdout as soon as there is some; null at the end of the stream
+        Result<string?, IoError> read_out_chunk() { return process::read_chunk(self.hout, self.program); }
+
+        Result<string?, IoError> read_err_chunk() { return process::read_chunk(self.herr, self.program); }
+
+        // everything until the stream ends. Reading one stream to the end while the other
+        // fills its pipe can stall the child; use communicate() when both are piped
+        Result<string, IoError> read_out_all() { return process::read_all(self.hout, self.program); }
+
+        Result<string, IoError> read_err_all() { return process::read_all(self.herr, self.program); }
+
+        // feeds `input` to stdin and closes it, collects stdout and stderr to the end (the
+        // streams that were piped; the others come back empty) and waits for the exit
+        Result<Output, IoError> communicate(string input) {
+            StdBytes ob = StdBytes{ .data = null, .len = 0, .cap = 0 };
+            StdBytes eb = StdBytes{ .data = null, .len = 0, .cap = 0 };
+            int err = std_proc_communicate(self.hin, (const char *)input, (long)input.len, self.hout, self.herr, &ob, &eb);
+            self.hin = -1;
+            self.hout = -1;
+            self.herr = -1;
+            string o = std_bytes_take(&ob);
+            string e = std_bytes_take(&eb);
+            if (err != 0) { return Err(io_error(err, self.program)); }
+            ExitStatus st = self.wait()?;
+            return Ok(Output{ .status = st, .out = o, .err = e });
+        }
+    }
+
+    Result<string?, IoError> read_chunk(long long h, string program) {
+        if (h < 0) { return Err(IoError::Other(EBADF, "stream is not piped")); }
+        char buf[65536];
+        long n = std_proc_read(h, buf, sizeof(buf));
+        if (n < 0) { return Err(io_error((int)-n, program)); }
+        if (n == 0) { return Ok(null); }
+        return Ok(mxy_str_fromn(buf, n));
+    }
+
+    Result<string, IoError> read_all(long long h, string program) {
+        if (h < 0) { return Err(IoError::Other(EBADF, "stream is not piped")); }
+        StdBytes b = StdBytes{ .data = null, .len = 0, .cap = 0 };
+        char buf[65536];
+        int err = 0;
+        while (true) {
+            long n = std_proc_read(h, buf, sizeof(buf));
+            if (n < 0) { err = (int)-n; break; }
+            if (n == 0) { break; }
+            std_bytes_add(&b, buf, n);
+        }
+        string s = std_bytes_take(&b);
+        if (err != 0) { return Err(io_error(err, program)); }
+        return Ok(s);
+    }
+
+    // ---- this process ----
+
+    int id() { return std_proc_pid(); }
+
+    // ends the program at once with this exit code (no defers or destructors run)
+    void exit(int code) { std_proc_exit(code); }
+
+    // ---- environment variables ----
+
+    string? env_get(string name) {
+        const char *v = getenv(name);
+        if (v == null) { return null; }
+        return string(v);
+    }
+
+    Result<void, IoError> env_set(string name, string value) {
+        int err = std_env_set(name, value);
+        if (err != 0) { return Err(io_error(err, name)); }
+        return Ok();
+    }
+
+    Result<void, IoError> env_remove(string name) {
+        int err = std_env_unset(name);
+        if (err != 0) { return Err(io_error(err, name)); }
+        return Ok();
+    }
+
+    // all variables, in the order the system lists them
+    map[string, string] env_list() {
+        map[string, string] out = {};
+        char **cur = std_env_block();
+        for (int i = 0; cur[i] != null; i++) {
+            string e = string(cur[i]);
+            long eq = e.find("=");
+            if (eq <= 0) { continue; } // Windows keeps entries like "=C:=C:\\" for drive directories
+            out[e.slice(0, eq)] = e.slice(eq + 1, e.len);
+        }
+        return out;
+    }
+}

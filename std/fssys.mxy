@@ -1,0 +1,237 @@
+// std/fssys.mxy — the operating-system layer under std/fs (POSIX and Windows)
+//
+// Plain C. Every function returns 0 or an errno value, so std/fs maps failures
+// to IoError the same way on both systems. Windows paths are used as given, in
+// the ANSI code page (a UTF-8 path with non-ASCII characters is not supported).
+#include "std/ioerror.mxy"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#ifdef _WIN32
+#include <io.h>
+#include <direct.h>
+#include <process.h>
+/* declared as the SDK does (x86-64 has one calling convention, so no __stdcall needed) */
+int MoveFileExA(const char *from, const char *to, unsigned long flags);
+#else
+#include <dirent.h>
+#include <unistd.h>
+#endif
+
+int std_fs_kind(int m) {
+    int t = m & S_IFMT;
+    if (t == S_IFDIR) return 1;
+    if (t == S_IFREG) return 0;
+#ifndef _WIN32
+    if (t == S_IFLNK) return 2;
+#endif
+    return 3;
+}
+
+// 0 file, 1 directory, 2 symlink, 3 anything else
+int std_fs_stat(const char *path, int follow, long long *size, long long *mtime_ms, int *mode, int *kind) {
+#ifdef _WIN32
+    struct _stat64 st;
+    (void)follow;
+    if (_stat64(path, &st) != 0) return errno;
+    *mtime_ms = (long long)st.st_mtime * 1000;
+#else
+    struct stat st;
+    if ((follow ? stat(path, &st) : lstat(path, &st)) != 0) return errno;
+#ifdef __APPLE__
+    *mtime_ms = (long long)st.st_mtimespec.tv_sec * 1000 + st.st_mtimespec.tv_nsec / 1000000;
+#else
+    *mtime_ms = (long long)st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000;
+#endif
+#endif
+    *size = (long long)st.st_size;
+    *mode = (int)(st.st_mode & 07777);
+    *kind = std_fs_kind((int)st.st_mode);
+    return 0;
+}
+
+// a directory being listed
+struct StdDir {
+#ifdef _WIN32
+    intptr_t handle;
+    struct _finddata_t data;
+    int fresh;
+    char *pattern;
+#else
+    DIR *dir;
+#endif
+};
+
+StdDir *std_fs_opendir(const char *path, int *err) {
+    StdDir *d = (StdDir *)calloc(1, sizeof(StdDir));
+#ifdef _WIN32
+    size_t n = strlen(path);
+    d->pattern = (char *)malloc(n + 3);
+    memcpy(d->pattern, path, n);
+    if (n > 0 && path[n - 1] != '/' && path[n - 1] != '\\') d->pattern[n++] = '\\';
+    d->pattern[n++] = '*';
+    d->pattern[n] = 0;
+    d->handle = _findfirst(d->pattern, &d->data);
+    if (d->handle == -1) {
+        *err = errno ? errno : ENOENT;
+        free(d->pattern);
+        free(d);
+        return NULL;
+    }
+    d->fresh = 1;
+#else
+    d->dir = opendir(path);
+    if (!d->dir) {
+        *err = errno;
+        free(d);
+        return NULL;
+    }
+#endif
+    return d;
+}
+
+// the next entry name (including "." and ".."), or NULL at the end; valid until the next call
+const char *std_fs_readdir(StdDir *d) {
+#ifdef _WIN32
+    if (d->fresh) {
+        d->fresh = 0;
+        return d->data.name;
+    }
+    if (_findnext(d->handle, &d->data) != 0) return NULL;
+    return d->data.name;
+#else
+    struct dirent *e = readdir(d->dir);
+    return e ? e->d_name : NULL;
+#endif
+}
+
+void std_fs_closedir(StdDir *d) {
+#ifdef _WIN32
+    _findclose(d->handle);
+    free(d->pattern);
+#else
+    closedir(d->dir);
+#endif
+    free(d);
+}
+
+int std_fs_mkdir(const char *path) {
+#ifdef _WIN32
+    return _mkdir(path) == 0 ? 0 : errno;
+#else
+    return mkdir(path, 0777) == 0 ? 0 : errno;
+#endif
+}
+
+int std_fs_rmdir(const char *path) {
+#ifdef _WIN32
+    return _rmdir(path) == 0 ? 0 : errno;
+#else
+    return rmdir(path) == 0 ? 0 : errno;
+#endif
+}
+
+int std_fs_unlink(const char *path) {
+#ifdef _WIN32
+    if (_unlink(path) == 0) return 0;
+    if (errno == EACCES) { /* read-only files: clear the flag and retry */
+        _chmod(path, _S_IREAD | _S_IWRITE);
+        if (_unlink(path) == 0) return 0;
+        return EACCES;
+    }
+    return errno;
+#else
+    return unlink(path) == 0 ? 0 : errno;
+#endif
+}
+
+int std_fs_rename(const char *from, const char *to) {
+#ifdef _WIN32
+    /* MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED */
+    if (MoveFileExA(from, to, 3)) return 0;
+    return std_win_errno(GetLastError());
+#else
+    return rename(from, to) == 0 ? 0 : errno;
+#endif
+}
+
+// creates an empty file that must not exist yet
+int std_fs_create_new(const char *path) {
+#ifdef _WIN32
+    int fd = _open(path, _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
+#else
+    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+#endif
+    if (fd < 0) return errno;
+#ifdef _WIN32
+    _close(fd);
+#else
+    close(fd);
+#endif
+    return 0;
+}
+
+int std_fs_chdir(const char *path) {
+#ifdef _WIN32
+    return _chdir(path) == 0 ? 0 : errno;
+#else
+    return chdir(path) == 0 ? 0 : errno;
+#endif
+}
+
+// the working directory in `buf`, or an errno value
+int std_fs_getcwd(char *buf, int size) {
+#ifdef _WIN32
+    return _getcwd(buf, size) ? 0 : errno;
+#else
+    return getcwd(buf, (size_t)size) ? 0 : errno;
+#endif
+}
+
+int std_fs_pid(void) {
+#ifdef _WIN32
+    return _getpid();
+#else
+    return (int)getpid();
+#endif
+}
+
+// copies src to dst (replacing it) and keeps the permission bits; `which` says which
+// path a failure belongs to: 0 src, 1 dst
+int std_fs_copy(const char *src, const char *dst, long long *bytes, int *which) {
+    *bytes = 0;
+    *which = 0;
+    FILE *in = fopen(src, "rb");
+    if (!in) return errno;
+    *which = 1;
+    FILE *out = fopen(dst, "wb");
+    if (!out) {
+        int e = errno;
+        fclose(in);
+        return e;
+    }
+    char chunk[16384];
+    size_t n;
+    int err = 0;
+    while ((n = fread(chunk, 1, sizeof(chunk), in)) > 0) {
+        if (fwrite(chunk, 1, n, out) != n) {
+            err = errno ? errno : EIO;
+            break;
+        }
+        *bytes += (long long)n;
+    }
+    if (!err && ferror(in)) { err = errno ? errno : EIO; *which = 0; }
+    fclose(in);
+    if (fclose(out) != 0 && !err) err = errno ? errno : EIO;
+#ifndef _WIN32
+    if (!err) {
+        struct stat st;
+        if (stat(src, &st) == 0) chmod(dst, st.st_mode & 07777);
+    }
+#endif
+    return err;
+}
