@@ -1,6 +1,7 @@
 #include <dirent.h>
 #include <string.h>
 
+#include "embed/index.mxy"
 #include "index.mxy"
 
 static int skip_dir(const char *name) {
@@ -68,4 +69,71 @@ void test_walk(const char *dir, int in_tests, TestFileList *out) {
             free(text);
         }
     }
+}
+
+/* the .mxy files a file #includes, as written */
+static void source_includes(const char *text, StrList *out) {
+    for (const char *p = text; p && *p; p = strchr(p, '\n')) {
+        if (*p == '\n') p++;
+        while (*p == ' ' || *p == '\t') p++;
+        if (strncmp(p, "#include", 8) != 0) continue;
+        p += 8;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p != '"') continue;
+        const char *end = strchr(p + 1, '"');
+        const char *nl = strchr(p + 1, '\n');
+        if (!end || (nl && nl < end)) continue;
+        char *name = xstrndup(p + 1, (size_t)(end - p - 1));
+        if (str_ends(name, ".mxy")) vec_push(*out, name);
+        else free(name);
+    }
+}
+
+/* a walked file that `#include "inc"` in dir reaches as the loader resolves it: next to
+   the includer, or else the standard library's copy, which a walked file is when it is
+   that copy's source (moxy test std) */
+static int included_as(const char *inc, const char *dir, const char *path, const char *real) {
+    char *rel = path_join(dir, inc);
+    int r;
+    if (file_exists(rel)) {
+        char *target = path_real(rel);
+        r = str_eq(target, real);
+        free(target);
+    } else {
+        const char *std = embed_std(inc);
+        size_t n = strlen(inc), m = strlen(real);
+        r = std && m > n && real[m - n - 1] == '/' && str_ends(real, inc);
+        if (r) {
+            char *text = file_read(path);
+            r = text && str_eq(lf_only(text), std);
+            free(text);
+        }
+    }
+    free(rel);
+    return r;
+}
+
+/* a file that another file in the run includes is a part of it (std/nettcp.mxy of
+   std/net.mxy) and need not compile on its own: the includer's build stands for it, and
+   only the part's own test blocks and doc examples run */
+void test_parts(TestFileList *files) {
+    StrList reals = {0};
+    for (int i = 0; i < files->len; i++) vec_push(reals, path_real(files->items[i].path));
+    for (int i = 0; i < files->len; i++) {
+        char *text = file_read(files->items[i].path);
+        StrList incs = {0};
+        source_includes(text, &incs);
+        free(text);
+        char *dir = path_dir(files->items[i].path);
+        for (int k = 0; k < incs.len; k++) {
+            for (int j = 0; j < files->len; j++)
+                if (j != i && files->items[j].main && included_as(incs.items[k], dir, files->items[j].path, reals.items[j]))
+                    files->items[j].main = 0;
+            free(incs.items[k]);
+        }
+        free(incs.items);
+        free(dir);
+    }
+    for (int i = 0; i < reals.len; i++) free(reals.items[i]);
+    free(reals.items);
 }

@@ -1,0 +1,5 @@
+// a module root that includes parts which don't compile on their own
+#include "lib/shape.mxy"
+#include "lib/area.mxy"
+
+void main() { print(total([Square{ .side = 3 }, Square{ .side = 1 }])); }

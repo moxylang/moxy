@@ -25,9 +25,9 @@ jobs:
       - name: Test
         run: ./build/moxy test tests
 
-      - name: Test blocks and doc examples
+      - name: Test the standard library and blocks
         run: |
-          ./build/moxy test --filter "(doc)" std
+          ./build/moxy test std
           sh tests/blocks/run.sh
 
       - name: Examples

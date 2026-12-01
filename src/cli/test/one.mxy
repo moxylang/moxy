@@ -159,6 +159,7 @@ int run_tests(StrList *paths, StrList *sources, int sanitize, int release, const
     }
     for (int i = 0; i < sources->len; i++) test_walk(sources->items[i], 0, &files);
     if (!paths->len && !sources->len) test_walk(".", 0, &files);
+    test_parts(&files);
     if (!files.len) {
         printf("no tests found (put them in tests/, name them *.test.mxy, or add test blocks)\n");
         return 0;

@@ -1,0 +1,2 @@
+// the first part of parts.mxy
+struct Square { int side; }

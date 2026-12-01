@@ -1,0 +1,9 @@
+// the second part of parts.mxy: it uses Square without including shape.mxy, so it
+// compiles only after it, and `moxy test` checks it through parts.mxy
+int area(Square s) { return s.side * s.side; }
+
+int total(Square[] all) {
+    int sum = 0;
+    for s in all { sum += area(s); }
+    return sum;
+}

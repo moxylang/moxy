@@ -26,6 +26,7 @@ typedef struct {
 
 /* walk.mxy */
 void test_walk(const char *dir, int in_tests, TestFileList *out);
+void test_parts(TestFileList *files);
 int test_text_blocks(const char *text);
 int test_text_inline(const char *text);
 

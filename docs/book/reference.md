@@ -1442,7 +1442,7 @@ Moxy parses your C, so it reads only the C it understands. These extensions are 
 
 `moxy test [files|dirs] [--sanitize] [--release] [--cycles] [--target t] [--filter text]` runs three kinds of test.
 
-**Test files.** Every `.mxy` file under a `tests/` directory (or named `*.test.mxy`, or given on the command line) that has a `main` is built and run. It passes if it exits 0, with files next to it adding expectations: `name.out` (exact standard output), `name.code` (exit code), `name.err` (compile errors), `name.warn` (warnings), `name.stderr` (lines standard error must contain), `name.own` (ownership decisions) and `name.fix` (`moxy fix` output). A test also fails if it prints the debug leak report.
+**Test files.** Every `.mxy` file under a `tests/` directory (or named `*.test.mxy`, or given on the command line) that has a `main` is built and run. It passes if it exits 0, with files next to it adding expectations: `name.out` (exact standard output), `name.code` (exit code), `name.err` (compile errors), `name.warn` (warnings), `name.stderr` (lines standard error must contain), `name.own` (ownership decisions) and `name.fix` (`moxy fix` output). A test also fails if it prints the debug leak report. A file that another file in the run includes is a part of that file, not a test of its own (`lib/util.mxy` under `tests/`, `std/nettcp.mxy` of `std/net.mxy`): it is built through its includer, and only its own test blocks and doc examples run.
 
 **Test blocks.** A `test "name" { ... }` block at file scope is a test written next to the code it tests:
 
@@ -1480,7 +1480,7 @@ int clamp(int x, int lo, int hi) { ... }
 - An example is a block of statements. It runs as a test block of a program that includes the documented file, so it sees everything that file declares, `static` ones too. Each example is reported as `file:line (doc)`, the line of its opening fence. Errors in an example point at its line in the comment.
 - It passes if it compiles and runs without a failed assert, a panic or a leak. If it has `// prints: text` comments, its standard output must be exactly those texts, one per line, in order.
 - ```` ```moxy norun ```` compiles the example but doesn't run it (code that blocks, needs the network, or exits). `moxy doc` shows it as an ordinary ```` ```moxy ```` fence. Fences with any other language, or none, are ignored.
-- The standard library's examples run with `moxy test --filter "(doc)" std`.
+- The standard library's examples run with `moxy test std`.
 
 **Options.** `--filter text` runs only the tests whose label contains `text`: a test file's path, `file: block name`, or `file:line (doc)`. Files that can't match are not built. `--sanitize`, `--release`, `--cycles` and `--target` apply to every kind of test; with a `--target` this machine can't run, each binary is only built.
 

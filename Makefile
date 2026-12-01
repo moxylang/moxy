@@ -121,7 +121,7 @@ sanitize:
 
 test: all
 	./$(BIN) test tests
-	./$(BIN) test --filter "(doc)" std
+	./$(BIN) test std
 	sh tests/doc/run.sh
 	sh tests/blocks/run.sh
 	sh tests/gates/run.sh
