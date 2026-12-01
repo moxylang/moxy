@@ -1,4 +1,4 @@
-'y' is not bound by the first alternative
-this alternative does not bind 'x'
-'x' is string here but double in the first alternative
-this alternative never matches: earlier patterns cover it
+error[E0809]: 'y' is not bound by the first alternative
+error[E0809]: this alternative does not bind 'x'
+error[E0810]: 'x' is string here but double in the first alternative
+error[E0803]: this alternative never matches: earlier patterns cover it

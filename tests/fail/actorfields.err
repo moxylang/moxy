@@ -1,2 +1,2 @@
-field 'n' of actor Counter is reached only by its own methods
-Counter::get is a message of actor Counter; it can't be used as a function
+error[E1001]: field 'n' of actor Counter is reached only by its own methods
+error[E0521]: Counter::get is a message of actor Counter; it can't be used as a function

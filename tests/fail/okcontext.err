@@ -1,1 +1,1 @@
-Ok(...) needs a Result<T> context
+error[E0433]: Ok(...) needs a Result<T> context

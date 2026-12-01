@@ -1,4 +1,4 @@
-'?' on a Result needs the function to return a Result; total() returns int
-'?' on an optional needs the function to return an optional; mixed() returns Result<int>
-'?' on a Result needs the function to return a Result; main() returns void
-'?' can't return from inside defer
+error[E0647]: '?' on a Result needs the function to return a Result; total() returns int
+error[E0648]: '?' on an optional needs the function to return an optional; mixed() returns Result<int>
+error[E0647]: '?' on a Result needs the function to return a Result; main() returns void
+error[E0645]: '?' can't return from inside defer

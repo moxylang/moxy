@@ -1,1 +1,1 @@
-'f' is not the variable of an enclosing static for
+error[E0714]: 'f' is not the variable of an enclosing static for

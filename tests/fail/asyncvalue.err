@@ -1,1 +1,1 @@
-'later' returns a Future, so its receiver must be a ref struct
+error[E0446]: 'later' returns a Future, so its receiver must be a ref struct

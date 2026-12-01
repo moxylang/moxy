@@ -1,3 +1,3 @@
-global 'mxy_count': names starting with mxy_ are reserved
-global 'mxy_hidden': names starting with mxy_ are reserved
-global 'mxy_box::inner': names starting with mxy_ are reserved
+error[E0304]: global 'mxy_count': names starting with mxy_ are reserved
+error[E0304]: global 'mxy_hidden': names starting with mxy_ are reserved
+error[E0304]: global 'mxy_box::inner': names starting with mxy_ are reserved

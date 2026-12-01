@@ -1,10 +1,10 @@
-P does not implement Shape
+error[E0302]: P does not implement Shape
 required by the bound T: Shape on total
-P does not implement Ord
+error[E0302]: P does not implement Ord
 required by the bound T: Ord on Sorted
-does not implement Hash
-int does not implement Into<string>
-U has no method 'area'
+error[E0302]: fn(int) -> int does not implement Hash
+error[E0302]: int does not implement Into<string>
+error[E0513]: U has no method 'area'
 add a bound that declares it: <T: Shape>
-unknown interface 'Bogus'
-'P' is a type, not an interface
+error[E0622]: unknown interface 'Bogus'
+error[E0621]: 'P' is a type, not an interface

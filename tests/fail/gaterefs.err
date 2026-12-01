@@ -4,7 +4,7 @@ gaterefs.mxy:28:13
 gaterefs.mxy:29:14
 gaterefs.mxy:30:22
 gaterefs.mxy:31:11
-a ref struct Node made inside a gate can't leave it
-Wrap holds ref structs that may be made inside the gate
+error[E0908]: a ref struct Node made inside a gate can't leave it
+error[E0909]: Wrap holds ref structs that may be made inside the gate
 move the allocation out of the gate: create it before `gate {` and fill it inside
 gaterefs.mxy:40:15

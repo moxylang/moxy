@@ -1,1 +1,1 @@
-'Point' is not generic; it takes no type arguments
+error[E0238]: 'Point' is not generic; it takes no type arguments

@@ -1,10 +1,10 @@
-strong reference cycle: Dir.up -> Dir, and Dir.subdirs holds Dir values too
+warning[W0202]: strong reference cycle: Dir.up -> Dir, and Dir.subdirs holds Dir values too
 make it weak: weak Dir? up;
-strong reference cycle: Track.album -> Album.tracks -> Track
+warning[W0202]: strong reference cycle: Track.album -> Album.tracks -> Track
 make it weak: weak Album album;
-strong reference cycle: Item.owner -> Item, and Item.parts holds Item values too
+warning[W0202]: strong reference cycle: Item.owner -> Item, and Item.parts holds Item values too
 hold the back-pointer in a weak field instead
-strong reference cycle: Group<T>.leader -> Group<T>
-strong reference cycle: Entry.index -> Index.entries -> Entry
-strong reference cycle: Flat.tenant -> Person.home -> Flat
+warning[W0202]: strong reference cycle: Group<T>.leader -> Group<T>
+warning[W0202]: strong reference cycle: Entry.index -> Index.entries -> Entry
+warning[W0202]: strong reference cycle: Flat.tenant -> Person.home -> Flat
 make it weak: weak Person? tenant;

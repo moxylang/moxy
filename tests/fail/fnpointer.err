@@ -1,1 +1,1 @@
-cannot become a plain C function pointer
+error[E0401]: argument 2 of apply: this lambda captures 'k' and cannot become a plain C function pointer

@@ -1,3 +1,3 @@
-unknown interface 'Printable'
-interface Into takes 1 type argument, as in Into<string>
-'Point' is a type, not an interface
+error[E0622]: unknown interface 'Printable'
+error[E0623]: interface Into takes 1 type argument, as in Into<string>
+error[E0621]: 'Point' is a type, not an interface

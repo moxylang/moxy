@@ -1,2 +1,2 @@
-Future<string> has no method 'len'
-timeout takes milliseconds as an integer, found string
+error[E0513]: Future<string> has no method 'len'
+error[E1011]: timeout takes milliseconds as an integer, found string
