@@ -1,0 +1,8 @@
+// a select whose only arms need a value from closed channels can never fire
+void main() {
+    chan<int> a = chan<int>(1);
+    a.close();
+    select {
+        v = a.recv() => print(v),
+    }
+}

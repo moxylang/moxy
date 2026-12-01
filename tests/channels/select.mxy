@@ -4,16 +4,23 @@ Future<void> later(chan<string> c, chan<int> go) {
     c.send("late");
 }
 
+Future<void> close_then_send(chan<int> quit, chan<int> data) {
+    select { timeout(20) => {} }
+    quit.close();
+    select { timeout(20) => {} }
+    data.send(9);
+}
+
 void main() {
     chan<int> a = chan<int>(1);
     chan<int> b = chan<int>(1);
     b.send(7);
     select {
-        v = a.recv() => print("a", v.unwrap()),
-        v = b.recv() => print("b", v.unwrap()),
+        v = a.recv() => print("a", v),
+        v = b.recv() => print("b", v),
     }
     select {
-        v = a.recv() => print("a", v.unwrap()),
+        v = a.recv() => print("a", v),
         default => print("nothing ready"),
     }
     select {
@@ -28,23 +35,47 @@ void main() {
         a.send(4) => print("sent 4"),
         default => print("full"),
     }
-    print(a.recv().unwrap());
+    print(a.recv()!);
 
     chan<string> s = chan<string>();
     chan<int> go = chan<int>(1);
     Future<void> f = later(s, go);
     go.send(1);
     select {
-        v = s.recv() => print(v.unwrap()),
+        v = s.recv() => print(v),
         timeout(10000) => print("too slow"),
     }
     await f;
 
     s.close();
+    // a binding arm fires only with a value: on a closed channel it never does
     select {
-        v = s.recv() => print("closed:", v.is_err(), v.error()),
+        v = s.recv() => print("got", v),
+        timeout(10) => print("closed: no value"),
+    }
+    // an arm that binds nothing fires on close
+    select {
+        s.recv() => print("closed: plain arm fired"),
         timeout(10000) => print("too slow"),
     }
+    // a value still buffered in a closed channel is received
+    chan<string> left = chan<string>(1);
+    left.send("buffered");
+    left.close();
+    select {
+        v = left.recv() => print(v),
+        timeout(10000) => print("too slow"),
+    }
+
+    // closing a channel while a binding arm waits on it hands the select to its other arms
+    chan<int> quit = chan<int>();
+    chan<int> data = chan<int>();
+    Future<void> c = close_then_send(quit, data);
+    select {
+        v = quit.recv() => print("quit gave", v),
+        v = data.recv() => print("data gave", v),
+    }
+    await c;
 
     int seen = 0;
     for i in 0..10 {

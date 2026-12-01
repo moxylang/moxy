@@ -18,8 +18,8 @@ void wait_for(int n) {
 
 Future<void> blocked(chan<int> started, chan<int> never) {
     started.send(1);
-    Result<int> r = never.recv();
-    print("recv:", r.error());
+    int? r = never.recv();
+    print("recv:", r == null);
     print("send:", never.send(2));
     print("cancelled:", cancelled());
     finish();
@@ -34,8 +34,8 @@ Future<void> spinner(chan<int> started) {
 }
 
 Future<int> slow(chan<int> gate) {
-    Result<int> r = gate.recv();
-    print("slow:", r.error());
+    int? r = gate.recv();
+    print("slow:", r == null);
     finish();
     return 5;
 }

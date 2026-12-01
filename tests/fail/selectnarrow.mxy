@@ -1,0 +1,12 @@
+// narrowing in one select arm doesn't reach the next arm or the code after the select
+void f(chan<int> c, string? s) {
+    select {
+        v = c.recv() => { if (s == null) { return; } print(v, s.len()); },
+        default => print(s.len()),
+    }
+    print(s.len());
+}
+
+void main() {
+    f(chan<int>(1), null);
+}

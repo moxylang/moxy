@@ -767,7 +767,7 @@ A local variable or parameter of type `T?` reads as a `T` wherever the compiler 
 - after storing a value that can't be null: `Node? n = make();`, `x = 5;`;
 - at the end of an `if`, a variable stays narrowed when every path that reaches the end narrowed it: `if (x == null) { x = fallback(); }` leaves `x` non-null.
 
-Narrowing ends at any assignment to the variable, except `x += ...`, `x++` and the other compound forms on a narrowed `x`, which update its value in place and leave it narrowed (on an unchecked `int?` they are errors). Code that can run more than once or out of order (a loop body, a `switch` case, a `match` arm, the right side of `&&` and `||`, a `defer` body, a label) starts without narrowing for every variable it assigns, so a second pass never relies on a stale check. Globals, fields and variables whose address is taken (`&x`) are never narrowed; copy a field into a local to check it.
+Narrowing ends at any assignment to the variable, except `x += ...`, `x++` and the other compound forms on a narrowed `x`, which update its value in place and leave it narrowed (on an unchecked `int?` they are errors). Code that can run more than once or out of order (a loop body, a `switch` case, a `match` or `select` arm, the right side of `&&` and `||`, a `defer` body, a label) starts without narrowing for every variable it assigns, so a second pass never relies on a stale check. Globals, fields and variables whose address is taken (`&x`) are never narrowed; copy a field into a local to check it.
 
 ### `?.`, `??` and `!`
 
@@ -1015,7 +1015,7 @@ void watch() {
 ```
 
 - A task that hasn't started never runs.
-- In a task that is running, `cancelled()` turns `true`, and the operations that wait return early instead of waiting: `await` returns the zero value of its type (`0`, `false`, or `null` for strings, lists, maps and other handles), `send` returns `false`, `recv` returns `Err("cancelled")`, a `for v in c` loop ends, and a `select` runs none of its arms.
+- In a task that is running, `cancelled()` turns `true`, and the operations that wait return early instead of waiting: `await` returns the zero value of its type (`0`, `false`, or `null` for strings, lists, maps and other handles), `send` returns `false`, `recv` returns `null`, a `for v in c` loop ends, and a `select` runs none of its arms.
 - A task that an `await` is running in place is cancelled with the task awaiting it, unless another handle to it exists.
 - Cancellation is cooperative: a task that never waits and never calls `cancelled()` runs to the end. Nothing is killed in the middle of a statement.
 - `cancelled()` outside any task (in `main`) is `false`.
@@ -1041,13 +1041,13 @@ await p;
 |---|---|
 | `chan<T>(n)`, `chan<T>()` | a new channel with room for `n` values, or none. A negative `n` panics. |
 | `c.send(v)` | waits for room (or, unbuffered, for a receiver), then `true`. `false` when `c` is closed or the task is cancelled. |
-| `c.recv()` | waits for a value: `Result<T>`, `Ok(v)`, or `Err("closed")` once `c` is closed and empty, or `Err("cancelled")`. |
+| `c.recv()` | waits for a value and returns it as a `T?`: `null` once `c` is closed and empty, or when the task is cancelled. |
 | `c.close()` | no more sends. Values already buffered can still be received. Closing twice does nothing. |
 | `for v in c` | receives until `c` is closed and empty, or the task is cancelled. |
 
 - Values move into the channel. A value that can't be delivered (closed channel, cancelled task) is released.
 - `send`, `recv` and `close` on a `null` channel panic.
-- `recv` returns `Result<T>` because Moxy has no optional type yet; when `T?` arrives it will return that instead.
+- `recv` gives `null` for a closed channel and for a cancelled task alike; `cancelled()` tells them apart. On a `chan<T?>` a received `null` looks the same as a closed channel, so use `for v in c` or a `select` arm to tell them apart.
 - `chan<void>` is an error: a channel carries values.
 
 ### `select`
@@ -1056,22 +1056,24 @@ await p;
 
 ```c
 select {
-    v = jobs.recv() => handle(v.unwrap()),
+    v = jobs.recv() => handle(v),
     done.send(true) => print("reported"),
     timeout(100)    => print("idle for 100 ms"),
 }
 
 select {
-    v = results.recv() => print(v.unwrap()),
+    v = results.recv() => print(v),
     default            => print("nothing yet"),
 }
 ```
 
-- An arm is `v = c.recv()` (`v` is a `Result<T>`, as from `recv`), `c.recv()` (the value is discarded), `c.send(value)`, `timeout(ms)`, or `default` (also `_`). The arm's body follows `=>`, as in `match`.
+- An arm is `v = c.recv()` (`v` is the received `T`), `c.recv()` (the value is discarded), `c.send(value)`, `timeout(ms)`, or `default` (also `_`). The arm's body follows `=>`, as in `match`.
 - Every channel and sent value is evaluated once, in order, before `select` waits.
 - When several arms are ready, `select` takes them in turn rather than always the first, so no arm starves.
 - `default` runs when no arm is ready right now; `timeout(ms)` runs when none became ready within `ms` milliseconds. A `select` can have one of them, not both.
-- A receive from a closed channel is ready: it fires with `Err("closed")`. A send to a closed channel fires and returns nothing to the arm; its value is released.
+- A `v = c.recv()` arm fires only when a value arrived, so `v` is never null and needs no check. Once `c` is closed and empty that arm is never ready, like an arm on a `null` channel: `select` waits on its other arms, and values still buffered in `c` are received first. A `select` left with only such arms, and no `default` or `timeout`, panics rather than waiting forever.
+- A `c.recv()` arm that binds nothing is ready when `c` is closed, so it can watch a channel that is closed to signal (`done.recv() => return`).
+- A send to a closed channel fires and returns nothing to the arm; its value is released.
 - An arm whose channel is `null` is never ready. `select { timeout(10) => {} }` sleeps for 10 ms.
 - The value of a send arm that didn't fire is released.
 - `break` and `continue` inside an arm apply to the loop around the `select`.

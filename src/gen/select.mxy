@@ -6,23 +6,23 @@ static char *select_case(Node *arm, char **slot, Ctx *c) {
     char *ch = gen_borrow(arm->a, c);
     if (arm->op == SEL_SEND) {
         *slot = chan_value(arm->b, elem, c);
-        return xfmt("{%s, 1, &%s, %s, 0}", ch, *slot, vw_of(elem));
+        return xfmt("{%s, 1, &%s, %s, 0, 0}", ch, *slot, vw_of(elem));
     }
     *slot = fresh("r");
     raw_line(&c->pre, c->indent, "%s = {0};", cdecl(elem, *slot));
-    return xfmt("{%s, 0, &%s, %s, 0}", ch, *slot, vw_of(elem));
+    /* v = c.recv() needs a value: its arm never fires on a closed channel */
+    return xfmt("{%s, 0, &%s, %s, 0, %d}", ch, *slot, vw_of(elem), arm->sym ? 1 : 0);
 }
 
-/* what a fired receive binds: Result<T> from the case */
-static void select_bind(Node *arm, const char *slot, const char *k, Buf *b, int indent) {
+/* what a fired receive binds: the value itself, since a binding arm fires only with one */
+static void select_bind(Node *arm, const char *slot, Buf *b, int indent) {
     Type *elem = type_unqual(arm->a->type)->base;
     if (!arm->sym) {
         if (managed(elem)) add_cleanup_var(slot, elem, NULL);
         return;
     }
     Sym *s = arm->sym;
-    line_at(b, indent, arm->loc, "%s = {0};", cdecl(s->type, s->cname));
-    chan_result(b, indent, s->cname, xfmt("%s.ok", k), slot);
+    line_at(b, indent, arm->loc, "%s = %s;", cdecl(s->type, s->cname), slot);
     if (managed(s->type)) add_cleanup_var(s->cname, s->type, s);
 }
 
@@ -66,7 +66,7 @@ void gen_select(Node *n, Buf *b, int indent) {
         Node *arm = n->list.items[i];
         line_at(b, in, arm->loc, i ? "} else if (%s == %d) {" : "if (%s == %d) {", which, index[i]);
         gscope_push(GS_BLOCK);
-        if (arm->op == SEL_RECV) select_bind(arm, slots[i], xfmt("%s[%d]", cs, index[i]), b, in + 1);
+        if (arm->op == SEL_RECV) select_bind(arm, slots[i], b, in + 1);
         Node *body = arm->d;
         if (body->kind == N_BLOCK) gen_block_body(&body->list, b, in + 1);
         else gen_stmt(body, b, in + 1);

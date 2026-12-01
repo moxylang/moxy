@@ -34,7 +34,7 @@ static void sent_value(Node **slot, Type *elem) {
     coerce(slot, elem, "sent value");
 }
 
-/* c.send(v) -> bool, c.recv() -> Result<T>, c.close() */
+/* c.send(v) -> bool, c.recv() -> T? (null once closed and empty, or cancelled), c.close() */
 Type *check_chan_method(Node *call, Type *t) {
     Node *callee = call->a;
     Type *elem = type_unqual(t)->base;
@@ -63,7 +63,7 @@ Type *check_chan_method(Node *call, Type *t) {
         sent_value(&call->list.items[0], elem);
         return ty_bool;
     case B_CHAN_RECV:
-        return type_result(elem);
+        return type_opt(elem);
     default:
         return ty_void;
     }
@@ -96,7 +96,8 @@ static void select_arm(Node *arm, int *defaults, int *timeouts) {
     scope_push(SC_BLOCK);
     if (arm->name) {
         Sym *s = sym_new(S_VAR, arm->name, arm->loc);
-        s->type = type_result(elem);
+        /* the arm fires only when a value arrived, so v is never null */
+        s->type = elem;
         s->owner = cur_fn;
         scope_declare(cur_scope, s);
         arm->sym = s;

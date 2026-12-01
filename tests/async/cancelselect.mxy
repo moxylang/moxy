@@ -4,7 +4,7 @@ int finished = 0;
 
 Future<int> stuck(chan<int> started, chan<int> never) {
     started.send(1);
-    Result<int> r = never.recv();
+    int? r = never.recv();
     return 7;
 }
 

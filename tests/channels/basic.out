@@ -1,7 +1,9 @@
 4950
 ALPHA,BETA,GAMMA
-false closed
+true closed
 false
 true true
 1 2 true
 42
+box 5
+true

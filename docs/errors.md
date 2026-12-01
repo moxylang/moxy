@@ -320,6 +320,7 @@ panic: index 10 out of range for list of length 3
 | `send on a null channel`, `receive from a null channel`, `close of a null channel` | a `chan<T>` variable that was declared but never given a channel |
 | `channel capacity <n> is negative` | `chan<int>(-1)` |
 | `select has no channel to wait on` | every channel in a `select` without `default` or `timeout` is `null`, so it would wait forever |
+| `select waits only on closed channels, in arms that need a value` | every arm of a `select` without `default` or `timeout` is `v = c.recv()` on a closed, empty channel (or a `null` one), so no arm can ever fire |
 | `values of type <type> cannot be sorted` | |
 | `out of memory` | allocation failed |
 | `<message>` | `panic("message")` |

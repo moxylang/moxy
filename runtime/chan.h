@@ -8,12 +8,16 @@
    the value directly), and otherwise queue a waiter on each channel and sleep.
    Whoever claims a waiter first (a compare-and-swap on its select's `fired`)
    completes that case for it; the select's other waiters are skipped. Values
-   move: a send always consumes its value, delivered or dropped. */
+   move: a send always consumes its value, delivered or dropped.
+
+   A receive that `need`s a value (a select arm binding v = c.recv()) never
+   goes on a closed channel; closing one only wakes its select to look again. */
 #ifdef MXY_THREADS
 typedef struct mxy_sel {
     int fired;  /* -1 while waiting, the case that went, or -2 once the owner gave up */
     int done;   /* the claimed case's transfer is complete */
     int ok;     /* a value was received or delivered (1), or the channel is closed (0) */
+    int recheck; /* a channel a `need` case waits on was closed */
     mxy_parker *parker;
 } mxy_sel;
 
@@ -21,6 +25,7 @@ typedef struct mxy_cwait {
     mxy_sel *sel;
     int index;
     int linked;
+    int need;
     void *elem;
     struct mxy_cwait *next, *prev;
 } mxy_cwait;
@@ -46,6 +51,7 @@ typedef struct mxy_case {
     void *elem;
     const mxy_vw *vw;
     int ok;
+    int need; /* a receive that goes only with a value, never on close */
 } mxy_case;
 
 MXY_FN mxy_chan *mxy_chan_new(const mxy_vw *vw, int64_t cap, const char *loc) {
@@ -110,6 +116,15 @@ MXY_FN void mxy_sel_finish(mxy_sel *s, int ok) {
     mxy_lock_give(&p->lock);
 }
 
+/* with a channel locked: a closed channel woke a waiter that needs a value */
+MXY_FN void mxy_sel_recheck(mxy_sel *s) {
+    mxy_parker *p = s->parker;
+    mxy_lock_take(&p->lock);
+    s->recheck = 1;
+    mxy_cond_wake_all(&p->cond);
+    mxy_lock_give(&p->lock);
+}
+
 MXY_INLINE char *mxy_chan_slot(mxy_chan *c, int64_t i) { return c->buf + ((c->head + i) % c->cap) * c->vw->size; }
 
 /* with the channel locked: complete the case now if it can go */
@@ -153,12 +168,15 @@ MXY_FN int mxy_case_try(mxy_case *k) {
         k->ok = 1;
         return 1;
     }
-    if (c->closed) {
+    if (c->closed && !k->need) {
         k->ok = 0;
         return 1;
     }
     return 0;
 }
+
+/* with the channel locked: the case can still go some day */
+MXY_INLINE int mxy_case_live(mxy_case *k) { return k->ch && !(k->need && k->ch->closed && !k->ch->len); }
 
 /* the distinct channels of the cases, in address order */
 MXY_FN int mxy_sel_order(mxy_case *cs, int n, mxy_chan **out) {
@@ -180,7 +198,9 @@ static MXY_TLS unsigned mxy_sel_turn;
 
 /* waits for one case. Returns the case that went (its `ok` says whether a
    value moved or the channel was closed), n for default or a timeout, or -1
-   when the running task was cancelled. A case with a null channel never goes.
+   when the running task was cancelled. A case with a null channel never goes,
+   nor does a `need` case on a closed channel; a select left with no case that
+   can go, and no default or timeout, panics instead of sleeping forever.
    timeout_ms < 0 waits without limit. */
 MXY_FN int mxy_select(mxy_case *cs, int n, int has_default, int64_t timeout_ms, const char *loc) {
     mxy_chan *few[8] = {0};
@@ -189,41 +209,51 @@ MXY_FN int mxy_select(mxy_case *cs, int n, int has_default, int64_t timeout_ms, 
     mxy_cwait *ws = n <= 8 ? fw : (mxy_cwait *)mxy_alloc((size_t)n * sizeof(mxy_cwait));
     int m = mxy_sel_order(cs, n, chans);
     if (!m && !has_default && timeout_ms < 0) mxy_panic(loc, "select has no channel to wait on");
-    int result = -1, decided = mxy_cancelled();
-    if (!decided) {
-        for (int i = 0; i < m; i++) mxy_lock_take(&chans[i]->lock);
-        unsigned start = n > 1 ? mxy_sel_turn++ : 0;
-        for (int k = 0; k < n && result < 0; k++) {
-            int i = (int)((start + (unsigned)k) % (unsigned)n);
-            if (cs[i].ch && mxy_case_try(&cs[i])) result = i;
+    double deadline = timeout_ms > 0 ? mxy_now_ms() + (double)timeout_ms : 0;
+    int result = -1;
+    for (;;) {
+        int decided = mxy_cancelled(), live = 0;
+        if (!decided) {
+            for (int i = 0; i < m; i++) mxy_lock_take(&chans[i]->lock);
+            unsigned start = n > 1 ? mxy_sel_turn++ : 0;
+            for (int k = 0; k < n && result < 0; k++) {
+                int i = (int)((start + (unsigned)k) % (unsigned)n);
+                if (cs[i].ch && mxy_case_try(&cs[i])) result = i;
+            }
+            if (result < 0 && (has_default || timeout_ms == 0)) result = n;
+            for (int i = 0; i < n; i++) live += mxy_case_live(&cs[i]);
+            decided = result >= 0;
+            if (decided || (!live && timeout_ms < 0))
+                for (int i = m - 1; i >= 0; i--) mxy_lock_give(&chans[i]->lock);
+            if (!decided && !live && timeout_ms < 0)
+                mxy_panic(loc, "select waits only on closed channels, in arms that need a value");
         }
-        if (result < 0 && (has_default || timeout_ms == 0)) result = n;
-        decided = result >= 0;
-        if (decided)
-            for (int i = m - 1; i >= 0; i--) mxy_lock_give(&chans[i]->lock);
-    }
-    if (!decided) {
-        mxy_sel sel = {-1, 0, 0, mxy_parker_self()};
+        if (decided) break;
+        mxy_sel sel = {-1, 0, 0, 0, mxy_parker_self()};
         for (int i = 0; i < n; i++) {
             ws[i].linked = 0;
             if (!cs[i].ch) continue;
             ws[i].sel = &sel;
             ws[i].index = i;
+            ws[i].need = cs[i].need;
             ws[i].elem = cs[i].elem;
             mxy_cq_push(cs[i].send ? &cs[i].ch->sendq : &cs[i].ch->recvq, &ws[i]);
         }
         for (int i = m - 1; i >= 0; i--) mxy_lock_give(&chans[i]->lock);
         mxy_parker *p = sel.parker;
-        double deadline = timeout_ms > 0 ? mxy_now_ms() + (double)timeout_ms : 0;
+        int late = 0;
         mxy_block_begin();
         mxy_lock_take(&p->lock);
-        while (!__atomic_load_n(&sel.done, __ATOMIC_ACQUIRE) && !mxy_cancelled()) {
+        while (!__atomic_load_n(&sel.done, __ATOMIC_ACQUIRE) && !sel.recheck && !mxy_cancelled()) {
             if (timeout_ms < 0) {
                 mxy_cond_wait(&p->cond, &p->lock);
                 continue;
             }
             double left = deadline - mxy_now_ms();
-            if (left <= 0) break;
+            if (left <= 0) {
+                late = 1;
+                break;
+            }
             mxy_cond_wait_ms(&p->cond, &p->lock, (int64_t)left + 1);
         }
         mxy_lock_give(&p->lock);
@@ -244,9 +274,14 @@ MXY_FN int mxy_select(mxy_case *cs, int n, int has_default, int64_t timeout_ms, 
         if (fired >= 0) {
             cs[fired].ok = sel.ok;
             result = fired;
+        } else if (mxy_cancelled()) {
+            result = -1;
+        } else if (late || !sel.recheck) {
+            result = n;
         } else {
-            result = mxy_cancelled() ? -1 : n;
+            continue; /* a closed channel took a case away: look at the rest again */
         }
+        break;
     }
     for (int i = 0; i < n; i++)
         if (cs[i].send && !(i == result && cs[i].ok)) mxy_vw_drop(cs[i].vw, cs[i].elem);
@@ -281,7 +316,13 @@ MXY_FN void mxy_chan_close(mxy_chan *c, const char *loc) {
     if (!c->closed) {
         c->closed = 1;
         mxy_cwait *w;
-        while ((w = mxy_cq_take(&c->recvq))) mxy_sel_finish(w->sel, 0);
+        while ((w = c->recvq.head)) {
+            mxy_cq_unlink(&c->recvq, w);
+            int open = -1;
+            if (w->need) mxy_sel_recheck(w->sel);
+            else if (__atomic_compare_exchange_n(&w->sel->fired, &open, w->index, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+                mxy_sel_finish(w->sel, 0);
+        }
         while ((w = mxy_cq_take(&c->sendq))) mxy_sel_finish(w->sel, 0);
     }
     mxy_lock_give(&c->lock);

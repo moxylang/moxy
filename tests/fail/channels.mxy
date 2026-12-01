@@ -9,7 +9,7 @@ void main() {
     for a, b in c { }
     chan<int> d = chan<int>("big");
     select {
-        x = c.recv() => print(x.unwrap()),
+        x = c.recv() => print(x),
         default => print("idle"),
         timeout(5) => print("slow"),
     }

@@ -182,7 +182,6 @@ void gen_match(Node *n, Buf *b, int indent);
 CExpr gen_chan_new(Node *n, Ctx *c);
 CExpr gen_chan_method(Node *n, Node *recv, Ctx *c);
 char *chan_value(Node *v, Type *elem, Ctx *c);
-void chan_result(Buf *b, int indent, const char *r, const char *ok, const char *v);
 void gen_chan_loop(Node *n, const char *ch, Buf *b, int indent);
 void gen_select(Node *n, Buf *b, int indent);
 

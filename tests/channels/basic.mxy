@@ -1,4 +1,4 @@
-// buffered and unbuffered channels, close, recv's Result and for-in
+// buffered and unbuffered channels, close, recv's optional and for-in
 Future<void> produce(chan<int> c, int n) {
     for i in 0..n { c.send(i); }
     c.close();
@@ -7,6 +7,10 @@ Future<void> produce(chan<int> c, int n) {
 Future<void> words(chan<string> c) {
     for w in "alpha beta gamma".split(" ") { c.send(w.upper()); }
     c.close();
+}
+
+ref struct Box {
+    int n;
 }
 
 void main() {
@@ -24,17 +28,25 @@ void main() {
     await q;
     print(got.join(","));
 
-    Result<string> r = w.recv();
-    print(r.is_ok(), r.error());
+    string? r = w.recv();
+    print(r == null, r ?? "closed");
     print(w.send("late"));
 
     chan<int> b = chan<int>(2);
     print(b.send(1), b.send(2));
     b.close();
-    print(b.recv().unwrap(), b.recv().unwrap(), b.recv().is_err());
+    print(b.recv()!, b.recv()!, b.recv() == null);
     b.close();
 
     chan<int>[] cs = [chan<int>(1), chan<int>(1)];
     cs[1].send(42);
-    print(cs[1].recv().unwrap_or(0));
+    print(cs[1].recv() ?? 0);
+
+    // a ref struct T? is the pointer itself: null once the channel is closed
+    chan<Box> boxes = chan<Box>(1);
+    boxes.send(Box{ .n = 5 });
+    boxes.close();
+    Box? first = boxes.recv();
+    if (first != null) print("box", first.n);
+    print(boxes.recv() == null);
 }

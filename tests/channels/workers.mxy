@@ -21,7 +21,7 @@ void main() {
     int n = 200;
     Future<void> feeder = feed(jobs, n);
     map[string, bool] seen = {};
-    for i in 0..n { seen[results.recv().unwrap()] = true; }
+    for i in 0..n { seen[results.recv()!] = true; }
     await feeder;
     int done = 0;
     for w in ws { done += await w; }

@@ -1,8 +1,8 @@
 main cancelled: false
-recv: cancelled
+recv: true
 send: false
 cancelled: true
 spinner stopped
-slow: cancelled
+slow: true
 loop ended
 main done

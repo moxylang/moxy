@@ -15,10 +15,14 @@ char *chan_value(Node *v, Type *elem, Ctx *c) {
     return t;
 }
 
-/* the Result<T> of a receive: the value, or why there is none */
-void chan_result(Buf *b, int indent, const char *r, const char *ok, const char *v) {
-    raw_line(b, indent, "if (%s > 0) { %s.ok = 1; %s.val = %s; } else { %s.err = %s == 0 ? %s : %s; }", ok, r, r, v, r,
-             ok, lit_ref("closed"), lit_ref("cancelled"));
+/* the T? of a receive: the value, or null when the channel is closed or the task cancelled */
+static char *chan_opt(Ctx *c, Type *t, const char *st, const char *v) {
+    /* a pointer-like T? is the value itself, still NULL when nothing arrived */
+    if (type_opt_ptr(t)) return xstrdup(v);
+    char *r = fresh("r");
+    raw_line(&c->pre, c->indent, "%s = {0};", cdecl(t, r));
+    raw_line(&c->pre, c->indent, "if (%s > 0) { %s.some = 1; %s.val = %s; }", st, r, r, v);
+    return r;
 }
 
 CExpr gen_chan_method(Node *n, Node *recv, Ctx *c) {
@@ -31,12 +35,10 @@ CExpr gen_chan_method(Node *n, Node *recv, Ctx *c) {
         return bor(xfmt("mxy_chan_put(%s, &%s, %s)", ch, t, loc));
     }
     case B_CHAN_RECV: {
-        char *v = fresh("v"), *st = fresh("st"), *r = fresh("r");
+        char *v = fresh("v"), *st = fresh("st");
         raw_line(&c->pre, c->indent, "%s = {0};", cdecl(elem, v));
         raw_line(&c->pre, c->indent, "int %s = mxy_chan_recv(%s, &%s, %s);", st, ch, v, loc);
-        raw_line(&c->pre, c->indent, "%s = {0};", cdecl(n->type, r));
-        chan_result(&c->pre, c->indent, r, st, v);
-        return own(r);
+        return own(chan_opt(c, n->type, st, v));
     }
     default:
         return bor(xfmt("mxy_chan_close(%s, %s)", ch, loc));

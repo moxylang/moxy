@@ -5,7 +5,10 @@ sent 3
 full
 3
 late
-closed: true closed
+closed: no value
+closed: plain arm fired
+buffered
+data gave 9
 both arms ran: true
 tick 0
 tick 2

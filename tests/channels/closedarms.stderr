@@ -1,0 +1,3 @@
+panic: select waits only on closed channels, in arms that need a value
+  at 
+closedarms.mxy:5:5
