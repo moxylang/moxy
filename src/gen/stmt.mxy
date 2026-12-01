@@ -248,7 +248,8 @@ static int innermost(int kind1, int kind2) {
 static void gen_return(Node *n, Buf *b, int indent) {
     if (!n->a) {
         emit_cleanups_to(b, indent, 0, NULL);
-        line_at(b, indent, n->loc, "return;");
+        /* sema allows a bare return only in a void function or in main, where it means 0 */
+        line_at(b, indent, n->loc, !cur_ret || type_unqual(cur_ret)->kind == TY_VOID ? "return;" : "return 0;");
         return;
     }
     Ctx c;
