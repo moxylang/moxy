@@ -13,6 +13,7 @@ MXY_INLINE void mxy_lock_init(mxy_lock *l) { l->p = NULL; }
 MXY_INLINE void mxy_lock_free(mxy_lock *l) { (void)l; }
 MXY_INLINE void mxy_lock_take(mxy_lock *l) { AcquireSRWLockExclusive((struct _RTL_SRWLOCK *)l); }
 MXY_INLINE void mxy_lock_give(mxy_lock *l) { ReleaseSRWLockExclusive((struct _RTL_SRWLOCK *)l); }
+MXY_INLINE int mxy_lock_try(mxy_lock *l) { return TryAcquireSRWLockExclusive((struct _RTL_SRWLOCK *)l) != 0; }
 MXY_INLINE void mxy_cond_init(mxy_cond *c) { c->p = NULL; }
 MXY_INLINE void mxy_cond_wait(mxy_cond *c, mxy_lock *l) {
     SleepConditionVariableSRW((struct _RTL_CONDITION_VARIABLE *)c, (struct _RTL_SRWLOCK *)l, MXY_WIN_INFINITE, 0);
@@ -49,6 +50,7 @@ MXY_INLINE void mxy_lock_init(mxy_lock *l) { pthread_mutex_init(l, NULL); }
 MXY_INLINE void mxy_lock_free(mxy_lock *l) { pthread_mutex_destroy(l); }
 MXY_INLINE void mxy_lock_take(mxy_lock *l) { pthread_mutex_lock(l); }
 MXY_INLINE void mxy_lock_give(mxy_lock *l) { pthread_mutex_unlock(l); }
+MXY_INLINE int mxy_lock_try(mxy_lock *l) { return pthread_mutex_trylock(l) == 0; }
 MXY_INLINE void mxy_cond_init(mxy_cond *c) { pthread_cond_init(c, NULL); }
 MXY_INLINE void mxy_cond_wait(mxy_cond *c, mxy_lock *l) { pthread_cond_wait(c, l); }
 MXY_INLINE void mxy_cond_wait_ms(mxy_cond *c, mxy_lock *l, int64_t ms) {

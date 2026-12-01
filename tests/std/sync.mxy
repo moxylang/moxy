@@ -1,10 +1,15 @@
 // std/sync: Mutex, RwLock, Atomic, Once and WaitGroup, alone and shared by futures
 #include "std/sync.mxy"
 
+// the methods and the lock statement take one lock, so no increment is lost
 Future<void> bump(Mutex<long> m, Atomic<int> a, WaitGroup wg, int n) {
     defer wg.done();
     for i in 0..n {
-        m.with((long *p) => { *p += 1; });
+        if (i % 2 == 0) {
+            m.with((long *p) => { *p += 1; });
+        } else {
+            lock (m) { m.value += 1; }
+        }
         a.add(1);
     }
 }
@@ -17,6 +22,15 @@ Future<void> hold(Mutex<string[]> m, string tag, WaitGroup wg) {
         m.value.push(tag);
         m.value.push(tag);
     }
+}
+
+// another task tries the lock once main says so
+Future<bool> try_elsewhere(Mutex<string[]> m, chan<int> started, chan<int> go) {
+    started.send(1);
+    go.recv();
+    bool got = m.try_lock();
+    if (got) { m.unlock(); }
+    return got;
 }
 
 Future<void> reader(RwLock<long> l, Atomic<long> sum, WaitGroup wg) {
@@ -48,6 +62,8 @@ void main() {
     for i in 0..8 { wg.add(1); keep.push(bump(m, a, wg, 8000)); }
     wg.wait();
     print(m.get(), a.load(), wg.pending());
+    // reentrant: the holder may take the lock again
+    print(locked(m, (long *p) => *p + m.get()));
 
     // lock/unlock by hand, try_lock, get and set
     Mutex<string[]> log = Mutex<string[]>::new([]);
@@ -57,11 +73,20 @@ void main() {
     string[] entries = log.get();
     print(entries.len);
     for i in 0..4 { assert(entries[2 * i] == entries[2 * i + 1], "writes under one lock stay together"); }
+    chan<int> started = chan<int>(1);
+    chan<int> go = chan<int>(1);
+    Future<bool> busy = try_elsewhere(log, started, go);
+    started.recv();
     log.lock();
-    print(log.try_lock());
+    go.send(1);
+    print(await busy); // held here, so another task can't take it
+    print(log.try_lock()); // the holder can, again
     log.unlock();
-    print(log.try_lock());
     log.unlock();
+    Future<bool> free = try_elsewhere(log, started, go);
+    started.recv();
+    go.send(1);
+    print(await free);
     log.set(["x"]);
     print(log.get(), locked(log, (string[] *p) => (*p).len));
 
