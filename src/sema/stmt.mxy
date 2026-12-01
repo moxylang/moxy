@@ -229,6 +229,7 @@ static void check_return(Node *n) {
         }
         Type *t = check_init(&n->a, NULL);
         cur_fn->ret = type_unqual(t)->kind == TY_NULL ? ty_unknown : t;
+        gate_return(n->a, n->loc);
         return;
     }
     Type *ret = cur_fn->ret;
@@ -247,6 +248,7 @@ static void check_return(Node *n) {
     if (!cur_fn->is_lambda && cur_fn->node->name) null_target_at(cur_fn->node->loc, cur_fn->node->name, cur_fn->node->tref);
     coerce(&n->a, ret, "return value");
     null_target_clear();
+    gate_return(n->a, n->loc);
 }
 
 /* the narrowing mark of the switch whose body is being checked, or -1 */
@@ -294,6 +296,10 @@ static void check_stmt_in(Node *n) {
     case N_BLOCK:
         if (n->flags & F_LOCKED) {
             check_lock(n);
+            break;
+        }
+        if (n->flags & F_GATE) {
+            check_gate(n);
             break;
         }
         scope_push(SC_BLOCK);
@@ -387,9 +393,11 @@ static void check_stmt_in(Node *n) {
         break;
     case N_GOTO:
         cur_fn->has_goto = 1;
+        gate_jump(n);
         break;
     case N_LABEL:
         cur_fn->has_goto = 1;
+        gate_jump(n);
         narrow_kill_all();
         check_stmt(n->a);
         break;
@@ -427,12 +435,14 @@ static void check_stmt_in(Node *n) {
         break;
     }
     case N_CASE:
+        gate_jump(n);
         /* a case label is reached by a jump from the switch */
         if (switch_mark >= 0) narrow_reset(switch_mark);
         check_expr(&n->a, NULL);
         if (n->b) check_expr(&n->b, NULL);
         break;
     case N_DEFAULT:
+        gate_jump(n);
         if (switch_mark >= 0) narrow_reset(switch_mark);
         break;
     case N_MATCH:

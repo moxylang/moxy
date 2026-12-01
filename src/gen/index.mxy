@@ -5,7 +5,8 @@
 typedef struct {
     int line_directives; /* map C lines back to .mxy sources */
     const char *c_name;  /* name of the generated C file, for #line resync */
-    int explain;         /* record ownership decisions for own_report() */
+    int explain;         /* record ownership decisions for own_report(), and gate decisions for gate_report() */
+    int gate_stress;     /* every function body is a gate, ref structs live on the heap (src/gen/gate.mxy) */
 } GenOptions;
 
 /* generate C for the program last checked by sema_check */
@@ -282,6 +283,27 @@ CExpr gen_try(Node *n, Ctx *c);
 CExpr gen_opt_null(Node *n, Ctx *c);
 CExpr gen_int_checked(Node *n, Ctx *c);
 
+/* gate.mxy: gate { ... } and copying values out of gates */
+extern int gate_stress;
+void gate_reset(void);
+const char *gate_report(void);
+void gate_note(Loc loc, const char *fmt, ...);
+int gate_open_count(void);
+char *gate_place(Node *place, const char *lv);
+int gate_needs_keep(Type *t);
+char *keep_expr(Type *t, const char *e, const char *to, const char *loc);
+char *gate_keep_store(Node *place, const char *lv, Type *t, const char *nv, Loc loc);
+char *gate_keep_return(Type *t, const char *v, Loc loc);
+char *gate_switch(Ctx *c, const char *to);
+void gate_switch_back(Ctx *c, const char *r);
+char *gate_op_target(Node *place, const char *lv, Loc loc, const char *what);
+char *gate_op_begin(Ctx *c, Node *place, const char *lv, Loc loc, const char *what);
+void gate_op_end(Ctx *c, char *was);
+char *gate_keep_elem(Node *place, Type *t, const char *v, const char *l, Loc loc);
+void gen_gate(Node *n, Buf *b, int indent);
+void gate_fn_begin(Node *fn, Buf *b);
+void gate_fn_end(Buf *b);
+
 /* dyn.mxy */
 CExpr gen_dyn_call(Node *n, Ctx *c);
 CExpr gen_to_dyn(Node *n, Ctx *c);
@@ -297,6 +319,7 @@ void dyn_gen_reset(void);
 #include "elem.mxy"
 #include "expr.mxy"
 #include "func.mxy"
+#include "gate.mxy"
 #include "header.mxy"
 #include "helpers.mxy"
 #include "listops.mxy"

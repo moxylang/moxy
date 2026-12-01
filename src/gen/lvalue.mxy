@@ -26,13 +26,15 @@ char *gen_lvalue(Node *n, Ctx *c) {
         if (u->kind == TY_LIST) {
             char *l = gen_lvalue(n->a, c);
             char *i = gen_value(n->b, c);
-            return xfmt("(*%s(&%s, %s, %s))", list_op(u->base, LO_AT_MUT), l, i, loc);
+            char *at = xfmt("%s(&%s, %s, %s)", list_op(u->base, LO_AT_MUT), l, i, loc);
+            return xfmt("(*%s)", gate_elem_place(c, n->a, l, u->base, at, n->loc));
         }
         if (u->kind == TY_SLICE) return slice_elem(n, c);
         if (u->kind == TY_MAP) {
             char *m = gen_lvalue(n->a, c);
             char *k = key_temp(n->b, u->key, c);
-            return xfmt("(*%s(&%s, &%s, %s))", map_op(u->key, u->base, MO_GET_MUT), m, k, loc);
+            char *at = xfmt("%s(&%s, &%s, %s)", map_op(u->key, u->base, MO_GET_MUT), m, k, loc);
+            return xfmt("(*%s)", gate_elem_place(c, n->a, m, u->base, at, n->loc));
         }
         return xfmt("%s[%s]", gen_value(n->a, c), gen_value(n->b, c));
     }
@@ -52,6 +54,18 @@ char *gen_lvalue(Node *n, Ctx *c) {
     return gen_value(n, c);
 }
 
+/* `at`, the address of an element of the list or map at `place` (generated as
+   `l`), may copy it on write: outside the current region that copy must go
+   where the place lives, so the address is taken under that target first */
+static char *gate_elem_place(Ctx *c, Node *place, const char *l, Type *elem, char *at, Loc loc) {
+    char *was = gate_op_begin(c, place, l, loc, "a write to an element");
+    if (!was) return at;
+    char *p = fresh("e");
+    raw_line(&c->pre, c->indent, "%s = %s;", cdecl(type_ptr(elem), p), at);
+    gate_op_end(c, was);
+    return p;
+}
+
 static int side_effect_free(Node *n) {
     return n->kind == N_IDENT || (n->kind == N_MEMBER && side_effect_free(n->a) && !is_ref_or_ptr(n->a->type));
 }
@@ -64,6 +78,8 @@ static CExpr store_managed(Node *target, CExpr val, Type *t, Ctx *c) {
     raw_line(&c->pre, c->indent, "%s = %s;", cdecl(t, nv), v);
     if (side_effect_free(target)) {
         char *lv = gen_lvalue(target, c);
+        char *k = gate_keep_store(target, lv, t, nv, target->loc);
+        if (k) raw_line(&c->pre, c->indent, "%s = %s;", nv, k);
         raw_line(&c->pre, c->indent, "%s;", release_expr(t, lv));
         raw_line(&c->pre, c->indent, "%s = %s;", lv, nv);
         return bor(lv);
@@ -71,6 +87,8 @@ static CExpr store_managed(Node *target, CExpr val, Type *t, Ctx *c) {
     char *p = fresh("p");
     char *lv = gen_lvalue(target, c);
     raw_line(&c->pre, c->indent, "%s = &%s;", cdecl(type_ptr(t), p), lv);
+    char *k = gate_keep_store(target, xfmt("(*%s)", p), t, nv, target->loc);
+    if (k) raw_line(&c->pre, c->indent, "%s = %s;", nv, k);
     raw_line(&c->pre, c->indent, "%s;", release_expr(t, xfmt("*%s", p)));
     raw_line(&c->pre, c->indent, "*%s = %s;", p, nv);
     return bor(xfmt("(*%s)", p));
@@ -102,8 +120,10 @@ static int gen_append(Node *target, Node *value, Ctx *c, CExpr *out) {
     Buf args = {0};
     for (int i = 0; i < parts.len; i++) buf_fmt(&args, "%s%s", i ? ", " : "", gen_borrow(parts.items[i], c));
     char *lv = gen_lvalue(target, c);
+    char *was = gate_op_begin(c, target, lv, target->loc, "an append");
     if (parts.len == 1) raw_line(&c->pre, c->indent, "mxy_str_append(&%s, %s);", lv, buf_str(&args));
     else raw_line(&c->pre, c->indent, "mxy_str_appendv(&%s, %d, (mxy_str[]){%s});", lv, parts.len, buf_str(&args));
+    gate_op_end(c, was);
     buf_free(&args);
     vec_free(parts);
     *out = bor(lv);
@@ -154,8 +174,17 @@ static int assign_upsert(Node *n, Type *u, Ctx *c, CExpr *out) {
     char *d = gen_value(call->list.items[1], c);
     char *p = fresh("p");
     char *up = map_op(u->key, u->base, MO_UPSERT);
+    char *was = gate_op_begin(c, target->a, m, n->loc, "an update");
+    if (prog.gates && managed(u->key)) {
+        char *kk = gate_keep_elem(target->a, u->key, km ? kt : retain_of(u->key, kt), m, n->loc);
+        if (kk) {
+            raw_line(&c->pre, c->indent, "%s = %s;", kt, kk);
+            km = 1;
+        }
+    }
     if (managed(u->key)) raw_line(&c->pre, c->indent, "%s = %s(&%s, &%s, %s, %d);", cdecl(type_ptr(u->base), p), up, m, kt, d, km);
     else raw_line(&c->pre, c->indent, "%s = %s(&%s, &%s, %s);", cdecl(type_ptr(u->base), p), up, m, kt, d);
+    gate_op_end(c, was);
     if (target->a->kind == N_IDENT) own_note(n->loc, "updates '%s[...]' with one lookup", target->a->name);
     else own_note(n->loc, "updates a map entry with one lookup");
     Node *saved = upsert_call;
@@ -188,8 +217,19 @@ static CExpr assign_index(Node *n, Ctx *c) {
         char *vt = hoist(c, v.s, u->base, 0);
         char *set = map_op(u->key, u->base, MO_SET);
         char *val = vm ? vt : retain_of(u->base, vt);
+        char *was = gate_op_begin(c, target->a, m, n->loc, "a store");
+        if (prog.gates) {
+            char *kk = gate_keep_elem(target->a, u->key, km ? kt : retain_of(u->key, kt), m, n->loc);
+            if (kk) {
+                raw_line(&c->pre, c->indent, "%s = %s;", kt, kk);
+                km = 1;
+            }
+            char *vk = gate_keep_elem(target->a, u->base, val, m, n->loc);
+            if (vk) val = vk;
+        }
         if (managed(u->key)) raw_line(&c->pre, c->indent, "%s(&%s, &%s, %s, %d);", set, m, kt, val, km);
         else raw_line(&c->pre, c->indent, "%s(&%s, &%s, %s);", set, m, kt, val);
+        gate_op_end(c, was);
         return bor(vt);
     }
     Type *elem = u->base;
@@ -201,7 +241,10 @@ static CExpr assign_index(Node *n, Ctx *c) {
     if (!managed(elem)) return bor(xfmt("((*%s(&%s, %s, %s)) = %s)", list_op(elem, LO_AT_MUT), l, i, loc, v.s));
     char *vt = hoist(c, v.s, elem, 0);
     char *val = v.owned ? vt : retain_of(elem, vt);
-    raw_line(&c->pre, c->indent, "%s(&%s, %s, %s, %s);", list_op(elem, LO_SET), l, i, val, loc);
+    char *was = gate_op_begin(c, target->a, l, n->loc, "a store");
+    char *vk = gate_keep_elem(target->a, elem, val, l, n->loc);
+    raw_line(&c->pre, c->indent, "%s(&%s, %s, %s, %s);", list_op(elem, LO_SET), l, i, vk ? vk : val, loc);
+    gate_op_end(c, was);
     return bor(vt);
 }
 
@@ -270,6 +313,8 @@ CExpr gen_assign(Node *n, Ctx *c) {
             char *v = gen_borrow(n->b, c);
             char *nv = hoist(c, v, t, 0);
             char *lv = gen_lvalue(target, c);
+            char *k = gate_keep_store(target, lv, t, nv, n->loc);
+            if (k) raw_line(&c->pre, c->indent, "(void)%s;", k);
             raw_line(&c->pre, c->indent, "mxy_obj_%s_retain(%s);", kind, nv);
             raw_line(&c->pre, c->indent, "mxy_obj_%s_release(%s);", kind, lv);
             raw_line(&c->pre, c->indent, "%s = %s;", lv, nv);
@@ -295,12 +340,16 @@ CExpr gen_assign(Node *n, Ctx *c) {
         raw_line(&c->pre, c->indent, "%s = &%s;", cdecl(type_ptr(t), p), lv);
         char *rhs = gen_borrow(n->b, c);
         if (n->builtin == B_STR_CONCAT) {
+            char *was = gate_op_begin(c, target, xfmt("(*%s)", p), n->loc, "an append");
             raw_line(&c->pre, c->indent, "mxy_str_append(%s, %s);", p, rhs);
+            gate_op_end(c, was);
             return bor(xfmt("(*%s)", p));
         }
         char *nv = fresh("n");
         raw_line(&c->pre, c->indent, "mxy_list *%s = mxy_list_concat(*%s, %s, %s);", nv, p, rhs,
                  vw_of(type_unqual(t)->base));
+        char *k = gate_keep_store(target, xfmt("(*%s)", p), t, nv, n->loc);
+        if (k) raw_line(&c->pre, c->indent, "%s = %s;", nv, k);
         raw_line(&c->pre, c->indent, "%s;", release_expr(t, xfmt("*%s", p)));
         raw_line(&c->pre, c->indent, "*%s = %s;", p, nv);
         return bor(xfmt("(*%s)", p));

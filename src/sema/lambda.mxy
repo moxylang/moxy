@@ -71,6 +71,7 @@ Type *check_lambda(Node *n, Type *expected) {
         if (!ctx->ret) ctx->ret = ty_void;
     }
     stmt_swap(outer_stmt);
+    gate_flush();
     scope_pop();
     narrow_reset(lmark);
     cur_fn = saved;
@@ -100,6 +101,7 @@ void check_function(Node *fn) {
     check_block_list(&fn->a->list);
     narrow_fn_end(narrowing);
     no_narrow = raw;
+    gate_flush();
     if (ctx->has_goto && ctx->has_cleanup)
         diag_warn(fn->loc, "'%s' uses goto together with managed values or defer; goto skips automatic cleanup",
                   fn->name);

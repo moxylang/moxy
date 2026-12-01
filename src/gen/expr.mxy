@@ -134,7 +134,8 @@ CExpr gen_list_lit(NodeList *items, Type *lt, Ctx *c, const char *slot) {
     Buf b = {0};
     char *at = ctype(type_array(elem, -1));
     char *vw = vw_of(elem);
-    if (slot) buf_fmt(&b, "mxy_list_refill(&%s, %s, %d, (%s){", slot, vw, items->len, at);
+    /* in a program with gates, a list from another region is never refilled (runtime/gate.h) */
+    if (slot) buf_fmt(&b, "%s(&%s, %s, %d, (%s){", prog.gates ? "mxy_gate_refill" : "mxy_list_refill", slot, vw, items->len, at);
     else buf_fmt(&b, "mxy_list_from(%s, %d, (%s){", vw, items->len, at);
     for (int i = 0; i < items->len; i++) {
         CExpr e = gen_init(items->items[i], elem, c);
@@ -274,7 +275,9 @@ CExpr gen_ref_lit(Node *n, Type *u, Ctx *c, const char *slot) {
                 line = xfmt("memcpy(%s->%s, %s, sizeof %s->%s);", o, field->name, v, o, field->name);
             } else {
                 if (slot) v = hoist(c, v, field->type, 0);
-                line = xfmt("%s->%s = %s;", o, field->name, v);
+                /* --gate-stress makes objects on the heap: what they hold is kept there */
+                char *k = gate_stress ? keep_expr(field->type, v, xfmt("mxy_gate_at(%s)", o), loc_lit(val->loc)) : NULL;
+                line = xfmt("%s->%s = %s;", o, field->name, k ? k : v);
             }
         }
         if (slot) buf_fmt(&sets, "%s\n", line);
@@ -283,8 +286,8 @@ CExpr gen_ref_lit(Node *n, Type *u, Ctx *c, const char *slot) {
     if (slot) {
         char *s = fresh("site");
         raw_line(&c->pre, c->indent, "mxy_site *%s = MXY_SITE(%s);", s, site);
-        raw_line(&c->pre, c->indent, "%s *%s = (%s *)mxy_obj_reuse(&%s, &__mxy_type_%s, %s);", u->cname, o, u->cname, slot,
-                 u->cname, s);
+        raw_line(&c->pre, c->indent, "%s *%s = (%s *)%s(&%s, &__mxy_type_%s, %s);", u->cname, o, u->cname,
+                 prog.gates ? "mxy_gate_reuse" : "mxy_obj_reuse", slot, u->cname, s);
         raw_line(&c->pre, c->indent, "if (!%s) %s = (%s *)mxy_obj_new(&__mxy_type_%s, %s);", o, o, u->cname, u->cname, s);
         const char *p = buf_str(&sets);
         while (*p) {

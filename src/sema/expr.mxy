@@ -358,11 +358,13 @@ static Type *check_assign(Node *n) {
     check_atomic_update(target, n->op);
     Type *u = type_unqual(t);
     Sym *vs = target->kind == N_IDENT ? target->sym : NULL;
+    if (vs) vs->reassigned = 1;
     if (n->op == P_ASSIGN) {
         Type *vt = type_unqual(check_init(&n->b, t));
         assign_target(target);
         coerce(&n->b, t, "assignment");
         null_target_clear();
+        gate_store(target, n->b, n->loc);
         if (vs) {
             narrow_kill(vs);
             if (vt->kind != TY_OPT && vt->kind != TY_NULL && !type_is_unknownish(vt)) narrow_push(vs);
@@ -380,6 +382,7 @@ static Type *check_assign(Node *n) {
     if (u->kind == TY_LIST && n->op == P_PLUSEQ) {
         coerce(&n->b, t, "list append");
         n->builtin = B_LIST_CONCAT;
+        gate_store(target, n->b, n->loc);
         return t;
     }
     int base = compound_op_base(n->op);

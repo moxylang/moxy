@@ -253,8 +253,9 @@ static void gen_return(Node *n, Buf *b, int indent) {
     ctx_init(&c, indent);
     Type *rt = cur_ret;
     Node *v = n->a;
+    int gated = gate_open_count() && gate_needs_keep(rt);
     if (managed(rt) && v->kind == N_IDENT && v->sym && v->sym->kind == S_VAR && !v->sym->global &&
-        !capture_ref(v->sym) && in_function(v->sym) && type_eq(v->type, rt)) {
+        !capture_ref(v->sym) && in_function(v->sym) && type_eq(v->type, rt) && !gated) {
         flush(&c, b, n->loc, NULL);
         emit_cleanups_to(b, indent, 0, v->sym->cname);
         line_at(b, indent, n->loc, "return %s;", v->sym->cname);
@@ -264,6 +265,8 @@ static void gen_return(Node *n, Buf *b, int indent) {
     CExpr e = gen_init(v, rt, &c);
     char *val = managed(rt) ? consume(&c, e, rt) : borrow(&c, e, rt);
     if (val[0] == '{') val = xfmt("(%s)%s", ctype(rt), val);
+    char *kept = gated ? gate_keep_return(rt, val, n->loc) : NULL;
+    if (kept) val = kept;
     int needs_cleanup = prog.threads && (n->flags & F_GLOBALS);
     for (int i = 0; i < gscopes.len; i++)
         if (gscopes.items[i].items.len) needs_cleanup = 1;
@@ -351,6 +354,10 @@ static void gen_stmt_in(Node *n, Buf *b, int indent) {
     case N_BLOCK:
         if (n->flags & F_LOCKED) {
             gen_lock(n, b, indent);
+            break;
+        }
+        if (n->flags & F_GATE) {
+            gen_gate(n, b, indent);
             break;
         }
         raw_line(b, indent, "{");

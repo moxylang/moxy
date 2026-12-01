@@ -53,6 +53,9 @@ char *codegen(const GenOptions *opts) {
     gscopes.len = 0;
     cur_func = NULL;
     own_report_reset();
+    gate_reset();
+    gate_stress = opts->gate_stress;
+    if (gate_stress) prog.gates = 1;
     own_effects();
     macros_init();
 
@@ -79,6 +82,8 @@ char *codegen(const GenOptions *opts) {
     emit_directives(&all, 1);
     buf_put(&all, "#ifndef _GNU_SOURCE\n#define _GNU_SOURCE 1\n#endif\n");
     if (prog.threads) buf_put(&all, "#define MXY_THREADS 1\n");
+    if (prog.gates) buf_put(&all, "#define MXY_GATES 1\n");
+    if (gate_stress) buf_put(&all, "#define MXY_GATE_STRESS 1\n");
     buf_put(&all, embed_runtime());
     gen_prefix = all.len;
     buf_put(&all, "\n/* directives */\n");

@@ -26,6 +26,8 @@ struct Sym {
     int resolving;
     int is_self;     /* the implicit receiver of a method */
     int heapwrite;   /* S_FUNC: may change a value its callers can reach (own/effect.mxy) */
+    int gate;        /* S_VAR: how many gate blocks of its function are open around its declaration */
+    int reassigned;  /* S_VAR: the variable itself is assigned after its declaration (not just changed in place) */
     Generic *origin; /* an instance of a generic function: the generic, and its arguments */
     TypeList oargs;
     FnCtx *owner;
@@ -108,6 +110,8 @@ struct FnCtx {
     int has_cleanup;
     int has_goto;
     SymList locks;   /* variables of the lock (x) { ... } blocks around the statement being checked */
+    int gates;       /* gate blocks open around the statement being checked */
+    int gate_switches; /* switches open when the innermost gate opened: a case label of one is outside it */
 };
 
 /* conversions recorded on N_CONV (node->op) */
@@ -178,6 +182,7 @@ typedef struct {
     NodeList ifaces;     /* N_INTERFACE */
     Node *main;
     int threads;
+    int gates;           /* uses gate { ... } (runtime/arena.h is compiled in) */
     /* statements that write managed globals (flag F_GLOBALS) and the globals,
        pairwise: code generation has them marked shared afterwards */
     NodeList written_at;
@@ -237,6 +242,14 @@ void check_atomic_field(Type *owner, Node *f);
 void check_atomic_update(Node *target, int op);
 void check_lock_target(Node *target);
 void check_lock(Node *n);
+void check_gate(Node *n);
+void gate_jump(Node *n);
+void gate_store(Node *target, Node *value, Loc loc);
+void gate_return(Node *value, Loc loc);
+void gate_flush(void);
+int gate_holds_ref(Type *t);
+int gate_outer_var(Sym *s, int depth);
+char *gate_size_class(Type *t);
 void note_global_write(Sym *s);
 Node *stmt_swap(Node *n);
 void generic_selves(TypeList *out);
@@ -461,6 +474,7 @@ int type_implements(Type *t, TypeRef *iface, Loc loc);
 #include "dyn.mxy"
 #include "expr.mxy"
 #include "fields.mxy"
+#include "gate.mxy"
 #include "generic.mxy"
 #include "iface.mxy"
 #include "impl.mxy"

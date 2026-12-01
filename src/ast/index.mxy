@@ -208,6 +208,7 @@ enum {
     F_MOVE = 1 << 24,     /* N_IDENT: the variable's value is dead after this read, so storing it may move it */
     F_MOVEFREE = 1 << 25, /* N_IDENT with F_MOVE: nothing in its scope runs after without it, so a move drops its release */
     F_ATOMIC = 1 << 26,   /* field of a shared ref struct: read and written with atomic operations, no lock */
+    F_GATE = 1 << 27,     /* block: the body of `gate { ... }`, whose values come from an arena freed at its end */
 };
 
 /* select arms (N_SELARM op) */

@@ -25,6 +25,7 @@ Sym *sym_new(SymKind kind, const char *name, Loc loc) {
     s->name = xstrdup(name);
     s->cname = xstrdup(name);
     s->loc = loc;
+    s->gate = cur_fn ? cur_fn->gates : 0;
     return s;
 }
 

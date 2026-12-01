@@ -32,6 +32,13 @@ void source_files(StrList *out) {
     }
 }
 
+int gate_stress_force;
+
+int gate_stress_on(void) {
+    const char *v = getenv("MOXY_GATE_STRESS");
+    return gate_stress_force || (v && strcmp(v, "1") == 0);
+}
+
 static char *compile_inner(const char *path, const CompileOpts *o, int *uses_threads, int *has_main) {
     first_file = diag_file_count();
     diag_reset();
@@ -41,7 +48,7 @@ static char *compile_inner(const char *path, const CompileOpts *o, int *uses_thr
     Node *root = parse_program(toks);
     sema_check(root, o->lint);
     diag_check();
-    GenOptions g = {o->line_directives, o->c_name ? o->c_name : "moxy.c", o->explain};
+    GenOptions g = {o->line_directives, o->c_name ? o->c_name : "moxy.c", o->explain, gate_stress_on()};
     char *c = codegen(&g);
     if (uses_threads) *uses_threads = prog.threads;
     if (has_main) *has_main = prog.main != NULL;

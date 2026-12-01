@@ -165,29 +165,52 @@ static CExpr gen_list_method(Node *n, Node *recv, Ctx *c) {
     case B_LIST_PUSH: {
         char *l = gen_lvalue(recv, c);
         char *v = owned_value(a->items[0], elem, c);
-        return bor(xfmt("%s(&%s, %s)", list_op(elem, LO_PUSH), l, v));
+        if (!prog.gates) return bor(xfmt("%s(&%s, %s)", list_op(elem, LO_PUSH), l, v));
+        char *was = gate_op_begin(c, recv, l, n->loc, "push");
+        char *k = gate_keep_elem(recv, elem, v, l, n->loc);
+        raw_line(&c->pre, c->indent, "%s(&%s, %s);", list_op(elem, LO_PUSH), l, k ? k : v);
+        gate_op_end(c, was);
+        return bor(xstrdup("((void)0)"));
     }
     case B_LIST_INSERT: {
         char *l = gen_lvalue(recv, c);
         char *i = gen_value(a->items[0], c);
         char *t = addr_of_value(a->items[1], elem, c, &move);
-        return bor(xfmt("mxy_list_insert(&%s, %s, %s, &%s, %d, %s)", l, vw, i, t, move, loc));
+        if (!prog.gates) return bor(xfmt("mxy_list_insert(&%s, %s, %s, &%s, %d, %s)", l, vw, i, t, move, loc));
+        char *was = gate_op_begin(c, recv, l, n->loc, "insert");
+        char *k = gate_keep_elem(recv, elem, move ? t : retain_of(elem, t), l, n->loc);
+        if (k) {
+            raw_line(&c->pre, c->indent, "%s = %s;", t, k);
+            move = 1;
+        }
+        raw_line(&c->pre, c->indent, "mxy_list_insert(&%s, %s, %s, &%s, %d, %s);", l, vw, i, t, move, loc);
+        gate_op_end(c, was);
+        return bor(xstrdup("((void)0)"));
     }
     case B_LIST_POP: case B_LIST_REMOVE: {
         char *l = gen_lvalue(recv, c);
         char *r = fresh("t");
         char *d = cdecl(elem, r);
+        char *idx = n->builtin == B_LIST_POP ? NULL : gen_value(a->items[0], c);
         raw_line(&c->pre, c->indent, "%s;", d);
+        char *was = gate_op_begin(c, recv, l, n->loc, n->builtin == B_LIST_POP ? "pop" : "remove");
         if (n->builtin == B_LIST_POP)
             raw_line(&c->pre, c->indent, "%s = %s(&%s, %s);", r, list_op(elem, LO_POP), l, loc);
         else
-            raw_line(&c->pre, c->indent, "mxy_list_remove(&%s, %s, %s, &%s, %s);", l, vw, gen_value(a->items[0], c), r,
-                     loc);
+            raw_line(&c->pre, c->indent, "mxy_list_remove(&%s, %s, %s, &%s, %s);", l, vw, idx, r, loc);
+        gate_op_end(c, was);
         return own(r);
     }
     case B_LIST_CLEAR: return bor(xfmt("mxy_list_clear(&%s)", gen_lvalue(recv, c)));
-    case B_LIST_REVERSE: return bor(xfmt("mxy_list_reverse(&%s, %s)", gen_lvalue(recv, c), vw));
-    case B_LIST_SORT: return bor(xfmt("mxy_list_sort(&%s, %s)", gen_lvalue(recv, c), vw));
+    case B_LIST_REVERSE: case B_LIST_SORT: {
+        char *l = gen_lvalue(recv, c);
+        const char *f = n->builtin == B_LIST_SORT ? "mxy_list_sort" : "mxy_list_reverse";
+        char *was = gate_op_begin(c, recv, l, n->loc, n->builtin == B_LIST_SORT ? "sort" : "reverse");
+        if (!was) return bor(xfmt("%s(&%s, %s)", f, l, vw));
+        raw_line(&c->pre, c->indent, "%s(&%s, %s);", f, l, vw);
+        gate_op_end(c, was);
+        return bor(xstrdup("((void)0)"));
+    }
     case B_LIST_CONTAINS: case B_LIST_INDEX_OF: {
         char *l = gen_borrow(recv, c);
         char *t = call_key_temp(a->items[0], elem, c);
@@ -257,8 +280,21 @@ static CExpr gen_map_method(Node *n, Node *recv, Ctx *c) {
         char *k = addr_of_value(a->items[0], mt->key, c, &km);
         char *v = owned_value(a->items[1], mt->base, c);
         char *set = map_op(mt->key, mt->base, MO_SET);
-        if (managed(mt->key)) return bor(xfmt("%s(&%s, &%s, %s, %d)", set, m, k, v, km));
-        return bor(xfmt("%s(&%s, &%s, %s)", set, m, k, v));
+        if (!prog.gates) {
+            if (managed(mt->key)) return bor(xfmt("%s(&%s, &%s, %s, %d)", set, m, k, v, km));
+            return bor(xfmt("%s(&%s, &%s, %s)", set, m, k, v));
+        }
+        char *was = gate_op_begin(c, recv, m, n->loc, "set");
+        char *kk = gate_keep_elem(recv, mt->key, km ? k : retain_of(mt->key, k), m, n->loc);
+        if (kk) {
+            raw_line(&c->pre, c->indent, "%s = %s;", k, kk);
+            km = 1;
+        }
+        char *vk = gate_keep_elem(recv, mt->base, v, m, n->loc);
+        if (managed(mt->key)) raw_line(&c->pre, c->indent, "%s(&%s, &%s, %s, %d);", set, m, k, vk ? vk : v, km);
+        else raw_line(&c->pre, c->indent, "%s(&%s, &%s, %s);", set, m, k, vk ? vk : v);
+        gate_op_end(c, was);
+        return bor(xstrdup("((void)0)"));
     }
     case B_MAP_GET: {
         char *m = gen_borrow(recv, c);
@@ -287,7 +323,12 @@ static CExpr gen_map_method(Node *n, Node *recv, Ctx *c) {
     case B_MAP_REMOVE: {
         char *m = gen_lvalue(recv, c);
         char *k = call_key_temp(a->items[0], mt->key, c);
-        return bor(xfmt("mxy_map_remove(&%s, %s, %s, &%s)", m, kvw, vvw, k));
+        char *was = gate_op_begin(c, recv, m, n->loc, "remove");
+        if (!was) return bor(xfmt("mxy_map_remove(&%s, %s, %s, &%s)", m, kvw, vvw, k));
+        char *r = fresh("b");
+        raw_line(&c->pre, c->indent, "bool %s = mxy_map_remove(&%s, %s, %s, &%s);", r, m, kvw, vvw, k);
+        gate_op_end(c, was);
+        return bor(r);
     }
     case B_MAP_KEYS: return own(xfmt("mxy_map_keys(%s, %s)", gen_borrow(recv, c), kvw));
     case B_MAP_VALUES: return own(xfmt("mxy_map_values(%s, %s)", gen_borrow(recv, c), vvw));

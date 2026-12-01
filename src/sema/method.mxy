@@ -349,12 +349,17 @@ Type *check_method(Node **slot, Type *expected) {
         call->builtin = m->builtin;
         callee->builtin = m->builtin;
         callee->type = ty_void;
+        Type *r;
         switch (u->kind) {
-        case TY_STRING: return str_method(call, m);
-        case TY_LIST: return list_method(call, callee->a, m, t);
-        case TY_MAP: return map_method(call, m, t);
-        default: return res_method(call, m, t);
+        case TY_STRING: r = str_method(call, m); break;
+        case TY_LIST: r = list_method(call, callee->a, m, t); break;
+        case TY_MAP: r = map_method(call, m, t); break;
+        default: r = res_method(call, m, t); break;
         }
+        /* what push, insert and set store goes where the receiver lives */
+        if (m->builtin == B_LIST_PUSH || m->builtin == B_LIST_INSERT || m->builtin == B_MAP_SET)
+            for (int i = 0; i < call->list.len; i++) gate_store(callee->a, call->list.items[i], call->loc);
+        return r;
     }
     int is_ptr = 0;
     Type *s = struct_of(t, callee->op == P_ARROW, &is_ptr);

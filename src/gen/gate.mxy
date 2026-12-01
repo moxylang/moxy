@@ -1,0 +1,470 @@
+#include <stdarg.h>
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Gates in generated code (runtime/arena.h, runtime/gate.h; the rules are in
+   src/sema/gate.mxy). A gate block opens a mxy_gate on the stack, and closing
+   it is a cleanup of the block's scope, so every way out (its end, return,
+   break, continue, ?) closes it once the block's own variables are released.
+
+   Where a value is stored decides whether it must be copied out ("kept"):
+
+   - a local declared inside the innermost gate: nothing to do;
+   - a local declared outside it: kept for the region that was current when
+     the first gate it is outside of opened (`__g1.prev`), known here;
+   - a global or static: kept for the heap;
+   - anything else (a field of an object, an element of a list held
+     elsewhere, through a pointer): kept for the region of the memory being
+     written, found when it runs (mxy_gate_at). A field of an object the
+     function made itself at the current depth is left alone: it lives where
+     the values it is given do.
+
+   An operation that may allocate a list or map for such a place (push, set,
+   insert, a copy-on-write) runs with the allocation target switched to the
+   place's region, and the list and map operations keep what they store for
+   the region of the list or map itself. A return from inside a gate keeps
+   the value for the caller's region.
+
+   Programs without gates get none of this. With --gate-stress (or
+   MOXY_GATE_STRESS=1) every function body is a gate as well, and ref structs
+   are made on the heap, so any value escape the rules miss shows up in the
+   test suite. */
+
+#define GATE_MAX 64
+
+static const char *gate_names[GATE_MAX]; /* the gates open around the code being generated, outermost first */
+static int gate_len;
+static int gate_base; /* 1 while the function's body is a stress-mode gate */
+static int gate_counter;
+static Buf gate_log;
+static StrMap gate_made;
+
+int gate_stress;
+
+void gate_reset(void) {
+    gate_len = 0;
+    gate_base = 0;
+    gate_counter = 0;
+    buf_free(&gate_log);
+    strmap_free(&gate_made);
+}
+
+const char *gate_report(void) { return gate_log.len ? buf_str(&gate_log) : ""; }
+
+/* an escape decision, for --explain-gates and the .own files of tests */
+void gate_note(Loc loc, const char *fmt, ...) {
+    if (!gopts || !gopts->explain) return;
+    va_list ap;
+    va_start(ap, fmt);
+    char *msg = xvfmt(fmt, ap);
+    va_end(ap);
+    if (!gate_stress) own_note(loc, "%s", msg);
+    const SrcFile *f = diag_file(loc.file);
+    if (f) buf_fmt(&gate_log, "%s:%d:%d: ", f->display, loc.line, loc.col);
+    buf_fmt(&gate_log, "%s\n", msg);
+    free(msg);
+}
+
+int gate_open_count(void) { return gate_len; }
+
+/* where the region of the gate at `depth` came from: what was current when it opened */
+static char *gate_prev(int depth) { return xfmt("%s.prev", gate_names[depth]); }
+
+static int gate_local(Sym *s) {
+    return s && s->kind == S_VAR && !s->global && !(s->decl && (s->decl->flags & F_STATIC)) && !capture_ref(s);
+}
+
+/* how many gates of this function are open around a local's declaration */
+static int gate_sym_depth(Sym *s) {
+    if (s->param) return 0;
+    return s->gate + gate_base;
+}
+
+/* the region a local's values live in: NULL when it is the current one */
+static char *gate_var_region(Sym *s) {
+    int d = gate_sym_depth(s);
+    return d < gate_len ? gate_prev(d) : NULL;
+}
+
+/* a local of the current depth that is never assigned again, initialized from a
+   literal: what it holds was made where its values come from */
+static Node *gate_fresh_init(Node *base) {
+    if (!base || base->kind != N_IDENT) return NULL;
+    Sym *s = base->sym;
+    if (!gate_local(s) || s->param || s->reassigned || s->addr_taken || !s->decl || s->decl->kind != N_VAR) return NULL;
+    if (gate_sym_depth(s) != gate_len) return NULL;
+    Node *init = s->decl->a;
+    while (init && init->kind == N_CONV) init = init->a;
+    return init;
+}
+
+/* a ref struct the function made itself: its fields hold values from where it lives */
+static int gate_fresh(Node *base) {
+    Node *init = gate_stress ? NULL : gate_fresh_init(base);
+    if (!init || (init->kind != N_STRUCTLIT && init->kind != N_COMPOUND)) return 0;
+    Type *u = type_unqual(init->type);
+    return u && u->kind == TY_STRUCT && u->is_ref;
+}
+
+/* a list or map variable that starts empty or from a literal: any list it holds was
+   made here, in place or as a copy on write */
+static int gate_fresh_container(Node *base) {
+    Node *init = gate_fresh_init(base);
+    if (base && base->kind == N_IDENT && base->sym && base->sym->decl && base->sym->decl->kind == N_VAR && !base->sym->decl->a)
+        return gate_local(base->sym) && !base->sym->param && !base->sym->reassigned && !base->sym->addr_taken &&
+               gate_sym_depth(base->sym) == gate_len;
+    return init && (init->kind == N_LIST || init->kind == N_INITLIST || init->kind == N_NULL);
+}
+
+/* the region a value stored into `place` (generated as `lv`) must live in, as C:
+   NULL when it is the current region and nothing needs doing */
+char *gate_place(Node *place, const char *lv) {
+    if (!prog.gates) return NULL;
+    Node *n = place;
+    while (n) {
+        switch (n->kind) {
+        case N_IDENT:
+            if (!n->sym || n->sym->kind != S_VAR) break;
+            if (n->sym->global || (n->sym->decl && (n->sym->decl->flags & F_STATIC))) return xstrdup("NULL");
+            if (capture_ref(n->sym)) break;
+            return gate_var_region(n->sym);
+        case N_MEMBER: {
+            Type *u = type_unqual(n->a->type);
+            if (n->op == P_ARROW || (u && (u->kind == TY_PTR || (u->kind == TY_STRUCT && u->is_ref)))) {
+                if (gate_fresh(n->a)) return NULL;
+                break;
+            }
+            n = n->a;
+            continue;
+        }
+        case N_UNWRAP:
+            if (n->op != 1) break;
+            n = n->a;
+            continue;
+        case N_INDEX: {
+            Type *u = type_unqual(n->a->type);
+            if (u && u->kind == TY_ARRAY) {
+                n = n->a;
+                continue;
+            }
+            break;
+        }
+        default:
+            break;
+        }
+        break;
+    }
+    return xfmt("mxy_gate_at(&%s)", lv);
+}
+
+/* a place whose storage the code being generated doesn't own outright */
+static const char *gate_place_name(Node *place) {
+    while (place && (place->kind == N_MEMBER || place->kind == N_INDEX || place->kind == N_UNWRAP)) place = place->a;
+    return place && place->kind == N_IDENT ? place->name : NULL;
+}
+
+static int keep_struct(Type *u);
+
+/* t holds something a gate can own, so storing it somewhere older may copy it */
+int gate_needs_keep(Type *t) {
+    Type *u = own_repr(t);
+    if (!managed(u)) return 0;
+    switch (u->kind) {
+    case TY_FUTURE: case TY_CHAN:
+        return 0;
+    case TY_STRUCT: case TY_ENUM: case TY_RESULT: case TY_OPT: case TY_ARRAY:
+        return u->kind == TY_STRUCT && u->is_ref ? 1 : keep_struct(u);
+    default:
+        return 1;
+    }
+}
+
+static char *keep_helper(Type *u);
+static char *keeper(Type *t);
+
+/* e (an owned value of type t), kept for region `to`; NULL when nothing in a t can be a gate's */
+char *keep_expr(Type *t, const char *e, const char *to, const char *loc) {
+    Type *u = own_repr(t);
+    if (!gate_needs_keep(u)) return NULL;
+    switch (u->kind) {
+    case TY_STRING: return xfmt("mxy_str_keep(%s, %s, %s)", e, to, loc);
+    case TY_LIST: return xfmt("mxy_list_keep(%s, %s, %s, %s)", e, to, keeper(u->base), loc);
+    case TY_MAP: return xfmt("mxy_map_keep(%s, %s, %s, %s, %s)", e, to, keeper(u->key), keeper(u->base), loc);
+    case TY_SLICE: return xfmt("mxy_slice_keep(%s, %s, %s, %s)", e, to, keeper(u->base), loc);
+    case TY_CLOSURE: return xfmt("mxy_fn_keep(%s, %s, %s)", e, to, loc);
+    case TY_DYN: return xfmt("mxy_dyn_keep(%s, %s, %s)", e, to, loc);
+    case TY_STRUCT:
+        if (u->is_ref) return xfmt("((%s *)mxy_obj_keep(%s, %s, %s))", u->cname, e, to, loc);
+        break;
+    default:
+        break;
+    }
+    char *m = keep_helper(u);
+    return m ? xfmt("__mxy_kp_%s(%s, %s, %s)", m, e, to, loc) : NULL;
+}
+
+/* the in-place keeper of a t (runtime/gate.h mxy_keepf), or NULL */
+static char *keeper(Type *t) {
+    Type *u = own_repr(t);
+    if (!gate_needs_keep(u)) return xstrdup("NULL");
+    switch (u->kind) {
+    case TY_STRING: return xstrdup("mxy_keepp_str");
+    case TY_CLOSURE: return xstrdup("mxy_keepp_fn");
+    case TY_DYN: return xstrdup("mxy_keepp_dyn");
+    case TY_STRUCT:
+        if (u->is_ref) return xstrdup("mxy_keepp_obj");
+        break;
+    default:
+        break;
+    }
+    char *m = type_mangle(u);
+    char *name = xfmt("__mxy_kpp_%s", m);
+    char *key = xfmt("p:%s", m);
+    if (!strmap_get(&gate_made, key)) {
+        strmap_put(&gate_made, key, (void *)1);
+        char *T = ctype(u);
+        char *k = keep_expr(u, xfmt("*(%s *)p", T), "to", "loc");
+        buf_fmt(&out.hproto, "static void %s(void *p, mxy_gate *to, const char *loc);\n", name);
+        buf_fmt(&out.inst, "static void %s(void *p, mxy_gate *to, const char *loc) {\n    *(%s *)p = %s;\n}\n", name, T, k);
+    }
+    free(key);
+    return name;
+}
+
+/* the managed fields of a struct, or payloads of an enum, as (type, C expression on v) */
+typedef struct {
+    Type *t;
+    char *e;
+    char *cond; /* enum variant, optional or result arm, or NULL */
+} KeepPart;
+
+typedef struct {
+    KeepPart *items;
+    int len;
+    int cap;
+} KeepParts;
+
+static void keep_parts(Type *u, KeepParts *out_parts) {
+    char *T = ctype(u);
+    switch (u->kind) {
+    case TY_STRUCT:
+        for (int i = 0; u->decl && i < u->decl->list.len; i++) {
+            Node *f = u->decl->list.items[i];
+            if (f->kind != N_FIELD || !f->name || f->a || !f->type) continue;
+            KeepPart p = {f->type, xfmt("v.%s", f->name), NULL};
+            vec_push(*out_parts, p);
+        }
+        break;
+    case TY_ENUM:
+        for (int i = 0; u->decl && i < u->decl->list.len; i++) {
+            Node *v = u->decl->list.items[i];
+            for (int j = 0; j < v->params.len; j++) {
+                KeepPart p = {v->params.items[j].type->resolved, xfmt("v.%s.%s", v->name, v->params.items[j].name),
+                              xfmt("v.tag == %s_%s", T, v->name)};
+                vec_push(*out_parts, p);
+            }
+        }
+        break;
+    case TY_OPT: {
+        KeepPart p = {u->base, xstrdup("v.val"), xstrdup("v.some")};
+        vec_push(*out_parts, p);
+        break;
+    }
+    case TY_RESULT: {
+        if (type_unqual(u->base)->kind != TY_VOID) {
+            KeepPart p = {u->base, xstrdup("v.val"), xstrdup("v.ok")};
+            vec_push(*out_parts, p);
+        }
+        KeepPart e = {type_err(u), xstrdup("v.err"), xstrdup("!v.ok")};
+        vec_push(*out_parts, e);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+static TypeList keep_seen;
+
+/* a value type keeps when one of its parts does (a type holding itself through
+   a list is looked at once) */
+static int keep_struct(Type *u) {
+    if (u->kind == TY_ARRAY) return gate_needs_keep(u->base);
+    for (int i = 0; i < keep_seen.len; i++)
+        if (keep_seen.items[i] == u) return 0;
+    vec_push(keep_seen, u);
+    KeepParts parts = {0};
+    keep_parts(u, &parts);
+    int found = 0;
+    for (int i = 0; i < parts.len && !found; i++) found = gate_needs_keep(parts.items[i].t);
+    keep_seen.len--;
+    return found;
+}
+
+/* __mxy_kp_<m>(v, to, loc) for a struct, enum, optional or result value: each
+   part kept in turn */
+static char *keep_helper(Type *u) {
+    if (u->kind == TY_ARRAY) return NULL;
+    char *m = type_mangle(u);
+    char *key = xfmt("v:%s", m);
+    if (strmap_get(&gate_made, key)) return m;
+    strmap_put(&gate_made, key, (void *)1);
+    char *T = ctype(u);
+    buf_fmt(&out.hproto, "static %s __mxy_kp_%s(%s v, mxy_gate *to, const char *loc);\n", T, m, T);
+    Buf b = {0};
+    buf_fmt(&b, "static %s __mxy_kp_%s(%s v, mxy_gate *to, const char *loc) {\n", T, m, T);
+    KeepParts parts = {0};
+    keep_parts(u, &parts);
+    for (int i = 0; i < parts.len; i++) {
+        KeepPart *p = &parts.items[i];
+        Type *pu = type_unqual(p->t);
+        if (pu && pu->kind == TY_ARRAY) {
+            if (!gate_needs_keep(pu->base)) continue;
+            char *elem = xfmt("%s[i]", p->e);
+            char *k = keep_expr(pu->base, elem, "to", "loc");
+            buf_fmt(&b, "    for (size_t i = 0; i < sizeof(%s) / sizeof(%s[0]); i++) %s = %s;\n", p->e, p->e, elem, k);
+            continue;
+        }
+        char *k = keep_expr(p->t, p->e, "to", "loc");
+        if (!k) continue;
+        if (p->cond) buf_fmt(&b, "    if (%s) %s = %s;\n", p->cond, p->e, k);
+        else buf_fmt(&b, "    %s = %s;\n", p->e, k);
+    }
+    buf_put(&b, "    (void)to;\n    (void)loc;\n    return v;\n}\n");
+    buf_put(&out.inst, buf_str(&b));
+    buf_free(&b);
+    return m;
+}
+
+/* the decision for a value of type t stored at place, whose region is `to` */
+static void gate_note_store(Node *place, const char *to, Type *t, Loc loc, const char *how) {
+    const char *name = gate_place_name(place);
+    char *ts = type_str(t);
+    const char *cls = gate_size_class(t);
+    char *where = name ? xfmt("'%s'", name) : xstrdup("a place");
+    if (strncmp(to, "mxy_gate_at", 11) == 0)
+        gate_note(loc, "checks at run time where the %s %s %s must live (%s)", ts, how, where, cls);
+    else if (gate_len && strncmp(to, "__g", 3) == 0 && strcmp(to, gate_prev(0)) != 0)
+        gate_note(loc, "copies the %s %s %s into the gate around it (%s)", ts, how, where, cls);
+    else if (gate_len)
+        gate_note(loc, "copies the %s %s %s out of the gate (%s)", ts, how, where, cls);
+    else
+        gate_note(loc, "copies the %s %s %s to the heap if a gate made it (%s)", ts, how, where, cls);
+    free(where);
+    free(ts);
+}
+
+/* `nv`, about to be stored into `place` (generated as `lv`), kept where it goes */
+char *gate_keep_store(Node *place, const char *lv, Type *t, const char *nv, Loc loc) {
+    if (!prog.gates || !gate_needs_keep(t)) return NULL;
+    char *to = gate_place(place, lv);
+    const char *name = gate_place_name(place);
+    if (!to) {
+        if (gate_len && name && place->kind == N_IDENT) gate_note(loc, "stores into '%s' inside the gate (no copy)", name);
+        else if (name && place->kind == N_MEMBER) gate_note(loc, "stores into a field of '%s', made here (no check)", name);
+        return NULL;
+    }
+    gate_note_store(place, to, t, loc, "stored into");
+    return keep_expr(t, nv, to, loc_lit(loc));
+}
+
+/* a return from inside gates: the value is kept for the caller's region */
+char *gate_keep_return(Type *t, const char *v, Loc loc) {
+    if (!gate_len || !gate_needs_keep(t)) return NULL;
+    char *ts = type_str(t);
+    const char *cls = gate_size_class(t);
+    if (strcmp(cls, "checked") == 0) gate_note(loc, "returns a %s from inside a gate, checked to be from outside it", ts);
+    else gate_note(loc, "copies the returned %s out of the gate (%s)", ts, cls);
+    free(ts);
+    return keep_expr(t, v, gate_prev(0), loc_lit(loc));
+}
+
+/* switches the allocation target to `to` for the next lines of c's prelude;
+   the name of what to switch back to */
+char *gate_switch(Ctx *c, const char *to) {
+    char *r = fresh("was");
+    raw_line(&c->pre, c->indent, "mxy_gate *%s = mxy_gate_to(%s);", r, to);
+    return r;
+}
+
+void gate_switch_back(Ctx *c, const char *r) { raw_line(&c->pre, c->indent, "mxy_gate_back(%s);", r); }
+
+/* an operation on `place` (generated as `lv`) that may allocate a list or map
+   for it: the target to run it under, or NULL to run it as it is */
+char *gate_op_target(Node *place, const char *lv, Loc loc, const char *what) {
+    if (!prog.gates) return NULL;
+    char *to = gate_place(place, lv);
+    if (!to) return NULL;
+    const char *name = gate_place_name(place);
+    gate_note(loc, "allocates for %s on %s%s%s where it lives", what, name ? "'" : "", name ? name : "a place", name ? "'" : "");
+    return to;
+}
+
+/* an operation on the list or map at `place` (generated as `lv`) that may
+   allocate for it starts here: when the place lives outside the current
+   region, the allocation target is switched to it. Returns what to switch
+   back to with gate_op_end, or NULL */
+char *gate_op_begin(Ctx *c, Node *place, const char *lv, Loc loc, const char *what) {
+    char *to = gate_op_target(place, lv, loc, what);
+    return to ? gate_switch(c, to) : NULL;
+}
+
+void gate_op_end(Ctx *c, char *was) {
+    if (was) gate_switch_back(c, was);
+}
+
+/* `v` (owned, a t) about to go into the list or map `l`: kept for where the
+   element will live (runtime/gate.h mxy_gate_for), or NULL */
+char *gate_keep_elem(Node *place, Type *t, const char *v, const char *l, Loc loc) {
+    if (!prog.gates || gate_fresh_container(place) || !gate_needs_keep(t)) return NULL;
+    char *region = gate_place(place, l);
+    if (region) gate_note_store(place, region, t, loc, "added to");
+    else gate_note(loc, "checks at run time that the list or map '%s' holds is no older than the %s added (%s)",
+                   gate_place_name(place) ? gate_place_name(place) : "?", type_str(t), gate_size_class(t));
+    char *to = xfmt("mxy_gate_for(%s)", l);
+    return keep_expr(t, v, to, loc_lit(loc));
+}
+
+/* gate { ... } */
+/* the block around it (src/parse/stmt.mxy parse_gate) gives it its braces */
+void gen_gate(Node *n, Buf *b, int indent) {
+    if (gate_len == GATE_MAX) {
+        diag_error(n->loc, "gates are nested more than %d deep", GATE_MAX);
+        return;
+    }
+    char *g = xfmt("__g%d", ++gate_counter);
+    raw_line(b, indent, "mxy_gate %s;", g);
+    line_at(b, indent, n->loc, "mxy_gate_open(&%s, %s);", g, loc_lit(n->loc));
+    gscope_push(GS_BLOCK);
+    Cleanup cl = {CL_RAW, xfmt("mxy_gate_close(&%s);", g), NULL, NULL, NULL, 0};
+    vec_push(vec_last(gscopes).items, cl);
+    gate_names[gate_len++] = g;
+    gen_block_body(&n->list, b, indent);
+    gscope_pop(b, indent);
+    gate_len--;
+}
+
+/* a function's body: with --gate-stress, a gate of its own */
+void gate_fn_begin(Node *fn, Buf *b) {
+    gate_len = 0;
+    gate_base = 0;
+    if (!gate_stress) return;
+    gate_base = 1;
+    char *g = xstrdup("__gf");
+    raw_line(b, 1, "mxy_gate %s;", g);
+    raw_line(b, 1, "mxy_gate_open(&%s, %s);", g, loc_lit(fn->loc));
+    gscope_push(GS_BLOCK);
+    Cleanup cl = {CL_RAW, xfmt("mxy_gate_close(&%s);", g), NULL, NULL, NULL, 0};
+    vec_push(vec_last(gscopes).items, cl);
+    gate_names[gate_len++] = g;
+}
+
+void gate_fn_end(Buf *b) {
+    if (gate_base) {
+        gscope_pop(b, 1);
+        gate_len--;
+    }
+    gate_base = 0;
+}

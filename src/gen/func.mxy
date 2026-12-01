@@ -114,7 +114,10 @@ static void gen_async_glue(Node *fn) {
     for (int i = 0; i < fn->params.len; i++) {
         Param *p = &fn->params.items[i];
         char *pn = p->sym ? p->sym->cname : p->name;
-        buf_fmt(b, "    __args->p%d = %s;\n", i, retain_of(ft->params.items[i], pn));
+        char *r = retain_of(ft->params.items[i], pn);
+        /* in a gate, what crosses to another thread is copied to the heap first */
+        char *k = prog.gates ? keep_expr(ft->params.items[i], r, "NULL", loc_lit(fn->loc)) : NULL;
+        buf_fmt(b, "    __args->p%d = %s;\n", i, k ? k : r);
     }
     /* the arguments cross into the pool's threads */
     Buf share = {0};
@@ -142,7 +145,9 @@ void gen_function(Node *fn) {
     gscope_push(GS_FUNC);
     own_infer(fn);
     retain_params(&fn->params, b, 1);
+    gate_fn_begin(fn, b);
     gen_block_body(&fn->a->list, b, 1);
+    gate_fn_end(b);
     gscope_pop(b, 1);
     if (fn == prog.main && type_unqual(ft->base)->kind != TY_VOID) raw_line(b, 1, "return 0;");
     buf_put(b, "}\n\n");
@@ -223,11 +228,29 @@ static void gen_lambda(Node *lam) {
             }
             buf_put(&glue, "}\n");
         }
+        if (prog.gates) {
+            /* a copy of the closure for an older region: its captures kept there too */
+            buf_fmt(&glue, "static mxy_fn *__mxy_envkeep%d(mxy_fn *f, void *to, const char *loc) {\n", id);
+            buf_fmt(&glue, "    struct __mxy_env%d *e = (struct __mxy_env%d *)f;\n", id, id);
+            buf_fmt(&glue, "    mxy_gate *was = mxy_gate_to((mxy_gate *)to);\n");
+            buf_fmt(&glue, "    struct __mxy_env%d *c = (struct __mxy_env%d *)mxy_valloc(sizeof *c);\n", id, id);
+            buf_put(&glue, "    mxy_gate_back(was);\n    *c = *e;\n    c->hdr.rc = 1;\n");
+            for (int i = 0; i < lam->captures.len; i++) {
+                Sym *s = lam->captures.items[i];
+                if (!managed(s->type)) continue;
+                char *r = retain_of(s->type, xfmt("e->%s", s->cname));
+                char *k = keep_expr(s->type, r, "(mxy_gate *)to", "loc");
+                buf_fmt(&glue, "    c->%s = %s;\n", s->cname, k ? k : r);
+            }
+            buf_put(&glue, "    (void)loc;\n    mxy_fn_release(f);\n    return &c->hdr;\n}\n");
+        }
         buf_fmt(&glue, "static mxy_fn *__mxy_mk%d(%s) {\n", id, buf_str(&mkp));
-        buf_fmt(&glue, "    struct __mxy_env%d *e = (struct __mxy_env%d *)mxy_alloc(sizeof *e);\n", id, id);
+        buf_fmt(&glue, "    struct __mxy_env%d *e = (struct __mxy_env%d *)mxy_valloc(sizeof *e);\n", id, id);
         buf_fmt(&glue, "    e->hdr.rc = 1;\n    e->hdr.fn = (void *)__mxy_lambda%d;\n    e->hdr.drop = __mxy_envdrop%d;\n", id, id);
         if (prog.threads) buf_fmt(&glue, "    e->hdr.share = __mxy_envshare%d;\n", id);
         else buf_put(&glue, "    e->hdr.share = NULL;\n");
+        if (prog.gates) buf_fmt(&glue, "    e->hdr.keep = __mxy_envkeep%d;\n", id);
+        else buf_put(&glue, "    e->hdr.keep = NULL;\n");
         for (int i = 0; i < lam->captures.len; i++) {
             Sym *s = lam->captures.items[i];
             buf_fmt(&glue, "    e->%s = %s;\n", s->cname, retain_of(s->type, s->cname));
@@ -248,6 +271,7 @@ static void gen_lambda(Node *lam) {
     gscope_push(GS_FUNC);
     own_infer(lam);
     retain_params(&lam->params, b, 1);
+    gate_fn_begin(lam, b);
     if (lam->flags & F_EXPRBODY) {
         Node ret_stmt = {0};
         ret_stmt.kind = type_unqual(ret)->kind == TY_VOID ? N_EXPR : N_RETURN;
@@ -257,6 +281,7 @@ static void gen_lambda(Node *lam) {
     } else {
         gen_block_body(&lam->a->list, b, 1);
     }
+    gate_fn_end(b);
     gscope_pop(b, 1);
     buf_put(b, "}\n\n");
     cur_func = saved;

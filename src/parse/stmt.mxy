@@ -248,6 +248,24 @@ static Node *parse_lock(Token *t) {
     return outer;
 }
 
+/* gate { ... }: `gate` straight before a block. Nothing else in C can start
+   that way, so a variable or function named gate keeps working */
+static int gate_ahead(void) { return at_word("gate") && !types_has("gate") && peek_at(1)->kind == P_LBRACE; }
+
+/* inside a plain block, as with lock, so code that takes a body apart
+   statement by statement still sees the gate */
+static Node *parse_gate(Token *t) {
+    next();
+    Node *n = parse_block();
+    n->loc = t->loc;
+    n->flags |= F_GATE;
+    Node *outer = mk(N_BLOCK, t->loc);
+    outer->start = n->start;
+    outer->stop = n->stop;
+    vec_push(outer->list, n);
+    return outer;
+}
+
 static Node *stmt_inner(void) {
     Token *t = peek();
     switch (t->kind) {
@@ -358,6 +376,7 @@ static Node *stmt_inner(void) {
     if (match_ahead()) return parse_match();
     if (select_ahead()) return parse_select();
     if (lock_ahead()) return parse_lock(t);
+    if (gate_ahead()) return parse_gate(t);
     if (defer_ahead()) {
         next();
         Node *n = mk(N_DEFER, t->loc);
