@@ -12,6 +12,8 @@ Rules for the whole roadmap:
 
 Status: `[ ]` not started, `[~]` in progress, `[x]` done.
 
+**Feature freeze (2026-12-01).** The language is complete once the open items in Phases 1–6 land (gates, async, actors, parallel helpers, richer patterns, tests in source). After that, no new syntax or semantics before 1.0: work goes to Phase 8, stability, production quality, performance and resource use.
+
 ## Phase 0: stability
 
 Bugs that make a first impression worse than any missing feature. All of these were reproduced against 0.3.1.
@@ -162,3 +164,18 @@ Simpler concurrency (decided 2026-12-01, after reviewing JS/Swift async, Elixir 
 - [~] Move the repository to an organization, add a contribution guide, and label starter issues. CONTRIBUTING.md and docs/starter.md exist; the move and the issue labels need the maintainer.
 - [x] A language change process: short written proposals for anything that changes syntax or semantics.
 - [x] 1.0 criteria written down: a compatibility promise for syntax, the C output ABI and `moxy.yaml`.
+
+## Phase 8: production quality (after the freeze)
+
+Nothing new to learn; everything gets more solid, faster and lighter.
+
+- [ ] Fuzz the lexer, parser, type checker and code generator (crashes, hangs, invalid C) and run it in CI; every crash becomes a test.
+- [ ] Differential testing: generated C compiled with clang, gcc and zig cc, at -O0 and -O2, under ASan, UBSan and TSan, must agree. Linux x86_64 and arm64, macOS, Windows in CI.
+- [ ] Soak tests: long-running server, actor and channel workloads for hours, with flat memory, file descriptors and threads.
+- [ ] Resource budgets checked in CI: compiler memory, self-compile time, binary size, runtime header size, idle memory and threads of a hello-world and an async server, cache size on disk.
+- [ ] Benchmarks published with every release from a quiet machine, with a regression gate.
+- [ ] Every compiler error has a test, a stable code and a docs entry; no internal errors reach users.
+- [ ] Panics, leaks and races in the standard library: run std's tests under every sanitizer on every platform.
+- [ ] Performance passes on what real programs do: startup, string and collection heavy code, I/O, the pool.
+- [ ] A 1.0 release checklist, run on a release candidate.
+
