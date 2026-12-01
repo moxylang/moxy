@@ -420,6 +420,17 @@ int project_flags_for(const char *dir, char **cflags, char **ldflags, StrList *i
     return 1;
 }
 
+/* the build directories of the project here and of its workspace members; 0 when
+   there is no moxy.yaml */
+int project_build_dirs(StrList *out) {
+    setup();
+    Config cfg;
+    if (!file_exists(MOXY_CONFIG) || config_load(MOXY_CONFIG, &cfg, &fw) != 0) return 0;
+    vec_push(*out, xstrdup(fw.build_dir));
+    for (int i = 0; i < cfg.ws_member_count; i++) vec_push(*out, path_join(cfg.ws_members[i], fw.build_dir));
+    return 1;
+}
+
 /* what the package commands read from moxy.yaml */
 int project_meta(PkgMeta *out) {
     setup();

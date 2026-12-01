@@ -101,10 +101,15 @@ void collect_mxy(const char *dir, StrList *out);
 
 /* project.mxy */
 int project_main(int argc, char **argv);
+int project_build_dirs(StrList *out);
+
+/* clean.mxy: `moxy clean [--cache] [--dry-run]` */
+int clean_main(int argc, char **argv); /* goose has its own cmd_clean */
 
 #include "cc.mxy"
 #include "compile.mxy"
 #include "cache/index.mxy"
+#include "clean.mxy"
 #include "doc/index.mxy"
 #include "fast.mxy"
 #include "file.mxy"
