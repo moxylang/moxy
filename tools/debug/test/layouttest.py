@@ -61,7 +61,7 @@ check(L.quote("'", "'"), "'\\''", "quote char")
 # int list [7, 8, 9]
 data = h.alloc(struct.pack("<3i", 7, 8, 9))
 vwint = h.vw(4, "int")
-lst = h.alloc(struct.pack("<qqqQQ", 1, 3, 4, vwint, data))
+lst = h.alloc(struct.pack("<qqqqQQ", 1, 0, 3, 4, vwint, data))
 info = L.read_list(h, lst)
 check((info.len, info.elem_size, info.elem_name), (3, 4, "int"), "list header")
 check([L.prim_text("int", h.read(info.at(i), 4)) for i in range(info.len)], ["7", "8", "9"], "list elements")
@@ -82,6 +82,17 @@ minfo = L.read_map(h, mp)
 check((minfo.len, minfo.count, minfo.kname, minfo.vname), (2, 3, "string", "int"), "map header")
 pairs = minfo.live(h)
 check([(L.read_string(h, L.u64(h, k)), L.prim_text("int", h.read(v, 4))) for k, v in pairs], [("a", "1"), ("b", "2")], "live entries skip removed")
+
+# optionals: int? [Some(5), None] in a list, the value after the tag
+odata = h.alloc(b"\1\0\0\0" + struct.pack("<i", 5) + b"\0" * 8)
+check(L.opt_inner_name("int?"), "int", "optional element name")
+check(L.opt_inner_name("int[]?"), "list", "optional list")
+check(L.opt_inner_name("int"), None, "not an optional")
+check((L.opt_c_name("string"), L.opt_c_name("geo::Kind")), ("mxy_opt_str", "mxy_opt_geo__Kind"), "optional C names")
+check(L.prim_size("int"), 4, "int size")
+some = L.opt_value(h, odata, 8, 4)
+check(L.prim_text("int", h.read(some, 4)) if some else None, "5", "optional with a value")
+check(L.opt_value(h, odata + 8, 8, 4), None, "null optional")
 
 # primitives
 check(L.prim_text("bool", b"\1"), "true", "bool")

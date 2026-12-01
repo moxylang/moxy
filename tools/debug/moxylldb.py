@@ -3,8 +3,9 @@
     (lldb) command script import /path/to/tools/debug/moxylldb.py
 
 or put that line in ~/.lldbinit.  Strings, lists, maps, Result values and Moxy enums
-print the way `print` would show them, and ref objects show their reference counts
-and fields.  Layouts come from layout.py.
+print the way `print` would show them, optionals as Some(v) or None, and ref objects
+show their reference counts and fields (null when there is none).  Layouts come from
+layout.py.
 """
 import os
 import sys
@@ -111,7 +112,18 @@ def elem_type(ctx, tname, addr):
         return ctx.target.GetBasicType(lldb.eBasicTypeVoid).GetPointerType()
     if tname == "Result":
         return None
+    inner = L.opt_inner_name(tname)
+    if inner is not None:
+        return find_type(ctx.target, L.opt_c_name(inner))
     return find_type(ctx.target, tname)
+
+
+def size_of(ctx, tname):
+    n = L.prim_size(tname)
+    if n is not None:
+        return n
+    t = find_type(ctx.target, tname)
+    return t.GetByteSize() if t else None
 
 
 def slot_value(ctx, name, addr, size, tname):
@@ -150,6 +162,11 @@ def elem_text(ctx, tname, addr, size, depth):
         if not ptr:
             return "null"
         return "%s@0x%x" % (L.obj_header(ctx.mem, ptr).name or "object", ptr)
+    inner = L.opt_inner_name(tname)
+    inner_size = size_of(ctx, inner) if inner is not None else None
+    if inner_size:
+        at = L.opt_value(ctx.mem, addr, size, inner_size)
+        return "None" if at is None else "Some(%s)" % elem_text(ctx, inner, at, inner_size, depth)
     v = slot_value(ctx, "elem", addr, size, tname)
     return text_of(v, depth + 1)
 
@@ -232,6 +249,26 @@ def result_summary_of(valobj):
 
 def result_summary(valobj, _dict):
     return result_summary_of(valobj)
+
+
+def opt_summary_of(valobj):
+    """`Some(4)` or `None` for a struct mxy_opt_T {bool some; T val}."""
+    some = child(valobj, "some")
+    if some is None:
+        return None
+    if not some.GetValueAsUnsigned(0):
+        return "None"
+    val = child(valobj, "val")
+    if val is not None and is_ref_pointer(val):
+        return "Some(%s)" % ref_summary_of(val, 1)
+    return "Some(%s)" % text_of(val) if val is not None else "Some()"
+
+
+def opt_summary(valobj, _dict):
+    try:
+        return opt_summary_of(valobj)
+    except (MemoryError, ValueError) as e:
+        return "<%s>" % e
 
 
 def enum_summary_of(valobj):
@@ -431,6 +468,7 @@ def __lldb_init_module(debugger, _dict):
     run('type synthetic add -w %s -l %s.ListChildren "mxy_list *"' % (cat, mod))
     run('type synthetic add -w %s -l %s.MapChildren "mxy_map *"' % (cat, mod))
     run('type summary add -w %s -x -F %s.result_summary "^mxy_res_"' % (cat, mod))
+    run('type summary add -w %s -x -F %s.opt_summary "^%s"' % (cat, mod, L.OPT_C_PREFIX))
     run('type summary add -w %s --recognizer-function -F %s.enum_summary "%s.recognize_enum"' % (cat, mod, mod))
     run('type summary add -w %s --recognizer-function -F %s.ref_summary "%s.recognize_ref"' % (cat, mod, mod))
     run("type category enable %s" % cat)

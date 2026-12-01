@@ -10,7 +10,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 "$moxy" build "$here/sample.mxy" -o "$tmp/sample"
-vars="s empty words l none grid flags cs fs ds ls m m2 ml sh sc sd shapes mt w k r e g nv p ann ben nobody people"
+vars="s empty words l none grid flags cs fs ds ls m m2 ml sh sc sd shapes mt w k r e g nv p ann ben nobody people oi onone os osh oann ol om"
 lldb -b \
   -o "command script import $here/../moxylldb.py" \
   -o "b stop" -o "run" -o "up" \

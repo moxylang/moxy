@@ -44,6 +44,13 @@ void main() {
     ann.kids = [ben];
     Person? nobody = null;
     Person[] people = [ann, ben];
+    int? oi = 4;
+    int? onone = null;
+    string? os = "opt";
+    Shape? osh = Shape::Circle(2);
+    Person? oann = ann;
+    int?[] ol = [1, null];
+    map[string, double?] om = {"a": 0.5, "b": null};
     stop();
-    print(s, empty, words, l, none, grid, flags, cs, fs, ds, ls, m, m2, ml, sh, sc, sd, shapes, mt, w.on, k, r, e, g, nv, p.a, ann.name, nobody == null, people.len);
+    print(s, empty, words, l, none, grid, flags, cs, fs, ds, ls, m, m2, ml, sh, sc, sd, shapes, mt, w.on, k, r, e, g, nv, p.a, ann.name, nobody == null, people.len, oi, onone, os, osh, oann != null, ol, om);
 }

@@ -1,4 +1,4 @@
-(lldb) frame variable s empty words l none grid flags cs fs ds ls m m2 ml sh sc sd shapes mt w k r e g nv p ann ben nobody people
+(lldb) frame variable s empty words l none grid flags cs fs ds ls m m2 ml sh sc sd shapes mt w k r e g nv p ann ben nobody people oi onone os osh oann ol om
 (mxy_str) s = 0xADDR "hello"
 (mxy_str) empty = 0xADDR ""
 (mxy_list *) words = 0xADDR len=3 ["with \"quote\"", "tab\there", ""]
@@ -25,14 +25,21 @@
 (mxy_res_str) g = Ok("hi bob")
 (mxy_res_void) nv = Ok()
 (Pair) p = (a = 1, b = "pb")
-(Person *) ann = 0xADDR Person(strong=2, weak=2) {name: "ann", buddy: null, kids: len=1 [Person@0xADDR]}
+(Person *) ann = 0xADDR Person(strong=3, weak=2) {name: "ann", buddy: null, kids: len=1 [Person@0xADDR]}
 (Person *) ben = 0xADDR Person(strong=3, weak=1) {name: "ben", buddy: Person@0xADDR, kids: len=0 []}
 (Person *) nobody = NULL
 (mxy_list *) people = 0xADDR len=2 [Person@0xADDR, Person@0xADDR]
+(mxy_opt_int) oi = Some(4)
+(mxy_opt_int) onone = None
+(mxy_opt_str) os = Some("opt")
+(mxy_opt_Shape) osh = Some(Shape::Circle(2))
+(Person *) oann = 0xADDR Person(strong=3, weak=2) {name: "ann", buddy: null, kids: len=1 [Person@0xADDR]}
+(mxy_list *) ol = 0xADDR len=2 [Some(1), None]
+(mxy_map *) om = 0xADDR len=2 {"a": Some(0.5), "b": None}
 (lldb) p sh
 (Shape) Shape::Rect(3, 4)
 (lldb) p ann
-(Person *) 0xADDR Person(strong=2, weak=2) {name: "ann", buddy: null, kids: len=1 [Person@0xADDR]}
+(Person *) 0xADDR Person(strong=3, weak=2) {name: "ann", buddy: null, kids: len=1 [Person@0xADDR]}
 (lldb) v -P 2 l
 (mxy_list *) l = 0xADDR len=3 [1, 2, 3] {
   [0] = 1

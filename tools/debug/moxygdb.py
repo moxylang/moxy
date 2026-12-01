@@ -3,8 +3,9 @@
     (gdb) source /path/to/tools/debug/moxygdb.py
 
 or put that line in ~/.gdbinit.  Strings, lists, maps, Result values and Moxy enums
-print the way `print` would show them, and ref objects show their reference counts
-and fields.  Layouts come from layout.py.
+print the way `print` would show them, optionals as Some(v) or None, and ref objects
+show their reference counts and fields (null when there is none).  Layouts come from
+layout.py.
 
 Not exercised against a real gdb yet: the layout code is shared with moxylldb.py (which is
 tested), but the gdb glue below was written against the documented Python API only.
@@ -72,6 +73,9 @@ def elem_type(tname_, addr):
         return lookup("void").pointer()
     if tname_ == "Result":
         return None
+    inner = L.opt_inner_name(tname_)
+    if inner is not None:
+        return lookup(L.opt_c_name(inner))
     return lookup(tname_) or lookup(tname_.replace("::", "__"))
 
 
@@ -162,6 +166,18 @@ class ResultPrinter:
         return "Err(%s)" % v["err"] if "err" in names else "Err()"
 
 
+class OptPrinter:
+    """struct mxy_opt_T {bool some; T val}: Some(v) or None."""
+
+    def __init__(self, val):
+        self.val = val
+
+    def to_string(self):
+        if not int(self.val["some"]):
+            return "None"
+        return "Some(%s)" % self.val["val"]
+
+
 def payload_field(val, variant):
     """The member of the enum's anonymous union that holds `variant`'s fields, or None."""
     for f in val.type.strip_typedefs().fields():
@@ -240,6 +256,8 @@ def lookup_printer(val):
     if st.code == gdb.TYPE_CODE_STRUCT:
         if tname(t).startswith("mxy_res_"):
             return ResultPrinter(val)
+        if tname(t).startswith(L.OPT_C_PREFIX):
+            return OptPrinter(val)
         fields = st.fields()
         if fields and fields[0].name == "tag":
             enum_name = L.tag_enum_name(tname(fields[0].type))

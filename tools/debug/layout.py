@@ -9,10 +9,12 @@ here imports a debugger: memory comes in through a small `Mem` interface
 All offsets are for 64-bit targets (LP64), which is what Moxy builds today.
 
     mxy_str     const char * pointing at the characters; a mxy_strhdr {rc, len} sits right before them
-    mxy_list *  {rc, len, cap, vw, data}                 NULL is the empty list
+    mxy_list *  {rc, views, len, cap, vw, data}          NULL is the empty list
     mxy_map *   {rc, len, count, cap, kvw, vvw, koff, voff, esize, entries, index, icap}
     mxy_vw      value witness: size, five function pointers, name (the element type's Moxy name)
     ref object  a pointer to a struct whose first member is `__hdr` (an mxy_obj)
+    T?          a ref struct, closure or pointer T: the pointer, NULL for null;
+                any other T: struct mxy_opt_<T> {bool some; T val}
 """
 import struct
 
@@ -32,8 +34,8 @@ VW_TOTAL = 8 * PTR
 
 # ---- lists: runtime/list.h --------------------------------------------------
 
-LIST_RC, LIST_LEN, LIST_CAP, LIST_VW, LIST_DATA = 0, 8, 16, 24, 32
-LIST_TOTAL = 40
+LIST_RC, LIST_VIEWS, LIST_LEN, LIST_CAP, LIST_VW, LIST_DATA = 0, 8, 16, 24, 32, 40
+LIST_TOTAL = 48
 
 # ---- maps: runtime/map.h ----------------------------------------------------
 
@@ -260,6 +262,48 @@ def prim_text(name, data, nested=True):
     if kind == "ptr":
         return "0x%x" % v if v else "null"
     return str(v)
+
+
+# ---- optionals: struct mxy_opt_<T> { bool some; T val; } -----------------------
+#
+# Lists and maps of T? name the element `T?` in their witness.  `val` is the last
+# member and C sizes are multiples of their alignment, so it sits at size - sizeof(T).
+
+OPT_C_PREFIX = "mxy_opt_"
+
+
+def opt_inner_name(name):
+    """The witness name of T for an element named `T?`, or None when name is not an optional."""
+    if not name.endswith("?") or len(name) < 2:
+        return None
+    inner = name[:-1]
+    if inner.endswith("[]"):
+        return "list"
+    if inner.startswith("map["):
+        return "map"
+    return inner
+
+
+def opt_c_name(inner):
+    """The C struct of an optional whose T has witness name inner: mxy_opt_int, mxy_opt_str, mxy_opt_geo__Kind."""
+    return OPT_C_PREFIX + ("str" if inner == "string" else inner.replace("::", "__"))
+
+
+def prim_size(name):
+    """Byte size of a primitive or handle witness name, or None for anything else."""
+    spec = _PRIMS.get(name)
+    if spec is not None:
+        return struct.calcsize(spec[0])
+    if name in ("string", "list", "map", "ref", "fn", "future", "chan"):
+        return PTR
+    return None
+
+
+def opt_value(mem, addr, size, inner_size):
+    """Address of the value inside the optional at addr (size bytes), or None when it is null."""
+    if not mem.read(addr, 1)[0]:
+        return None
+    return addr + size - inner_size
 
 
 # ---- Moxy enums --------------------------------------------------------------

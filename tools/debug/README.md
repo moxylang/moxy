@@ -8,6 +8,7 @@ LLDB and GDB scripts that show Moxy runtime values readably. Programs built with
 | `T[]` | `len=3 [1, 2, 3]`, expandable; elements of any type, nested lists, maps, enums |
 | `map[K, V]` | `len=2 {"a": 1, "b": 2}`, expandable; removed entries are skipped, order is insertion order |
 | `Result<T>` | `Ok(4)`, `Err("odd")`, `Ok()` |
+| `T?` | `Some(4)`, `None`, also as list elements and map values. A `ref struct` optional is the pointer itself: `null` inside fields, lists and `Some(...)`; LLDB prints a top-level null pointer as its own `NULL` and doesn't let a formatter change that |
 | enums | `Shape::Rect(3, 4)`, `Shape::Dot` |
 | `ref struct` | `Person(strong=2, weak=2) {name: "ann", buddy: null, kids: len=1 [Person@0x...]}`; nested objects print as `Name@address` so cycles are safe |
 
@@ -30,7 +31,7 @@ or put it in `~/.gdbinit`. **The GDB script has not been run against a real gdb*
 ## How it works
 
 - `layout.py` is the only file that knows runtime memory layouts (`runtime/str.h`, `list.h`, `map.h`, `core.h` for the value witness, `obj.h`). It reads memory through a two-line interface and imports no debugger. Lists and maps hold untyped slots, so the element type comes from the value witness each one carries (`vw->name`: `int`, `string`, `Shape`, ...).
-- `moxylldb.py` and `moxygdb.py` register the formatters and use debug info (DWARF) for anything typed: enums are found by their shape (a struct whose first member is `tag` of type `<Name>_Tag`), `Result` by the `mxy_res_` prefix, and ref objects by a first member named `__hdr`.
+- `moxylldb.py` and `moxygdb.py` register the formatters and use debug info (DWARF) for anything typed: enums are found by their shape (a struct whose first member is `tag` of type `<Name>_Tag`), `Result` by the `mxy_res_` prefix, optionals by the `mxy_opt_` prefix, and ref objects by a first member named `__hdr`. A list or map of `T?` names its element `T?` in the witness; the value sits at the end of the slot, after the `some` flag.
 
 ### If the object header changes
 
