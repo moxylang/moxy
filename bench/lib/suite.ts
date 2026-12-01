@@ -10,10 +10,22 @@ export type Bench = {
   name: string;
   moxy: Side;
   c: Side;
-  compare: boolean; // both sides must print the same thing
+  rust?: Side;
+  zig?: Side;
+  compare: boolean; // every side must print the same thing
 };
 
-const out = (name: string, side: "moxy" | "c") => `build/bench/${name}/${side}`;
+export type Lang = "moxy" | "c" | "rust" | "zig";
+export const langs: Lang[] = ["moxy", "c", "rust", "zig"];
+
+const out = (name: string, side: Lang) => `build/bench/${name}/${side}`;
+
+// Zig 0.14 cannot link libc against a macOS newer than the ones it ships stubs
+// for (26 and 27 fail with undefined _free, _sigaction, ...). Pinning the target
+// OS to 15 uses its bundled stubs; the code generated is the same.
+const zigTarget = process.platform === "darwin"
+  ? ["-target", `${process.arch === "arm64" ? "aarch64" : "x86_64"}-macos.15.0`]
+  : [];
 
 const program = (name: string): Bench => ({
   name,
@@ -25,6 +37,17 @@ const program = (name: string): Bench => ({
   c: {
     build: ["cc", "-O2", "-std=c11", `bench/${name}/main.c`, "-o", out(name, "c"), "-lm"],
     run: [out(name, "c")],
+  },
+  rust: {
+    build: ["rustc", "-C", "opt-level=3", `bench/${name}/main.rs`, "-o", out(name, "rust")],
+    run: [out(name, "rust")],
+  },
+  zig: {
+    build: [
+      "zig", "build-exe", "-O", "ReleaseFast", "-lc", ...zigTarget, `bench/${name}/main.zig`,
+      `-femit-bin=${out(name, "zig")}`,
+    ],
+    run: [out(name, "zig")],
   },
 });
 

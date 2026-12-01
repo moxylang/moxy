@@ -1,6 +1,6 @@
 # Benchmarks
 
-Each program exists twice, with the same algorithm and sizes: `bench/<name>/main.mxy` in Moxy and `bench/<name>/main.c` in C. The runner builds both, checks that they print the same thing, and compares their time and peak memory.
+Each program exists in Moxy (`bench/<name>/main.mxy`), C (`main.c`), Rust (`main.rs`) and Zig (`main.zig`), with the same algorithm, sizes and output; `selfcompile` has Moxy and C only. The runner builds them, checks that they print the same thing, and compares time and peak memory. The published comparison is [docs/benchmarks.md](../docs/benchmarks.md).
 
 | name | what it measures |
 |---|---|
@@ -18,11 +18,16 @@ make                          # builds ./build/moxy
 make bench                    # same as: bun bench/run.ts
 bun bench/run.ts --runs 21    # more runs, steadier medians
 bun bench/run.ts --only nbody,wordcount
+bun bench/run.ts --langs moxy,c,rust,zig   # also build and time Rust and Zig
+bun bench/run.ts --langs moxy,c,rust,zig --runs 21 --page   # regenerate docs/benchmarks.md
+bun bench/run.ts --render     # rewrite docs/benchmarks.md from the last results.json (after editing commentary.md)
 bun bench/run.ts --check      # fail on a regression (what CI runs)
 bun bench/run.ts --update     # rewrite bench/baseline.json from this run
 ```
 
-Needs Bun, `cc`, and `/usr/bin/time` (`time -l` on macOS, `time -v` on Linux; Debian and Ubuntu: `apt install time`). Build outputs go to `build/bench/`. The Moxy side is built with `moxy build --release`, the C side with `cc -O2`.
+Needs Bun, `cc`, and `/usr/bin/time`, plus `rustc` and `zig` (0.14) for `--langs` (`time -l` on macOS, `time -v` on Linux; Debian and Ubuntu: `apt install time`). Build outputs go to `build/bench/`. The Moxy side is built with `moxy build --release`, the C side with `cc -O2`, Rust with `rustc -C opt-level=3`, Zig with `zig build-exe -O ReleaseFast -lc`. On macOS the Zig target is pinned to `macos.15.0`: Zig 0.14 cannot link libc on macOS 26 or newer.
+
+`bench/commentary.md` is the hand-written part of the benchmarks page; the tables, machine and toolchain versions are generated.
 
 ## Reading the table
 

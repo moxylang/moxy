@@ -4,14 +4,20 @@
 //   bun bench/run.ts --check          fail if a ratio to C regressed more than 5% against bench/baseline.json
 //   bun bench/run.ts --update         write the measured ratios to bench/baseline.json
 //   bun bench/run.ts --runs 11 --only nbody,wordcount
+//   bun bench/run.ts --langs moxy,c,rust,zig --runs 21 --page
+//                                     also run Rust and Zig; --page writes docs/benchmarks.md
+//   bun bench/run.ts --render         rewrite docs/benchmarks.md from the last bench/results.json
+//                                     (after editing bench/commentary.md)
 //
-// Needs ./build/moxy (run `make` first), cc, and /usr/bin/time.
+// Needs ./build/moxy (run `make` first), cc, and /usr/bin/time; rustc and zig for --langs.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { build, measure } from "./lib/measure";
 import { describe, regressions, table, toBaseline, type Baseline, type Row } from "./lib/report";
-import { suite, type Bench } from "./lib/suite";
+import { suite, type Bench, type Lang } from "./lib/suite";
+import { machine } from "./lib/machine";
+import { page } from "./lib/page";
 
 const root = join(dirname(import.meta.path), "..");
 process.chdir(root);
@@ -25,6 +31,9 @@ const value = (name: string, fallback: string) => {
 
 const runs = Number(value("--runs", "9"));
 const only = value("--only", "").split(",").filter(Boolean);
+// moxy and c always run: the ratio and the regression check need them.
+const langs = [...new Set(["moxy", "c", ...value("--langs", "moxy,c").split(",").filter(Boolean)])] as Lang[];
+const extras = (["rust", "zig"] as const).filter((l) => langs.includes(l));
 const baselinePath = "bench/baseline.json";
 const threshold = 0.05;
 
@@ -34,10 +43,27 @@ const run = async (b: Bench, n: number): Promise<Row> => {
   if (b.compare && moxy.stdout !== c.stdout) {
     throw new Error(`${b.name}: moxy and c print different results\nmoxy: ${moxy.stdout}\nc:    ${c.stdout}`);
   }
-  return { name: b.name, moxyMs: moxy.ms, cMs: c.ms, ratio: moxy.ms / c.ms, moxyRss: moxy.rss, cRss: c.rss };
+  const row: Row = { name: b.name, moxyMs: moxy.ms, cMs: c.ms, ratio: moxy.ms / c.ms, moxyRss: moxy.rss, cRss: c.rss };
+  for (const l of extras) {
+    const side = b[l];
+    if (!side) continue; // selfcompile has no Rust or Zig version
+    const t = await measure(side.run, n);
+    if (b.compare && t.stdout !== c.stdout) {
+      throw new Error(`${b.name}: ${l} and c print different results\n${l}: ${t.stdout}\nc:    ${c.stdout}`);
+    }
+    (row.extra ??= {})[l] = { ms: t.ms, rss: t.rss };
+  }
+  return row;
 };
 
 const main = async (): Promise<number> => {
+  if (flag("--render")) {
+    const last = JSON.parse(readFileSync("bench/results.json", "utf8"));
+    if (!last.machine) throw new Error("bench/results.json has no machine: run with --page first");
+    writeFileSync("docs/benchmarks.md", page(last.rows, last.runs, last.machine));
+    console.error("wrote docs/benchmarks.md");
+    return 0;
+  }
   if (!existsSync("build/moxy")) {
     console.error("build/moxy not found: run `make` first");
     return 2;
@@ -45,7 +71,8 @@ const main = async (): Promise<number> => {
   const picked = only.length ? suite.filter((b) => only.includes(b.name)) : suite;
 
   for (const b of picked) {
-    for (const side of [b.moxy, b.c]) {
+    for (const side of [b.moxy, b.c, ...extras.map((l) => b[l])]) {
+      if (!side) continue;
       if (side.build) await build(side.build, side.run[0]);
     }
   }
@@ -71,10 +98,17 @@ const main = async (): Promise<number> => {
   }
 
   console.log(table(rows));
+  const where = await machine();
   writeFileSync(
     "bench/results.json",
-    JSON.stringify({ platform: process.platform, arch: process.arch, runs, rows }, null, 2) + "\n",
+    JSON.stringify({ platform: process.platform, arch: process.arch, runs, machine: where, rows }, null, 2) + "\n",
   );
+
+  if (flag("--page")) {
+    if (extras.length < 2) throw new Error("--page needs --langs moxy,c,rust,zig");
+    writeFileSync("docs/benchmarks.md", page(rows, runs, where));
+    console.error("wrote docs/benchmarks.md");
+  }
 
   if (flag("--update")) {
     const merged = baseline ?? { threshold, ratios: {} };

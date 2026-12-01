@@ -35,7 +35,7 @@ Json record(int i) {
 
 string[] out = [];
 
-void write(Json j) {
+void emit(Json j) {
     if (j.kind == 0) { out.push("null"); }
     else if (j.kind == 1) { out.push("true"); }
     else if (j.kind == 2) { out.push("false"); }
@@ -45,7 +45,7 @@ void write(Json j) {
         out.push("[");
         for i, x in j.items {
             if (i > 0) { out.push(","); }
-            write(x);
+            emit(x);
         }
         out.push("]");
     } else {
@@ -53,7 +53,7 @@ void write(Json j) {
         for i, x in j.items {
             if (i > 0) { out.push(","); }
             out.push("\"" + j.keys[i] + "\":");
-            write(x);
+            emit(x);
         }
         out.push("}");
     }
@@ -61,7 +61,7 @@ void write(Json j) {
 
 string serialize(Json j) {
     out = [];
-    write(j);
+    emit(j);
     return out.join("");
 }
 
