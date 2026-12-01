@@ -209,6 +209,10 @@ static void gen_split_loop(Node *n, Buf *b, int indent) {
 }
 
 static void gen_forin(Node *n, Buf *b, int indent) {
+    if (n->op == FORIN_PARALLEL) {
+        gen_parallel_for(n, b, indent);
+        return;
+    }
     Node *it = n->a;
     if (is_split_loop(it)) {
         gen_split_loop(n, b, indent);

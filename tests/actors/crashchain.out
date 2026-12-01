@@ -1,0 +1,8 @@
+9
+negative: -1
+  at tests/actors/crashchain.mxy:5:22
+  in actor Inner's risky(), awaited
+  at tests/actors/crashchain.mxy:15:16
+  in actor Outer's relay()
+11
+3

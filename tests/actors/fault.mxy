@@ -1,0 +1,14 @@
+// a memory fault stays fatal in an actor message: after one the program's
+// state can't be trusted
+actor Reader {
+    int read(int *p) { return *p; }
+    int fine() { return 1; }
+}
+
+int main() {
+    Reader r = Reader{};
+    print(await r.fine());
+    int *nothing = NULL;
+    print(await r.read(nothing));
+    return 0;
+}

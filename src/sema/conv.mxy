@@ -188,7 +188,16 @@ void mark_mutated(Node *target) {
     check_lock_target(target);
     Sym *s = root_sym(target);
     if (!s || s->kind != S_VAR) return;
+    if (s->global && cur_fn && cur_fn->par) {
+        par_mutation_error(target, s);
+        return;
+    }
     if (s->owner && s->owner != cur_fn && cur_fn && cur_fn->is_lambda) {
+        if (par_output(target)) return;
+        if (cur_fn->par) {
+            par_mutation_error(target, s);
+            return;
+        }
         diag_error(target->loc, "cannot modify '%s' inside a lambda; captured values are copies", s->name);
         diag_hint("copy it into a local inside the lambda, or pass it in as a parameter");
         return;

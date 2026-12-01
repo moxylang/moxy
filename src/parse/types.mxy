@@ -367,32 +367,37 @@ Node *parse_struct_body(Node *s) {
             continue;
         }
         if (accept(P_SEMI)) continue;
-        Specs sp;
-        Loc loc = peek()->loc;
-        if (!parse_specifiers(&sp)) fail(loc, "expected a field declaration");
-        if (sp.storage & F_ASYNC) fail(loc, "'async' marks a function, not a field");
-        if (at(P_SEMI)) {
-            /* anonymous struct/union member */
-            Node *f = node_new(N_FIELD, loc);
-            f->tref = sp.base;
-            vec_push(s->list, f);
-            next();
-            continue;
-        }
-        for (;;) {
-            Node *f = node_new(N_FIELD, loc);
-            char *name = NULL;
-            f->tref = parse_declarator(sp.base, &name, NULL, &f->loc);
-            f->name = name;
-            f->flags |= sp.storage & F_FIELDQUAL;
-            if (accept(P_COLON)) f->a = parse_ternary();
-            vec_push(s->list, f);
-            if (!accept(P_COMMA)) break;
-        }
-        expect(P_SEMI, "';'");
+        parse_field_decl(s);
     }
     expect(P_RBRACE, "'}'");
     return s;
+}
+
+/* one field declaration, `int x, y;`, added to s */
+void parse_field_decl(Node *s) {
+    Specs sp;
+    Loc loc = peek()->loc;
+    if (!parse_specifiers(&sp)) fail(loc, "expected a field declaration");
+    if (sp.storage & F_ASYNC) fail(loc, "'async' marks a function, not a field");
+    if (at(P_SEMI)) {
+        /* anonymous struct/union member */
+        Node *f = node_new(N_FIELD, loc);
+        f->tref = sp.base;
+        vec_push(s->list, f);
+        next();
+        return;
+    }
+    for (;;) {
+        Node *f = node_new(N_FIELD, loc);
+        char *name = NULL;
+        f->tref = parse_declarator(sp.base, &name, NULL, &f->loc);
+        f->name = name;
+        f->flags |= sp.storage & F_FIELDQUAL;
+        if (accept(P_COLON)) f->a = parse_ternary();
+        vec_push(s->list, f);
+        if (!accept(P_COMMA)) break;
+    }
+    expect(P_SEMI, "';'");
 }
 
 Node *parse_cenum_body(Node *e) {

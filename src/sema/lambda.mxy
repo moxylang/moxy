@@ -48,6 +48,8 @@ Type *check_lambda(Node *n, Type *expected) {
     ctx->node = n;
     ctx->outer = cur_fn;
     ctx->is_lambda = 1;
+    ctx->par = lambda_par;
+    lambda_par = PAR_NONE;
     Type *want = shape ? shape->base : NULL;
     int is_async = (n->flags & F_ASYNC) != 0;
     if (want && is_async) want = type_unqual(want)->kind == TY_FUTURE ? type_unqual(want)->base : NULL;
@@ -104,6 +106,7 @@ void check_function(Node *fn) {
     declare_params(&fn->params, ctx);
     if ((fn->flags & F_SELF) && fn->params.len && fn->params.items[0].sym) fn->params.items[0].sym->is_self = 1;
     check_async_sig(fn);
+    check_actor_method(fn);
     gate_fn_check(fn, ctx);
     if (sym->is_async && (fn->flags & F_SELF) && ft && ft->params.len && type_unqual(ft->params.items[0])->kind == TY_PTR) {
         diag_error(fn->loc, "'%s' returns a Future, so its receiver must be a ref struct", fn->name);

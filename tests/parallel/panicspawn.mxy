@@ -1,0 +1,13 @@
+// a spawn block's panic fails its Future: result() turns it into an Err, and
+// await raises it in the awaiter
+int main() {
+    Future<int> a = spawn {
+        int[] xs = [];
+        return xs[2];
+    };
+    Result<int> r = await a.result();
+    print(r.error());
+    Future<int> b = spawn { panic("spawned and failed"); return 1; };
+    print(await b);
+    return 0;
+}

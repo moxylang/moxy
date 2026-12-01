@@ -1,0 +1,19 @@
+// what a parallel body, a spawn block or par_map's function captures crosses
+// threads: plain ref structs can't
+ref struct Node { int v; }
+
+async int later() { return 1; }
+
+void main() {
+    Node n = Node{ .v = 1 };
+    int[] out = [0, 0];
+    parallel for i in 0..2 { out[i] = n.v; }
+    Future<int> f = spawn { return n.v; };
+    int[] xs = [1, 2];
+    int[] ys = xs.par_map((int x) => x + n.v);
+    Node[] nodes = [n];
+    int[] vs = nodes.par_map((Node m) => m.v);
+    Future<Node> g = spawn { return Node{ .v = 2 }; };
+    Future<int> a = later();
+    Future<int> h = spawn { return await a; };
+}

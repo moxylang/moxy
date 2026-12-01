@@ -1,0 +1,177 @@
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Parallel work on the pool (runtime/par.h): `parallel for i in a..b { body }`,
+   `xs.par_map(f)` and `spawn { ... }`. The body of a parallel for and a spawn
+   block become lambdas: a parallel for's over a chunk of the range,
+   `(long long __lo, long long __hi) => { for i in __lo..__hi { body } }`, and a
+   spawn block's over nothing. What they capture crosses threads, so it follows
+   the crossing rules; their copies can't be assigned, as in any lambda.
+
+   One write reaches outside a parallel for: `out[i] = v`, where `out` is a list
+   declared before the loop and `i` is the loop variable. Every index belongs
+   to one iteration, so iterations never write the same element; the list is
+   made unique before the loop and written in place. The body can't otherwise
+   use such a list (a read of out[j] could see another thread's write). */
+
+static Type *range_type(Node *r);
+
+/* the kind of lambda check_lambda is about to check (PAR_*), consumed by it */
+int lambda_par;
+
+static Node *ident(const char *name, Loc loc) {
+    Node *n = node_new(N_IDENT, loc);
+    n->name = xstrdup(name);
+    n->pos = -1;
+    return n;
+}
+
+static TypeRef *ref_to(Type *t, Loc loc) {
+    TypeRef *r = tref_new(TR_NAME, loc);
+    r->name = type_str(t);
+    r->resolved = t;
+    return r;
+}
+
+static Node *cast_to(Type *t, Node *e) {
+    Node *c = node_new(N_CAST, e->loc);
+    c->tref = ref_to(t, e->loc);
+    c->a = e;
+    c->pos = -1;
+    return c;
+}
+
+static Param bound_param(const char *name, Loc loc) {
+    TypeRef *t = tref_new(TR_NAME, loc);
+    t->name = xstrdup("long long");
+    Param p = {xstrdup(name), t, loc, NULL};
+    return p;
+}
+
+/* what a parallel body or a spawn block captured crosses into the pool */
+static void captures_cross(Node *lam, const char *what) {
+    for (int i = 0; i < lam->captures.len; i++) {
+        Sym *c = lam->captures.items[i];
+        char *how = xfmt("captured by %s ('%s')", what, c->name);
+        check_crossing(c->type, lam->loc, how);
+        if (type_local_future(c->type)) {
+            char *ts = type_str(c->type);
+            diag_error(lam->loc, "%s can't be %s: it %s an async call's Future, which stays on the thread that called it", ts,
+                       how, type_unqual(c->type)->kind == TY_FUTURE ? "is" : "holds");
+            diag_hint("await it on this thread and use the result");
+            free(ts);
+        }
+        free(how);
+    }
+}
+
+static int is_output(Node *lam, Sym *s) {
+    for (int i = 0; i < lam->list.len; i++)
+        if (lam->list.items[i]->sym == s) return 1;
+    return 0;
+}
+
+static int allowed_use(Node *lam, Node *n) {
+    for (int i = 0; i < lam->list.len; i++)
+        if (lam->list.items[i] == n) return 1;
+    return 0;
+}
+
+/* an output list used other than as out[i] = ... */
+static void other_uses(Node *lam, Node *n, StrMap *said) {
+    if (!n) return;
+    if (n->kind == N_IDENT && n->sym && is_output(lam, n->sym) && !allowed_use(lam, n) && !strmap_get(said, n->sym->name)) {
+        strmap_put(said, n->sym->name, (void *)1);
+        diag_error(n->loc, "'%s' is written by index in this parallel for, so its body can't otherwise use it", n->sym->name);
+        diag_hint("other iterations write its elements at the same time; read it after the loop");
+    }
+    other_uses(lam, n->a, said);
+    other_uses(lam, n->b, said);
+    other_uses(lam, n->c, said);
+    other_uses(lam, n->d, said);
+    for (int i = 0; i < n->list.len; i++) other_uses(lam, n->list.items[i], said);
+}
+
+void check_parallel_for(Node *n) {
+    Node *r = n->a;
+    if (r->kind != N_RANGE) {
+        check_expr(&n->a, NULL);
+        diag_error(n->a->loc, "parallel for runs over a range of integers: parallel for i in 0..n { ... }");
+        diag_hint("for a list, use xs.par_map(f), or loop over its indices: parallel for i in 0..xs.len { ... }");
+        return;
+    }
+    if (n->name2) diag_error(n->loc, "a range loop has one variable");
+    Type *t = range_type(r);
+    r->type = t;
+    Loc loc = n->loc;
+    Node *chunk = node_new(N_FORIN, loc);
+    chunk->op = FORIN_CHUNK;
+    chunk->name = n->name;
+    chunk->pos = -1;
+    Node *range = node_new(N_RANGE, loc);
+    range->a = cast_to(t, ident("__lo", loc));
+    range->b = cast_to(t, ident("__hi", loc));
+    chunk->a = range;
+    chunk->d = n->d;
+    Node *body = node_new(N_BLOCK, loc);
+    vec_push(body->list, chunk);
+    Node *lam = node_new(N_LAMBDA, loc);
+    vec_push(lam->params, bound_param("__lo", loc));
+    vec_push(lam->params, bound_param("__hi", loc));
+    lam->a = body;
+    n->c = lam;
+    n->d = NULL; /* the body is the lambda's now: walks of this function don't see it as its own */
+    lambda_par = PAR_FOR;
+    lam->type = check_lambda(lam, NULL);
+    prog.threads = 1;
+    StrMap said = {0};
+    other_uses(lam, lam->a, &said);
+    strmap_free(&said);
+    captures_cross(lam, "a parallel for");
+}
+
+Type *check_spawn(Node *n, Type *expected) {
+    Type *want = NULL;
+    Type *eu = type_unqual(expected);
+    if (eu && eu->kind == TY_FUTURE && eu->base && !type_is_unknownish(eu->base)) want = type_closure(eu->base, (TypeList){0});
+    lambda_par = PAR_SPAWN;
+    Type *ct = check_lambda(n->a, want);
+    n->a->type = ct;
+    prog.threads = 1;
+    captures_cross(n->a, "a spawn block");
+    Type *ret = type_unqual(ct)->base;
+    if (!ret || type_is_unknownish(ret)) return type_future(ty_unknown);
+    check_crossing(ret, n->loc, "returned from a spawn block");
+    return type_future(ret);
+}
+
+/* out[i] = ... in a parallel for's body: out a list from outside, i its loop
+   variable. Recorded on the lambda (its `list`) and marked B_PAR_OUT */
+int par_output(Node *target) {
+    if (!cur_fn || cur_fn->par != PAR_FOR || target->kind != N_INDEX) return 0;
+    Node *l = target->a, *i = target->b;
+    if (l->kind != N_IDENT || !l->sym || l->sym->kind != S_VAR || !l->sym->owner || l->sym->owner == cur_fn) return 0;
+    if (i->kind != N_IDENT || !i->sym || i->sym != cur_fn->par_index) return 0;
+    Type *u = type_unqual(l->type);
+    if (!u || u->kind != TY_LIST) return 0;
+    target->builtin = B_PAR_OUT;
+    vec_push(cur_fn->node->list, l);
+    l->sym->mutated = 1;
+    l->sym->writes++;
+    return 1;
+}
+
+void par_mutation_error(Node *target, Sym *s) {
+    if (cur_fn->par == PAR_SPAWN) {
+        diag_error(target->loc, "cannot modify '%s' inside a spawn block; it runs on another thread, with a copy", s->name);
+        diag_hint("return what the block computes and await it: T x = await spawn { ... };");
+        return;
+    }
+    diag_error(target->loc, "cannot modify '%s' inside a parallel for; its body runs on several threads at once", s->name);
+    Type *u = type_unqual(s->type);
+    if (u && u->kind == TY_LIST)
+        diag_hint("write it by the loop variable, as in %s[%s] = ..., or build the list with par_map", s->name,
+                  cur_fn->par_index ? cur_fn->par_index->name : "i");
+    else
+        diag_hint("write each iteration's result into a list by index (out[i] = ...) and combine them after the loop");
+}

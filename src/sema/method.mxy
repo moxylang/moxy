@@ -30,7 +30,7 @@ static const Method list_methods[] = {
     {"reverse", B_LIST_REVERSE, 0, 1}, {"sort", B_LIST_SORT, 0, 1}, {"slice", B_LIST_SLICE, 2, 0},
     {"first", B_LIST_FIRST, 0, 0}, {"last", B_LIST_LAST, 0, 0}, {"join", B_LIST_JOIN, 1, 0},
     {"map", B_LIST_MAP, 1, 0}, {"filter", B_LIST_FILTER, 1, 0}, {"each", B_LIST_EACH, 1, 0},
-    {NULL, 0, 0, 0},
+    {"par_map", B_LIST_PAR_MAP, 1, 0}, {NULL, 0, 0, 0},
 };
 
 static const Method map_methods[] = {
@@ -113,6 +113,15 @@ static Type *list_method(Node *call, Node *recv, const Method *m, Type *lt) {
     case B_LIST_MAP: {
         Type *r = closure_arg(call, elem, NULL, "map");
         if (type_unqual(r)->kind == TY_VOID) diag_error(call->loc, "map needs a function that returns a value");
+        return type_list(r);
+    }
+    case B_LIST_PAR_MAP: {
+        Type *r = closure_arg(call, elem, NULL, "par_map");
+        if (type_unqual(r)->kind == TY_VOID) diag_error(call->loc, "par_map needs a function that returns a value");
+        prog.threads = 1;
+        check_crossing(elem, call->loc, "read by par_map on another thread");
+        check_crossing(r, call->loc, "returned by par_map's function on another thread");
+        check_lambda_crossing(call->list.items[0], "par_map");
         return type_list(r);
     }
     case B_LIST_FILTER: {
@@ -242,6 +251,7 @@ Type *check_member(Node **slot) {
         }
         n->flags |= f->flags & (F_WEAK | F_UNOWNED | F_ATOMIC);
         n->lvalue = 1;
+        if (!check_actor_field(n, s)) return ft;
         check_locked_read(n, ft);
         /* the object behind a weak field may be gone */
         if (f->flags & F_WEAK) return type_opt(ft);

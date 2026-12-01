@@ -1,0 +1,32 @@
+// a lock can't be given back safely after a panic (another thread may wait on
+// what it guards half-written), so a panic inside a lock ends the program even
+// in an actor message
+shared ref struct Ledger {
+    long total;
+}
+
+actor Clerk {
+    Ledger ledger;
+    void post(long v) {
+        Ledger l = self.ledger;
+        lock (l) {
+            l.total += v;
+            if (v < 0) { panic("negative entry \(v)"); }
+        }
+    }
+    long seen() {
+        Ledger l = self.ledger;
+        long t = 0;
+        lock (l) { t = l.total; }
+        return t;
+    }
+}
+
+int main() {
+    Clerk c = Clerk{ .ledger = Ledger{ .total = 0 } };
+    c.post(5);
+    print(await c.seen());
+    c.post(-1);
+    print(await c.seen());
+    return 0;
+}

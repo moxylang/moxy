@@ -26,6 +26,7 @@ struct Sym {
     int has_body;
     int resolving;
     int is_self;     /* the implicit receiver of a method */
+    int is_message;  /* S_FUNC: an actor method called from outside, so it needs a sending wrapper */
     int heapwrite;   /* S_FUNC: may change a value its callers can reach (own/effect.mxy) */
     int gate;        /* S_VAR: how many gate blocks of its function are open around its declaration */
     int reassigned;  /* S_VAR: the variable itself is assigned after its declaration (not just changed in place) */
@@ -114,7 +115,11 @@ struct FnCtx {
     int gates;       /* gate blocks open around the statement being checked */
     int in_gate;     /* `T f(...) in gate`: its body runs in its caller's gate (src/sema/gate.mxy) */
     int gate_switches; /* switches open when the innermost gate opened: a case label of one is outside it */
+    int par;         /* a lambda made from a parallel for's body or a spawn block (PAR_*) */
+    Sym *par_index;  /* PAR_FOR: the loop variable, the one index its body may write outer lists at */
 };
+
+enum { PAR_NONE, PAR_FOR, PAR_SPAWN };
 
 /* conversions recorded on N_CONV (node->op) */
 enum {
@@ -160,7 +165,14 @@ enum {
     B_CHAN_SEND, B_CHAN_RECV, B_CHAN_CLOSE,
     B_CANCELLED,    /* cancelled(): the running task's Future was dropped */
     B_FUT_ALL, B_FUT_RACE, B_FUT_TIMEOUT, /* all(fs), race(fs), f.timeout(ms) (combine.mxy) */
+    B_FUT_RESULT,   /* f.result(): a Future<Result<T>> with a caught panic as Err (combine.mxy) */
+    B_LIST_PAR_MAP, /* xs.par_map(f) (par.mxy) */
+    B_PAR_OUT,      /* N_INDEX: out[i] written by index from a parallel for's body (par.mxy) */
 };
+
+/* B_METHOD's call->op when the receiver is an actor other than the method's own self:
+   the call is a message (actor.mxy) */
+#define METHOD_MESSAGE 2
 
 /* how N_SLICE views a list (node->op) */
 enum {
@@ -241,6 +253,19 @@ void check_async_sig(Node *fn);
 void check_local_crossing(Node *e, char *how);
 void check_lambda_crossing(Node *arg, const char *fname);
 void check_shared_fields(void);
+/* actor.mxy: actors */
+int own_actor_self(Node *recv);
+int check_actor_field(Node *member, Type *owner);
+Type *actor_message(Node *call, MethodRef *m, Type *ft);
+void check_actor_literal(Node *lit, Type *t);
+void check_actor_method(Node *fn);
+int check_actor_impl(Type *target, Iface *iface, Loc loc);
+/* par.mxy: parallel for, par_map and spawn */
+extern int lambda_par;
+void check_parallel_for(Node *n);
+Type *check_spawn(Node *n, Type *expected);
+int par_output(Node *target);
+void par_mutation_error(Node *target, Sym *s);
 void check_locked_write(Node *target);
 void check_locked_access(Node *target, const char *how);
 void check_locked_read(Node *n, Type *ft);
@@ -483,6 +508,7 @@ void check_static_for(Node *n);
 void check_static_if(Node *n);
 int type_implements(Type *t, TypeRef *iface, Loc loc);
 
+#include "actor.mxy"
 #include "atomic.mxy"
 #include "bound.mxy"
 #include "call.mxy"
@@ -506,6 +532,7 @@ int type_implements(Type *t, TypeRef *iface, Loc loc);
 #include "lambda.mxy"
 #include "macro.mxy"
 #include "match.mxy"
+#include "par.mxy"
 #include "pattern.mxy"
 #include "cover.mxy"
 #include "method.mxy"

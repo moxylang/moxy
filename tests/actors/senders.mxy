@@ -1,0 +1,33 @@
+// many senders at once, on the pool and from spawn blocks: every message
+// arrives, and each sender's arrive in its order
+actor Tally {
+    map[int, int] last;
+    int total;
+    int out_of_order;
+
+    void note(int sender, int seq) {
+        int prev = self.last.get_or(sender, -1);
+        if (seq != prev + 1) { self.out_of_order += 1; }
+        self.last[sender] = seq;
+        self.total += 1;
+    }
+
+    int[] stats() { return [self.total, self.out_of_order]; }
+}
+
+Future<void> sender(Tally t, int id, int n) {
+    for i in 0..n { t.note(id, i); }
+}
+
+int main() {
+    Tally t = Tally{ .last = {} };
+    Future<void>[] fs = [];
+    for id in 0..16 { fs.push(sender(t, id, 2000)); }
+    Future<void> extra = spawn {
+        for i in 0..2000 { t.note(100, i); }
+    };
+    for f in fs { await f; }
+    await extra;
+    print(await t.stats());
+    return 0;
+}

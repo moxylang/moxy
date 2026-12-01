@@ -165,7 +165,8 @@ static int fx_walk(Node *n, FxCalls *calls) {
         switch (n->builtin) {
         case B_FUNC: case B_METHOD:
             if (!n->a->sym) return FX_ANY;
-            fx_call(calls, n->a->sym, n->a->sym->is_async ? FX_ANY : fx_via(n));
+            /* a message runs later, on the actor's thread: like a task, it may keep what it is given */
+            fx_call(calls, n->a->sym, n->a->sym->is_async || (n->builtin == B_METHOD && n->op == METHOD_MESSAGE) ? FX_ANY : fx_via(n));
             break;
         case B_ASYNC_CALL:
             /* the task runs later, whenever: what it writes through pointers is anyone's */

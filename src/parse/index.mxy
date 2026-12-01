@@ -80,6 +80,7 @@ TypeRef *parse_type_name(void);
 TypeRef *moxy_type(void);
 void parse_params(ParamList *out, TypeRefList *types, int *variadic);
 Node *parse_struct_body(Node *s);
+void parse_field_decl(Node *s);
 Node *parse_cenum_body(Node *e);
 Node *parse_moxy_enum(void);
 int decor_wrap_ahead(void);
@@ -151,6 +152,15 @@ int impl_ahead(void);
 int interface_ahead(void);
 Node *parse_impl(void);
 Node *parse_interface(void);
+void method_group(Node *owner, int iface, const char *what);
+int self_scope_push(TypeParamList *tparams);
+
+/* actor.mxy: actor types, parallel for and spawn */
+int actor_ahead(void);
+void parse_actor(NodeList *decls);
+int parallel_ahead(void);
+int spawn_ahead(void);
+Node *parse_spawn(void);
 
 #include "alias.mxy"
 #include "expr.mxy"
@@ -168,3 +178,4 @@ Node *parse_interface(void);
 #include "decor.mxy"
 #include "select.mxy"
 #include "test.mxy"
+#include "actor.mxy"

@@ -1,0 +1,68 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* `actor`, `parallel` and `spawn` are contextual words: each means something only
+   where C would otherwise be a syntax error, so C code using them as names compiles.
+   `actor Name {` at file scope, `parallel for` at the start of a statement, and
+   `spawn {` where an expression starts. */
+
+int actor_ahead(void) {
+    return at_word("actor") && !types_has("actor") && peek_at(1)->kind == T_IDENT && peek_at(2)->kind == P_LBRACE;
+}
+
+/* a member that is a method: its declaration reaches a body before a ';' */
+static int actor_method_ahead(void) {
+    TokKind first = peek()->kind;
+    if (first == K_STRUCT || first == K_UNION || first == K_ENUM) return 0;
+    int depth = 0;
+    for (int i = P.pos; i < P.len; i++) {
+        TokKind k = P.toks[i].kind;
+        if (k == P_LPAREN || k == P_LBRACKET) depth++;
+        else if (k == P_RPAREN || k == P_RBRACKET) depth--;
+        else if (k == T_EOF || k == P_RBRACE) return 0;
+        else if (depth == 0 && k == P_SEMI) return 0;
+        else if (depth == 0 && k == P_LBRACE) return 1;
+    }
+    return 0;
+}
+
+/* actor Name { fields; methods }: a ref struct marked F_ACTOR, and an impl
+   block holding the methods, as if written apart */
+void parse_actor(NodeList *decls) {
+    Token *kw = next();
+    Token *name = next();
+    Node *s = mk(N_STRUCT, name->loc);
+    s->name = xstrdup(name->text);
+    s->flags = F_REF | F_ACTOR | F_BODY;
+    Node *impl = mk(N_IMPL, kw->loc);
+    impl->tref = tref_new(TR_NAME, name->loc);
+    impl->tref->name = xstrdup(name->text);
+    int depth = self_scope_push(&impl->tparams);
+    expect(P_LBRACE, "'{'");
+    while (!at(P_RBRACE)) {
+        if (at(T_EOF)) fail(kw->loc, "unterminated actor %s", s->name);
+        if (accept(P_SEMI)) continue;
+        if (at(T_DIRECTIVE)) fail(peek()->loc, "an actor's body can't hold preprocessor directives");
+        if (actor_method_ahead()) method_group(impl, 0, "an actor holds fields and methods");
+        else parse_field_decl(s);
+    }
+    expect(P_RBRACE, "'}' to close the actor");
+    tparams_pop(depth);
+    vec_push(*decls, s);
+    vec_push(*decls, impl);
+}
+
+int parallel_ahead(void) { return at_word("parallel") && !types_has("parallel") && peek_at(1)->kind == K_FOR; }
+
+int spawn_ahead(void) { return at_word("spawn") && !types_has("spawn") && peek_at(1)->kind == P_LBRACE; }
+
+/* spawn { ... }: the block becomes a lambda without parameters, run on the pool */
+Node *parse_spawn(void) {
+    Token *kw = next();
+    Node *n = mk(N_SPAWN, kw->loc);
+    Node *lam = mk(N_LAMBDA, kw->loc);
+    lam->a = parse_block();
+    n->a = lam;
+    return n;
+}

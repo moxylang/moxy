@@ -1,0 +1,3 @@
+index 2 out of range for list of length 0
+  at tests/parallel/panicspawn.mxy:6:18
+  in a spawn block

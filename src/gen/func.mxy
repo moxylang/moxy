@@ -160,6 +160,7 @@ void gen_function(Node *fn) {
     if (fn == prog.main && type_unqual(ft->base)->kind != TY_VOID) raw_line(b, 1, "return 0;");
     buf_put(b, "}\n\n");
     if (s->is_async) gen_async_glue(fn);
+    if (s->is_message) gen_actor_glue(fn);
     cur_func = NULL;
 }
 
@@ -266,7 +267,7 @@ static void gen_lambda(Node *lam) {
                 id, id, id);
         for (int i = 0; i < lam->captures.len; i++) {
             Sym *s = lam->captures.items[i];
-            if (managed(s->type)) buf_fmt(&glue, "    %s;\n", release_expr(s->type, xfmt("e->%s", s->cname)));
+            if (managed(s->type) && !par_out_capture(lam, s)) buf_fmt(&glue, "    %s;\n", release_expr(s->type, xfmt("e->%s", s->cname)));
         }
         buf_put(&glue, "}\n");
         if (gen_shares()) {
@@ -275,7 +276,8 @@ static void gen_lambda(Node *lam) {
             for (int i = 0; i < lam->captures.len; i++) {
                 Sym *s = lam->captures.items[i];
                 char *e = xfmt("e->%s", s->cname);
-                share_into(&glue, 1, s->type, e);
+                /* a parallel for's output list was readied by mxy_par_out */
+                if (!par_out_capture(lam, s)) share_into(&glue, 1, s->type, e);
                 free(e);
             }
             buf_put(&glue, "}\n");
@@ -289,7 +291,7 @@ static void gen_lambda(Node *lam) {
             buf_put(&glue, "    mxy_gate_back(was);\n    *c = *e;\n    c->hdr.rc = 1;\n");
             for (int i = 0; i < lam->captures.len; i++) {
                 Sym *s = lam->captures.items[i];
-                if (!managed(s->type)) continue;
+                if (!managed(s->type) || par_out_capture(lam, s)) continue;
                 char *r = retain_of(s->type, xfmt("e->%s", s->cname));
                 char *k = keep_expr(s->type, r, "(mxy_gate *)to", "loc");
                 buf_fmt(&glue, "    c->%s = %s;\n", s->cname, k ? k : r);
@@ -305,7 +307,9 @@ static void gen_lambda(Node *lam) {
         else buf_put(&glue, "    e->hdr.keep = NULL;\n");
         for (int i = 0; i < lam->captures.len; i++) {
             Sym *s = lam->captures.items[i];
-            buf_fmt(&glue, "    e->%s = %s;\n", s->cname, retain_of(s->type, s->cname));
+            /* borrowed: the caller waits for the loop, and the writes must reach its list */
+            if (par_out_capture(lam, s)) buf_fmt(&glue, "    e->%s = %s;\n", s->cname, s->cname);
+            else buf_fmt(&glue, "    e->%s = %s;\n", s->cname, retain_of(s->type, s->cname));
         }
         buf_put(&glue, "    return &e->hdr;\n}\n");
     } else if (!as_fnptr) {

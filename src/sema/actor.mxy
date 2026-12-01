@@ -1,0 +1,113 @@
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Actors. An `actor` is a ref struct whose fields only its own methods touch,
+   one message at a time (runtime/actor.h). Inside a method, `self` is the
+   actor itself: its fields are read and written directly, and `self.m()` is
+   a plain call. Anywhere else, a method call is a message: a void method
+   returns at once (a cast), any other returns a Future of its result (a
+   call). What a message carries crosses threads, so its arguments and result
+   follow the crossing rules; an actor reference may cross freely. Reading a
+   field from outside its methods is an error. */
+
+/* recv is the actor's own self, inside one of its methods (not in a lambda,
+   which may run elsewhere and later) */
+int own_actor_self(Node *recv) {
+    while (recv && recv->kind == N_CONV) recv = recv->a;
+    if (!recv || recv->kind != N_IDENT || !recv->sym || !recv->sym->is_self) return 0;
+    return cur_fn && !cur_fn->is_lambda && recv->sym->owner == cur_fn;
+}
+
+static char *field_hint_type(Type *ft) {
+    char *s = type_str(ft);
+    return s;
+}
+
+/* a.f where a is an actor: only its own methods may */
+int check_actor_field(Node *member, Type *owner) {
+    if (!owner->is_actor || own_actor_self(member->a)) return 1;
+    diag_error(member->loc, "field '%s' of actor %s is reached only by its own methods", member->name, owner->name);
+    Type *ft = NULL;
+    type_field(owner, member->name, &ft, NULL);
+    char *ts = ft ? field_hint_type(ft) : xstrdup("T");
+    if (member->a->kind == N_IDENT && member->a->sym && member->a->sym->is_self)
+        diag_hint("a lambda's body may run on another thread, later: call a method instead, as in self.%s()", member->name);
+    else
+        diag_hint("add a method that returns it, %s %s() { return self.%s; }, and await it: await x.%s()", ts, member->name,
+                  member->name, member->name);
+    free(ts);
+    return 0;
+}
+
+/* recv.m(args) on an actor from outside: a message. call->op = METHOD_MESSAGE */
+Type *actor_message(Node *call, MethodRef *m, Type *ft) {
+    Node *callee = call->a;
+    Type *u = type_unqual(ft);
+    call->op = METHOD_MESSAGE;
+    m->sym->is_message = 1;
+    prog.threads = 1;
+    const char *name = callee->name;
+    for (int i = 0; i < call->list.len; i++) {
+        Node *arg = call->list.items[i];
+        Type *pt = i + 1 < u->params.len ? u->params.items[i + 1] : arg->type;
+        Param *p = i + 1 < m->fn->params.len ? &m->fn->params.items[i + 1] : NULL;
+        char *how = xfmt("passed to actor message '%s' (parameter '%s')", name, p && p->name ? p->name : "?");
+        check_crossing(pt, arg->loc, how);
+        check_local_crossing(arg, how);
+        free(how);
+        check_lambda_crossing(arg, name);
+    }
+    Type *ret = u->base;
+    if (type_unqual(ret)->kind == TY_VOID) return ty_void;
+    char *how = xfmt("returned from actor message '%s'", name);
+    check_crossing(ret, callee->loc, how);
+    free(how);
+    return type_future(ret);
+}
+
+/* Counter{ .n = 1 }: the values go to the actor's thread */
+void check_actor_literal(Node *lit, Type *t) {
+    Type *u = type_unqual(t);
+    if (!u || u->kind != TY_STRUCT || !u->is_actor || !lit->b || lit->b->kind != N_INITLIST) return;
+    for (int i = 0; i < lit->b->list.len; i++) {
+        Node *d = lit->b->list.items[i];
+        Node *v = d->kind == N_DESIG ? d->b : d;
+        if (!v || !v->type) continue;
+        char *how = d->kind == N_DESIG && d->name ? xfmt("handed to actor %s (field '%s')", u->name, d->name)
+                                                  : xfmt("handed to actor %s", u->name);
+        if (!unsendable(v->type)) {
+            check_local_crossing(v, how);
+            free(how);
+            continue;
+        }
+        check_crossing(v->type, v->loc, how);
+        diag_hint("make the field optional, leave it out here, and set it in a method of %s", u->name);
+        free(how);
+    }
+}
+
+/* a method of an actor: its messages already return Futures */
+void check_actor_method(Node *fn) {
+    if (!(fn->flags & F_SELF) || !fn->params.len || !fn->sym) return;
+    Type *st = fn->params.items[0].sym ? type_unqual(fn->params.items[0].sym->type) : NULL;
+    if (!st || st->kind != TY_STRUCT || !st->is_actor) return;
+    if (fn->flags & F_ASYNC) {
+        diag_error(fn->loc, "a method of actor %s can't be async: called from outside, it is a message already", st->name);
+        diag_hint("drop `async`; callers get a Future<T> and await it");
+    } else if (fn->sym->is_async) {
+        diag_error(fn->loc, "a method of actor %s can't return a Future: called from outside, it returns one already",
+                   st->name);
+        diag_hint("return the value itself; callers get a Future of it and await it");
+    }
+}
+
+/* impl Iface for an actor: its methods would read the fields from any thread.
+   Drop is the exception: it runs once nothing can send to the actor any more */
+int check_actor_impl(Type *target, Iface *iface, Loc loc) {
+    Type *u = type_unqual(target);
+    if (!u || u->kind != TY_STRUCT || !u->is_actor || !iface || iface->std == STD_DROP) return 1;
+    diag_error(loc, "actor %s can't implement %s: its methods would be called directly, from any thread", u->name,
+               iface->name);
+    diag_hint("give the actor a method that returns what is needed, and implement %s on that value", iface->name);
+    return 0;
+}

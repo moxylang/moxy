@@ -11,6 +11,7 @@ typedef enum {
     DK_FUNC,
     DK_STRUCT,
     DK_REFSTRUCT,
+    DK_ACTOR,
     DK_UNION,
     DK_ENUM,
     DK_CENUM,

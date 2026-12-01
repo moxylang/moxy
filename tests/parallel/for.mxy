@@ -1,0 +1,50 @@
+// parallel for: the body reads what it captures and writes results into lists
+// declared before the loop, by the loop variable
+long collatz(long n) {
+    long steps = 0;
+    while (n != 1) {
+        n = n % 2 == 0 ? n / 2 : 3 * n + 1;
+        steps++;
+    }
+    return steps;
+}
+
+int main() {
+    int n = 50000;
+    long[] steps = [];
+    string[] labels = [];
+    for i in 0..n {
+        steps.push(0);
+        labels.push("");
+    }
+    long offset = 1;
+    string tag = "n";
+    parallel for i in 0..n {
+        steps[i] = collatz(i + offset);
+        if (i % 10000 == 0) { labels[i] = "\(tag)\(i)"; }
+    }
+    long total = 0;
+    for s in steps { total += s; }
+    long check = 0;
+    for i in 0..n { check += collatz(i + offset); }
+    print(total == check);
+    print(labels[0], labels[10000], labels[40000], labels[1] == "");
+
+    // inclusive and empty ranges, and a body that does nothing
+    int[] sq = [0, 0, 0, 0, 0, 0];
+    parallel for i in 2..=5 { sq[i] = i * i; }
+    print(sq);
+    parallel for i in 5..2 { sq[i] = -1; }
+    parallel for i in 0..0 { sq[i] = -1; }
+    print(sq);
+
+    // continue skips an iteration; locals inside are per iteration
+    int[] odd = [0, 0, 0, 0, 0, 0, 0, 0];
+    parallel for i in 0..8 {
+        if (i % 2 == 0) { continue; }
+        int twice = i * 2;
+        odd[i] = twice;
+    }
+    print(odd);
+    return 0;
+}

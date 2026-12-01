@@ -7,6 +7,7 @@ const char *doc_kind_word(DocKind k) {
     case DK_FUNC: return "function";
     case DK_STRUCT: return "struct";
     case DK_REFSTRUCT: return "ref struct";
+    case DK_ACTOR: return "actor";
     case DK_UNION: return "union";
     case DK_ENUM: return "enum";
     case DK_CENUM: return "C enum";

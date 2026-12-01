@@ -33,10 +33,18 @@ Type *check_future_method(Node *call, Type *t) {
     Node *callee = call->a;
     Type *elem = type_unqual(t)->base;
     for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
+    if (str_eq(callee->name, "result")) {
+        if (call->list.len) diag_error(call->loc, "result() takes no arguments, got %d", call->list.len);
+        call->builtin = B_FUT_RESULT;
+        callee->builtin = B_FUT_RESULT;
+        callee->type = ty_void;
+        prog.threads = 1;
+        return type_future_local(type_result(elem));
+    }
     if (!str_eq(callee->name, "timeout")) {
         char *ts = type_str(t);
         diag_error(callee->loc, "%s has no method '%s'", ts, callee->name);
-        diag_hint("a Future has timeout(ms); await it for its value");
+        diag_hint("a Future has timeout(ms) and result(); await it for its value");
         free(ts);
         return ty_unknown;
     }

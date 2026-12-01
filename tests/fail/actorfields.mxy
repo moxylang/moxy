@@ -1,0 +1,17 @@
+// an actor's fields are reached only by its own methods
+actor Counter {
+    long n;
+    long get() { return self.n; }
+    void spin() {
+        fn() -> long f = () => self.n;
+        print(f());
+    }
+    long peek(Counter other) { return other.n; }
+}
+
+void main() {
+    Counter c = Counter{};
+    print(c.n);
+    c.n = 5;
+    fn(Counter) -> long g = Counter::get;
+}

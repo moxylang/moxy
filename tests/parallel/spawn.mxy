@@ -1,0 +1,26 @@
+// spawn { ... } runs the block on the pool and returns a Future of its value
+long fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+
+int main() {
+    int base = 20;
+    Future<long> a = spawn { return fib(base); };
+    Future<long> b = spawn { return fib(base + 1); };
+    print(await a + await b);
+    string who = "pool";
+    Future<string> s = spawn {
+        string out = "hello from the \(who)";
+        return out;
+    };
+    print(await s);
+    Future<void> v = spawn { print("void block"); };
+    await v;
+    Future<int>[] fs = [];
+    for i in 0..10 {
+        int k = i;
+        fs.push(spawn { return k * k; });
+    }
+    int total = 0;
+    for f in fs { total += await f; }
+    print(total);
+    return 0;
+}

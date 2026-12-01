@@ -1,0 +1,7 @@
+20
+true
+index 7 out of range for list of length 3
+  at tests/actors/crash.mxy:9:23
+  in actor Box's at()
+4
+30

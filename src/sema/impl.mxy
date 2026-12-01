@@ -223,6 +223,7 @@ static Impl *declare_impl(Node *n) {
     }
     Scope *base = cur_scope;
     cur_scope = saved;
+    if (!im->failed && im->iface && !check_actor_impl(im->target, im->iface, n->loc)) im->failed = 1;
     if (im->failed || !target_ok(im)) {
         im->failed = 1;
         return im;

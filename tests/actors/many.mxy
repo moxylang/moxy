@@ -1,0 +1,18 @@
+// thousands of actors: an idle one is an object and nothing else
+actor Cell {
+    long v;
+    void set(long x) { self.v = x; }
+    long get() { return self.v; }
+}
+
+int main() {
+    Cell[] cells = [];
+    for i in 0..20000 { cells.push(Cell{}); }
+    for i in 0..cells.len() { cells[i].set(i); }
+    Future<long>[] fs = [];
+    for c in cells { fs.push(c.get()); }
+    long sum = 0;
+    for f in fs { sum += await f; }
+    print(sum);
+    return 0;
+}

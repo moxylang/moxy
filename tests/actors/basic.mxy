@@ -1,0 +1,33 @@
+// casts return at once, calls return a Future; inside its methods an actor
+// reads its fields directly and calls its own methods without a message
+actor Counter {
+    long n;
+    string[] log;
+
+    void add(long k) {
+        self.n += k;
+        self.log.push("add \(k)");
+    }
+
+    long get() { return self.n; }
+
+    long twice() { return self.get() * 2; }
+
+    string[] history() { return self.log; }
+}
+
+int main() {
+    Counter c = Counter{ .n = 1, .log = [] };
+    for i in 0..10 { c.add(i); }
+    Future<long> f = c.get();
+    print(await f);
+    print(await c.twice());
+    string[] h = await c.history();
+    print(h.len(), h[0], h[9]);
+    print(c);
+    Counter same = c;
+    print(same == c);
+    same.add(100);
+    print(await c.get());
+    return 0;
+}

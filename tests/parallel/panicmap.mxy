@@ -1,0 +1,13 @@
+// a panic in par_map's function, raised in the caller
+int check(int x) {
+    assert(x != 77, "no 77s");
+    return x;
+}
+
+int main() {
+    int[] xs = [];
+    for i in 0..200 { xs.push(i); }
+    int[] ys = xs.par_map((int x) => check(x));
+    print(ys.len());
+    return 0;
+}

@@ -1,0 +1,20 @@
+// an actor's messages return Futures already; and its methods would be called
+// directly through an interface, from any thread
+actor Svc {
+    int n;
+    async int slow() { return 1; }
+    Future<int> pooled() { return 2; }
+}
+
+impl Format for Svc {
+    void format(Buf *b) { b.put("svc"); }
+}
+
+void main() {
+    Svc s = Svc{};
+    lock (s) { print(1); }
+    match s {
+        Svc{ .n = 0 } => print("zero"),
+        _ => print("other"),
+    }
+}

@@ -1,0 +1,41 @@
+// an actor's message can run parallel work; the parallel body may send
+// messages (actor references cross freely) but not touch self's fields
+actor Grid {
+    long[] cells;
+    Sink sink;
+
+    void fill(int n) {
+        long[] out = [];
+        for i in 0..n { out.push(0); }
+        Sink s = self.sink;
+        parallel for i in 0..n {
+            out[i] = (long)i * 3;
+            if (i % 100 == 0) { s.saw(i); }
+        }
+        self.cells = out;
+    }
+
+    long total() {
+        long[] doubled = self.cells.par_map((long v) => v * 2);
+        long t = 0;
+        for v in doubled { t += v; }
+        return t;
+    }
+}
+
+actor Sink {
+    int seen;
+    void saw(int i) { self.seen += 1; }
+    int count() { return self.seen; }
+}
+
+int main() {
+    Sink sink = Sink{};
+    Grid g = Grid{ .cells = [], .sink = sink };
+    g.fill(1000);
+    print(await g.total());
+    Future<long> later = spawn { return 7; };
+    print(await later);
+    print(await sink.count());
+    return 0;
+}

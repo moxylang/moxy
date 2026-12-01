@@ -1,0 +1,3 @@
+note: this panic happened while holding a lock, so it ends the program even inside an actor message, a spawn block or a parallel loop
+panic: negative entry -1
+  at tests/actors/crashlock.mxy:14:26

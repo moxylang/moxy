@@ -1,0 +1,17 @@
+// a panic in a Future function's task stays fatal, even when an actor's
+// message is the one awaiting it
+Future<int> divide(int a, int b) {
+    if (b == 0) { panic("divide by zero"); }
+    return a / b;
+}
+
+actor Calc {
+    int run(int b) { return await divide(10, b); }
+}
+
+int main() {
+    Calc c = Calc{};
+    print(await c.run(2));
+    print(await c.run(0));
+    return 0;
+}

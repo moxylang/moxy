@@ -1,0 +1,99 @@
+#include "index.mxy"
+
+/* Actor messages (runtime/actor.h). A method of an actor compiles to a plain
+   function, `Counter_get(Counter *self)`, which its own methods call directly.
+   A method called from outside also gets a sending wrapper:
+
+     mxy_future *__mxy_send_Counter_get(Counter *self, const char *loc)
+
+   which copies the arguments into a message (one block with its Future),
+   marks them shared (they cross to whichever worker runs the actor), and
+   posts it. A void method's wrapper returns nothing: the message is a cast. */
+
+extern Buf glue;
+
+static char *what_lit(Node *fn, Type *actor) {
+    return xfmt("\"actor %s's %s()\"", actor->name, fn->name);
+}
+
+void gen_actor_glue(Node *fn) {
+    Sym *s = fn->sym;
+    Type *ft = type_unqual(s->type);
+    Type *ret = ft->base;
+    Type *actor = type_unqual(ft->params.items[0]);
+    int call = type_unqual(ret)->kind != TY_VOID;
+    const char *N = s->cname;
+    Buf *b = &glue;
+    buf_fmt(&out.protos, "struct __mxy_margs_%s {", N);
+    for (int i = 0; i < ft->params.len; i++) buf_fmt(&out.protos, " %s;", cdecl(ft->params.items[i], xfmt("p%d", i)));
+    buf_put(&out.protos, " };\n");
+    Buf params = {0}, args = {0};
+    for (int i = 0; i < ft->params.len; i++) {
+        buf_fmt(&params, "%s, ", cdecl(ft->params.items[i], xfmt("a%d", i)));
+        buf_fmt(&args, "%sx->p%d", i ? ", " : "", i);
+    }
+    buf_put(&params, "const char *__loc");
+    const char *rett = call ? "mxy_future *" : "void ";
+    buf_fmt(&out.protos, "static %s__mxy_send_%s(%s);\n", rett, N, buf_str(&params));
+    /* the worker's side: the method itself, on the message's copies */
+    buf_fmt(b, "static void __mxy_mrun_%s(void *a, void *out) {\n    struct __mxy_margs_%s *x = (struct __mxy_margs_%s *)a;\n", N, N, N);
+    if (call) buf_fmt(b, "    %s = %s(%s);\n    memcpy(out, &r, sizeof r);\n}\n", cdecl(ret, "r"), N, buf_str(&args));
+    else buf_fmt(b, "    (void)out;\n    %s(%s);\n}\n", N, buf_str(&args));
+    buf_fmt(b, "static void __mxy_mdrop_%s(void *a) {\n    struct __mxy_margs_%s *x = (struct __mxy_margs_%s *)a;\n    (void)x;\n", N, N,
+            N);
+    /* the receiver is held by its mailbox while the message waits (runtime/actor.h) */
+    for (int i = 1; i < ft->params.len; i++)
+        if (managed(ft->params.items[i])) buf_fmt(b, "    %s;\n", release_expr(ft->params.items[i], xfmt("x->p%d", i)));
+    buf_put(b, "}\n");
+    /* the sender's side */
+    buf_fmt(b, "static %s__mxy_send_%s(%s) {\n", rett, N, buf_str(&params));
+    buf_put(b, "    if (!a0) mxy_actor_null(__loc);\n");
+    buf_fmt(b, "    mxy_future *__m = mxy_actor_message(a0, %s, sizeof(struct __mxy_margs_%s), __mxy_mrun_%s, __mxy_mdrop_%s, %d, %s, __loc);\n",
+            vw_of(call ? ret : ty_void), N, N, N, call, what_lit(fn, actor));
+    buf_fmt(b, "    struct __mxy_margs_%s *__args = (struct __mxy_margs_%s *)__m->args;\n", N, N);
+    buf_put(b, "    __args->p0 = a0;\n");
+    for (int i = 1; i < ft->params.len; i++) {
+        char *pn = xfmt("a%d", i);
+        char *r = retain_of(ft->params.items[i], pn);
+        /* in a gate, what crosses to another thread is copied to the heap first */
+        char *k = prog.gates ? keep_expr(ft->params.items[i], r, "NULL", "__loc") : NULL;
+        buf_fmt(b, "    __args->p%d = %s;\n", i, k ? k : r);
+    }
+    Buf share = {0};
+    for (int i = 1; i < ft->params.len; i++) share_into(&share, 1, ft->params.items[i], xfmt("__args->p%d", i));
+    if (share.len)
+        buf_fmt(b, "    const char *__why = mxy_share_enter(\"passed to actor message %s.%s\");\n%s    mxy_share_leave(__why);\n",
+                actor->name, fn->name, buf_str(&share));
+    buf_free(&share);
+    buf_fmt(b, "    %smxy_actor_post(a0, __m);\n}\n", call ? "return " : "");
+}
+
+/* recv.m(args) from outside the actor: post the message */
+CExpr gen_actor_send(Node *n, Ctx *c) {
+    Node *callee = n->a;
+    Sym *s = callee->sym;
+    Type *ft = type_unqual(s->type);
+    char *self = lend(callee->a, gen_expr(callee->a, c), callee->a->type, 0, c);
+    TypeList rest = {0};
+    for (int i = 1; i < ft->params.len; i++) vec_push(rest, ft->params.items[i]);
+    char *args = arg_list(&n->list, &rest, 0, 0, c);
+    char *e = xfmt("__mxy_send_%s(%s%s%s, %s)", s->cname, self, *args ? ", " : "", args, loc_lit(n->loc));
+    if (type_unqual(n->type)->kind == TY_VOID) return bor(e);
+    return own(e);
+}
+
+/* Counter{ .items = xs }: what the literal hands the actor crosses to its thread */
+void actor_lit_share(Type *u, const char *o, Ctx *c) {
+    Buf share = {0};
+    for (int i = 0; i < u->decl->list.len; i++) {
+        Node *f = u->decl->list.items[i];
+        if (f->kind != N_FIELD || !f->name || !managed(f->type) || (f->flags & (F_WEAK | F_UNOWNED))) continue;
+        share_into(&share, c->indent, f->type, xfmt("%s->%s", o, f->name));
+    }
+    if (!share.len) return;
+    char *why = fresh("why");
+    raw_line(&c->pre, c->indent, "const char *%s = mxy_share_enter(\"handed to actor %s\");", why, u->name);
+    buf_put(&c->pre, buf_str(&share));
+    raw_line(&c->pre, c->indent, "mxy_share_leave(%s);", why);
+    buf_free(&share);
+}

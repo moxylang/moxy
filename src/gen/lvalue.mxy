@@ -23,6 +23,9 @@ char *gen_lvalue(Node *n, Ctx *c) {
     case N_INDEX: {
         Type *u = type_unqual(n->a->type);
         char *loc = loc_lit(n->loc);
+        /* a parallel for's out[i]: the caller's list, written in place (src/sema/par.mxy) */
+        if (u->kind == TY_LIST && n->builtin == B_PAR_OUT)
+            return xfmt("(*(%s *)mxy_list_at(%s, %s, %s))", ctype(u->base), gen_value(n->a, c), gen_value(n->b, c), loc);
         if (u->kind == TY_LIST) {
             char *l = gen_lvalue(n->a, c);
             char *i = gen_value(n->b, c);
@@ -314,7 +317,8 @@ CExpr gen_assign(Node *n, Ctx *c) {
     if (n->op == P_ASSIGN) {
         if (target->kind == N_INDEX) {
             Type *u = type_unqual(target->a->type);
-            if (u->kind == TY_MAP || (u->kind == TY_LIST && managed(u->base))) return assign_index(n, c);
+            if ((u->kind == TY_MAP || (u->kind == TY_LIST && managed(u->base))) && target->builtin != B_PAR_OUT)
+                return assign_index(n, c);
         }
         if (target->flags & (F_WEAK | F_UNOWNED)) {
             const char *kind = (target->flags & F_WEAK) ? "weak" : "unowned";

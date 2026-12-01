@@ -119,6 +119,7 @@ Type *check_user_method(Node *call, Type *t, Type *expected) {
     callee->sym = m->sym;
     callee->type = m->type;
     method_args(call, ft, 1, callee->name);
+    if (u->is_actor && !own_actor_self(callee->a)) return actor_message(call, m, ft);
     return method_result(call, m->sym, ft, 1, callee->name);
 }
 
@@ -240,6 +241,10 @@ Type *check_static_path(Node *n, Type *expected, int *handled) {
         return ty_unknown;
     }
     if (n->kind == N_IDENT) {
+        if (u->is_actor && (m->fn->flags & F_SELF)) {
+            diag_error(id->loc, "%s::%s is a message of actor %s; it can't be used as a function", u->name, mname, u->name);
+            diag_hint("wrap it in a lambda that sends it: (%s a) => a.%s()", u->name, mname);
+        }
         n->sym = m->sym;
         return m->type;
     }

@@ -1,0 +1,48 @@
+#include <stdlib.h>
+
+// a message waits with its actor busy, so actors awaiting each other can't
+// both finish: the await that closes the cycle panics, naming every await in it
+actor Front {
+    Back? back;
+    void meet(Back b) { self.back = b; }
+    int around() {
+        Back b = self.back!;
+        return await b.call_front();
+    }
+    int plain() { return 1; }
+}
+
+actor Back {
+    weak Front? front;
+    void meet(Front f) { self.front = f; }
+    int call_front() {
+        Front f = self.front!;
+        return await f.plain();
+    }
+}
+
+actor Selfish {
+    int me() {
+        Selfish s = self;
+        return await s.other();
+    }
+    int other() { return 2; }
+}
+
+int main() {
+    // the failed messages' frames are abandoned, and what they held leaks
+    setenv("MOXY_LEAKS", "0", 1);
+    Front f = Front{};
+    Back b = Back{};
+    f.meet(b);
+    b.meet(f);
+    print(await b.call_front());
+    Result<int> r = await f.around().result();
+    print(r.error());
+    print(await f.plain());
+    Selfish s = Selfish{};
+    Result<int> q = await s.me().result();
+    print(q.error());
+    print(await s.other());
+    return 0;
+}

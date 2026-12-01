@@ -1,0 +1,37 @@
+// result() on a Future<void>, and all, race and timeout over failed calls:
+// the failure travels with them. A failed call nobody awaits is printed
+actor Risky {
+    int fail_int() {
+        panic("int failed");
+        return 0;
+    }
+    int fine() { return 5; }
+}
+
+Future<int> wrap_all(Risky r) {
+    int[] got = await all([r.fine(), r.fail_int()]);
+    return (int)got.len();
+}
+
+int main() {
+    Future<void> v = spawn { panic("void failed"); };
+    Result<void> rv = await v.result();
+    print(rv.is_err());
+    Future<void> ok = spawn { print("fine"); };
+    Result<void> ro = await ok.result();
+    print(ro.is_ok());
+
+    Risky r = Risky{};
+    Result<int[]> both = await all([r.fine(), r.fail_int()]).result();
+    print(both.is_err());
+    Result<int?> late = await r.fail_int().timeout(1000).result();
+    print(late.is_err());
+    Result<int> first = await race([r.fail_int()]).result();
+    print(first.is_err());
+    print(await r.fine());
+
+    Future<int> unawaited = r.fail_int();
+    unawaited = r.fine();
+    print(await unawaited);
+    return 0;
+}

@@ -1,0 +1,29 @@
+// messages sent from inside a gate: what they carry is copied out of it, and
+// the actor's methods allocate on the heap, never in the sender's gate, so
+// what the actor keeps outlives the gate
+actor Keeper {
+    string[] names;
+    void keep(string s) { self.names.push(s); }
+    string make(int i) { return "made \(i)"; }
+    string[] all() { return self.names; }
+}
+
+int main() {
+    Keeper k = Keeper{ .names = [] };
+    string last = "";
+    gate {
+        for i in 0..3 {
+            string s = "name \(i)";
+            k.keep(s);
+            Future<string> f = k.make(i);
+            last = await f;
+        }
+    }
+    print(last);
+    gate {
+        string[] got = await k.all();
+        print(got);
+    }
+    print(await k.all());
+    return 0;
+}

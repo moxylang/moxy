@@ -1,0 +1,28 @@
+// the example in docs/book/reference.md, Actors
+actor Cache {
+    map[string, string] entries;
+    int misses;
+
+    void put(string k, string v) { self.entries[k] = v; }
+
+    string? get(string k) {
+        if (!self.entries.has(k)) {
+            self.misses += 1;
+            return null;
+        }
+        return self.entries[k];
+    }
+
+    int stats() { return self.misses; }
+}
+
+int main() {
+    Cache c = Cache{ .entries = {} };
+    c.put("a", "1");
+    c.put("b", "2");
+    string? a = await c.get("a");
+    print(a ?? "none", await c.stats());
+    string? z = await c.get("z");
+    print(z ?? "none", await c.stats());
+    return 0;
+}
