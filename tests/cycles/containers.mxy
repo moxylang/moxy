@@ -1,0 +1,107 @@
+// cycles that close through what a field holds: lists, maps, optionals, enum
+// payloads, value structs, closures and dyn values. `strong` keeps the static
+// cycle check quiet about fields that close cycles on purpose
+#include "std/cycles.mxy"
+
+int freed = 0;
+
+interface Named { string name(); }
+
+enum Link { To(Linked l), Nowhere }
+
+ref struct Linked { int id; Link link; }
+
+impl Drop for Linked {
+    void drop() { freed++; }
+}
+
+struct Wrap { int tag; Holder inner; }
+
+ref struct Holder {
+    string label;
+    Holder[] kids;
+    map[string, Holder] byname;
+    strong Holder? maybe;
+    Wrap[] wraps;
+    fn() -> int call;
+    dyn Named any;
+}
+
+impl Named for Holder {
+    string name() { return self.label; }
+}
+
+impl Drop for Holder {
+    void drop() { freed++; }
+}
+
+Holder make(string label) { return Holder{ .label = label }; }
+
+void through_list() {
+    Holder a = make("list");
+    Holder b = make("kid");
+    a.kids.push(b);
+    b.kids.push(a);
+}
+
+void through_map() {
+    Holder a = make("map");
+    a.byname["self"] = a;
+}
+
+void through_optional() {
+    Holder a = make("opt");
+    Holder b = make("opt2");
+    a.maybe = b;
+    b.maybe = a;
+}
+
+void through_enum() {
+    Linked a = Linked{ .id = 1, .link = Link::Nowhere };
+    a.link = Link::To(a);
+}
+
+void through_struct() {
+    Holder a = make("struct");
+    a.wraps.push(Wrap{ .tag = 1, .inner = a });
+}
+
+void through_closure() {
+    Holder a = make("closure");
+    a.call = () => a.kids.len;
+}
+
+void through_dyn() {
+    Holder a = make("dyn");
+    a.any = a;
+}
+
+// a list held twice (here and by a local of the caller) may be reached from
+// outside: what's in it stays until the outside copy is gone
+Holder[] shared_list() {
+    Holder a = make("twice");
+    a.kids.push(a);
+    Holder[] outside = a.kids;
+    return outside;
+}
+
+void main() {
+    through_list();
+    print("list:", cycles::collect(), freed);
+    through_map();
+    print("map:", cycles::collect(), freed);
+    through_optional();
+    print("optional:", cycles::collect(), freed);
+    through_enum();
+    print("enum:", cycles::collect(), freed);
+    through_struct();
+    print("struct:", cycles::collect(), freed);
+    through_closure();
+    print("closure:", cycles::collect(), freed);
+    through_dyn();
+    print("dyn:", cycles::collect(), freed);
+    Holder[] keep = shared_list();
+    print("held twice:", cycles::collect(), freed, keep[0].label);
+    keep = [];
+    print("let go:", cycles::collect(), freed);
+}

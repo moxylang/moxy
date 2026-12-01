@@ -1,0 +1,4 @@
+a
+freed 2
+panic: read through a dead unowned reference
+  at tests/cycles/unowned.mxy:17:13

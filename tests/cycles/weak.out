@@ -1,0 +1,5 @@
+before: a b
+drop b next a watched null
+drop a next b watched null
+freed: 2
+after: null null

@@ -1,0 +1,9 @@
+// std/cycles in a program built without --cycles: nothing to collect
+#include "std/cycles.mxy"
+
+ref struct Node { Node? next; }
+
+void main() {
+    Node a = Node{};
+    print(cycles::enabled(), cycles::collect());
+}

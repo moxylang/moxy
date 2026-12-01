@@ -1,0 +1,14 @@
+collect
+drop a peer c peer fd 5
+drop c peer b peer fd 4
+drop b peer a peer fd 3
+close 3
+close 5
+close 4
+freed 3
+ring drop r2 prev r1
+ring drop r1 prev r2
+freed 2
+end
+drop x
+close 9

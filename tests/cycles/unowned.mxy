@@ -1,0 +1,19 @@
+// an unowned reference into a cycle the collector freed is dead, and reading
+// through it panics in debug builds, as for an object freed by counting
+#include <unistd.h>
+#include "std/cycles.mxy"
+
+ref struct Node { string name; Node? next; }
+ref struct Tag { unowned Node node; }
+
+void main() {
+    dup2(1, 2);
+    Node a = Node{ .name = "a" };
+    a.next = Node{ .name = "b", .next = a };
+    Tag t = Tag{ .node = a };
+    print(t.node.name);
+    a = Node{ .name = "c" };
+    print("freed", cycles::collect());
+    print(t.node.name);
+    print("unreachable");
+}

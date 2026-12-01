@@ -1,0 +1,10 @@
+local: 0 0 11
+local gone: 3 3
+global: 0 3
+global gone: 3 6
+field: 0 6
+field gone: 3 9
+list: 0 9 41
+list gone: 3 12
+chained: 0 12
+chained gone: 6 18

@@ -1,0 +1,7 @@
+project:
+  name: "cycles"
+  version: "0.1.0"
+
+# every test here runs with the cycle collector, as with --cycles
+build:
+  cycles: true

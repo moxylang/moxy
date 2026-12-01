@@ -1,0 +1,56 @@
+// a cycle that something outside it still holds is not garbage: a local, a
+// global, a field of a live object, an element of a live list. Once the outside
+// reference goes, the whole cycle is
+#include "std/cycles.mxy"
+
+int freed = 0;
+
+ref struct Node { int id; Node? next; Node? side; }
+
+impl Drop for Node {
+    void drop() { freed++; }
+}
+
+ref struct Owner { Node? held; }
+
+Node? global = null;
+
+// a -> b -> c -> a; returns b
+Node ring3(int base) {
+    Node a = Node{ .id = base };
+    Node b = Node{ .id = base + 1, .next = a };
+    Node c = Node{ .id = base + 2, .next = b };
+    a.next = c;
+    return b;
+}
+
+void main() {
+    Node local = ring3(10);
+    print("local:", cycles::collect(), freed, local.next!.next!.next!.id);
+    local = Node{ .id = 0 };
+    print("local gone:", cycles::collect(), freed);
+
+    global = ring3(20);
+    print("global:", cycles::collect(), freed);
+    global = null;
+    print("global gone:", cycles::collect(), freed);
+
+    Owner o = Owner{ .held = ring3(30) };
+    print("field:", cycles::collect(), freed);
+    o.held = null;
+    print("field gone:", cycles::collect(), freed);
+
+    Node[] list = [ring3(40)];
+    print("list:", cycles::collect(), freed, list[0].id);
+    list = [];
+    print("list gone:", cycles::collect(), freed);
+
+    // a cycle hanging off another cycle goes with it
+    Node a = ring3(50);
+    Node tail = ring3(60);
+    a.side = tail;
+    tail = Node{ .id = 0 };
+    print("chained:", cycles::collect(), freed);
+    a = Node{ .id = 0 };
+    print("chained gone:", cycles::collect(), freed);
+}

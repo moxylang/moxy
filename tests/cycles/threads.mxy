@@ -1,0 +1,34 @@
+// threads: each task's own cycles are collected by the thread that ran it,
+// when the task ends. Shared objects are never collected (another thread could
+// be changing their counts), so a cycle of shared ref structs leaks unless it
+// is broken by hand
+#include "std/cycles.mxy"
+
+ref struct Local { int id; Local? next; }
+
+shared ref struct Hub { int id; Hub? peer; }
+
+Future<long> churn(int base, Hub hub) {
+    long sum = 0;
+    for i in 0..20000 {
+        Local a = Local{ .id = base + i };
+        a.next = Local{ .id = i, .next = a };
+        sum += a.next!.id;
+    }
+    return sum + hub.id;
+}
+
+void main() {
+    putenv("MOXY_THREADS=4");
+    Hub x = Hub{ .id = 1 };
+    Hub y = Hub{ .id = 2, .peer = x };
+    lock (x) { x.peer = y; }
+    Future<long>[] fs = [];
+    for t in 0..8 { fs.push(churn(t * 100000, t % 2 == 0 ? x : y)); }
+    long total = 0;
+    for f in fs { total += await f; }
+    print(total);
+    // the hubs crossed into tasks: shared, so the collector leaves them alone
+    cycles::collect();
+    lock (x) { x.peer = null; }
+}

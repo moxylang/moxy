@@ -1,0 +1,16 @@
+// a million two-node cycles: without the collector every pair leaks (about 63
+// MB in a release build); with it they are freed in batches as the buffer of
+// possible roots fills, so memory stays flat and the leak report is empty
+ref struct A { int id; B? b; }
+ref struct B { int id; strong A? a; }
+
+void main() {
+    long sum = 0;
+    for i in 0..1000000 {
+        A a = A{ .id = i };
+        B b = B{ .id = i, .a = a };
+        a.b = b;
+        sum += b.a!.id;
+    }
+    print(sum);
+}

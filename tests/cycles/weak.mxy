@@ -1,0 +1,28 @@
+// weak references into a collected cycle read as null afterwards, the same as
+// for an object freed by counting. Inside a Drop that the collector runs, weak
+// references to the garbage already read as null
+#include "std/cycles.mxy"
+
+ref struct Node { string name; Node? next; }
+
+ref struct Watcher { weak Node seen; }
+
+impl Drop for Node {
+    void drop() { print("drop", self.name, "next", self.next!.name, "watched", watch.seen?.name ?? "null"); }
+}
+
+Watcher watch = Watcher{};
+
+void main() {
+    Watcher mine = Watcher{};
+    {
+        Node a = Node{ .name = "a" };
+        Node b = Node{ .name = "b", .next = a };
+        a.next = b;
+        mine.seen = a;
+        watch.seen = b;
+    }
+    print("before:", mine.seen?.name ?? "null", watch.seen?.name ?? "null");
+    print("freed:", cycles::collect());
+    print("after:", mine.seen?.name ?? "null", watch.seen?.name ?? "null");
+}

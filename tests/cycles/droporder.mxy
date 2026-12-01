@@ -1,0 +1,55 @@
+// the order the collector frees a garbage cycle in: every Drop in the cycle
+// runs first, each with all fields intact (its peers' too); then the fields
+// are released, so what only the cycle held (here a Handle) goes after all of
+// them; then the memory
+#include "std/cycles.mxy"
+
+ref struct Handle { int fd; }
+
+impl Drop for Handle {
+    void drop() { print("close", self.fd); }
+}
+
+ref struct Conn {
+    string name;
+    Handle h;
+    Conn? peer;
+}
+
+impl Drop for Conn {
+    // the peer may already have had its Drop run, but its fields are still there
+    void drop() {
+        if (self.peer == null) print("drop", self.name);
+        else print("drop", self.name, "peer", self.peer!.name, "peer fd", self.peer!.h.fd);
+    }
+}
+
+// a ring with unowned back-pointers: a Drop may read them, the peer is intact
+ref struct Ring { string name; Ring? next; unowned Ring? prev; }
+
+impl Drop for Ring {
+    void drop() { print("ring drop", self.name, "prev", self.prev!.name); }
+}
+
+void ring() {
+    Ring a = Ring{ .name = "r1" };
+    Ring b = Ring{ .name = "r2", .prev = a };
+    a.next = b;
+    b.next = a;
+    a.prev = b;
+}
+
+void main() {
+    Conn a = Conn{ .name = "a", .h = Handle{ .fd = 3 } };
+    Conn b = Conn{ .name = "b", .h = Handle{ .fd = 4 }, .peer = a };
+    Conn c = Conn{ .name = "c", .h = Handle{ .fd = 5 }, .peer = b };
+    a.peer = c;
+    a = Conn{ .name = "x", .h = Handle{ .fd = 9 } };
+    b = a;
+    c = a;
+    print("collect");
+    print("freed", cycles::collect());
+    ring();
+    print("freed", cycles::collect());
+    print("end");
+}

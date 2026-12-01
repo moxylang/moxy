@@ -1,0 +1,73 @@
+// the cycles a UI makes without trying: views that point at their parent and
+// window, handlers that capture the view they belong to, a store whose
+// subscribers hold the store. Open and close a window many times; everything a
+// closed window made is freed by the collector
+#include "std/cycles.mxy"
+
+struct Listener { fn(int) -> void call; }
+
+int alive = 0;
+
+ref struct View {
+    string name;
+    strong View? parent;
+    View[] children;
+    strong Window? window;
+    fn(int) -> void on_click;
+    map[string, fn() -> int] actions;
+}
+
+ref struct Window {
+    string title;
+    strong View root;
+    Store store;
+    fn() -> int on_close;
+}
+
+ref struct Store {
+    int count;
+    Listener[] subscribers;
+}
+
+impl Drop for View {
+    void drop() { alive--; }
+}
+
+impl Drop for Window {
+    void drop() { alive--; }
+}
+
+impl Drop for Store {
+    void drop() { alive--; }
+}
+
+View view(string name, View? parent, Window w) {
+    alive++;
+    View v = View{ .name = name, .parent = parent, .window = w };
+    if (parent != null) parent!.children.push(v);
+    v.on_click = (int n) => { w.store.count += n + v.children.len; };
+    v.actions["focus"] = () => v.name.len;
+    return v;
+}
+
+void open_window(int n) {
+    alive += 3; // the store, the window and its placeholder root
+    Store s = Store{};
+    s.subscribers.push(Listener{ .call = (int c) => { s.count += c; } });
+    Window w = Window{ .title = "w\(n)", .store = s, .root = View{ .name = "placeholder" } };
+    w.root = view("root", null, w);
+    View bar = view("bar", w.root, w);
+    for i in 0..5 {
+        View b = view("button\(i)", bar, w);
+        s.subscribers.push(Listener{ .call = (int c) => { b.name = "button \(c)"; } });
+        b.on_click(1);
+    }
+    w.on_close = () => w.title.len;
+    for f in s.subscribers { f.call(s.count); }
+}
+
+void main() {
+    for n in 0..2000 { open_window(n); }
+    cycles::collect();
+    print("alive:", alive);
+}

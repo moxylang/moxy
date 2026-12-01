@@ -1,0 +1,22 @@
+// a Drop the collector runs must not keep a reference to the garbage it belongs
+// to: its fields are about to be released. Doing so panics
+#include "std/cycles.mxy"
+
+ref struct Node { int id; Node? next; }
+
+Node? saved = null;
+
+impl Drop for Node {
+    void drop() {
+        if (self.id == 1) saved = self;
+    }
+}
+
+void main() {
+    Node a = Node{ .id = 1 };
+    a.next = Node{ .id = 2, .next = a };
+    a = Node{ .id = 3 };
+    print("collect");
+    cycles::collect();
+    print("unreachable");
+}

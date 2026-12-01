@@ -1,0 +1,49 @@
+// the cycle collector (--cycles, here from moxy.yaml) frees ref structs held
+// only by each other: two-node cycles, an object holding itself, a long ring
+#include "std/cycles.mxy"
+
+int freed = 0;
+
+ref struct Node { int id; Node? next; }
+
+impl Drop for Node {
+    void drop() { freed++; }
+}
+
+void pair() {
+    Node a = Node{ .id = 1 };
+    Node b = Node{ .id = 2, .next = a };
+    a.next = b;
+}
+
+void self_loop() {
+    Node a = Node{ .id = 3 };
+    a.next = a;
+}
+
+// a ring this long would overflow the C stack if the collector recursed
+void ring(int n) {
+    Node first = Node{ .id = 0 };
+    Node last = first;
+    for i in 1..n {
+        Node x = Node{ .id = i };
+        last.next = x;
+        last = x;
+    }
+    last.next = first;
+}
+
+void main() {
+    print(cycles::enabled());
+    pair();
+    print("pair:", cycles::collect(), freed);
+    self_loop();
+    print("self:", cycles::collect(), freed);
+    ring(200000);
+    print("ring:", cycles::collect(), freed);
+    // nothing left to find
+    print("again:", cycles::collect());
+    // an acyclic chain is freed by counting alone; the collector finds nothing
+    Node c = Node{ .id = 9, .next = Node{ .id = 10 } };
+    print(c.next!.id);
+}
