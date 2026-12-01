@@ -91,7 +91,7 @@ typedef enum {
     N_FUNC,        /* name, tref = return, params, a = body | NULL, flags */
     N_VAR,         /* name, tref, a = init | NULL, flags */
     N_TYPEDEF,     /* name, tref */
-    N_STRUCT,      /* name (tag, may be NULL), list = N_FIELD | N_DIRECTIVE, flags F_UNION F_REF F_BODY */
+    N_STRUCT,      /* name (tag, may be NULL), list = N_FIELD | N_DIRECTIVE, flags F_UNION F_REF F_SHARED F_BODY */
     N_FIELD,       /* name (may be NULL), tref, a = bit width, flags F_WEAK, F_UNOWNED, F_STRONG */
     N_ENUM,        /* moxy enum: name, list = N_VARIANT */
     N_VARIANT,     /* name, params = payload fields */
@@ -202,6 +202,9 @@ enum {
     F_SELF = 1 << 18,     /* a method with a receiver: params[0] is the implicit `self` */
     F_DEFAULT = 1 << 19,  /* an interface's default body, copied into an impl */
     F_OPTCHAIN = 1 << 20, /* member access written `?.` */
+    F_SHARED = 1 << 21,   /* struct: `shared ref struct`, may cross threads */
+    F_LOCKED = 1 << 22,   /* block: the body of `lock (a) { ... }`, a = the locked variable */
+    F_GLOBALS = 1 << 23,  /* statement: writes managed globals (Program.written) */
 };
 
 /* select arms (N_SELARM op) */

@@ -1,0 +1,13 @@
+Node can't be passed to future 'count' (parameter 'n'): it is a plain ref struct, which can't cross threads
+Node can't be returned from future 'make': it is a plain ref struct, which can't cross threads
+Wrap can't be passed to future 'wrapped' (parameter 'w'): it holds Node, a plain ref struct, which can't cross threads
+int[..] can't be passed to future 'viewed' (parameter 'xs'): it is a slice, a view of storage this thread keeps using
+field 'balance' of shared ref struct Account is written outside a lock
+field 'history' of shared ref struct Account is written outside a lock
+'a' can't be assigned inside lock (a) { ... }
+Node can't be sent on a channel: it is a plain ref struct, which can't cross threads
+field 'balance' of shared ref struct Account is written outside a lock
+lock needs a shared ref struct, found Node
+Node can't be captured by a lambda passed to future 'run' ('n'): it is a plain ref struct, which can't cross threads
+lock needs a variable
+Node can't be held by shared ref struct 'Holder' (field 'first'): it is a plain ref struct, which can't cross threads

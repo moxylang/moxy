@@ -208,6 +208,9 @@ MXY_FN void mxy_task_run(mxy_future *f) {
     mxy_cur_task = f;
     __atomic_store_n(&f->runner, mxy_parker_self(), __ATOMIC_SEQ_CST);
     f->run(f->args, f->result);
+    /* the result is read by whoever awaits it, on any thread */
+    if (f->vw->size) mxy_vw_share_as(f->vw, f->result, "returned from a future");
+    if (mxy_ndirty) mxy_globals_share();
     mxy_task_drop_args(f);
     mxy_cur_task = outer;
     /* waiters unlink themselves under this lock before they return, so

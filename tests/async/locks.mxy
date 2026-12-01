@@ -1,0 +1,99 @@
+// lock blocks: every way out unlocks, a thread may lock what it holds, and
+// methods lock self
+shared ref struct Bank {
+    long total;
+    map[string, long] accounts;
+    weak Bank? parent;
+}
+
+impl Bank {
+    void deposit(string who, long amount) {
+        lock (self) {
+            self.accounts[who] = (self.accounts.has(who) ? self.accounts[who] : 0) + amount;
+            self.add(amount);
+        }
+    }
+
+    void add(long amount) {
+        lock (self) {
+            self.total += amount;
+        }
+    }
+
+    long first_over(long limit) {
+        lock (self) {
+            for name, v in self.accounts {
+                if (v > limit) { return v; }
+            }
+        }
+        return -1;
+    }
+}
+
+shared ref struct Slot<T> {
+    T value;
+}
+
+Future<void> spend(Bank b, int n) {
+    for i in 0..n {
+        b.deposit("acct\(i % 4)", 1);
+        if (i % 50 == 0) {
+            lock (b) {
+                if (i == 0) { continue; }
+                b.total += 0;
+            }
+        }
+    }
+}
+
+Future<string> swap(Slot<string> s, string next) {
+    lock (s) {
+        string old = s.value;
+        s.value = next;
+        return old;
+    }
+}
+
+Result<int> checked(Bank b, bool fail) {
+    lock (b) {
+        if (fail) { return Err("refused"); }
+        b.total += 1;
+    }
+    return Ok(1);
+}
+
+Result<int> through(Bank b, bool fail) {
+    int v = checked(b, fail)?;
+    return Ok(v + 1);
+}
+
+void main() {
+    putenv("MOXY_THREADS=4");
+    Bank b = Bank{ .total = 0, .accounts = {} };
+    Bank child = Bank{ .total = 0, .accounts = {} };
+    lock (child) {
+        child.parent = b;
+    }
+    Future<void>[] fs = [];
+    for i in 0..6 { fs.push(spend(b, 400)); }
+    for f in fs { await f; }
+    print(b.total, b.accounts.len, b.first_over(100));
+
+    Slot<string> s = Slot<string>{ .value = "a" };
+    Future<string> x = swap(s, "b");
+    string got = await x;
+    Future<string> y = swap(s, "c");
+    print(got, await y, s.value);
+
+    print(through(b, false).is_ok(), through(b, true).is_ok(), b.total);
+    lock (b) {
+        lock (b) {
+            b.total = 0;
+        }
+    }
+    fn() -> void reset = () => {
+        lock (b) { b.total = -1; }
+    };
+    reset();
+    print(b.total, child.parent != null);
+}

@@ -223,6 +223,7 @@ Type *generic_type(Generic *g, TypeList args, Loc loc) {
     t->cname = mangled(g, &args, 0);
     t->decl = d;
     t->is_ref = (d->flags & F_REF) != 0;
+    t->is_shared = (d->flags & F_SHARED) != 0;
     d->type = t;
     if (d->kind == N_ENUM) {
         t->simple = 1;

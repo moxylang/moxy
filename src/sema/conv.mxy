@@ -184,6 +184,8 @@ static Sym *root_sym(Node *n) {
 }
 
 void mark_mutated(Node *target) {
+    check_locked_write(target);
+    check_lock_target(target);
     Sym *s = root_sym(target);
     if (!s || s->kind != S_VAR) return;
     if (s->owner && s->owner != cur_fn && cur_fn && cur_fn->is_lambda) {
@@ -193,6 +195,7 @@ void mark_mutated(Node *target) {
     }
     s->mutated = 1;
     s->writes++;
+    note_global_write(s);
 }
 
 /* can a view of this list place write through to it? Not a lambda's captured copy,

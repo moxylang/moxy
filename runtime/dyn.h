@@ -6,6 +6,7 @@ typedef struct mxy_vt {
     void (*fmt)(mxy_buf *b, const void *self);
     const char *name;
     size_t size;
+    void (*share)(const void *self); /* marks what the value holds shared, or NULL */
 } mxy_vt;
 
 typedef struct mxy_box {
@@ -43,8 +44,17 @@ MXY_FN void mxy_dyn_finish(void *q) {
     free(p);
 }
 
-MXY_FN void mxy_dyn_release(mxy_dyn d) {
+MXY_INLINE void mxy_dyn_release(mxy_dyn d) {
     if (d.p && mxy_rc_dec(&d.p->rc)) mxy_drop_deep(d.p, mxy_dyn_finish);
+}
+
+MXY_FN void mxy_dyn_share_box(void *q) {
+    mxy_box *p = (mxy_box *)q;
+    p->vt->share(MXY_BOX_DATA(p));
+}
+
+MXY_FN void mxy_dyn_share(mxy_dyn d) {
+    if (d.p && mxy_rc_mark(&d.p->rc) && d.p->vt->share) mxy_share_deep(d.p, mxy_dyn_share_box);
 }
 
 MXY_FN mxy_dyn mxy_dyn_check(mxy_dyn d, const char *loc) {
@@ -60,4 +70,5 @@ MXY_FN void mxy_fmtp_dyn(mxy_buf *b, const void *p, int nested) {
     if (!d->p) mxy_buf_puts(b, "null");
     else d->p->vt->fmt(b, MXY_BOX_DATA(d->p));
 }
-static const mxy_vw mxy_vw_dyn __attribute__((unused)) = {sizeof(mxy_dyn), mxy_copy_dyn, mxy_drop_dyn, mxy_eq_ptr, mxy_hash_ptr, NULL, mxy_fmtp_dyn, "dyn"};
+MXY_FN void mxy_share_dyn(const void *p) { mxy_dyn_share(*(const mxy_dyn *)p); }
+static const mxy_vw mxy_vw_dyn __attribute__((unused)) = {sizeof(mxy_dyn), mxy_copy_dyn, mxy_drop_dyn, mxy_eq_ptr, mxy_hash_ptr, NULL, mxy_fmtp_dyn, "dyn", mxy_share_dyn};

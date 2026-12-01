@@ -14,10 +14,12 @@
 // Call add before starting the task, not inside it. wait() blocks its thread,
 // so call it from main or a plain thread; inside a pool task prefer `await`
 // on the futures themselves, which lets the pool run other work meanwhile.
-// A WaitGroup is a `ref struct`: share it by passing it around.
+// A WaitGroup is a `shared ref struct`: share it by passing it around. The
+// count changes under the mutex and inside `lock (self)`, which the compiler
+// asks of every field write.
 #include "std/syncraw.mxy"
 
-ref struct WaitGroup {
+shared ref struct WaitGroup {
     long count;
     void *lock;
     void *cond;
@@ -28,8 +30,11 @@ impl WaitGroup {
 
     void add(long n) {
         mxysync_mutex_lock(self.lock);
-        self.count += n;
-        long left = self.count;
+        long left = 0;
+        lock (self) {
+            self.count += n;
+            left = self.count;
+        }
         if (left == 0) mxysync_cond_broadcast(self.cond);
         mxysync_mutex_unlock(self.lock);
         if (left < 0) panic("WaitGroup: count went below zero");

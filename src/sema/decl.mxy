@@ -412,6 +412,7 @@ int sema_check(Node *root, int lint) {
         checked = check_bodies(checked);
         if (!types && prog.funcs.len == funcs) break;
     }
+    check_shared_fields();
     if (diag_errors() == before) check_cycles();
     return diag_errors() - before;
 }

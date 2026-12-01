@@ -1,9 +1,11 @@
 /* moxy runtime: closures. Captured values live after the header; `fn` takes
-   the closure itself as its first argument. */
+   the closure itself as its first argument. `share` marks the captured values
+   shared (NULL without captures, or in programs that start no threads). */
 typedef struct mxy_fn {
     int64_t rc;
     void *fn;
     void (*drop)(struct mxy_fn *self);
+    void (*share)(struct mxy_fn *self);
 } mxy_fn;
 
 MXY_INLINE mxy_fn *mxy_fn_retain(mxy_fn *f) {
@@ -17,8 +19,17 @@ MXY_FN void mxy_fn_finish(void *p) {
     free(f);
 }
 
-MXY_FN void mxy_fn_release(mxy_fn *f) {
+MXY_INLINE void mxy_fn_release(mxy_fn *f) {
     if (f && mxy_rc_dec(&f->rc)) mxy_drop_deep(f, mxy_fn_finish);
+}
+
+MXY_FN void mxy_fn_share_env(void *p) {
+    mxy_fn *f = (mxy_fn *)p;
+    f->share(f);
+}
+
+MXY_FN void mxy_fn_share(mxy_fn *f) {
+    if (f && mxy_rc_mark(&f->rc) && f->share) mxy_share_deep(f, mxy_fn_share_env);
 }
 
 MXY_FN MXY_NORETURN void mxy_fn_null(const char *loc) { mxy_panic(loc, "call of a null closure"); }
@@ -35,4 +46,5 @@ MXY_FN void mxy_fmtp_fn(mxy_buf *b, const void *p, int nested) {
     (void)nested;
     mxy_buf_puts(b, "<fn>");
 }
-static const mxy_vw mxy_vw_fn __attribute__((unused)) = {sizeof(mxy_fn *), mxy_copy_fn, mxy_drop_fn, mxy_eq_ptr, mxy_hash_ptr, NULL, mxy_fmtp_fn, "fn"};
+MXY_FN void mxy_share_fn(const void *p) { mxy_fn_share(*(mxy_fn *const *)p); }
+static const mxy_vw mxy_vw_fn __attribute__((unused)) = {sizeof(mxy_fn *), mxy_copy_fn, mxy_drop_fn, mxy_eq_ptr, mxy_hash_ptr, NULL, mxy_fmtp_fn, "fn", mxy_share_fn};

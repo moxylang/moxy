@@ -111,7 +111,7 @@ static DocItem *dc_func_item(DocCtx *cx, Node *n, Loc loc) {
 
 static DocItem *dc_struct_item(DocCtx *cx, Node *n, Loc loc, const char *name) {
     DocKind k = n->flags & F_UNION ? DK_UNION : n->flags & F_REF ? DK_REFSTRUCT : DK_STRUCT;
-    const char *kw = k == DK_UNION ? "union" : k == DK_REFSTRUCT ? "ref struct" : "struct";
+    const char *kw = k == DK_UNION ? "union" : k != DK_REFSTRUCT ? "struct" : n->flags & F_SHARED ? "shared ref struct" : "ref struct";
     DocItem *it = dc_item_new(cx, k, name, loc, n->ns, dc_join_name(kw, name, &n->tparams));
     dc_add_fields(cx, it, n);
     return it;

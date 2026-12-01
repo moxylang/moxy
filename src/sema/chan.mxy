@@ -6,6 +6,8 @@
 /* chan<T>(capacity), chan<T>() */
 Type *check_chan_new(Node *n) {
     Type *t = resolve_type(n->tref);
+    Type *u = type_unqual(t);
+    if (u && u->kind == TY_CHAN) check_crossing(u->base, n->loc, "sent on a channel");
     if (n->a) {
         Type *c = check_expr(&n->a, NULL);
         if (!type_is_integer(c) && !type_is_unknownish(c)) {

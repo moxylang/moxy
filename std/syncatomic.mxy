@@ -7,40 +7,47 @@
 //     if (hits.cas(0, 5)) { ... }      // set to 5 only if it is still 0
 //
 // T is any integer type (`int`, `long`, `u64`, `usize`, ...) or `bool`. An
-// Atomic is a `ref struct`, so futures that receive it share one value. Every
+// Atomic is a `shared ref struct`, so futures that receive it share one value.
+// The value is a one-element array: the builtins take its address without
+// `self.v`, which the compiler allows only inside `lock (self)`, and every
+// access goes through an atomic builtin. Every
 // operation is sequentially consistent. The arithmetic ones (add, sub, fetch_*)
 // are for integers; bool has load, store, swap, cas and compare_exchange.
 // Arithmetic wraps on overflow.
 
-ref struct Atomic<T> {
-    T v;
+shared ref struct Atomic<T> {
+    T v[1];
 }
 
 impl<T> Atomic<T> {
-    static Self new(T x) { return Self{ .v = x }; }
+    static Self new(T x) {
+        Self a = Self{};
+        __atomic_store_n(a.v, x, __ATOMIC_RELAXED);
+        return a;
+    }
 
-    T load() { return __atomic_load_n(&self.v, __ATOMIC_SEQ_CST); }
-    void store(T x) { __atomic_store_n(&self.v, x, __ATOMIC_SEQ_CST); }
+    T load() { return __atomic_load_n(self.v, __ATOMIC_SEQ_CST); }
+    void store(T x) { __atomic_store_n(self.v, x, __ATOMIC_SEQ_CST); }
 
     // puts `x` in and returns what was there
-    T swap(T x) { return __atomic_exchange_n(&self.v, x, __ATOMIC_SEQ_CST); }
+    T swap(T x) { return __atomic_exchange_n(self.v, x, __ATOMIC_SEQ_CST); }
 
     // sets the value to `desired` when it equals `expected`; true when it did
     bool cas(T expected, T desired) {
-        return __atomic_compare_exchange_n(&self.v, &expected, desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+        return __atomic_compare_exchange_n(self.v, &expected, desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
     }
 
     // like cas, but returns the value that was there (equal to `expected` when it swapped)
     T compare_exchange(T expected, T desired) {
-        __atomic_compare_exchange_n(&self.v, &expected, desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+        __atomic_compare_exchange_n(self.v, &expected, desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
         return expected;
     }
 
-    T add(T n) { return __atomic_add_fetch(&self.v, n, __ATOMIC_SEQ_CST); }
-    T sub(T n) { return __atomic_sub_fetch(&self.v, n, __ATOMIC_SEQ_CST); }
-    T fetch_add(T n) { return __atomic_fetch_add(&self.v, n, __ATOMIC_SEQ_CST); }
-    T fetch_sub(T n) { return __atomic_fetch_sub(&self.v, n, __ATOMIC_SEQ_CST); }
-    T fetch_and(T n) { return __atomic_fetch_and(&self.v, n, __ATOMIC_SEQ_CST); }
-    T fetch_or(T n) { return __atomic_fetch_or(&self.v, n, __ATOMIC_SEQ_CST); }
-    T fetch_xor(T n) { return __atomic_fetch_xor(&self.v, n, __ATOMIC_SEQ_CST); }
+    T add(T n) { return __atomic_add_fetch(self.v, n, __ATOMIC_SEQ_CST); }
+    T sub(T n) { return __atomic_sub_fetch(self.v, n, __ATOMIC_SEQ_CST); }
+    T fetch_add(T n) { return __atomic_fetch_add(self.v, n, __ATOMIC_SEQ_CST); }
+    T fetch_sub(T n) { return __atomic_fetch_sub(self.v, n, __ATOMIC_SEQ_CST); }
+    T fetch_and(T n) { return __atomic_fetch_and(self.v, n, __ATOMIC_SEQ_CST); }
+    T fetch_or(T n) { return __atomic_fetch_or(self.v, n, __ATOMIC_SEQ_CST); }
+    T fetch_xor(T n) { return __atomic_fetch_xor(self.v, n, __ATOMIC_SEQ_CST); }
 }

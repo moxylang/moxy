@@ -209,6 +209,36 @@ static int defer_ahead(void) {
     return !(k == T_IDENT && (k2 == P_SEMI || k2 == P_ASSIGN));
 }
 
+/* lock (x) { ... }: `lock` followed by a parenthesized expression and a block.
+   A call statement `lock(x);` ends in a semicolon instead, so C code that
+   calls a function named lock keeps compiling */
+static int lock_ahead(void) {
+    if (!at_word("lock") || types_has("lock") || peek_at(1)->kind != P_LPAREN) return 0;
+    int depth = 0;
+    for (int i = 1;; i++) {
+        TokKind k = peek_at(i)->kind;
+        if (k == T_EOF) return 0;
+        if (k == P_LPAREN) depth++;
+        else if (k == P_RPAREN && --depth == 0) return peek_at(i + 1)->kind == P_LBRACE;
+    }
+}
+
+/* the locked block sits inside a plain one, so code that takes a block body
+   apart statement by statement (an if's, a loop's) still sees the lock */
+static Node *parse_lock(Token *t) {
+    next();
+    Node *e = paren_cond();
+    Node *n = parse_block();
+    n->loc = t->loc;
+    n->flags |= F_LOCKED;
+    n->a = e;
+    Node *outer = mk(N_BLOCK, t->loc);
+    outer->start = n->start;
+    outer->stop = n->stop;
+    vec_push(outer->list, n);
+    return outer;
+}
+
 static Node *stmt_inner(void) {
     Token *t = peek();
     switch (t->kind) {
@@ -318,6 +348,7 @@ static Node *stmt_inner(void) {
     }
     if (match_ahead()) return parse_match();
     if (select_ahead()) return parse_select();
+    if (lock_ahead()) return parse_lock(t);
     if (defer_ahead()) {
         next();
         Node *n = mk(N_DEFER, t->loc);

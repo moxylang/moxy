@@ -256,9 +256,44 @@ void check_block_list(NodeList *list) {
     for (int i = 0; i < list->len; i++) check_stmt(list->items[i]);
 }
 
+/* the statement being checked: the managed globals (and static locals) it writes are recorded
+   in prog.written, and code generation has them marked shared after it,
+   since any thread may read a global (memory design, layer 2) */
+static Node *stmt_now;
+
+void note_global_write(Sym *s) {
+    int is_static = s->decl && s->decl->kind == N_VAR && (s->decl->flags & F_STATIC);
+    if (!stmt_now || !(s->global || is_static) || !type_is_managed(s->type)) return;
+    if (s->decl && (s->decl->flags & F_THREADLOCAL)) return;
+    for (int i = 0; (stmt_now->flags & F_GLOBALS) && i < prog.written.len; i++)
+        if (prog.written_at.items[i] == stmt_now && prog.written.items[i] == s) return;
+    stmt_now->flags |= F_GLOBALS;
+    vec_push(prog.written_at, stmt_now);
+    vec_push(prog.written, s);
+}
+
+Node *stmt_swap(Node *n) {
+    Node *was = stmt_now;
+    stmt_now = n;
+    return was;
+}
+
+static void check_stmt_in(Node *n);
+
 void check_stmt(Node *n) {
+    Node *saved = stmt_now;
+    stmt_now = n->kind == N_LAMBDA ? NULL : n;
+    check_stmt_in(n);
+    stmt_now = saved;
+}
+
+static void check_stmt_in(Node *n) {
     switch (n->kind) {
     case N_BLOCK:
+        if (n->flags & F_LOCKED) {
+            check_lock(n);
+            break;
+        }
         scope_push(SC_BLOCK);
         check_block_list(&n->list);
         pop_checked();

@@ -34,8 +34,9 @@ keyword = "auto" | "break" | "case" | "char" | "const" | "continue"
 (* Contextual words. These lex as IDENT and only act as keywords in the
    positions named by the rules below, so they remain usable as variable
    and function names:
-     match in await defer namespace using ref weak unowned strong fn map
-     Result Future chan select Ok Err Some None impl interface dyn self Self,
+     match in await defer namespace using ref shared weak unowned strong fn
+     map Result Future chan select lock Ok Err Some None impl interface dyn
+     self Self,
      "type" after '@', "timeout" in a select arm, and "_" / "default" /
      "else" in patterns.
    "static" before "for" or "if" starts compile-time reflection (6a). *)
@@ -70,7 +71,8 @@ top_item  = DIRECTIVE
           | moxy_enum
           | impl
           | interface
-          | [ "ref" ] decl_group ;      (* "ref" only directly before "struct" *)
+          | [ [ "shared" ] "ref" ] decl_group ;
+            (* "ref" only directly before "struct", "shared" only before "ref struct" *)
 
 (* Directives:
    - #include "x.mxy" and #include <x.mxy> are replaced by the tokens of
@@ -315,6 +317,7 @@ statement = DIRECTIVE
           | match
           | select
           | defer
+          | lock
           | local_decl
           | expr end ;
 
@@ -349,6 +352,11 @@ iterable  = expr [ ( ".." | "..=" ) expr ] ;
 defer     = "defer" ( block | statement ) ;
             (* recognized when "defer" is followed by "{", "*", "return",
                or an IDENT that is not followed by ";" or "=" *)
+
+lock      = "lock" "(" expr ")" block ;
+            (* recognized when the ")" closing the parenthesis after "lock"
+               is followed by "{", so a call statement lock(x); is still C.
+               expr names a variable holding a shared ref struct *)
 
 
 (* ---- 6a. Compile-time reflection ----------------------------------- *)

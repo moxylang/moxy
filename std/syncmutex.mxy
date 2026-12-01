@@ -6,15 +6,20 @@
 //
 //     total.lock();                                  // or hold it by hand
 //     defer total.unlock();
-//     total.value += 5;
+//     lock (total) { total.value += 5; }
 //
 //     RwLock<string[]> names = RwLock<string[]>::new([]);
 //     names.write((string[] *p) => { p->push("ada"); });           // one writer
 //     long k = read_locked(names, (string[] *p) => p->len);         // many readers
 //
-// A Mutex or RwLock is a `ref struct`: handing it to several futures shares
-// one lock and one value. `value` is public, but only touch it between
-// lock() and unlock() (or inside `with`); nothing checks that for you.
+// A Mutex or RwLock is a `shared ref struct`: handing it to several futures
+// shares one lock and one value. `value` is public, but only touch it between
+// lock() and unlock() (or inside `with`). The compiler checks the writes:
+// `value` is written only inside `lock (m) { ... }`, whose exit also marks
+// what it now holds as shared with other threads (runtime/lock.h); the methods
+// here take that lock inside their own. Don't call a Mutex's methods inside
+// `lock (m)` without holding m.lock() first: that takes the two locks in the
+// other order and can deadlock against `with`.
 // Locks are not reentrant: locking again from the thread that holds the lock
 // deadlocks. Do not hold a lock across an `await`, a channel send or receive
 // or anything else that can wait for another task. When the last reference
@@ -23,7 +28,7 @@
 // SRW locks, on the same footing as POSIX ones.
 #include "std/syncraw.mxy"
 
-ref struct Mutex<T> {
+shared ref struct Mutex<T> {
     T value;
     void *raw;
 }
@@ -40,7 +45,7 @@ impl<T> Mutex<T> {
     void with(fn(T *) f) {
         mxysync_mutex_lock(self.raw);
         defer mxysync_mutex_unlock(self.raw);
-        f(&self.value);
+        lock (self) { f(&self.value); }
     }
 
     T get() {
@@ -52,7 +57,7 @@ impl<T> Mutex<T> {
     void set(T v) {
         mxysync_mutex_lock(self.raw);
         defer mxysync_mutex_unlock(self.raw);
-        self.value = v;
+        lock (self) { self.value = v; }
     }
 }
 
@@ -64,10 +69,10 @@ impl<T> Drop for Mutex<T> {
 R locked<T, R>(Mutex<T> m, fn(T *) -> R f) {
     mxysync_mutex_lock(m.raw);
     defer mxysync_mutex_unlock(m.raw);
-    return f(&m.value);
+    lock (m) { return f(&m.value); }
 }
 
-ref struct RwLock<T> {
+shared ref struct RwLock<T> {
     T value;
     void *raw;
 }
@@ -81,18 +86,19 @@ impl<T> RwLock<T> {
     void write_unlock() { mxysync_rw_wrunlock(self.raw); }
 
     // shared access: any number of readers at once, never beside a writer.
-    // The closure must not write through the pointer.
+    // The closure sees a copy, so writes through the pointer are lost.
     void read(fn(T *) f) {
         mxysync_rw_rdlock(self.raw);
         defer mxysync_rw_rdunlock(self.raw);
-        f(&self.value);
+        T v = self.value;
+        f(&v);
     }
 
     // exclusive access
     void write(fn(T *) f) {
         mxysync_rw_wrlock(self.raw);
         defer mxysync_rw_wrunlock(self.raw);
-        f(&self.value);
+        lock (self) { f(&self.value); }
     }
 
     T get() {
@@ -104,7 +110,7 @@ impl<T> RwLock<T> {
     void set(T v) {
         mxysync_rw_wrlock(self.raw);
         defer mxysync_rw_wrunlock(self.raw);
-        self.value = v;
+        lock (self) { self.value = v; }
     }
 }
 
@@ -115,11 +121,12 @@ impl<T> Drop for RwLock<T> {
 R read_locked<T, R>(RwLock<T> l, fn(T *) -> R f) {
     mxysync_rw_rdlock(l.raw);
     defer mxysync_rw_rdunlock(l.raw);
-    return f(&l.value);
+    T v = l.value;
+    return f(&v);
 }
 
 R write_locked<T, R>(RwLock<T> l, fn(T *) -> R f) {
     mxysync_rw_wrlock(l.raw);
     defer mxysync_rw_wrunlock(l.raw);
-    return f(&l.value);
+    lock (l) { return f(&l.value); }
 }

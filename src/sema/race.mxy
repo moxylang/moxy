@@ -1,0 +1,227 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* The data-race rule. Values cross threads as a future's arguments and
+   result, and through channels. Strings, lists and maps are values and cross
+   freely; a plain ref struct can't, since its fields are written without any
+   lock; a `shared ref struct` can, and its fields are written only inside
+   `lock (obj) { ... }`. Slices are views of storage the sender keeps using,
+   so they can't cross either. Closures and dyn values hide what they hold:
+   the runtime checks those as they cross (runtime/obj.h). */
+
+/* types being looked through, so a type that holds itself (through a list)
+   is looked at once */
+static TypeList seen_types;
+
+static Type *unsendable_in(Type *t);
+
+static Type *fields_unsendable(Node *decl) {
+    for (int i = 0; i < decl->list.len; i++) {
+        Node *f = decl->list.items[i];
+        if (f->kind != N_FIELD || !f->type) continue;
+        Type *bad = unsendable_in(f->type);
+        if (bad) return bad;
+    }
+    return NULL;
+}
+
+static Type *payloads_unsendable(Node *decl) {
+    for (int i = 0; i < decl->list.len; i++) {
+        Node *v = decl->list.items[i];
+        for (int j = 0; j < v->params.len; j++) {
+            Type *bad = v->params.items[j].type ? unsendable_in(v->params.items[j].type->resolved) : NULL;
+            if (bad) return bad;
+        }
+    }
+    return NULL;
+}
+
+static Type *unsendable_in(Type *t) {
+    Type *u = type_unqual(t);
+    if (!u) return NULL;
+    switch (u->kind) {
+    case TY_STRUCT:
+        if (u->is_ref) return u->is_shared ? NULL : u;
+        break;
+    case TY_SLICE:
+        return u;
+    case TY_LIST: case TY_OPT: case TY_ARRAY:
+        return unsendable_in(u->base);
+    case TY_MAP: {
+        Type *bad = unsendable_in(u->key);
+        return bad ? bad : unsendable_in(u->base);
+    }
+    case TY_RESULT: {
+        Type *bad = unsendable_in(u->base);
+        return bad ? bad : unsendable_in(type_err(u));
+    }
+    case TY_ENUM:
+        break;
+    default:
+        return NULL;
+    }
+    if (!u->decl || !type_is_managed(u)) return NULL;
+    for (int i = 0; i < seen_types.len; i++)
+        if (seen_types.items[i] == u) return NULL;
+    vec_push(seen_types, u);
+    Type *bad = u->kind == TY_ENUM ? payloads_unsendable(u->decl) : fields_unsendable(u->decl);
+    seen_types.len--;
+    return bad;
+}
+
+/* the plain ref struct or slice type that keeps t from crossing threads, or NULL */
+Type *unsendable(Type *t) {
+    seen_types.len = 0;
+    return unsendable_in(t);
+}
+
+/* reports t crossing threads `how` (a phrase: "returned from future 'f'") */
+int check_crossing(Type *t, Loc loc, const char *how) {
+    Type *bad = unsendable(t);
+    if (!bad) return 1;
+    char *ts = type_str(t);
+    char *bs = type_str(bad);
+    char *what = bad == type_unqual(t) ? xstrdup("it is") : xfmt("it holds %s,", bs);
+    if (bad->kind == TY_SLICE) {
+        diag_error(loc, "%s can't be %s: %s a slice, a view of storage this thread keeps using", ts, how, what);
+        diag_hint("copy it into a list first with .to_list()");
+    } else {
+        diag_error(loc, "%s can't be %s: %s a plain ref struct, which can't cross threads", ts, how, what);
+        diag_hint("declare it `shared ref struct %s` (its fields are then written inside lock (x) { ... })", bad->name);
+    }
+    free(what);
+    free(ts);
+    free(bs);
+    return 0;
+}
+
+/* a future's parameters and result cross into and out of the pool's threads */
+void check_async_sig(Node *fn) {
+    Sym *s = fn->sym;
+    if (!s || !s->is_async) return;
+    Type *ft = type_unqual(s->type);
+    if (!ft || ft->kind != TY_FUNC) return;
+    for (int i = 0; i < fn->params.len && i < ft->params.len; i++) {
+        Param *p = &fn->params.items[i];
+        char *how = xfmt("passed to future '%s' (parameter '%s')", fn->name, p->name ? p->name : "?");
+        check_crossing(ft->params.items[i], p->loc, how);
+        free(how);
+    }
+    char *how = xfmt("returned from future '%s'", fn->name);
+    check_crossing(ft->base, fn->tref ? fn->tref->loc : fn->loc, how);
+    free(how);
+}
+
+/* a lambda written as a future's argument: what it captured crosses with it */
+void check_lambda_crossing(Node *arg, const char *fname) {
+    Node *n = arg;
+    while (n && n->kind == N_CONV) n = n->a;
+    if (!n || n->kind != N_LAMBDA) return;
+    for (int i = 0; i < n->captures.len; i++) {
+        Sym *c = n->captures.items[i];
+        char *how = xfmt("captured by a lambda passed to future '%s' ('%s')", fname, c->name);
+        check_crossing(c->type, arg->loc, how);
+        free(how);
+    }
+}
+
+/* a shared ref struct can hold only what may cross threads */
+void check_shared_fields(void) {
+    for (int i = 0; i < prog.structs.len; i++) {
+        Node *d = prog.structs.items[i];
+        Type *t = d->type;
+        if (!t || !t->is_shared || !(d->flags & F_BODY)) continue;
+        for (int j = 0; j < d->list.len; j++) {
+            Node *f = d->list.items[j];
+            if (f->kind != N_FIELD || !f->type) continue;
+            char *how = xfmt("held by shared ref struct '%s' (field '%s')", t->name, f->name ? f->name : "?");
+            check_crossing(f->type, f->loc, how);
+            free(how);
+        }
+    }
+}
+
+/* the variable a lock statement or a field write names: `c`, `self` */
+static Sym *locked_name(Node *e) {
+    while (e && e->kind == N_UNWRAP) e = e->a;
+    return e && e->kind == N_IDENT && e->sym && e->sym->kind == S_VAR ? e->sym : NULL;
+}
+
+static int is_locked(Sym *s) {
+    for (int i = 0; s && cur_fn && i < cur_fn->locks.len; i++)
+        if (cur_fn->locks.items[i] == s) return 1;
+    return 0;
+}
+
+/* a write to `target` (an assignment, ++, a mutating method) that changes a
+   field of a shared ref struct needs that object locked */
+void check_locked_write(Node *target) {
+    for (Node *n = target; n;) {
+        switch (n->kind) {
+        case N_UNWRAP:
+            n = n->a;
+            continue;
+        case N_INDEX: {
+            Type *t = type_unqual(n->a->type);
+            if (!t || (t->kind != TY_LIST && t->kind != TY_MAP && t->kind != TY_ARRAY)) return;
+            n = n->a;
+            continue;
+        }
+        case N_MEMBER: {
+            Type *bt = type_unqual(n->a->type);
+            if (bt && bt->kind == TY_OPT) bt = type_unqual(bt->base);
+            if (!bt || bt->kind != TY_STRUCT || !bt->is_ref) {
+                if (n->op == P_ARROW) return;
+                n = n->a;
+                continue;
+            }
+            if (!bt->is_shared) return;
+            Sym *s = locked_name(n->a);
+            if (is_locked(s)) return;
+            diag_error(n->loc, "field '%s' of shared ref struct %s is written outside a lock", n->name, bt->name);
+            if (s) diag_hint("write it inside lock (%s) { ... }", s->name);
+            else diag_hint("store the object in a variable and write the field inside lock (variable) { ... }");
+            return;
+        }
+        default:
+            return;
+        }
+    }
+}
+
+/* assigning the variable a lock holds would unlock a different object */
+void check_lock_target(Node *target) {
+    Sym *s = locked_name(target);
+    if (s && target->kind != N_MEMBER && is_locked(s))
+        diag_error(target->loc, "'%s' can't be assigned inside lock (%s) { ... }", s->name, s->name);
+}
+
+/* lock (x) { ... }: x is a variable holding a shared ref struct */
+void check_lock(Node *n) {
+    Type *t = check_expr(&n->a, NULL);
+    Type *u = type_unqual(t);
+    Sym *s = locked_name(n->a);
+    if (u && u->kind == TY_OPT && type_opt_ptr(u)) {
+        diag_error(n->a->loc, "lock needs an object, found an optional; check it for null first");
+        s = NULL;
+    } else if (!u || u->kind != TY_STRUCT || !u->is_ref || !u->is_shared) {
+        if (!type_is_unknownish(t)) {
+            char *ts = type_str(t);
+            diag_error(n->a->loc, "lock needs a shared ref struct, found %s", ts);
+            if (u && u->kind == TY_STRUCT && u->is_ref) diag_hint("declare it `shared ref struct %s`", u->name);
+            free(ts);
+        }
+        s = NULL;
+    } else if (!s) {
+        diag_error(n->a->loc, "lock needs a variable");
+        diag_hint("store the object in a local first: %s x = ...; lock (x) { ... }", u->name);
+    }
+    if (s) vec_push(cur_fn->locks, s);
+    cur_fn->has_cleanup = 1;
+    scope_push(SC_BLOCK);
+    check_block_list(&n->list);
+    pop_checked();
+    if (s) cur_fn->locks.len--;
+}

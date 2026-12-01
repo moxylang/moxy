@@ -59,6 +59,10 @@ MXY_INLINE void mxy_str_release(mxy_str s) {
 #pragma GCC diagnostic pop
 #endif
 
+MXY_INLINE void mxy_str_share(mxy_str s) {
+    if (s) mxy_rc_mark(&MXY_STRHDR(s)->rc);
+}
+
 MXY_INLINE int64_t mxy_str_len(mxy_str s) { return s ? MXY_STRHDR(s)->len : 0; }
 
 MXY_FN mxy_str mxy_str_concat(mxy_str a, mxy_str b) {
@@ -82,7 +86,7 @@ extern size_t malloc_usable_size(void *ptr);
 #endif
 
 /* *sp = *sp + parts[0] + ... + parts[n - 1]. When *sp is the only reference to
-   a heap string, its buffer grows in place, geometrically, so `s = s + x` in a
+   a heap string (and no other thread can see it), its buffer grows in place, geometrically, so `s = s + x` in a
    loop is linear. Otherwise (shared, literal, null) it builds a new string as
    concat would. A part may be *sp itself. */
 MXY_FN void mxy_str_appendv(mxy_str *sp, int64_t n, const mxy_str *parts) {
@@ -90,7 +94,7 @@ MXY_FN void mxy_str_appendv(mxy_str *sp, int64_t n, const mxy_str *parts) {
     uintptr_t old = (uintptr_t)a;
     int64_t la = mxy_str_len(a), total = la;
     for (int64_t i = 0; i < n; i++) total += mxy_str_len(parts[i]);
-    int reuse = a && __atomic_load_n(&MXY_STRHDR(a)->rc, __ATOMIC_ACQUIRE) == 1;
+    int reuse = a && mxy_rc_unique(&MXY_STRHDR(a)->rc);
     char *s;
     if (reuse) {
         if (total == la) return;

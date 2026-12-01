@@ -27,8 +27,15 @@ MXY_FN mxy_list *mxy_list_clone(const mxy_list *src, const mxy_vw *vw, int64_t c
    storage of its own rather than sharing theirs */
 MXY_INLINE mxy_list *mxy_list_retain(mxy_list *l) {
     if (!l) return l;
-    if (__builtin_expect(__atomic_load_n(&l->views, __ATOMIC_RELAXED) != 0, 0)) return mxy_list_clone(l, l->vw, l->len);
-    mxy_rc_inc(&l->rc);
+    int64_t c = __atomic_load_n(&l->rc, __ATOMIC_RELAXED);
+    if (__builtin_expect((uint64_t)c < (uint64_t)MXY_RC_SHARED, 1)) {
+        /* unshared: only this thread touches the counts */
+        if (__builtin_expect(l->views != 0, 0)) return mxy_list_clone(l, l->vw, l->len);
+        l->rc = c + 1;
+        return l;
+    }
+    if (__atomic_load_n(&l->views, __ATOMIC_RELAXED) != 0) return mxy_list_clone(l, l->vw, l->len);
+    if (c >= 0) __atomic_fetch_add(&l->rc, 1, __ATOMIC_RELAXED);
     return l;
 }
 
@@ -40,7 +47,7 @@ MXY_FN void mxy_list_finish(void *p) {
     free(l);
 }
 
-MXY_FN void mxy_list_release(mxy_list *l) {
+MXY_INLINE void mxy_list_release(mxy_list *l) {
     if (l && mxy_rc_dec(&l->rc)) mxy_drop_deep(l, mxy_list_finish);
 }
 
@@ -62,14 +69,17 @@ MXY_FN mxy_list *mxy_list_clone(const mxy_list *src, const mxy_vw *vw, int64_t c
     return l;
 }
 
-/* make *lp uniquely owned before mutation */
+/* make *lp uniquely owned before mutation. A list marked shared is copied
+   even when this is its last reference, so a list another thread was handed
+   never changes under it */
 MXY_FN void mxy_list_unique(mxy_list **lp, const mxy_vw *vw) {
     mxy_list *l = *lp;
     if (!l) {
         *lp = mxy_list_new(vw, 4);
         return;
     }
-    if (l->rc == 1 || l->rc < 0) return;
+    int64_t rc = __atomic_load_n(&l->rc, __ATOMIC_RELAXED);
+    if (rc == 1 || rc < 0) return;
     mxy_list *c = mxy_list_clone(l, l->vw, l->cap);
     mxy_list_release(l);
     *lp = c;
@@ -252,7 +262,15 @@ MXY_FN void mxy_fmtp_list(mxy_buf *b, const void *p, int nested) {
     (void)nested;
     mxy_list_fmt(b, *(mxy_list *const *)p);
 }
-static const mxy_vw mxy_vw_list __attribute__((unused)) = {sizeof(mxy_list *), mxy_copy_list, mxy_drop_list, mxy_eq_list, mxy_hash_list, NULL, mxy_fmtp_list, "list"};
+MXY_FN void mxy_list_share_items(void *p) {
+    mxy_list *l = (mxy_list *)p;
+    for (int64_t i = 0; i < l->len; i++) l->vw->share(MXY_AT(l, i));
+}
+MXY_FN void mxy_list_share(mxy_list *l) {
+    if (l && mxy_rc_mark(&l->rc) && l->vw->share) mxy_share_deep(l, mxy_list_share_items);
+}
+MXY_FN void mxy_share_list(const void *p) { mxy_list_share(*(mxy_list *const *)p); }
+static const mxy_vw mxy_vw_list __attribute__((unused)) = {sizeof(mxy_list *), mxy_copy_list, mxy_drop_list, mxy_eq_list, mxy_hash_list, NULL, mxy_fmtp_list, "list", mxy_share_list};
 
 MXY_FN mxy_list *mxy_str_split(mxy_str s, mxy_str sep) {
     mxy_list *out = mxy_list_new(&mxy_vw_str, 4);

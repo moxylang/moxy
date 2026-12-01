@@ -1,0 +1,19 @@
+// a plain ref struct can't cross threads; hidden in a closure, the runtime catches it
+ref struct Node {
+    int v;
+}
+
+Future<int> run(fn() -> int f) {
+    return f();
+}
+
+fn() -> int reader(Node n) {
+    return () => n.v;
+}
+
+void main() {
+    Node n = Node{ .v = 3 };
+    fn() -> int f = reader(n);
+    print(f());
+    print(await run(f));
+}

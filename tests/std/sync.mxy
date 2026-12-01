@@ -13,8 +13,10 @@ Future<void> hold(Mutex<string[]> m, string tag, WaitGroup wg) {
     defer wg.done();
     m.lock();
     defer m.unlock();
-    m.value.push(tag);
-    m.value.push(tag);
+    lock (m) {
+        m.value.push(tag);
+        m.value.push(tag);
+    }
 }
 
 Future<void> reader(RwLock<long> l, Atomic<long> sum, WaitGroup wg) {

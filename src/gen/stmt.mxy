@@ -24,7 +24,9 @@ static void add_defer(Node *stmt) {
 }
 
 static void emit_cleanup(Buf *b, int indent, Cleanup *cl, const char *skip) {
-    if (cl->kind == CL_VAR) {
+    if (cl->kind == CL_RAW) {
+        raw_line(b, indent, "%s", cl->name);
+    } else if (cl->kind == CL_VAR) {
         if (skip && strcmp(cl->name, skip) == 0) return;
         release_into(b, indent, cl->type, cl->name);
     } else if (cl->kind == CL_DEFER) {
@@ -59,6 +61,28 @@ void gscope_pop(Buf *b, int indent) {
     gscopes.len--;
     if (!s.dead) emit_scope(b, indent, &s, NULL);
     vec_free(s.items);
+}
+
+static void flush(Ctx *c, Buf *b, Loc loc, const char *main_line);
+
+/* lock (x) { ... }: every way out of the block unlocks, like a defer */
+static void gen_lock(Node *n, Buf *b, int indent) {
+    Ctx c;
+    ctx_init(&c, indent);
+    char *o = gen_value(n->a, &c);
+    raw_line(b, indent, "{");
+    c.indent = indent + 1;
+    char *line = xfmt("mxy_obj_lock(&(%s)->__lock);", o);
+    flush(&c, b, n->loc, line);
+    free(line);
+    ctx_free(&c);
+    gscope_push(GS_BLOCK);
+    Cleanup cl = {CL_RAW, xfmt("mxy_obj_unlock(%s, &(%s)->__lock);", o, o), NULL, NULL, NULL};
+    vec_push(vec_last(gscopes).items, cl);
+    gen_block_body(&n->list, b, indent + 1);
+    gscope_pop(b, indent + 1);
+    raw_line(b, indent, "}");
+    free(o);
 }
 
 /* writes a finished statement: its prelude, the main line, then temp releases */
@@ -231,7 +255,7 @@ static void gen_return(Node *n, Buf *b, int indent) {
     CExpr e = gen_init(v, rt, &c);
     char *val = managed(rt) ? consume(&c, e, rt) : borrow(&c, e, rt);
     if (val[0] == '{') val = xfmt("(%s)%s", ctype(rt), val);
-    int needs_cleanup = 0;
+    int needs_cleanup = prog.threads && (n->flags & F_GLOBALS);
     for (int i = 0; i < gscopes.len; i++)
         if (gscopes.items[i].items.len) needs_cleanup = 1;
     if (!needs_cleanup && !c.temps.len) {
@@ -243,6 +267,7 @@ static void gen_return(Node *n, Buf *b, int indent) {
     char *r = fresh("ret");
     char *line = xfmt("%s = %s;", cdecl(rt, r), val);
     flush(&c, b, n->loc, line);
+    share_written(n, b, indent);
     emit_cleanups_to(b, indent, 0, NULL);
     line_at(b, indent, n->loc, "return %s;", r);
     ctx_free(&c);
@@ -290,10 +315,30 @@ static int runs_code(Node *n) {
     }
 }
 
+/* after a statement that wrote managed globals (sema lists them on it), in a
+   program with threads: other threads may read them (runtime/core.h) */
+static void share_written(Node *n, Buf *b, int indent) {
+    if (!prog.threads || !(n->flags & F_GLOBALS)) return;
+    for (int i = 0; i < prog.written.len; i++)
+        if (prog.written_at.items[i] == n) global_written(b, indent, prog.written.items[i]);
+}
+
+static void gen_stmt_in(Node *n, Buf *b, int indent);
+
 void gen_stmt(Node *n, Buf *b, int indent) {
+    gen_stmt_in(n, b, indent);
+    if ((n->flags & F_GLOBALS) && n->kind != N_RETURN && n->kind != N_BREAK && n->kind != N_CONTINUE && n->kind != N_GOTO)
+        share_written(n, b, indent);
+}
+
+static void gen_stmt_in(Node *n, Buf *b, int indent) {
     if (runs_code(n)) track_stmt(b, indent, n->loc);
     switch (n->kind) {
     case N_BLOCK:
+        if (n->flags & F_LOCKED) {
+            gen_lock(n, b, indent);
+            break;
+        }
         raw_line(b, indent, "{");
         gen_body(n, b, indent + 1);
         raw_line(b, indent, "}");

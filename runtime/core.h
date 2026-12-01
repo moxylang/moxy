@@ -40,17 +40,55 @@ static MXY_TLS const char *mxy_here __attribute__((unused));
 #define MXY_HERE(loc) ((void)0)
 #endif
 
-/* reference counts below zero mark immortal values (literals, statics) */
+/* Reference counts. A count word below zero marks an immortal value (literals,
+   statics): it never changes. MXY_RC_SHARED marks a value other threads can
+   reach: a channel, or anything that crossed into a future, a channel or a
+   shared object (mxy_share_*, below). Only those are counted with atomics;
+   every other count is a plain load and store, since one thread owns it. A
+   value is marked before it crosses, by the thread that owns it, and the
+   crossing itself (the task queue, the channel's lock) publishes the mark. */
+#define MXY_RC_SHARED ((int64_t)1 << 62)
+
 MXY_INLINE void mxy_rc_inc(int64_t *rc) {
-    if (__atomic_load_n(rc, __ATOMIC_RELAXED) >= 0) __atomic_fetch_add(rc, 1, __ATOMIC_RELAXED);
+    int64_t c = __atomic_load_n(rc, __ATOMIC_RELAXED);
+    if (__builtin_expect((uint64_t)c < (uint64_t)MXY_RC_SHARED, 1)) *rc = c + 1;
+    else if (c >= 0) __atomic_fetch_add(rc, 1, __ATOMIC_RELAXED);
 }
 
+/* true when this was the last reference */
 MXY_INLINE int mxy_rc_dec(int64_t *rc) {
-    if (__atomic_load_n(rc, __ATOMIC_RELAXED) < 0) return 0;
-    return __atomic_sub_fetch(rc, 1, __ATOMIC_ACQ_REL) == 0;
+    int64_t c = __atomic_load_n(rc, __ATOMIC_RELAXED);
+    if (__builtin_expect((uint64_t)c < (uint64_t)MXY_RC_SHARED, 1)) {
+        *rc = c - 1;
+        return c == 1;
+    }
+    if (c < 0) return 0;
+    return __atomic_sub_fetch(rc, 1, __ATOMIC_ACQ_REL) == MXY_RC_SHARED;
 }
 
-MXY_INLINE int64_t mxy_rc_load(int64_t *rc) { return __atomic_load_n(rc, __ATOMIC_ACQUIRE); }
+/* references held, without the shared mark; negative when immortal */
+MXY_INLINE int64_t mxy_rc_load(int64_t *rc) {
+    int64_t c = __atomic_load_n(rc, __ATOMIC_RELAXED);
+    return c < 0 ? c : c & ~MXY_RC_SHARED;
+}
+
+/* held only here and by no other thread: safe to change in place. A shared
+   value never is, even with one reference left: copy-on-write gives the
+   writer an unshared copy, so what other threads were handed never changes.
+   (An unshared count is only this thread's, so no ordering is needed) */
+MXY_INLINE int mxy_rc_unique(int64_t *rc) { return __atomic_load_n(rc, __ATOMIC_RELAXED) == 1; }
+
+MXY_INLINE int mxy_rc_shared(int64_t *rc) {
+    int64_t c = __atomic_load_n(rc, __ATOMIC_RELAXED);
+    return c < 0 || (c & MXY_RC_SHARED);
+}
+
+/* marks the count shared; true if it wasn't (so what it holds needs marking too) */
+MXY_INLINE int mxy_rc_mark(int64_t *rc) {
+    if (mxy_rc_shared(rc)) return 0;
+    __atomic_fetch_or(rc, MXY_RC_SHARED, __ATOMIC_RELAXED);
+    return 1;
+}
 
 MXY_FN MXY_NORETURN void mxy_panic(const char *where, const char *fmt, ...) {
     fflush(stdout);
@@ -133,12 +171,33 @@ MXY_FN void mxy_drop_slow(mxy_drops *d, void *p, void (*fn)(void *)) {
     d->base = NULL;
 }
 
-MXY_INLINE void mxy_drop_deep(void *p, void (*fn)(void *)) {
-    mxy_drops *d = &mxy_dropping;
-    /* with no outermost drop, base - sp wraps around and takes the slow path */
+MXY_INLINE void mxy_deep(mxy_drops *d, void *p, void (*fn)(void *)) {
+    /* with no outermost call, base - sp wraps around and takes the slow path */
     if (__builtin_expect((uintptr_t)d->base - (uintptr_t)__builtin_frame_address(0) <= MXY_DROP_STACK, 1)) fn(p);
     else mxy_drop_slow(d, p, fn);
 }
+
+MXY_INLINE void mxy_drop_deep(void *p, void (*fn)(void *)) { mxy_deep(&mxy_dropping, p, fn); }
+
+/* Marking a value shared walks what it holds the same way, on a worklist of
+   its own (a Drop that starts a future marks while a drop is running). The
+   walk stops at values already marked, so each value is walked once in its
+   life. `mxy_share_why` names the crossing in progress, for the panic when it
+   reaches a plain ref struct (through a closure or a dyn value, which the
+   compiler can't see into); NULL while re-marking a global. */
+static MXY_TLS mxy_drops mxy_sharing __attribute__((unused));
+static MXY_TLS const char *mxy_share_why __attribute__((unused));
+
+MXY_INLINE void mxy_share_deep(void *p, void (*fn)(void *)) { mxy_deep(&mxy_sharing, p, fn); }
+
+/* names the crossing for the walks that follow; returns the one to restore */
+MXY_INLINE const char *mxy_share_enter(const char *why) {
+    const char *prev = mxy_share_why;
+    mxy_share_why = why;
+    return prev;
+}
+
+MXY_INLINE void mxy_share_leave(const char *prev) { mxy_share_why = prev; }
 
 MXY_INLINE uint64_t mxy_hash_u64(uint64_t x) {
     x += 0x9e3779b97f4a7c15ull;
@@ -204,6 +263,7 @@ typedef struct mxy_vw {
     int (*cmp)(const void *a, const void *b);
     void (*fmt)(mxy_buf *b, const void *p, int nested);
     const char *name;
+    void (*share)(const void *p); /* marks what the value holds shared; NULL when it holds nothing counted */
 } mxy_vw;
 
 MXY_INLINE void mxy_vw_copy(const mxy_vw *vw, void *dst, const void *src) {
@@ -213,6 +273,48 @@ MXY_INLINE void mxy_vw_copy(const mxy_vw *vw, void *dst, const void *src) {
 
 MXY_INLINE void mxy_vw_drop(const mxy_vw *vw, void *p) {
     if (vw->drop) vw->drop(p);
+}
+
+MXY_INLINE void mxy_vw_share(const mxy_vw *vw, const void *p) {
+    if (vw->share) vw->share(p);
+}
+
+MXY_FN void mxy_vw_share_as(const mxy_vw *vw, const void *p, const char *why) {
+    if (!vw->share) return;
+    const char *prev = mxy_share_enter(why);
+    vw->share(p);
+    mxy_share_leave(prev);
+}
+
+/* Globals: any thread may read one, so a value stored in a global is marked
+   shared too, but not at once: a loop that pushes onto a global list would
+   copy it on every push. The writing thread notes the global instead, and
+   marks what the noted globals hold at its next crossing (starting a future,
+   a channel send or close, the end of a task, leaving a lock), before
+   another thread can be told to look. */
+#define MXY_DIRTY_MAX 16
+
+typedef struct {
+    void *p;
+    const mxy_vw *vw;
+} mxy_dirtyg;
+
+static MXY_TLS mxy_dirtyg mxy_dirty[MXY_DIRTY_MAX] __attribute__((unused));
+static MXY_TLS int mxy_ndirty __attribute__((unused));
+
+MXY_FN void mxy_globals_share(void) {
+    int n = mxy_ndirty;
+    mxy_ndirty = 0;
+    const char *prev = mxy_share_enter(NULL);
+    for (int i = 0; i < n; i++) mxy_vw_share(mxy_dirty[i].vw, mxy_dirty[i].p);
+    mxy_share_leave(prev);
+}
+
+MXY_FN void mxy_global_written(void *p, const mxy_vw *vw) {
+    for (int i = 0; i < mxy_ndirty; i++)
+        if (mxy_dirty[i].p == p) return;
+    if (mxy_ndirty == MXY_DIRTY_MAX) mxy_globals_share();
+    mxy_dirty[mxy_ndirty++] = (mxy_dirtyg){p, vw};
 }
 
 MXY_FN bool mxy_vw_eq(const mxy_vw *vw, const void *a, const void *b) {

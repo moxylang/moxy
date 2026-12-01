@@ -21,7 +21,7 @@ typedef enum {
     TY_PTR,     /* base */
     TY_ARRAY,   /* base, len (-1 when unknown) */
     TY_FUNC,    /* base = return, params, variadic */
-    TY_STRUCT,  /* struct or union; decl, is_union, is_ref */
+    TY_STRUCT,  /* struct or union; decl, is_union, is_ref, is_shared */
     TY_CENUM,   /* C enum (an int) */
     TY_ENUM,    /* Moxy enum; decl (N_ENUM), simple */
     TY_STRING,
@@ -65,6 +65,7 @@ struct Type {
     Node *decl;
     int is_union;
     int is_ref;
+    int is_shared; /* shared ref struct: may cross threads, fields written under lock */
     int simple;   /* Moxy enum without payloads */
     int managed;  /* cached: -1 unknown */
     int id;

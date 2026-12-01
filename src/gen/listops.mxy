@@ -7,7 +7,8 @@
    calls, and plain values are assigned and never dropped. They work on the runtime's
    mxy_list and mxy_slice, so lists stay one C type for C callers and the debugger;
    rare paths (sort, insert, remove, concat, printing) keep the runtime's type-erased
-   versions. */
+   versions. Counts go through core.h's helpers: mxy_rc_unique is false for a list
+   marked shared, so one another thread was handed is copied before it changes. */
 
 static const char *list_bases[] = {"mxy_list_at", "mxy_list_at_mut", "mxy_list_unique", "mxy_list_clone",
                                    "mxy_list_set", "mxy_list_push", "mxy_list_pop", "mxy_list_release",
@@ -31,7 +32,7 @@ static void list_body(Type *e, int op, const char *m, Buf *b) {
     case LO_AT_MUT:
         buf_put(b, "    mxy_list *l = *lp;\n");
         buf_put(b, "    if (__builtin_expect(!l || (uint64_t)i >= (uint64_t)l->len, 0)) mxy_list_oob(i, mxy_list_len(l), loc);\n");
-        buf_fmt(b, "    if (__builtin_expect(l->rc != 1, 0)) l = %s(lp);\n", unique);
+        buf_fmt(b, "    if (__builtin_expect(!mxy_rc_unique(&l->rc), 0)) l = %s(lp);\n", unique);
         buf_fmt(b, "    return (%s)l->data + i;\n", P);
         break;
     case LO_CLONE:
@@ -50,7 +51,7 @@ static void list_body(Type *e, int op, const char *m, Buf *b) {
     case LO_UNIQUE:
         buf_put(b, "    mxy_list *l = *lp;\n");
         buf_fmt(b, "    if (!l) return *lp = mxy_list_new(%s, 4);\n", vw);
-        buf_put(b, "    if (l->rc == 1 || l->rc < 0) return l;\n");
+        buf_put(b, "    int64_t rc = __atomic_load_n(&l->rc, __ATOMIC_RELAXED);\n    if (rc == 1 || rc < 0) return l;\n");
         buf_fmt(b, "    mxy_list *c = %s(l, l->cap);\n", list_op(e, LO_CLONE));
         buf_put(b, "    mxy_list_release(l);\n    return *lp = c;\n");
         break;
@@ -63,14 +64,14 @@ static void list_body(Type *e, int op, const char *m, Buf *b) {
     }
     case LO_PUSH:
         buf_put(b, "    mxy_list *l = *lp;\n");
-        buf_put(b, "    if (__builtin_expect(!l || l->rc != 1 || l->len == l->cap, 0)) {\n");
+        buf_put(b, "    if (__builtin_expect(!l || !mxy_rc_unique(&l->rc) || l->len == l->cap, 0)) {\n");
         buf_fmt(b, "        l = %s(lp);\n        mxy_list_reserve(l, l->len + 1);\n    }\n", unique);
         buf_fmt(b, "    ((%s)l->data)[l->len++] = v;\n", P);
         break;
     case LO_POP:
         buf_put(b, "    mxy_list *l = *lp;\n");
         buf_put(b, "    if (!l || !l->len) mxy_panic(loc, \"pop from an empty list\");\n");
-        buf_fmt(b, "    if (__builtin_expect(l->rc != 1, 0)) l = %s(lp);\n", unique);
+        buf_fmt(b, "    if (__builtin_expect(!mxy_rc_unique(&l->rc), 0)) l = %s(lp);\n", unique);
         buf_fmt(b, "    return ((%s)l->data)[--l->len];\n", P);
         break;
     case LO_INDEX_OF: {

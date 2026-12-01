@@ -115,6 +115,7 @@ static void emit_struct(Type *u) {
     open_cond(&b, decl->cond);
     buf_fmt(&b, "%s %s {\n", u->is_union ? "union" : "struct", type_tag(u));
     if (u->is_ref) buf_put(&b, "    mxy_obj __hdr;\n");
+    if (u->is_shared) buf_put(&b, "    struct mxy_olock *__lock;\n");
     emit_fields(&b, decl, 1);
     if (!decl->list.len && !u->is_ref) buf_put(&b, "    char __empty;\n");
     buf_put(&b, "};\n");
@@ -242,10 +243,29 @@ static void emit_moxy_enum_head(Node *decl) {
 /* the type descriptor closes a ref struct's helpers, which then join the rest */
 static void ref_descriptor(Type *u, Buf *own) {
     const char *T = u->cname;
-    buf_fmt(own, "static const mxy_type __mxy_type_%s = {__mxy_dropf_%s, __mxy_fmtf_%s, \"%s\", sizeof(%s), MXY_DEBUG};\n", T, T,
-            T, u->name, T);
+    char *share = prog.threads ? xfmt("__mxy_sharef_%s", T) : xstrdup("NULL");
+    buf_fmt(own, "static const mxy_type __mxy_type_%s = {__mxy_dropf_%s, __mxy_fmtf_%s, \"%s\", sizeof(%s), MXY_DEBUG, %s, %d};\n",
+            T, T, T, u->name, T, share, u->is_shared ? 1 : 0);
+    free(share);
     buf_put(&out.helpers, buf_str(own));
     buf_free(own);
+}
+
+/* marks what the fields hold shared, including the objects behind weak and
+   unowned fields: another thread can reach those through this one */
+static void ref_share(Type *u, Buf *b) {
+    const char *T = u->cname;
+    buf_fmt(&out.hproto, "static void __mxy_sharef_%s(void *p);\n", T);
+    buf_fmt(b, "static void __mxy_sharef_%s(void *p) {\n    %s *o = (%s *)p;\n    (void)o;\n", T, T, T);
+    for (int i = 0; i < u->decl->list.len; i++) {
+        Node *f = u->decl->list.items[i];
+        if (f->kind != N_FIELD || !f->name || !managed(f->type)) continue;
+        char *e = xfmt("o->%s", f->name);
+        if (f->flags & (F_WEAK | F_UNOWNED)) raw_line(b, 1, "mxy_obj_share(%s);", e);
+        else share_into(b, 1, f->type, e);
+        free(e);
+    }
+    buf_put(b, "}\n");
 }
 
 static void emit_ref_helpers(Type *u) {
@@ -269,7 +289,9 @@ static void emit_ref_helpers(Type *u) {
         else release_into(b, 1, f->type, e);
         free(e);
     }
+    if (u->is_shared) raw_line(b, 1, "mxy_olock_free(o->__lock);");
     buf_put(b, "}\n");
+    if (prog.threads) ref_share(u, b);
     buf_fmt(b, "static void __mxy_fmtf_%s(mxy_buf *b, const void *p) {\n    const %s *x = (const %s *)p;\n    (void)x;\n",
             T, T, T);
     if (u->std[STD_FORMAT]) {

@@ -14,6 +14,7 @@ MXY_FN mxy_future *mxy_future_spawn(const mxy_vw *vw, void *args, void (*run)(vo
     f->run = run;
     f->drop_args = drop_args;
     f->result = (char *)f + head;
+    if (mxy_ndirty) mxy_globals_share();
     mxy_pool_submit(f);
     return f;
 }
@@ -92,9 +93,9 @@ MXY_FN void mxy_future_release(mxy_future *f) {
 
 MXY_FN void mxy_copy_future(void *dst, const void *src) { *(mxy_future **)dst = mxy_future_retain(*(mxy_future *const *)src); }
 MXY_FN void mxy_drop_future(void *p) { mxy_future_release(*(mxy_future **)p); }
-static const mxy_vw mxy_vw_future __attribute__((unused)) = {sizeof(mxy_future *), mxy_copy_future, mxy_drop_future, mxy_eq_ptr, mxy_hash_ptr, NULL, NULL, "future"};
+static const mxy_vw mxy_vw_future __attribute__((unused)) = {sizeof(mxy_future *), mxy_copy_future, mxy_drop_future, mxy_eq_ptr, mxy_hash_ptr, NULL, NULL, "future", NULL};
 #else
 typedef struct mxy_future mxy_future;
 #endif
 
-static const mxy_vw mxy_vw_void __attribute__((unused)) = {0, NULL, NULL, NULL, NULL, NULL, NULL, "void"};
+static const mxy_vw mxy_vw_void __attribute__((unused)) = {0, NULL, NULL, NULL, NULL, NULL, NULL, "void", NULL};

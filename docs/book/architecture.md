@@ -76,6 +76,7 @@ Sema resolves every name and computes a type for every expression.
 | `conform.mxy` | an impl of an interface has every required method, nothing extra, and the declared signatures |
 | `dispatch.mxy` | method calls: user methods, bounded type parameters, standard methods on built-in types, `Type::name` paths, `==` and `<` through `eq()` and `cmp()` |
 | `dyn.mxy` | conversions to `dyn`, calls through the vtable, and the methods each vtable needs |
+| `race.mxy` | the data-race rule: which types may cross threads (no plain `ref struct`, no slice), checked on `Future` parameters and results, `chan<T>(n)`, lambdas passed to futures and the fields of a `shared ref struct`; field writes of a `shared ref struct` only inside `lock` on that variable |
 | `slice.mxy` | slicing, lists and C arrays converted to `T[..]`, slice methods; how each view of a list is taken (`SL_PLACE` makes the list unique where it is, `SL_VALUE` owns a temporary, `SL_READ` for views only read), decided when the statement is checked |
 
 Generics are monomorphized in sema. A generic declaration itself is never checked; `ast/copy.mxy` copies it. One copy is checked against the type parameters as opaque `TY_PARAM` types, so errors in a generic body are reported once, at the body. Each distinct argument list gets another copy, resolved under a scope that binds the parameter names to the arguments, and named `Pair__int__string` or `first__long`; from then on it is an ordinary struct, enum or (static) function in `prog`, so code generation knows nothing about generics. Each generic keeps a cache of its instances keyed by the arguments, so every instantiation in the program happens once.
@@ -122,6 +123,8 @@ Functions are generated first and type definitions last, so every type a functio
 
 **Slices** (`slice.mxy`): `a[i..j]` becomes `mxy_slice_list(&xs, ...)`, `mxy_slice_array`, `mxy_slice_sub` or `mxy_str_range` with the range mode (`MXY_RANGE`, `MXY_RANGE_INCL`, `MXY_RANGE_OPEN`); `s[i]` is `*(T *)mxy_slice_at(s, i, loc)`, read or written.
 
+**Sharing** (`own.mxy` `share_expr`, `helpers.mxy`, `types.mxy`): programs that start threads get a share helper per managed type (`__mxy_sh_T`, the witness's `share` entry, `__mxy_sharef_T` in a ref type's descriptor, a closure's `share`), which marks what a value holds as shared (memory design, layer 2). Future launchers mark their arguments, the pool marks results, channels mark sent values. A statement that writes a managed global is followed by `mxy_global_written`. A `shared ref struct` has a hidden `__lock` field after the header; a `lock` block takes it and its cleanup scope gives it back on every exit.
+
 **Functions** (`func.mxy`):
 
 - Lambdas become functions that take their closure as the first argument; captured variables live in an environment struct after the closure header.
@@ -138,7 +141,7 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 
 | File | Contents |
 |---|---|
-| `core.h` | atomic reference counts, panics, the release worklist (`mxy_drop_deep`), `MXY_DEBUG` and the current statement for fault reports (`MXY_HERE`), `mxy_buf`, value witnesses |
+| `core.h` | reference counts (plain unless marked `MXY_RC_SHARED`, then atomic), panics, the release worklist (`mxy_drop_deep`) and the same worklist for marking values shared (`mxy_share_deep`), globals noted for marking at the thread's next crossing, `MXY_DEBUG` and the current statement for fault reports (`MXY_HERE`), `mxy_buf`, value witnesses (with a `share` entry) |
 | `win.h` | Windows only: declarations of the few Win32 functions the runtime calls, matching the SDK's so `<windows.h>` can still be included, without its macros |
 | `arith.h` | checked integer arithmetic (`MXY_ADD`, `MXY_SET`, ...), plain operators when optimized; `wrapping_` and `saturating_` methods |
 | `str.h` | strings: header `{rc, len}` before the bytes; literals have rc −1 (immortal) |
@@ -147,13 +150,14 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 | `slice.h` | `T[..]` views (data pointer, length, element witness, retained owner list or NULL), range checks, string ranges |
 | `map.h` | insertion-ordered hash maps (an entry array plus an open-addressing index); `mxy_map_add` and `mxy_map_missing` are shared with the specialized operations |
 | `leak.h` | the debug-build leak report: live counts per allocation site (`MXY_SITE`), printed by `mxy_leaks` when `main` returns |
-| `obj.h` | ref objects: a 16-byte header (count word, pointer to a static `mxy_type` descriptor); `weak` and `unowned` fields |
+| `obj.h` | ref objects: a 16-byte header (count word, pointer to a static `mxy_type` descriptor); `weak` and `unowned` fields; marking an object and its fields shared, and the panic for a plain `ref struct` found crossing inside a closure or `dyn` value |
 | `fn.h` | closures |
 | `dyn.h` | `dyn` values: a reference-counted box holding a copy of the value, and the vtable head (drop, format, name, size) every vtable starts with |
 | `thread.h` | threads, locks, condition variables and per-thread parkers: pthreads, or Win32 threads, SRW locks and condition variables |
 | `pool.h` | the task pool behind futures: workers started on first use (one per CPU, or `MOXY_THREADS`), Chase-Lev work-stealing deques plus a shared queue for tasks from outside the pool, stand-in workers while one sleeps in a blocking call, and cancellation (`mxy_cancelled`) |
 | `future.h` | future handles: spawning a task, `await` (runs an unstarted task in place, otherwise sleeps), and cancel on the last release |
-| `chan.h` | channels and `select`: a lock, a ring buffer and queues of sleeping senders and receivers per channel; every operation is a select over its cases |
+| `chan.h` | channels and `select`: a lock, a ring buffer and queues of sleeping senders and receivers per channel; every operation is a select over its cases. Channels are shared from birth; a sent value is marked shared |
+| `lock.h` | `lock (x) { ... }`: a re-entrant mutex per `shared ref struct`, made on first use, and re-marking the fields shared on the way out |
 | `process.h` | `args()`, assertions, file reading, `std/os` `run()` (`sh`, or `cmd.exe /d /s /c` on Windows) |
 | `fault.h` | SIGSEGV/SIGBUS handlers (an unhandled-exception filter on Windows), installed by `main`, that report faults as panics |
 

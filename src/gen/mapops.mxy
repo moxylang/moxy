@@ -6,7 +6,8 @@
    mxy_map_set__str__int): keys are hashed and compared with direct calls, and keys
    and values are copied and dropped directly. They use the runtime's mxy_map and its
    entry layout (MXY_KEY, MXY_VAL); copying a shared map, removal, keys(), values()
-   and printing stay type-erased. */
+   and printing stay type-erased. A map marked shared is never unique (core.h's
+   mxy_rc_unique), so a write copies it even at one reference. */
 
 static const char *map_bases[] = {"mxy_map_find", "mxy_map_has", "mxy_map_get", "mxy_map_lookup",
                                   "mxy_map_get_mut", "mxy_map_set", "mxy_map_release"};
@@ -42,13 +43,13 @@ static void map_body(Type *k, Type *v, int op, const char *m, Buf *b) {
     case MO_GET_MUT:
         buf_fmt(b, "    uint64_t h = %s;\n    int64_t slot = %s(*mp, key, h);\n", hash, find);
         buf_fmt(b, "    if (__builtin_expect(slot < 0, 0)) mxy_map_missing(%s, key, loc);\n", kvw);
-        buf_put(b, "    if (__builtin_expect(mxy_rc_load(&(*mp)->rc) != 1, 0)) {\n");
+        buf_put(b, "    if (__builtin_expect(!mxy_rc_unique(&(*mp)->rc), 0)) {\n");
         buf_fmt(b, "        mxy_map_unique(mp, %s, %s);\n        slot = %s(*mp, key, h);\n    }\n", kvw, vvw, find);
         buf_fmt(b, "    return (%s)MXY_VAL(*mp, slot);\n", PV);
         break;
     case MO_SET: {
         char *kval = xfmt("*(%s)key", PK);
-        buf_fmt(b, "    if (__builtin_expect(!*mp || mxy_rc_load(&(*mp)->rc) != 1, 0)) mxy_map_unique(mp, %s, %s);\n", kvw, vvw);
+        buf_fmt(b, "    if (__builtin_expect(!*mp || !mxy_rc_unique(&(*mp)->rc), 0)) mxy_map_unique(mp, %s, %s);\n", kvw, vvw);
         buf_fmt(b, "    mxy_map *m = *mp;\n    uint64_t h = %s;\n    int64_t slot = %s(m, key, h);\n", hash, find);
         buf_put(b, "    if (slot >= 0) {\n");
         if (managed(k)) buf_fmt(b, "        if (kmove) %s;\n", release_expr(k, kval));

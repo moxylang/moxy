@@ -57,6 +57,8 @@ Type *check_lambda(Node *n, Type *expected) {
     int lmark = narrow_mark();
     scope_push(SC_FUNC);
     declare_params(&n->params, ctx);
+    /* a lambda's body runs later, not as part of the statement around it */
+    Node *outer_stmt = stmt_swap(NULL);
     if (n->flags & F_EXPRBODY) {
         Type *t = check_init(&n->a, ctx->ret);
         if (ctx->infer_ret) {
@@ -68,6 +70,7 @@ Type *check_lambda(Node *n, Type *expected) {
         check_block_list(&n->a->list);
         if (!ctx->ret) ctx->ret = ty_void;
     }
+    stmt_swap(outer_stmt);
     scope_pop();
     narrow_reset(lmark);
     cur_fn = saved;
@@ -93,6 +96,7 @@ void check_function(Node *fn) {
     scope_push(SC_FUNC);
     declare_params(&fn->params, ctx);
     if ((fn->flags & F_SELF) && fn->params.len && fn->params.items[0].sym) fn->params.items[0].sym->is_self = 1;
+    check_async_sig(fn);
     check_block_list(&fn->a->list);
     narrow_fn_end(narrowing);
     no_narrow = raw;

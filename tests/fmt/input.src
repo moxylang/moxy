@@ -25,3 +25,14 @@ int probe<T>(T xs) {
     static if (T.is_list) { T.elem e; return first_of<T.elem>(xs) + second<f.type>(e); }
     return 0;
 }
+
+void locked(Account a) {
+    lock(a){
+        a.n++;
+    }
+    lock(mu);
+}
+
+void lock() {
+    take(mu);
+}

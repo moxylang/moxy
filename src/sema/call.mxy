@@ -162,6 +162,7 @@ static Type *call_function(Node *n, Sym *s) {
     check_args(n, &ft->params, ft->variadic, s->name, s->decl && s->decl->kind == N_FUNC ? s->decl : NULL);
     if (ft->variadic) raw_variadic(n, ft->params.len);
     if (s->is_async) {
+        for (int i = 0; i < n->list.len; i++) check_lambda_crossing(n->list.items[i], s->name);
         n->builtin = B_ASYNC_CALL;
         prog.threads = 1;
         return type_future(ft->base);

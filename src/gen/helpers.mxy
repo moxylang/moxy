@@ -12,9 +12,15 @@ char *result_name(Type *t) {
     return r;
 }
 
+enum { OP_RELEASE, OP_RETAIN, OP_SHARE };
+
 static void field_ops(Buf *b, Type *ft, const char *expr, int retain) {
     Type *u = type_unqual(ft);
     if (!managed(u)) return;
+    if (retain == OP_SHARE) {
+        share_into(b, 1, u, expr);
+        return;
+    }
     if (u->kind == TY_ARRAY) {
         char *i = fresh("i");
         char *len = u->len >= 0 ? xfmt("%ld", u->len) : xfmt("(long)(sizeof(%s) / sizeof(%s[0]))", expr, expr);
@@ -89,6 +95,20 @@ static void user_drop(Type *u, Buf *b, const char *v) {
     if (s) buf_fmt(b, "    %s(&%s);\n", s->cname, v);
 }
 
+/* programs that start threads mark values shared as they cross (runtime/core.h):
+   __mxy_sh_T(v) marks what v holds, and the witness's share entry calls it */
+static int shares(Type *u) { return prog.threads && managed(u); }
+
+static void share_head(Buf *b, const char *m, const char *T) {
+    buf_fmt(&out.hproto, "static void __mxy_sh_%s(%s v);\nstatic void __mxy_vwshare_%s(const void *p);\n", m, T, m);
+    buf_fmt(b, "static void __mxy_vwshare_%s(const void *p) { __mxy_sh_%s(*(const %s *)p); }\n", m, m, T);
+    buf_fmt(b, "static void __mxy_sh_%s(%s v) {\n    (void)v;\n", m, T);
+}
+
+static char *share_entry(Type *u, const char *m) {
+    return shares(u) ? xfmt("__mxy_vwshare_%s", m) : xstrdup("NULL");
+}
+
 /* a ref struct with its own eq, hash or cmp gets a witness of its own */
 static void gen_ref_value(Type *u, const char *m, Buf *b) {
     const char *T = u->cname;
@@ -111,7 +131,7 @@ static void gen_ref_value(Type *u, const char *m, Buf *b) {
     buf_put(b, eq ? xfmt("__mxy_vweq_%s, ", m) : "mxy_eq_ptr, ");
     buf_put(b, hash ? xfmt("__mxy_vwhash_%s, ", m) : "mxy_hash_ptr, ");
     buf_put(b, cmp ? xfmt("__mxy_vwcmp_%s, ", m) : "mxy_cmp_ptr, ");
-    buf_fmt(b, "mxy_fmtp_obj, \"%s\"};\n", u->name);
+    buf_fmt(b, "mxy_fmtp_obj, \"%s\", mxy_share_obj};\n", u->name);
 }
 
 static int simple_field(Node *f) {
@@ -180,6 +200,17 @@ static void gen_struct_value(Type *u, const char *m, Buf *b) {
         }
         buf_put(b, "}\n");
     }
+    if (shares(u)) {
+        share_head(b, m, T);
+        for (int i = 0; i < u->decl->list.len; i++) {
+            Node *f = u->decl->list.items[i];
+            if (f->kind != N_FIELD || !f->name) continue;
+            char *e = xfmt("v.%s", f->name);
+            field_ops(b, f->type, e, OP_SHARE);
+            free(e);
+        }
+        buf_put(b, "}\n");
+    }
     int plain = plain_struct(u);
     if (!user_eq(u, m, b)) {
         buf_fmt(b, "static bool __mxy_vweq_%s(const void *a, const void *b) {\n", m);
@@ -224,8 +255,8 @@ static void gen_struct_value(Type *u, const char *m, Buf *b) {
     buf_fmt(b, "static const mxy_vw __mxy_vw_%s __attribute__((unused)) = {sizeof(%s), ", m, T);
     if (is_managed) buf_fmt(b, "__mxy_vwcopy_%s, __mxy_vwdrop_%s, ", m, m);
     else buf_put(b, "NULL, NULL, ");
-    buf_fmt(b, "__mxy_vweq_%s, __mxy_vwhash_%s, %s, __mxy_vwfmt_%s, \"%s\"};\n", m, m,
-            cmp ? xfmt("__mxy_vwcmp_%s", m) : "NULL", m, u->name);
+    buf_fmt(b, "__mxy_vweq_%s, __mxy_vwhash_%s, %s, __mxy_vwfmt_%s, \"%s\", %s};\n", m, m,
+            cmp ? xfmt("__mxy_vwcmp_%s", m) : "NULL", m, u->name, share_entry(u, m));
 }
 
 /* a C switch over the variants of an enum, one line per payload field: its equality
@@ -342,6 +373,21 @@ static void gen_enum(Type *u, const char *m, Buf *b) {
         }
         buf_put(b, "    }\n}\n");
     }
+    if (shares(u)) {
+        share_head(b, m, T);
+        buf_put(b, "    switch (v.tag) {\n");
+        for (int i = 0; i < decl->list.len; i++) {
+            Node *v = decl->list.items[i];
+            buf_fmt(b, "    case %s_%s:\n", T, v->name);
+            for (int j = 0; j < v->params.len; j++) {
+                char *e = xfmt("v.%s.%s", v->name, v->params.items[j].name);
+                field_ops(b, v->params.items[j].type->resolved, e, OP_SHARE);
+                free(e);
+            }
+            buf_put(b, "        break;\n");
+        }
+        buf_put(b, "    }\n}\n");
+    }
     if (!user_eq(u, m, b)) enum_eq(u, m, b);
     if (!user_hash(u, m, b)) enum_hash(u, m, b);
     if (!user_cmp(u, m, b)) enum_cmp(u, m, b);
@@ -350,7 +396,8 @@ static void gen_enum(Type *u, const char *m, Buf *b) {
     buf_fmt(b, "static const mxy_vw __mxy_vw_%s __attribute__((unused)) = {sizeof(%s), ", m, T);
     if (is_managed) buf_fmt(b, "__mxy_vwcopy_%s, __mxy_vwdrop_%s, ", m, m);
     else buf_put(b, "NULL, NULL, ");
-    buf_fmt(b, "__mxy_vweq_%s, __mxy_vwhash_%s, __mxy_vwcmp_%s, __mxy_vwfmt_%s, \"%s\"};\n", m, m, m, m, u->name);
+    buf_fmt(b, "__mxy_vweq_%s, __mxy_vwhash_%s, __mxy_vwcmp_%s, __mxy_vwfmt_%s, \"%s\", %s};\n", m, m, m, m, u->name,
+            share_entry(u, m));
 }
 
 static void gen_result(Type *u, const char *m, Buf *b) {
@@ -382,6 +429,16 @@ static void gen_result(Type *u, const char *m, Buf *b) {
         free(r);
     }
     buf_put(b, "    (void)v;\n}\n");
+    if (shares(u)) {
+        share_head(b, m, T);
+        char *r = has_val ? share_expr(inner, "v.val") : NULL;
+        if (r) buf_fmt(b, "    if (v.ok) %s;\n", r);
+        free(r);
+        r = share_expr(et, "v.err");
+        if (r) buf_fmt(b, "    if (!v.ok) %s;\n", r);
+        free(r);
+        buf_put(b, "}\n");
+    }
     char *vw = has_val ? vw_of(inner) : NULL;
     char *evw = vw_of(et);
     char *erreq = elem_eq(et, "&x->err", "&y->err"), *errhash = elem_hash(et, "&x->err");
@@ -415,8 +472,8 @@ static void gen_result(Type *u, const char *m, Buf *b) {
     buf_fmt(b, "    else { mxy_buf_puts(b, \"Err(\"); mxy_vw_fmt(%s, b, &x->err, 1); mxy_buf_putc(b, ')'); }\n}\n", evw);
     buf_fmt(&out.hproto, "static const mxy_vw __mxy_vw_%s;\n", m);
     buf_fmt(b, "static const mxy_vw __mxy_vw_%s __attribute__((unused)) = {sizeof(%s), __mxy_vwcopy_%s, "
-               "__mxy_vwdrop_%s, __mxy_vweq_%s, __mxy_vwhash_%s, NULL, __mxy_vwfmt_%s, \"Result\"};\n",
-            m, T, m, m, m, m, m);
+               "__mxy_vwdrop_%s, __mxy_vweq_%s, __mxy_vwhash_%s, NULL, __mxy_vwfmt_%s, \"Result\", %s};\n",
+            m, T, m, m, m, m, m, share_entry(u, m));
     free(vw);
     free(evw);
     free(T);
@@ -436,6 +493,13 @@ static void gen_opt(Type *u, const char *m, Buf *b) {
         buf_fmt(b, "static void __mxy_rl_%s(%s v) {\n    if (v.some) %s;\n}\n", m, T, r);
         free(r);
     }
+    if (shares(u)) {
+        share_head(b, m, T);
+        char *r = share_expr(inner, "v.val");
+        if (r) buf_fmt(b, "    if (v.some) %s;\n", r);
+        free(r);
+        buf_put(b, "}\n");
+    }
     char *vw = vw_of(inner);
     char *eq = elem_eq(inner, "&x->val", "&y->val"), *hash = elem_hash(inner, "&x->val");
     buf_fmt(b, "static bool __mxy_vweq_%s(const void *a, const void *b) {\n", m);
@@ -453,7 +517,7 @@ static void gen_opt(Type *u, const char *m, Buf *b) {
     buf_fmt(b, "static const mxy_vw __mxy_vw_%s __attribute__((unused)) = {sizeof(%s), ", m, T);
     if (is_managed) buf_fmt(b, "__mxy_vwcopy_%s, __mxy_vwdrop_%s, ", m, m);
     else buf_put(b, "NULL, NULL, ");
-    buf_fmt(b, "__mxy_vweq_%s, __mxy_vwhash_%s, NULL, __mxy_vwfmt_%s, \"%s\"};\n", m, m, m, name);
+    buf_fmt(b, "__mxy_vweq_%s, __mxy_vwhash_%s, NULL, __mxy_vwfmt_%s, \"%s\", %s};\n", m, m, m, name, share_entry(u, m));
     free(name);
     free(vw);
     free(T);
@@ -466,7 +530,7 @@ static void gen_opaque(Type *u, const char *m, Buf *b) {
     buf_fmt(b, "    (void)p; (void)nested;\n    mxy_buf_puts(b, \"<%s>\");\n}\n", name);
     buf_fmt(&out.hproto, "static const mxy_vw __mxy_vw_%s;\n", m);
     buf_fmt(b, "static const mxy_vw __mxy_vw_%s __attribute__((unused)) = {sizeof(%s), NULL, NULL, NULL, NULL, NULL, "
-               "__mxy_vwfmt_%s, \"%s\"};\n",
+               "__mxy_vwfmt_%s, \"%s\", NULL};\n",
             m, T, m, name);
     free(T);
     free(name);

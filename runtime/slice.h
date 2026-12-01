@@ -21,8 +21,13 @@ MXY_FN int64_t mxy_range_end(int64_t a, int64_t b, int mode, int64_t n, const ch
               (long long)b, what, (long long)n);
 }
 
+MXY_INLINE void mxy_list_views_add(mxy_list *l, int64_t n) {
+    if (mxy_rc_shared(&l->rc)) __atomic_fetch_add(&l->views, n, __ATOMIC_RELAXED);
+    else l->views += n;
+}
+
 MXY_INLINE void mxy_list_view_retain(mxy_list *l) {
-    __atomic_fetch_add(&l->views, 1, __ATOMIC_RELAXED);
+    mxy_list_views_add(l, 1);
     mxy_rc_inc(&l->rc);
 }
 
@@ -33,7 +38,7 @@ MXY_INLINE mxy_slice mxy_slice_retain(mxy_slice s) {
 
 MXY_INLINE void mxy_slice_release(mxy_slice s) {
     if (!s.owner) return;
-    __atomic_fetch_sub(&s.owner->views, 1, __ATOMIC_RELAXED);
+    mxy_list_views_add(s.owner, -1);
     mxy_list_release(s.owner);
 }
 
@@ -43,12 +48,13 @@ MXY_FN mxy_slice mxy_slice_view(mxy_list *l, const mxy_vw *vw, int64_t a, int64_
     return (mxy_slice){MXY_AT(l, a), end - a, vw, l};
 }
 
-/* a view of the list in *lp. If other lists share its storage it is copied first,
-   so writes through the view reach *lp and nothing else */
+/* a view of the list in *lp. If other lists share its storage, or another
+   thread can see it, it is copied first, so writes through the view reach *lp
+   and nothing else */
 MXY_FN mxy_slice mxy_slice_list(mxy_list **lp, const mxy_vw *vw, int64_t a, int64_t b, int mode, const char *loc) {
     mxy_list *l = *lp;
     int64_t end = mxy_range_end(a, b, mode, mxy_list_len(l), "list", loc);
-    if (l && mxy_rc_load(&l->rc) - __atomic_load_n(&l->views, __ATOMIC_RELAXED) > 1) {
+    if (l && (mxy_rc_shared(&l->rc) || mxy_rc_load(&l->rc) - __atomic_load_n(&l->views, __ATOMIC_RELAXED) > 1)) {
         mxy_list *c = mxy_list_clone(l, l->vw, l->len);
         mxy_list_release(l);
         *lp = l = c;
@@ -139,4 +145,11 @@ MXY_FN void mxy_fmtp_slice(mxy_buf *b, const void *p, int nested) {
     (void)nested;
     mxy_slice_fmt(b, *(const mxy_slice *)p);
 }
-static const mxy_vw mxy_vw_slice __attribute__((unused)) = {sizeof(mxy_slice), mxy_copy_slice, mxy_drop_slice, mxy_eq_slice, mxy_hash_slice, NULL, mxy_fmtp_slice, "slice"};
+/* a view of a list shares the list; a view of a C array, the elements it sees */
+MXY_FN void mxy_slice_share(mxy_slice s) {
+    if (s.owner) mxy_list_share(s.owner);
+    else if (s.vw->share)
+        for (int64_t i = 0; i < s.len; i++) s.vw->share(s.data + (size_t)i * s.vw->size);
+}
+MXY_FN void mxy_share_slice(const void *p) { mxy_slice_share(*(const mxy_slice *)p); }
+static const mxy_vw mxy_vw_slice __attribute__((unused)) = {sizeof(mxy_slice), mxy_copy_slice, mxy_drop_slice, mxy_eq_slice, mxy_hash_slice, NULL, mxy_fmtp_slice, "slice", mxy_share_slice};

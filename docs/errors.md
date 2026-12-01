@@ -295,6 +295,24 @@ These protect the automatic memory management (see [memory.md](book/memory.md)):
 | warning `'<function>' uses goto together with managed values or defer; goto skips automatic cleanup` | `goto` jumps don't release values or run `defer` |
 | warning `strong reference cycle: Child.owner -> Parent.kids -> Child` (+ help `make it weak: weak Parent owner;`) | `ref struct` types that can hold each other in a loop through strong fields; make the back-pointer `weak` or `unowned`, or mark the field `strong` to keep it. The rule is in [memory.md](book/memory.md#cycles) |
 
+## Threads
+
+Values that cross into a task, out of one or through a channel must be safe to share (see [Sharing between threads](book/reference.md#sharing-between-threads)):
+
+| Message | Cause and fix |
+|---|---|
+| `<type> can't be passed to future '<f>' (parameter '<p>'): it is a plain ref struct, which can't cross threads` (+ help: declare it `shared ref struct <T>`) | a `Future` function's parameter. `it holds <T>, a plain ref struct` when the type contains one (a struct field, a list element, a map value) |
+| `<type> can't be returned from future '<f>': ...` | a `Future<T>` whose `T` is or holds a plain `ref struct` |
+| `<type> can't be sent on a channel: ...` | `chan<T>(n)` where `T` is or holds a plain `ref struct` |
+| `<type> can't be captured by a lambda passed to future '<f>' ('<name>'): ...` | a lambda written as a `Future` argument that captures a plain `ref struct` |
+| `<type> can't be held by shared ref struct '<S>' (field '<f>'): ...` | a field of a `shared ref struct` that is or holds a plain `ref struct` |
+| `<type> can't be passed to future '<f>' (parameter '<p>'): it is a slice, a view of storage this thread keeps using` (+ help: `.to_list()`) | a slice parameter, or a type holding one, crossing threads |
+| `field '<f>' of shared ref struct <S> is written outside a lock` (+ help: write it inside `lock (x) { ... }`) | assigning a field, `++`/`--`, `&x.f`, a mutating method (`x.items.push(v)`) or a by-address method on a struct field, outside `lock` on that object. Copy an object reached through another (`a.b.c = 1`) into a local and lock that |
+| `lock needs a shared ref struct, found <type>` | `lock` on a plain `ref struct` or anything else |
+| `lock needs a variable` | `lock (make()) { ... }`; store the object in a local first |
+| `lock needs an object, found an optional; check it for null first` | `lock (x)` where `x` is a `T?` that isn't narrowed |
+| `'<x>' can't be assigned inside lock (<x>) { ... }` | the block would unlock a different object than it locked |
+
 ## Lint warnings
 
 `moxy lint` (and the matching `moxyfmt.yaml` settings) adds:
@@ -334,6 +352,7 @@ panic: index 10 out of range for list of length 3
 | `select has no channel to wait on` | every channel in a `select` without `default` or `timeout` is `null`, so it would wait forever |
 | `select waits only on closed channels, in arms that need a value` | every arm of a `select` without `default` or `timeout` is `v = c.recv()` on a closed, empty channel (or a `null` one), so no arm can ever fire |
 | `values of type <type> cannot be sorted` | |
+| ``a plain ref struct <T> crossed into another thread (<how>); declare it `shared ref struct <T>` `` | a closure or `dyn` value holding a plain `ref struct` was passed to a task, returned from one, sent on a channel or stored in a `shared ref struct` (the compiler can't see inside those) |
 | `out of memory` | allocation failed |
 | `<message>` | `panic("message")` |
 
