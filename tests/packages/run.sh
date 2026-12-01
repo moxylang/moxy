@@ -9,6 +9,7 @@ case $MOXY in /*) ;; *) MOXY=$PWD/$MOXY ;; esac
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 export XDG_CACHE_HOME="$T/cache"
+unset MOXY_CACHE # it would win over XDG_CACHE_HOME
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
 unset XDG_CONFIG_HOME
