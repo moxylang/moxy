@@ -1,0 +1,11 @@
+// a WaitGroup count below zero is a panic
+#include "std/sync.mxy"
+
+void main() {
+    WaitGroup wg = WaitGroup::new();
+    wg.add(1);
+    wg.done();
+    print("before");
+    wg.done();
+    print("unreachable");
+}

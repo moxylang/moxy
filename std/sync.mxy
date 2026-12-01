@@ -1,0 +1,16 @@
+// std/sync.mxy — mutexes, atomics, once and wait groups for threads and futures
+//
+//     #include "std/sync.mxy"
+//
+//   Mutex<T>, RwLock<T>   a value and its lock (syncmutex.mxy)
+//   Atomic<T>             lock-free integers and bools (syncatomic.mxy)
+//   Once                  run something one time (synconce.mxy)
+//   WaitGroup             wait for a count of tasks (syncwait.mxy)
+//
+// Channels are the language's own: `chan<T>`, `select`, `for v in c`. Use a
+// channel to hand values from one task to another, and these types to share
+// one value that several tasks read or update in place.
+#include "std/syncmutex.mxy"
+#include "std/syncatomic.mxy"
+#include "std/synconce.mxy"
+#include "std/syncwait.mxy"

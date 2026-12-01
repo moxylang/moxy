@@ -1,0 +1,122 @@
+// std/sync: Mutex, RwLock, Atomic, Once and WaitGroup, alone and shared by futures
+#include "std/sync.mxy"
+
+Future<void> bump(Mutex<long> m, Atomic<int> a, WaitGroup wg, int n) {
+    defer wg.done();
+    for i in 0..n {
+        m.with((long *p) => { *p += 1; });
+        a.add(1);
+    }
+}
+
+Future<void> hold(Mutex<string[]> m, string tag, WaitGroup wg) {
+    defer wg.done();
+    m.lock();
+    defer m.unlock();
+    m.value.push(tag);
+    m.value.push(tag);
+}
+
+Future<void> reader(RwLock<long> l, Atomic<long> sum, WaitGroup wg) {
+    defer wg.done();
+    for i in 0..1000 { sum.add(read_locked(l, (long *p) => *p)); }
+}
+
+Future<void> writer(RwLock<long> l, WaitGroup wg) {
+    defer wg.done();
+    for i in 0..1000 { l.write((long *p) => { *p += 1; }); }
+}
+
+Future<void> once_user(Once o, Atomic<int> runs, WaitGroup wg) {
+    defer wg.done();
+    if (o.run(() => { runs.add(1); })) { runs.add(100); }
+}
+
+Future<int> add_up(Atomic<int> total, int n) {
+    for i in 0..n { total.add(1); }
+    return n;
+}
+
+void main() {
+    // mutex: 8 futures, 8000 increments each, none lost
+    Mutex<long> m = Mutex<long>::new(0);
+    Atomic<int> a = Atomic<int>::new(0);
+    WaitGroup wg = WaitGroup::new();
+    Future<void>[] keep = [];
+    for i in 0..8 { wg.add(1); keep.push(bump(m, a, wg, 8000)); }
+    wg.wait();
+    print(m.get(), a.load(), wg.pending());
+
+    // lock/unlock by hand, try_lock, get and set
+    Mutex<string[]> log = Mutex<string[]>::new([]);
+    WaitGroup wg2 = WaitGroup::new();
+    for t in ["a", "b", "c", "d"] { wg2.add(1); keep.push(hold(log, t, wg2)); }
+    wg2.wait();
+    string[] entries = log.get();
+    print(entries.len);
+    for i in 0..4 { assert(entries[2 * i] == entries[2 * i + 1], "writes under one lock stay together"); }
+    log.lock();
+    print(log.try_lock());
+    log.unlock();
+    print(log.try_lock());
+    log.unlock();
+    log.set(["x"]);
+    print(log.get(), locked(log, (string[] *p) => (*p).len));
+
+    // rwlock: readers see a value only ever counted up; the writers lose nothing
+    RwLock<long> rw = RwLock<long>::new(0);
+    Atomic<long> seen = Atomic<long>::new(0);
+    WaitGroup wg3 = WaitGroup::new();
+    for i in 0..4 { wg3.add(2); keep.push(reader(rw, seen, wg3)); keep.push(writer(rw, wg3)); }
+    wg3.wait();
+    print(rw.get(), seen.load() >= 0, write_locked(rw, (long *p) => { *p += 1; return *p; }));
+    rw.set(7);
+    rw.read_lock();
+    rw.read_lock();
+    print(rw.get());
+    rw.read_unlock();
+    rw.read_unlock();
+
+    // atomics, one operation at a time
+    Atomic<int> n = Atomic<int>::new(10);
+    print(n.load(), n.add(5), n.sub(3), n.fetch_add(1), n.fetch_sub(2), n.load());
+    print(n.swap(40), n.fetch_and(12), n.fetch_or(3), n.fetch_xor(5), n.load());
+    n.store(1);
+    print(n.cas(2, 9), n.load(), n.cas(1, 9), n.load(), n.compare_exchange(0, 5), n.compare_exchange(9, 6), n.load());
+    Atomic<u64> big = Atomic<u64>::new(0xffffffffffffffffULL);
+    print(big.add(2), big.load());
+    Atomic<u8> small = Atomic<u8>::new(250);
+    small.add(10);
+    print(small.load());
+    Atomic<bool> flag = Atomic<bool>::new(false);
+    print(flag.cas(false, true), flag.cas(false, true), flag.load(), flag.swap(false), flag.load());
+    Atomic<long> sl = Atomic<long>::new(-5);
+    print(sl.add(2), sl.fetch_sub(1), sl.load());
+
+    // futures that share an Atomic
+    Atomic<int> total = Atomic<int>::new(0);
+    Future<int>[] fs = [];
+    for i in 1..=6 { fs.push(add_up(total, i * 1000)); }
+    int returned = 0;
+    for f in fs { returned += await f; }
+    print(total.load(), returned);
+
+    // once: one run no matter how many ask
+    Once once = Once::new();
+    Atomic<int> runs = Atomic<int>::new(0);
+    WaitGroup wg4 = WaitGroup::new();
+    print(once.done());
+    for i in 0..16 { wg4.add(1); keep.push(once_user(once, runs, wg4)); }
+    wg4.wait();
+    print(once.done(), runs.load(), once.run(() => { runs.add(1000); }), runs.load());
+
+    // a WaitGroup with nothing pending does not block
+    WaitGroup empty = WaitGroup::new();
+    empty.wait();
+    empty.add(2);
+    empty.done();
+    print(empty.pending());
+    empty.done();
+    empty.wait();
+    print("done");
+}

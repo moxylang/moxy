@@ -1,0 +1,37 @@
+// std/synconce.mxy — Once: run something exactly one time, however many threads ask
+//
+//     Once setup = Once::new();
+//     setup.run(() => { load_config(); });   // true for the one call that ran it
+//     setup.done();                          // true once it has finished
+//
+// Calls that arrive while the first is still running wait for it, so when
+// run() returns the work is done. If the closure calls run() on its own
+// Once it waits for itself forever. A Once is a `ref struct`: share it by
+// passing it around.
+#include "std/syncraw.mxy"
+
+ref struct Once {
+    int state;
+    void *raw;
+}
+
+impl Once {
+    static Self new() { return Self{ .state = 0, .raw = mxysync_mutex_new() }; }
+
+    bool done() { return __atomic_load_n(&self.state, __ATOMIC_ACQUIRE) == 1; }
+
+    // runs `f` unless some call already has; true when this call ran it
+    bool run(fn() f) {
+        if (self.done()) return false;
+        mxysync_mutex_lock(self.raw);
+        defer mxysync_mutex_unlock(self.raw);
+        if (self.state == 1) return false;
+        f();
+        __atomic_store_n(&self.state, 1, __ATOMIC_RELEASE);
+        return true;
+    }
+}
+
+impl Drop for Once {
+    void drop() { mxysync_mutex_free(self.raw); }
+}
