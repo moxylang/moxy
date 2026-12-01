@@ -1,0 +1,212 @@
+// std/httpwire.mxy — reading and writing HTTP/1.1 messages (part of std/http; include std/http.mxy)
+//
+// StdHttpIn buffers a connection: heads end at a blank line, bodies are
+// sized by Content-Length, chunked, or (responses only) run to the end of
+// the connection. Every read is bounded by the caller's limits.
+
+struct StdHttpIn {
+    TcpStream conn;
+    string buf;
+}
+
+impl StdHttpIn {
+    // reads what the connection has; false once it has ended
+    Result<bool, NetError> more() {
+        string part = self.conn.read(16384)?;
+        if (part.len == 0) { return Ok(false); }
+        self.buf = self.buf + part;
+        return Ok(true);
+    }
+
+    // the next head (start line and headers, without the blank line), or ""
+    // when the connection ended before its first byte. Blank lines before a
+    // head are skipped, as RFC 9112 allows.
+    Result<string, HttpError> head(int max) {
+        for (;;) {
+            while (self.buf.starts_with("\r\n")) { self.buf = self.buf.slice(2, self.buf.len); }
+            long at = self.buf.find("\r\n\r\n");
+            if (at >= 0) {
+                if (at > max) { return Err(std_http_head_limit(self.buf, max)); }
+                string h = self.buf.slice(0, at);
+                self.buf = self.buf.slice(at + 4, self.buf.len);
+                return Ok(h);
+            }
+            if (self.buf.len > max) { return Err(std_http_head_limit(self.buf, max)); }
+            bool had = self.buf.len > 0;
+            if (!self.more()?) {
+                if (!had) { return Ok(""); }
+                return Err(HttpError::BadMessage("connection closed in the middle of a message"));
+            }
+        }
+    }
+
+    // exactly n bytes
+    Result<string, HttpError> exact(long n) {
+        while (self.buf.len < n) {
+            if (!self.more()?) { return Err(HttpError::BadMessage("connection closed in the middle of a body")); }
+        }
+        string out = self.buf.slice(0, n);
+        self.buf = self.buf.slice(n, self.buf.len);
+        return Ok(out);
+    }
+
+    // one line, without its CRLF
+    Result<string, HttpError> line(int max) {
+        for (;;) {
+            long at = self.buf.find("\r\n");
+            if (at >= 0) {
+                string l = self.buf.slice(0, at);
+                self.buf = self.buf.slice(at + 2, self.buf.len);
+                return Ok(l);
+            }
+            if (self.buf.len > max) { return Err(HttpError::TooLarge("chunk header")); }
+            if (!self.more()?) { return Err(HttpError::BadMessage("connection closed in the middle of a chunk")); }
+        }
+    }
+
+    // a chunked body, decoded; trailers are read and dropped
+    Result<string, HttpError> chunked(long max) {
+        string out = "";
+        for (;;) {
+            string l = self.line(4096)?;
+            long size = std_http_hex(l);
+            if (size < 0) { return Err(HttpError::BadMessage("bad chunk size")); }
+            if (size == 0) {
+                for (;;) {
+                    string trailer = self.line(8192)?;
+                    if (trailer.len == 0) { return Ok(out); }
+                }
+            }
+            if (out.len + size > max) { return Err(HttpError::TooLarge("body")); }
+            string data = self.exact(size)?;
+            string end = self.exact(2)?;
+            if (end != "\r\n") { return Err(HttpError::BadMessage("chunk not followed by CRLF")); }
+            out = out + data;
+        }
+    }
+
+    // everything until the connection ends
+    Result<string, HttpError> rest(long max) {
+        while (self.more()?) {
+            if (self.buf.len > max) { return Err(HttpError::TooLarge("body")); }
+        }
+        string out = self.buf;
+        self.buf = "";
+        return Ok(out);
+    }
+}
+
+// which limit a head too long for `max` broke: the start line, or the headers
+HttpError std_http_head_limit(string buf, int max) {
+    long eol = buf.find("\r\n");
+    if (eol < 0 || eol > max) { return HttpError::TooLarge("request line"); }
+    return HttpError::TooLarge("headers");
+}
+
+// a chunk-size line ("1a3f", maybe with ";ext"), or -1
+long std_http_hex(string l) {
+    long n = 0;
+    long digits = 0;
+    for (long i = 0; i < l.len; i++) {
+        char c = l[i];
+        int d = -1;
+        if (c >= '0' && c <= '9') { d = c - '0'; }
+        else if (c >= 'a' && c <= 'f') { d = c - 'a' + 10; }
+        else if (c >= 'A' && c <= 'F') { d = c - 'A' + 10; }
+        else if (c == ';' || c == ' ' || c == '\t') { break; }
+        else { return -1; }
+        if (digits >= 15) { return -1; }
+        n = n * 16 + d;
+        digits++;
+    }
+    return digits > 0 ? n : -1;
+}
+
+string std_http_hexstr(long n) {
+    if (n == 0) { return "0"; }
+    string digits = "0123456789abcdef";
+    string out = "";
+    while (n > 0) {
+        out = string(digits[(int)(n % 16)]) + out;
+        n = n / 16;
+    }
+    return out;
+}
+
+// a Content-Length value, or -1 when it isn't a plain decimal number
+long std_http_length(string v) {
+    string t = v.trim();
+    if (t.len == 0 || t.len > 15) { return -1; }
+    long n = 0;
+    for (long i = 0; i < t.len; i++) {
+        char c = t[i];
+        if (c < '0' || c > '9') { return -1; }
+        n = n * 10 + (c - '0');
+    }
+    return n;
+}
+
+bool std_http_token(string s) {
+    if (s.len == 0) { return false; }
+    for (long i = 0; i < s.len; i++) {
+        char c = s[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+                  c == '.' || c == '!' || c == '#' || c == '$' || c == '%' || c == '&' || c == '\'' || c == '*' ||
+                  c == '+' || c == '^' || c == '`' || c == '|' || c == '~';
+        if (!ok) { return false; }
+    }
+    return true;
+}
+
+// the header lines of a head, after its start line
+Result<HttpHeader[], HttpError> std_http_headers(string[] lines, int max) {
+    HttpHeader[] out = [];
+    for (long i = 1; i < lines.len; i++) {
+        string l = lines[i];
+        if (l.len > 0 && (l[0] == ' ' || l[0] == '\t')) {
+            return Err(HttpError::BadMessage("folded header line"));
+        }
+        long colon = l.find(":");
+        if (colon <= 0) { return Err(HttpError::BadMessage("header line without a name")); }
+        string name = l.slice(0, colon);
+        if (!std_http_token(name)) { return Err(HttpError::BadMessage("bad header name")); }
+        if (out.len >= max) { return Err(HttpError::TooLarge("headers")); }
+        out.push(HttpHeader{ .name = name, .value = l.slice(colon + 1, l.len).trim() });
+    }
+    return Ok(out);
+}
+
+// a header's value contains this comma-separated token, in any case
+bool std_http_has_token(HttpHeader[] headers, string name, string token) {
+    for h in headers {
+        if (!std_http_ieq(h.name, name)) { continue; }
+        for part in h.value.split(",") {
+            if (std_http_ieq(part.trim(), token)) { return true; }
+        }
+    }
+    return false;
+}
+
+// how the body after this head is sized: -2 chunked, -1 none given, or the Content-Length
+Result<long, HttpError> std_http_body_size(HttpHeader[] headers) {
+    string? te = std_http_find(headers, "Transfer-Encoding");
+    if (te != null) {
+        if (std_http_has_token(headers, "Transfer-Encoding", "chunked")) { return Ok(-2); }
+        return Err(HttpError::BadMessage("unsupported transfer encoding: \(te)"));
+    }
+    long size = -1;
+    for h in headers {
+        if (!std_http_ieq(h.name, "Content-Length")) { continue; }
+        long n = std_http_length(h.value);
+        if (n < 0 || (size >= 0 && n != size)) { return Err(HttpError::BadMessage("bad Content-Length")); }
+        size = n;
+    }
+    return Ok(size);
+}
+
+// the head of a response or a request, ending in the blank line
+string std_http_head_text(string start, HttpHeader[] headers) {
+    string out = start + "\r\n";
+    for h in headers { out = out + h.name + ": " + h.value + "\r\n"; }
+    return out + "\r\n";
+}

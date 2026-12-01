@@ -1,0 +1,3 @@
+ok 100
+connections 100
+threads near the pool size true

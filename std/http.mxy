@@ -1,0 +1,16 @@
+// std/http.mxy — a small HTTP/1.1 server and client over std/net
+//
+// This file is the front door: it includes the parts, so one #include gives
+// all of them.
+//
+//   std/httpmsg.mxy     HttpRequest, HttpResponse, HttpHeader, HttpError, http_reason
+//   std/httpwire.mxy    reading and writing messages, with limits
+//   std/httpserver.mxy  HttpServer, routes, http_serve (a task per connection)
+//   std/httpclient.mxy  http_get, http_post, http_request
+//
+// No TLS, no HTTP/2, no compression.
+#include "std/net.mxy"
+#include "std/httpmsg.mxy"
+#include "std/httpwire.mxy"
+#include "std/httpserver.mxy"
+#include "std/httpclient.mxy"

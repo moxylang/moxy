@@ -1,0 +1,11 @@
+200 hello x=1 text/plain; charset=utf-8
+200 {"id": "42"}
+201 posted body
+a/b/c.txt
+one two three chunked
+404 not found
+405 GET
+200 0 7
+Err(http: unsupported URL: https://example.com/)
+Err(http: unsupported URL: ftp://x)
+connections 8
