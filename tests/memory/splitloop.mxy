@@ -1,0 +1,91 @@
+// `for w in s.split(sep)` walks the pieces without building a list; a piece the
+// body kept no reference to lends its buffer to the next one
+ref struct Holder { string last; }
+
+string[] pieces(string s, string sep) {
+    string[] out = [];
+    for w in s.split(sep) { out.push(w); }
+    return out;
+}
+
+string first_long(string s) {
+    for w in s.split(" ") {
+        if (w.len > 3) { return w; }
+    }
+    return "";
+}
+
+void main() {
+    // kept pieces stay intact while later ones are written
+    string text = "alpha beta gamma beta alpha delta";
+    map[string, int] seen = {};
+    string[] kept = [];
+    Holder h = Holder{ .last = "" };
+    string prev = "";
+    int same = 0;
+    for w in text.split(" ") {
+        if (w == prev) { same++; }
+        prev = w;
+        if (!seen.has(w)) { seen[w] = 0; kept.push(w); }
+        h.last = w;
+    }
+    print("\(kept) \(seen.len) \(prev) \(h.last) \(same)");
+
+    // a short piece after a long one, and a long one after a short one
+    string[] got = [];
+    for i, w in "abcdefghij,x,,yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,z".split(",") {
+        got.push("\(i):\(w):\(w.len)");
+    }
+    print(got.join(" "));
+
+    // the same pieces as split()
+    string[] seps = [" ", ",", "::", "", "xyz"];
+    string[] inputs = ["", " ", "a", "a b", " a  b ", "a::b::::c", "::", "xyzxyz", "a,b,,c,"];
+    for sep in seps {
+        for s in inputs {
+            string[] want = s.split(sep);
+            assert(pieces(s, sep) == want);
+        }
+    }
+
+    // break, continue, and a closure that keeps a piece
+    string found = "";
+    int n = 0;
+    for w in "one two three four".split(" ") {
+        n++;
+        if (w.len == 3) { continue; }
+        found = w;
+        break;
+    }
+    assert(found == "three" && n == 3);
+    assert(first_long("a bb cccc ddddd") == "cccc" && first_long("a b") == "");
+    fn(string) -> string keep = (string x) => x;
+    for w in "p q r".split(" ") {
+        if (w == "q") { keep = (string x) => w + x; }
+    }
+    assert(keep("!") == "q!");
+
+    // the source changing inside the loop does not change the walk
+    string src = "1 2 3";
+    string order = "";
+    for w in src.split(" ") {
+        src = "9 9 9 9";
+        order += w;
+    }
+    assert(order == "123" && src == "9 9 9 9");
+
+    // a loop variable that is changed owns its own copy
+    string all = "";
+    for w in "a b".split(" ") {
+        w = w + w;
+        all += w;
+    }
+    assert(all == "aabb");
+
+    // counting words: the pieces that become keys are the only allocations
+    map[string, int] counts = {};
+    for w in "b a b c b a".split(" ") {
+        counts[w] = counts.get_or(w, 0) + 1;
+    }
+    print("\(counts)");
+}

@@ -164,8 +164,56 @@ static void bind_elem(Sym *s, const char *value, Buf *b, int indent, Loc loc) {
     }
 }
 
+/* `for w in s.split(sep)`: walks the pieces without building the list, and
+   reuses a piece's buffer for the next one when the body kept no reference to it */
+static int is_split_loop(Node *it) {
+    return it->kind == N_CALL && it->builtin == B_STR_SPLIT && it->a && it->a->kind == N_MEMBER && it->list.len == 1;
+}
+
+static void gen_split_loop(Node *n, Buf *b, int indent) {
+    Node *it = n->a;
+    Sym *v1 = n->sym, *v2 = second_var(n);
+    raw_line(b, indent, "{");
+    gscope_push(GS_BLOCK);
+    int in = indent + 1;
+    Ctx c;
+    ctx_init(&c, in);
+    char *src = gen_consume(it->a->a, &c);
+    char *sep = gen_consume(it->list.items[0], &c);
+    put_pre(&c, b, n->loc);
+    char *ss = fresh("s"), *sp = fresh("sep"), *walk = fresh("split"), *w = fresh("w"), *k = v2 ? fresh("k") : NULL;
+    line_at(b, in, n->loc, "mxy_str %s = %s;", ss, src);
+    add_cleanup_var(ss, ty_string, NULL);
+    line_at(b, in, n->loc, "mxy_str %s = %s;", sp, sep);
+    add_cleanup_var(sp, ty_string, NULL);
+    ctx_release(&c, b);
+    ctx_free(&c);
+    line_at(b, in, n->loc, "mxy_split %s = mxy_split_of(%s, %s);", walk, ss, sp);
+    line_at(b, in, n->loc, "mxy_str %s = NULL;", w);
+    add_cleanup_var(w, ty_string, NULL);
+    own_note(it->loc, "splits in place (a piece the loop keeps no reference to lends its buffer to the next)");
+    gscope_push(GS_LOOP);
+    if (v2) line_at(b, in, n->loc, "for (long %s = 0; mxy_split_next(&%s, &%s); %s++) {", k, walk, w, k);
+    else line_at(b, in, n->loc, "while (mxy_split_next(&%s, &%s)) {", walk, w);
+    gscope_push(GS_BLOCK);
+    if (v2) line_at(b, in + 1, n->loc, "long %s = %s;", v1->cname, k);
+    bind_elem(v2 ? v2 : v1, w, b, in + 1, n->loc);
+    Node *body = n->d;
+    if (body->kind == N_BLOCK) gen_block_body(&body->list, b, in + 1);
+    else gen_stmt(body, b, in + 1);
+    gscope_pop(b, in + 1);
+    raw_line(b, in, "}");
+    gscope_pop(b, in);
+    gscope_pop(b, in);
+    raw_line(b, indent, "}");
+}
+
 static void gen_forin(Node *n, Buf *b, int indent) {
     Node *it = n->a;
+    if (is_split_loop(it)) {
+        gen_split_loop(n, b, indent);
+        return;
+    }
     Sym *v1 = n->sym, *v2 = second_var(n);
     raw_line(b, indent, "{");
     gscope_push(GS_BLOCK);

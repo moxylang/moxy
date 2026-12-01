@@ -332,7 +332,14 @@ MXY_FN mxy_list *mxy_str_split(mxy_str s, mxy_str sep) {
         }
         return out;
     }
-    for (int64_t i = 0; i + m <= n;) {
+    if (m == 1 && n) {
+        for (const char *p; (p = (const char *)memchr(s + start, sep[0], (size_t)(n - start)));) {
+            mxy_str part = mxy_str_fromn(s + start, p - (s + start));
+            mxy_list_push(&out, &mxy_vw_str, &part, 1);
+            start = p - s + 1;
+        }
+    }
+    for (int64_t i = start; m > 1 && i + m <= n;) {
         if (memcmp(s + i, sep, (size_t)m) == 0) {
             mxy_str part = mxy_str_fromn(s + start, i - start);
             mxy_list_push(&out, &mxy_vw_str, &part, 1);

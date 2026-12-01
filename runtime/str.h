@@ -156,6 +156,72 @@ MXY_FN mxy_str mxy_str_slice(mxy_str s, int64_t a, int64_t b, const char *loc) {
     return mxy_str_fromn(s + a, b - a);
 }
 
+/* `for w in s.split(sep)` without building the list. Each piece is written
+   into the previous piece's buffer when the loop body kept no reference to it
+   (the buffer is still held only here) and it fits; cap is that buffer's room,
+   known because the walk allocated it. The pieces are the ones mxy_str_split
+   returns */
+typedef struct {
+    mxy_str s;
+    mxy_str sep;
+    int64_t at;
+    int64_t cap;
+    int done;
+} mxy_split;
+
+MXY_INLINE mxy_split mxy_split_of(mxy_str s, mxy_str sep) {
+    mxy_split it = {s, sep, 0, 0, 0};
+    return it;
+}
+
+MXY_FN void mxy_split_piece(mxy_split *it, mxy_str *cur, const char *p, int64_t n) {
+    char *d = (char *)*cur;
+    if (!d || n > it->cap || !mxy_rc_unique(&MXY_STRHDR(d)->rc)) {
+        mxy_str_release(*cur);
+        it->cap = n < 32 ? 32 : n;
+        mxy_strhdr *h = (mxy_strhdr *)mxy_alloc(sizeof(mxy_strhdr) + (size_t)it->cap + 1);
+        h->rc = 1;
+        d = (char *)(h + 1);
+        *cur = d;
+    }
+    if (n) memcpy(d, p, (size_t)n);
+    d[n] = '\0';
+    MXY_STRHDR(d)->len = n;
+}
+
+MXY_FN bool mxy_split_next(mxy_split *it, mxy_str *cur) {
+    if (it->done) return false;
+    int64_t n = mxy_str_len(it->s), m = mxy_str_len(it->sep);
+    const char *s = it->s ? it->s : "";
+    if (m == 0) {
+        if (it->at >= n) {
+            it->done = 1;
+            return false;
+        }
+        mxy_split_piece(it, cur, s + it->at++, 1);
+        return true;
+    }
+    int64_t end = -1;
+    if (m == 1) {
+        const char *p = it->at < n ? (const char *)memchr(s + it->at, it->sep[0], (size_t)(n - it->at)) : NULL;
+        if (p) end = p - s;
+    } else {
+        for (int64_t i = it->at; i + m <= n; i++) {
+            if (memcmp(s + i, it->sep, (size_t)m) == 0) {
+                end = i;
+                break;
+            }
+        }
+    }
+    if (end < 0) {
+        it->done = 1;
+        end = n;
+    }
+    mxy_split_piece(it, cur, s + it->at, end - it->at);
+    it->at = end + m;
+    return true;
+}
+
 MXY_FN int64_t mxy_str_find(mxy_str s, mxy_str sub) {
     if (!s || !sub) return sub && !*sub ? 0 : -1;
     const char *p = strstr(s, sub);
