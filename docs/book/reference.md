@@ -182,7 +182,7 @@ A success value of type `T` or an error of type `E`; `Result<T>` is `Result<T, s
 
 ### `Future<T>`
 
-The handle of an `async` function's call, which runs on the calling thread, or of a `Future<T>` function's call, which runs as a task on the thread pool. `await` gives its `T`. See [Concurrency](#concurrency).
+The handle of an `async` function's call, which runs on the calling thread, of a `Future<T>` function's call or a `spawn` block, which run as tasks on the thread pool, or of a call to an actor. `await` gives its `T`. See [Concurrency](#concurrency).
 
 ### Channels: `chan<T>`
 
@@ -1058,10 +1058,20 @@ int[] doubled = [1, 2, 3].map((int x) => x * 2);
 
 ## Concurrency
 
-Moxy has two kinds of concurrent call, and both return a `Future<T>` that `await` turns into a `T`:
+Moxy has three tools, one per job, and each call that runs later returns a `Future<T>` that `await` turns into a `T`:
 
 - An **`async` function** is for waiting: I/O, timers, channels, coordinating other work. It runs on the thread that calls it, takes turns with the other async calls there, and shares any value with its caller, as in JavaScript, TypeScript or Swift.
-- A **`Future<T>` function** is for parallel CPU work. It runs on a pool of worker threads, so what it is given must be safe to share between threads.
+- An **`actor`** is for state that several tasks use: one value whose fields only its own methods touch, one message at a time, as with an Elixir GenServer or a GCD serial queue. Nothing needs a lock.
+- **Parallel work** is explicit: `parallel for`, `xs.par_map(f)`, `spawn { ... }` and `Future<T>` functions run on a pool of worker threads, so what they are given must be safe to share between threads.
+
+| You want to | Use |
+|---|---|
+| wait for I/O, timers or other work without blocking the thread | `async` functions |
+| keep state (a cache, a connection table, a counter) that many tasks read and change | an `actor` |
+| run a loop's iterations, or a list's elements, on every core | `parallel for`, `par_map` |
+| run one computation in the background and collect it later | `spawn { ... }` or a `Future<T>` function |
+| hand values from one task to another as they are made | a [channel](#channels) |
+| share a structure with fine-grained locking | a [`shared ref struct`](#sharing-between-threads) |
 
 ### Async functions
 
@@ -1099,6 +1109,109 @@ print(await a + await b);              // 7: b finished with 3 lines, a with 4
 - Inside `lock (x) { ... }` (or with a `std/sync` lock held) an async call can't switch away: it runs to its end inside the call, its waits sleeping the thread, and an `await` there on an async call that isn't finished panics, since nothing else on the thread could finish it.
 - Without fibers (targets other than x86_64 and arm64 on macOS, Linux and the BSDs, and Windows; builds with `-DMXY_NO_FIBERS`) the same holds everywhere: an async call runs to its end inside the call, its waits sleep the thread, and its `Future` is done when the call returns, so `await` never waits. The order of the program's output can differ from a build with fibers, and an async call that waits for something its caller does only after the call (a channel `recv` the caller later `send`s to) can't get it: it waits until its timeout, or forever without one.
 
+### Actors
+
+```c
+actor Cache {
+    map[string, string] entries;
+    int misses;
+
+    void put(string k, string v) { self.entries[k] = v; }     // a cast: c.put(...) returns at once
+
+    string? get(string k) {                                   // a call: await c.get(k)
+        if (!self.entries.has(k)) {
+            self.misses += 1;
+            return null;
+        }
+        return self.entries[k];
+    }
+
+    int stats() { return self.misses; }
+}
+
+Cache c = Cache{ .entries = {} };
+c.put("a", "1");
+c.put("b", "2");
+string? a = await c.get("a");
+print(a ?? "none", await c.stats());   // 1 0
+```
+
+An actor is a reference type, declared like a `ref struct` with its methods inside the braces (an `impl Name { ... }` block may add more). It has a mailbox, and runs on the thread pool one message at a time.
+
+- `Name{}` or `Name{ .field = value }` makes one, as with a `ref struct`. There is no constructor; give fields their first values in the literal, or with a first message.
+- From outside the actor, a method call is a message. A `void` method is a **cast**: the call puts the message in the mailbox and returns at once. Any other method is a **call**: it returns a `Future<T>` of the method's result, which `await` waits for (`T x = await c.get(k);`).
+- Messages are handled one at a time, in the order they arrived. The messages one sender sends arrive in the order it sent them, casts and calls alike; messages from different senders interleave in some order.
+- Inside its methods, `self` is the actor itself: its fields are read and written directly, with no lock, and `self.m()` is a plain call, not a message. Nothing else runs on the actor's fields meanwhile.
+- A field can be read or written only by the actor's own methods: `c.misses` anywhere else is a compile error (`field 'misses' of actor Cache is reached only by its own methods`), with a hint to add a method that returns it. The same holds inside a lambda in one of its methods, since the lambda may run on another thread later: call a method there instead. A pattern can't match on an actor's fields either.
+- What a message carries crosses threads, so its arguments and its result follow the [crossing rules](#sharing-between-threads): values, `shared ref struct`s and actors may cross, plain `ref struct`s and slices can't. The values a literal gives the actor's fields cross too. An actor reference itself may go anywhere: into another actor's message, a task, a channel, a `shared ref struct`, a global.
+- The fields themselves may be of any type, plain `ref struct`s included: they never leave the actor except through a message's result, which is checked. A method called only on `self` may take and return anything.
+- A method of an actor can't be `async` or return a `Future`: called from outside, it returns one already. An actor can implement `Drop`, which runs when it is freed, but no other interface, whose methods would be called directly from any thread. `Name::method` can't be used as a function value.
+- `print(c)` shows `actor Cache`; `==` compares identity, as with any `ref struct`. `lock (c)` is an error: an actor needs no lock.
+- Static methods are allowed and are plain functions.
+
+#### Lifetime and cost
+
+- An idle actor is its object and nothing else: no thread, no task. A 16-byte header, a 40-byte mailbox and the fields; a million idle actors with one `long` field took 74 bytes each on arm64 macOS, counting the list that held them.
+- An actor is scheduled onto the pool when its mailbox goes from empty to not empty, as one entry in a worker's queue. The worker that runs it handles messages until none are left, or until 64 of them, when it puts the actor behind the other queued work so a busy actor can't starve the rest.
+- A message is one allocation (its `Future`, its arguments and its result in one block), pushed onto the mailbox with one compare-and-swap.
+- An actor lives while anything references it or while it has messages to handle: dropping the last reference with casts still queued handles them, then runs `Drop` and frees the fields. A message's `Future` holds its actor weakly, so a handle kept after the actor is gone keeps only its memory, not its fields.
+- Messages are never cancelled. Dropping a call's `Future` gives up its result; the message is still handled, since the actor may change its state in it. A call whose result is unused is not a warning.
+- Actor objects are counted with atomics from the start (any thread may send to them), and the cycle collector (`--cycles`) never collects them; it does collect the plain `ref struct` cycles their methods make. A cycle of actors that reference each other strongly is a leak, as with `ref struct`s; make one side `weak`.
+
+#### Waiting inside a message
+
+A method may `await` (or use a channel, a socket, `sleep_ms`). While it waits, its actor stays busy: the next message starts only after this one returns. So a method that changes the fields, waits, and changes them again is never seen half done by another message, and the rule "one message at a time" holds without exceptions. The worker thread isn't held: the waiting message parks with its stack, and the worker runs other actors and tasks meanwhile.
+
+The price is that two actors that await each other can't both go on. When actor A's message awaits a call to B while B's running message awaits a call to A (or any longer cycle), the await that closes the cycle panics instead of waiting forever, naming every await in it:
+
+```
+panic: deadlock: actor Back awaits actor Front at app.mxy:20:16, and actor Front awaits actor Back at app.mxy:10:16
+```
+
+An actor awaiting a call to itself through a reference (`Cache me = self; await me.get(k)`) panics the same way; call `self.get(k)` instead. The panic fails that message like any other (below), which breaks the cycle. Cycles that pass through something other than actor calls (an actor awaiting a `Future` function that awaits the actor, a channel both sides wait on) are not detected and wait forever.
+
+#### Crash isolation
+
+A panic inside a message (a failed `assert`, an index out of range, `x!` on `null`, `panic(...)`, a crossing check) fails that message, not the program:
+
+```c
+actor Parser {
+    int parsed;
+    int parse(string s) {
+        int? n = number(s);
+        self.parsed += 1;
+        return n!;               // panics on "x"
+    }
+}
+
+Parser p = Parser{};
+Result<int> r = await p.parse("x").result();
+print(r.is_err());               // true: r.error() is the panic and its place
+print(await p.parse("12"));      // 12: the actor goes on
+int n = await p.parse("y");      // the panic again, raised here
+```
+
+- The actor goes on with its next message. Its fields keep whatever the failed message left in them: there is no rollback.
+- A call's `Future` fails. `await` on it raises the panic again in the awaiter, with where it happened and where it was awaited:
+
+  ```
+  panic: unwrapped a null int?
+    at app.mxy:5:16
+    in actor Parser's parse(), awaited
+    at app.mxy:13:15
+  ```
+
+  If the awaiter is itself an actor's message, that message fails in turn, and so on up the chain.
+- `f.result()` gives a `Future<Result<T>>` instead: `Ok` with the value, or `Err` with the panic's text and place. It never raises the panic. `int n = await p.parse(s).result()?;` passes the failure on as an error.
+- A cast's panic is printed to standard error once, with where the message was sent, and the program goes on: `panic: ... in actor Parser's parse() sent at app.mxy:20:7; the actor goes on with its next message`. So is a call's, when its `Future` is dropped without being awaited.
+- `all`, `race` and `timeout` over a failed call fail the same way.
+- The failed message is unwound with `longjmp`: `defer`s in the frames it leaves don't run, and what their variables held is never released. Memory a failed message allocated leaks, and C resources it opened stay open; debug builds' leak report says how many panics were caught. A gate opened inside the message is closed.
+- A panic while the message holds a lock (`lock (x) { ... }`, or a `std/sync` lock) still ends the program: the lock can't be given back safely while another thread may be waiting on what it guards half-written. A note says so.
+- A panic in a `Future` function's task or in an async call stays fatal, even when an actor's message started it. So does a memory fault (a C pointer gone wrong, a stack overflow): the program's state can't be trusted after one.
+- Panics outside actors (in `main`, a task, a thread started from C) end the program as before.
+
+Supervisors and restart policies (start a fresh actor when one has failed too often) are for the standard library, later.
+
 ### Parallel work: Future functions
 
 A function that returns `Future<T>` runs as a task on the thread pool when called, and the call returns its handle at once. `await` waits for the task and returns its result.
@@ -1124,7 +1237,35 @@ print(await a + await b);
 - The program exits when `main` returns, whether or not tasks are still running.
 - Programs that use futures, async functions or channels link with `-lpthread` automatically. On Windows they use Win32 threads, SRW locks and condition variables instead; MinGW gcc builds of them are linked with `-static` so the program doesn't need `libwinpthread-1.dll`.
 
-### `all`, `race` and `timeout`
+### Parallel loops and spawn
+
+```c
+long[] steps = [];
+for i in 0..n { steps.push(0); }
+parallel for i in 0..n {
+    steps[i] = collatz(i);               // each index written by its own iteration
+}
+
+int[] squares = xs.par_map((int x) => x * x);      // in order
+
+Future<long> total = spawn { return sum(big); };    // a block on the pool
+print(await total);
+```
+
+- `parallel for i in a..b { body }` (or `a..=b`) runs the body once for each `i`, spread over the pool's workers in chunks, about 32 per worker; idle workers take the next chunk, so uneven iterations balance, and a stop (a panic, a cancel) waits for at most one chunk per worker. The statement ends when every iteration has. The loop variable has the range's type, as in a plain `for`.
+- The body may read anything it captures, which crosses threads under the crossing rules (no plain `ref struct`, no slice, no async call's `Future`). It can't assign a variable from outside (`sum += x` is an error with a hint), write a global, `return` or `break` (`continue` ends the iteration).
+- One write reaches outside: `out[i] = value`, where `out` is a list declared before the loop and `i` is the loop variable itself. Each index belongs to one iteration, so no two threads ever write the same element. The list is made unique (copied, if shared) before the loop and written in place, so the writes land in the caller's variable. The list must already be long enough (an index out of range panics, below); the body can't otherwise use that list, since reading `out[j]` could see another iteration's write half done.
+- `xs.par_map(f)` calls `f` on every element of the list `xs`, on the pool, and returns a new list of the results, in order. The elements and the results cross threads.
+- When the whole loop would take less than about 50 microseconds, it runs on the calling thread alone: the first chunk runs there first and is timed, and the rest are given to the pool only when they are worth waking workers for. A small `par_map` costs about what `map` does.
+- `spawn { ... }` runs the block as a task on the pool and returns a `Future<T>` of the value it `return`s (`Future<void>` without one). What it captures crosses threads; it can't assign variables from outside. Like a `Future` function's task, dropping its `Future` cancels it.
+- A panic in a parallel for's body or in `par_map`'s function stops the loop: chunks not yet started are skipped, and once the running ones end, the panic is raised in the caller with the loop's place (`in a parallel for` and its location). A panic in a `spawn` block fails its `Future`, as a failed actor call does: `await` raises it, `result()` returns it as an `Err`.
+- A cancelled caller stops a parallel loop the same way, between chunks, and `cancelled()` turns true in the chunks that are running; the elements of skipped chunks keep their old values.
+- Iterations allocate on the heap, even when the loop is inside a gate.
+- The calling thread runs chunks too, and waits for the others by parking, like an `await`: a loop inside a task or an actor's message lends its worker to other work meanwhile.
+
+On a 10-core M1 Max under heavy load from other processes (load average 15 to 25), a 1600 x 1000 Mandelbrot with up to 1000 iterations per point took 1061 ms with a plain `for`, 180 to 191 ms with `parallel for` and 184 to 209 ms with `par_map` (release builds, three runs each).
+
+### `all`, `race`, `timeout` and `result`
 
 ```c
 string[] pages = await all([fetch("/a"), fetch("/b")]);   // each result, in order
@@ -1132,8 +1273,9 @@ string first = await race([mirror1(), mirror2()]);       // the first; the other
 string? quick = await fetch("/slow").timeout(100);        // null after 100 ms; fetch is cancelled
 ```
 
+- `f.result()` gives a `Future<Result<T>>`: `Ok` with `f`'s value, or `Err` with the panic that failed it (an actor's call or a `spawn` block, see [Crash isolation](#crash-isolation)), instead of raising that panic in the awaiter. For a `Future<void>` it is a `Future<Result<void>>`.
 - `all(fs)` takes a list or slice of `Future<T>` and gives a `Future<T[]>` of their results in the order given (`Future<void>` for `Future<void>`s). `race(fs)` gives a `Future<T>` of whichever finishes first and cancels the others; `race` of none panics. `f.timeout(ms)` gives a `Future<T?>` that is `f`'s result, or `null` if `f` hasn't finished within `ms` milliseconds, in which case `f` is cancelled (`Future<bool>`, whether it finished, for a `Future<void>`).
-- They work on async calls and pool futures alike, and on a mix. Each is itself an async call: its `Future` stays on the calling thread, and it waits there without running any pool task in place (except `all`, which awaits each in turn).
+- They work on async calls, pool futures and actor calls alike, and on a mix. Each is itself an async call: its `Future` stays on the calling thread, and it waits there without running any pool task in place (except `all`, which awaits each in turn). When one of the futures failed with a caught panic, `all`, `race` (when the failed one finishes first) and `timeout` fail with it.
 - Cancelling a `Future` it was given cancels it however many handles to it exist. The program can still await a race's loser or a timed-out future, and gets what the call returned once cancelled (the zero value of its type for a task that never started).
 - They are found only where the program declares no function of the same name: a program with its own `all` or `race` keeps it. `timeout(ms)` arms of `select` are unrelated.
 
@@ -1151,11 +1293,12 @@ Watch the descriptor (or take the callback) and call `mxy_async_run` on the thre
 
 ### Sharing between threads
 
-Values cross from one thread to another in three ways: as a `Future` function's arguments, as its result, and through a channel. Each crossing is checked when the program compiles.
+Values cross from one thread to another as a `Future` function's arguments and result, through a channel, as an actor message's arguments and result, as what an actor literal hands its fields, and as what a parallel loop, `par_map`'s function or a `spawn` block captures. Each crossing is checked when the program compiles.
 
 - Strings, lists, maps, structs, enums, optionals, `Result`s and closures are values. They cross freely; a list or map changed after crossing is copied first (copy-on-write), so no thread sees another's change.
 - A plain `ref struct` can't cross: its fields are written without any lock. `Future<int> count(Node n)`, `Future<Node> make()`, `chan<Node>(1)`, and a struct or list holding a `Node` are all errors that name the crossing.
 - A `shared ref struct` can cross. Its fields are written, and those holding counted values read, only inside `lock (x) { ... }`, where `x` is a variable holding that object (`self` in a method); [What a lock guards](#what-a-lock-guards) has the exact rule. `atomic` fields need no lock.
+- An [actor](#actors) can cross: its fields are only ever touched by its own messages.
 - A slice (`T[..]`) can't cross: it views storage the sending thread keeps using. Copy it with `.to_list()`.
 - A `shared ref struct` can hold only fields that may cross.
 

@@ -1,0 +1,3 @@
+Node can't be handed to actor Holder (field 'kept'): it is a plain ref struct, which can't cross threads
+Node can't be passed to actor message 'take' (parameter 'n'): it is a plain ref struct, which can't cross threads
+Node can't be returned from actor message 'give': it is a plain ref struct, which can't cross threads

@@ -1,0 +1,5 @@
+panic: assertion failed: x != 77 (left: 77, right: 77)
+  message: no 77s
+  at tests/parallel/panicmap.mxy:3:5
+  in par_map
+  at tests/parallel/panicmap.mxy:10:19

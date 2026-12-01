@@ -66,6 +66,7 @@ struct Type {
     int is_union;
     int is_ref;
     int is_shared; /* shared ref struct: may cross threads, fields written under lock */
+    int is_actor;  /* actor: a ref struct whose fields only its methods touch, one message at a time */
     int simple;   /* Moxy enum without payloads */
     int managed;  /* cached: -1 unknown */
     int id;

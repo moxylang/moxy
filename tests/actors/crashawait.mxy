@@ -1,0 +1,21 @@
+// awaiting a call whose message panicked raises the panic in the awaiter,
+// with both places: where it happened and where it was awaited
+int? parse(string s) {
+    if (s == "12") { return 12; }
+    return null;
+}
+
+actor Parser {
+    int parse(string s) {
+        int? v = parse(s);
+        return v!;
+    }
+}
+
+int main() {
+    Parser p = Parser{};
+    print(await p.parse("12"));
+    int bad = await p.parse("x");
+    print("not reached", bad);
+    return 0;
+}

@@ -162,6 +162,12 @@ void types_prescan(void) {
             types_add(P.toks[i + 1].text);
             continue;
         }
+        /* actor Name { ... } */
+        if (t->kind == T_IDENT && i + 2 < P.len && P.toks[i + 1].kind == T_IDENT && P.toks[i + 2].kind == P_LBRACE &&
+            strcmp(t->text, "actor") == 0) {
+            types_add(P.toks[i + 1].text);
+            continue;
+        }
         if (t->kind == P_AT && i + 1 < P.len && strcmp(P.toks[i + 1].text, "type") == 0) {
             for (int j = i + 2; j < P.len; j++) {
                 Token *u = &P.toks[j];

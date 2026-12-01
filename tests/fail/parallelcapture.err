@@ -1,0 +1,6 @@
+Node can't be captured by a parallel for ('n'): it is a plain ref struct, which can't cross threads
+Node can't be captured by a spawn block ('n'): it is a plain ref struct, which can't cross threads
+Node can't be captured by a lambda passed to future 'par_map' ('n'): it is a plain ref struct, which can't cross threads
+Node can't be read by par_map on another thread: it is a plain ref struct, which can't cross threads
+Node can't be returned from a spawn block: it is a plain ref struct, which can't cross threads
+Future<int> can't be captured by a spawn block ('a'): it is an async call's Future

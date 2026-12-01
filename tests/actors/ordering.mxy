@@ -1,0 +1,25 @@
+// one sender's messages are handled in the order they were sent, casts and
+// calls alike, however many there are
+actor Log {
+    int[] seen;
+    void add(int v) { self.seen.push(v); }
+    int count() { return (int)self.seen.len(); }
+    bool in_order() {
+        for i in 0..self.seen.len() {
+            if (self.seen[i] != i) { return false; }
+        }
+        return true;
+    }
+}
+
+int main() {
+    Log log = Log{ .seen = [] };
+    Future<int>[] counts = [];
+    for i in 0..5000 {
+        log.add(i);
+        if (i % 1000 == 999) { counts.push(log.count()); }
+    }
+    for f in counts { print(await f); }
+    print(await log.in_order());
+    return 0;
+}

@@ -38,6 +38,8 @@ keyword = "auto" | "break" | "case" | "char" | "const" | "continue"
      map Result Future chan select lock gate Ok Err Some None impl interface dyn
      self Self,
      "test" at file scope before a STRING and "{" (2),
+     "actor" at file scope before IDENT "{" (3c), "parallel" before "for" (6),
+     "spawn" before "{" where a primary can start (8),
      "type" after '@', "timeout" in a select arm, and "_" / "default" /
      "else" in patterns.
    "static" before "for" or "if" starts compile-time reflection (6a). *)
@@ -78,6 +80,7 @@ top_item  = DIRECTIVE
           | moxy_enum
           | impl
           | interface
+          | actor
           | [ [ "shared" ] "ref" ] decl_group ;
             (* "ref" only directly before "struct", "shared" only before "ref struct" *)
 
@@ -175,6 +178,23 @@ method     = ";"
                 every method has a block; in an interface a block is a
                 default body and ";" a required method. A method's own
                 type_params are an error. *)
+
+(* ---- 3c. Actors ---------------------------------------------------- *)
+
+(* "actor" starts one at top level or directly inside a namespace, when it
+   is followed by IDENT and "{", and no type is named actor. A member whose
+   declaration reaches a "{" before a ";" (and doesn't start with struct,
+   union or enum) is a method, as in an impl block; every other member is a
+   field, as in a struct body. Inside the block, Self is the actor's type.
+
+     actor Counter {
+         long n;
+         void add(long k) { self.n += k; }   cast: c.add(1) returns at once
+         long get() { return self.n; }       call: await c.get()
+     }                                                                    *)
+
+actor      = "actor" IDENT "{" { ";" | method | field_decl } "}" ;
+field_decl = specifiers [ declarator [ ":" cond_expr ] { "," declarator [ ":" cond_expr ] } ] ";" ;
 
 (* A dyn type: "dyn" followed by the name of an interface the program
    declares (or a standard one), wherever a type can start, unless a
@@ -341,6 +361,7 @@ statement = DIRECTIVE
           | "do" statement "while" "(" expr ")" ";"
           | for_c
           | for_in
+          | parallel_for
           | "switch" "(" expr ")" statement
           | "case" cond_expr [ "..." cond_expr ] ":"     (* GNU case range *)
           | "default" ":"
@@ -388,6 +409,10 @@ local_decl = decl_group ;   (* no function definitions inside functions *)
 for_c     = "for" "(" ( local_decl | [ expr ] ";" ) [ expr ] ";" [ expr ] ")" statement ;
 
 for_in    = "for" IDENT [ "," IDENT ] "in" iterable statement ;
+parallel_for = "parallel" for_in ;
+            (* "parallel" directly before "for", unless a type is named
+               parallel. The iterable must be a range (a..b, a..=b) and the
+               loop has one name *)
             (* no parentheses. With two names the first is the index
                (lists, arrays, strings) or the key (maps). A channel takes
                one name and receives until it is closed and empty. *)
@@ -601,6 +626,7 @@ primary     = INT | FLOAT | CHAR | STRING { STRING }
             | list_lit
             | brace_init
             | lambda
+            | "spawn" block                           (* a Future of the block's return value *)
             | "(" type_name ")" brace_init            (* compound literal *)
             | "(" expr ")"
             | type_path brace_init                    (* struct literal *)

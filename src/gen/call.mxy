@@ -160,6 +160,7 @@ static CExpr gen_list_method(Node *n, Node *recv, Ctx *c) {
     NodeList *a = &n->list;
     int move = 0;
     switch (n->builtin) {
+    case B_LIST_PAR_MAP: return gen_par_map(n, recv, c);
     case B_LIST_LEN: return bor(xfmt("mxy_list_len(%s)", gen_borrow(recv, c)));
     case B_LIST_IS_EMPTY: return bor(xfmt("(mxy_list_len(%s) == 0)", gen_borrow(recv, c)));
     case B_LIST_PUSH: {

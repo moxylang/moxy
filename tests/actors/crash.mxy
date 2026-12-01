@@ -1,0 +1,38 @@
+// a panic in a message fails that message only: the actor keeps its fields as
+// the message left them and handles the next one
+actor Box {
+    int[] xs;
+    int hits;
+
+    int at(int i) {
+        self.hits += 1;
+        return self.xs[i];
+    }
+
+    void boom(string why) {
+        self.hits += 1;
+        panic(why);
+    }
+
+    void check(int v) {
+        assert(v < 3, "too big");
+        self.hits += 1;
+    }
+
+    int count() { return self.hits; }
+}
+
+int main() {
+    Box b = Box{ .xs = [10, 20, 30] };
+    print(await b.at(1));
+    Result<int> r = await b.at(7).result();
+    print(r.is_err());
+    print(r.error());
+    b.boom("cast failed");
+    b.check(1);
+    b.check(5);
+    print(await b.count());
+    Result<int> ok = await b.at(2).result();
+    print(ok.unwrap());
+    return 0;
+}

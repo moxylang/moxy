@@ -1,0 +1,4 @@
+panic: spawned and failed
+  at tests/parallel/panicspawn.mxy:10:29
+  in a spawn block, awaited
+  at tests/parallel/panicspawn.mxy:11:11

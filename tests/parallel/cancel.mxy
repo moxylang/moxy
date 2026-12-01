@@ -1,0 +1,31 @@
+#include "std/time.mxy"
+
+// a parallel for in a task that is cancelled stops between chunks: the chunks
+// running finish, the rest never start, and cancelled() turns true in them
+shared ref struct Progress {
+    atomic long done;
+}
+
+Future<void> crunch(Progress p, int n) {
+    parallel for i in 0..n {
+        long t = 0;
+        for k in 0..2000 { t += k ^ i; }
+        if (t != -1) { p.done += 1; }
+    }
+}
+
+void start_and_drop(Progress p) {
+    Future<void> f = crunch(p, 2000000);
+    sleep_ms(50);
+} // f goes here: crunch is cancelled
+
+int main() {
+    Progress p = Progress{};
+    start_and_drop(p);
+    sleep_ms(1000);
+    long a = p.done;
+    sleep_ms(1000);
+    long b = p.done;
+    print(a > 0, a == b, b < 2000000);
+    return 0;
+}

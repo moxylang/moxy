@@ -1,0 +1,17 @@
+// what a message carries crosses threads: plain ref structs can't
+ref struct Node { int v; }
+
+actor Holder {
+    Node? kept;
+    void take(Node n) { self.kept = n; }
+    Node give() { return Node{ .v = 1 }; }
+    void local(Node n) { print(n.v); }
+    void use_local() { self.local(Node{ .v = 2 }); }
+}
+
+void main() {
+    Node n = Node{ .v = 3 };
+    Holder h = Holder{ .kept = n };
+    h.take(n);
+    Future<Node> f = h.give();
+}

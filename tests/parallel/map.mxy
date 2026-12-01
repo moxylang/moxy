@@ -1,0 +1,27 @@
+// par_map: each element through the function, in order, into a new list
+struct Point {
+    int x;
+    int y;
+}
+
+int main() {
+    int[] xs = [];
+    for i in 0..100000 { xs.push(i); }
+    long[] sq = xs.par_map((int x) => (long)x * x);
+    long sum = 0;
+    for v in sq { sum += v; }
+    print(sq.len(), sq[99999], sum);
+
+    string[] words = ["alpha", "beta", "gamma"];
+    string suffix = "!";
+    print(words.par_map((string w) => w.upper() + suffix));
+    print(words);
+
+    Point[] ps = [Point{ .x = 1, .y = 2 }, Point{ .x = 3, .y = 4 }];
+    int[] sums = ps.par_map((Point p) => p.x + p.y);
+    print(sums);
+
+    int[] none = [];
+    print(none.par_map((int x) => x + 1));
+    return 0;
+}

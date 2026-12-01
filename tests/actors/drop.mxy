@@ -1,0 +1,24 @@
+// an actor lives while it is referenced or has messages waiting: dropping the
+// last reference with casts still queued handles them first, then runs Drop
+actor Worker {
+    chan<long> done;
+    long sum;
+    void add(long v) { self.sum += v; }
+}
+
+impl Drop for Worker {
+    void drop() { self.done.send(self.sum); }
+}
+
+void start(chan<long> done) {
+    Worker w = Worker{ .done = done };
+    for i in 1..=100 { w.add(i); }
+} // w goes here, with up to 100 messages still queued
+
+int main() {
+    chan<long> done = chan<long>(1);
+    start(done);
+    long? got = done.recv();
+    print(got ?? -1);
+    return 0;
+}

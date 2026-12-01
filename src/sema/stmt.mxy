@@ -158,6 +158,10 @@ static void loop_var(const char *name, Type *t, Node *n, int which) {
 }
 
 static void check_forin(Node *n) {
+    if (n->op == FORIN_PARALLEL) {
+        check_parallel_for(n);
+        return;
+    }
     scope_push(SC_BLOCK);
     Node *it = n->a;
     if (it->kind == N_RANGE) {
@@ -165,6 +169,7 @@ static void check_forin(Node *n) {
         it->type = t;
         if (n->name2) diag_error(n->loc, "a range loop has one variable");
         loop_var(n->name, t, n, 1);
+        if (n->op == FORIN_CHUNK) cur_fn->par_index = n->sym;
     } else {
         Type *t = check_expr(&n->a, NULL);
         Type *u = type_unqual(t);
@@ -225,6 +230,12 @@ static void check_forin(Node *n) {
 
 static void check_return(Node *n) {
     if (cur_fn->in_defer) diag_error(n->loc, "return is not allowed inside defer");
+    if (cur_fn->par == PAR_FOR) {
+        diag_error(n->loc, "return can't leave a parallel for: its iterations run at once, on several threads");
+        diag_hint("use continue to end this iteration");
+        if (n->a) check_expr(&n->a, NULL);
+        return;
+    }
     if (cur_fn->is_lambda && cur_fn->infer_ret && !cur_fn->ret) {
         if (!n->a) {
             cur_fn->ret = ty_void;
@@ -391,6 +402,10 @@ static void check_stmt_in(Node *n) {
     case N_BREAK:
         if (cur_fn->in_defer) diag_error(n->loc, "break is not allowed inside defer");
         else if (!cur_fn->loops && !cur_fn->switches) diag_error(n->loc, "break outside of a loop or switch");
+        else if (cur_fn->par == PAR_FOR && cur_fn->loops == 1 && !cur_fn->switches) {
+            diag_error(n->loc, "break can't stop a parallel for: its iterations run at once, on several threads");
+            diag_hint("use continue to end this iteration");
+        }
         break;
     case N_CONTINUE:
         if (cur_fn->in_defer) diag_error(n->loc, "continue is not allowed inside defer");

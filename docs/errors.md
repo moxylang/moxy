@@ -345,6 +345,35 @@ Values that cross into a task, out of one or through a channel must be safe to s
 | `lock needs an object, found an optional; check it for null first` | `lock (x)` where `x` is a `T?` that isn't narrowed |
 | `'<x>' can't be assigned inside lock (<x>) { ... }` | the block would unlock a different object than it locked |
 
+### Actors
+
+| Message | Cause and fix |
+|---|---|
+| `field '<f>' of actor <A> is reached only by its own methods` (+ help: add a method that returns it) | reading or writing an actor's field anywhere but in its own methods: from outside, through another actor of the same type, or inside a lambda in one of its methods (which may run elsewhere, later). Add a method and await it |
+| `<type> can't be passed to actor message '<m>' (parameter '<p>'): it is a plain ref struct, which can't cross threads` | a message's argument is or holds a plain `ref struct` (or a slice, or an async call's `Future`). Calls on `self` inside the actor's own methods aren't messages and may pass anything |
+| `<type> can't be returned from actor message '<m>': ...` | a method called from outside returns a plain `ref struct` (or a type holding one) |
+| `<type> can't be handed to actor <A> (field '<f>'): ...` (+ help: make the field optional, leave it out here, and set it in a method) | an actor literal giving a field a value that can't cross threads |
+| `a method of actor <A> can't be async: called from outside, it is a message already` | drop `async`; callers get a `Future<T>` already |
+| `a method of actor <A> can't return a Future: called from outside, it returns one already` | return the value itself |
+| `actor <A> can't implement <I>: its methods would be called directly, from any thread` | an `impl Iface for A`; only `Drop` is allowed |
+| `<A>::<m> is a message of actor <A>; it can't be used as a function` | taking a method as a function value; wrap it in a lambda that sends it |
+| `a pattern cannot read the fields of actor <A>` | a struct pattern on an actor |
+| `lock needs a shared ref struct, found <A>` (+ help: an actor needs no lock) | `lock (a)` on an actor |
+
+### Parallel loops and spawn
+
+| Message | Cause and fix |
+|---|---|
+| `<type> can't be captured by a parallel for ('<name>'): ...`, `... by a spawn block ('<name>')`, `... by a lambda passed to future 'par_map' ('<name>')` | the body reads a plain `ref struct` (or a slice, or an async call's `Future`) from outside |
+| `<type> can't be read by par_map on another thread: ...`, `<type> can't be returned by par_map's function on another thread: ...` | `par_map` over, or producing, a list whose elements can't cross threads |
+| `<type> can't be returned from a spawn block: ...` | the block returns a plain `ref struct` |
+| `cannot modify '<x>' inside a parallel for; its body runs on several threads at once` (+ help) | assigning a variable from outside, a global, or a list other than by the loop variable (`out[j] = ...`); write results into a list by index (`out[i] = ...`) or use `par_map` |
+| `'<x>' is written by index in this parallel for, so its body can't otherwise use it` | the body both writes `out[i]` and reads `out` (another iteration may be writing it) |
+| `cannot modify '<x>' inside a spawn block; it runs on another thread, with a copy` | return the value instead and await it |
+| `return can't leave a parallel for: its iterations run at once, on several threads`, `break can't stop a parallel for: ...` | use `continue` to end an iteration |
+| `parallel for runs over a range of integers: parallel for i in 0..n { ... }` | `parallel for x in xs`; loop over the indices, or use `par_map` |
+| `par_map needs a function that returns a value` | |
+
 ## Lint warnings
 
 `moxy lint` (and the matching `moxyfmt.yaml` settings) adds:
@@ -400,6 +429,21 @@ panic: index 10 out of range for list of length 3
 | `` entered an arena that a `gate (...)` block already has open `` | a second `gate (a)` block of the same arena opened while one was open (nested, in another task, or on another thread); one block of an arena at a time |
 | `` reset an arena inside a `gate (...)` block of it ``, `freed an arena inside ...` | `reset()` or `free()` would give back the memory of the block that is running; call it after the block |
 | `<message>` | `panic("message")` |
+| `deadlock: actor <A> awaits actor <B> at <loc>, and actor <B> awaits actor <A> at <loc>` | actors whose running messages await each other (any cycle; every await is named). Caught like any panic in an actor message: the awaiting message fails |
+| `deadlock: actor <A> awaits a message to itself, which can't start until this one ends; call the method on self instead` | an actor's message awaited a call to the same actor through a reference other than `self` |
+| `message to a null actor` | a method call on an actor reference that is null (an unset `A?` unwrapped by C code) |
+| `<message>` (+ `in actor <A>'s <m>(), awaited`, `at <loc>`) | the panic of an actor's call or a `spawn` block, raised again where its `Future` was awaited; the first `at` is where it happened |
+| `<message>` (+ `in a parallel for` or `in par_map`, `at <loc>`) | a panic in a parallel loop's body, raised in its caller after the loop |
+
+Inside an actor's message, a `spawn` block, or a chunk of a parallel loop, a panic is caught at that boundary instead of ending the program; see [Crash isolation](book/reference.md#crash-isolation). When a cast's message panics, or a call's whose `Future` nobody awaits, it is printed and the program goes on:
+
+```
+panic: unknown word 'cat'
+  at src/main.mxy:44:30
+  in actor WordStore's strict() sent at src/main.mxy:70:11; the actor goes on with its next message
+```
+
+A panic while holding a lock is still fatal there, and adds the line `note: this panic happened while holding a lock, so it ends the program even inside an actor message, a spawn block or a parallel loop`.
 
 In debug builds a program whose `main` returns with `ref struct` objects still alive lists them on stderr, grouped by where they were made, and `moxy test` fails the test:
 
@@ -407,6 +451,8 @@ In debug builds a program whose `main` returns with `ref struct` objects still a
 leak: 3 Node objects still alive, allocated at src/main.mxy:12
   = help: objects that hold each other strongly are never freed; make the back-pointer weak or unowned (MOXY_LEAKS=0 turns this report off)
 ```
+
+When panics were caught (in actor messages, spawn blocks or parallel loops), the report adds `= note: <n> panics were caught ...; what their unwound frames held was never released and may be listed here`.
 
 A failed assertion prints the condition (or your message) and exits with code 1:
 

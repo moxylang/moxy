@@ -1,0 +1,15 @@
+// `actor` is a word only before a name and a brace at file scope: C code that
+// uses it as an identifier still compiles
+typedef struct {
+    int actor;
+} Role;
+
+int actor(int x) { return x + 1; }
+
+int main() {
+    int parallel = 2;
+    int spawn = 3;
+    Role r = { .actor = 4 };
+    print(actor(parallel + spawn + r.actor));
+    return 0;
+}

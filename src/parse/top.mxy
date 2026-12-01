@@ -238,6 +238,13 @@ static void parse_top_one(NodeList *out, const char *ns) {
         add_decl(out, parse_interface(), ns, start);
         return;
     }
+    if (actor_ahead()) {
+        NodeList two = {0};
+        parse_actor(&two);
+        for (int i = 0; i < two.len; i++) add_decl(out, two.items[i], ns, start);
+        free(two.items);
+        return;
+    }
     int is_ref = 0, is_shared = 0;
     if (at_word("shared") && word_at(1, "ref") && peek_at(2)->kind == K_STRUCT) {
         next();

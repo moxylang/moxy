@@ -1,0 +1,3 @@
+panic: int failed
+  at tests/actors/results.mxy:5:9
+  in actor Risky's fail_int() sent at tests/actors/results.mxy:33:31; the actor goes on with its next message

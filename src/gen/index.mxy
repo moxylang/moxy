@@ -276,6 +276,17 @@ void gen_main_wrapper(void);
 char *capture_ref(Sym *s);
 void need_proto(Sym *s);
 
+/* actor.mxy: actor messages */
+void gen_actor_glue(Node *fn);
+CExpr gen_actor_send(Node *n, Ctx *c);
+void actor_lit_share(Type *u, const char *o, Ctx *c);
+
+/* par.mxy: parallel for, par_map, spawn */
+void gen_parallel_for(Node *n, Buf *b, int indent);
+CExpr gen_spawn(Node *n, Ctx *c);
+CExpr gen_par_map(Node *n, Node *recv, Ctx *c);
+int par_out_capture(Node *lam, Sym *s);
+
 /* method.mxy */
 CExpr gen_method_call(Node *n, Ctx *c);
 CExpr gen_std_call(Node *n, Ctx *c);
@@ -317,6 +328,7 @@ CExpr gen_dyn_call(Node *n, Ctx *c);
 CExpr gen_to_dyn(Node *n, Ctx *c);
 void dyn_gen_reset(void);
 
+#include "actor.mxy"
 #include "arith.mxy"
 #include "atomic.mxy"
 #include "assert.mxy"
@@ -342,6 +354,7 @@ void dyn_gen_reset(void);
 #include "opt.mxy"
 #include "out.mxy"
 #include "own.mxy"
+#include "par.mxy"
 #include "reuse.mxy"
 #include "slice.mxy"
 #include "select.mxy"

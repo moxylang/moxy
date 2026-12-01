@@ -23,6 +23,14 @@ CExpr gen_combine(Node *n, Ctx *c) {
 CExpr gen_future_method(Node *n, Node *recv, Ctx *c) {
     Type *elem = type_unqual(recv->type)->base;
     char *f = gen_borrow(recv, c);
+    if (n->builtin == B_FUT_RESULT) {
+        /* f.result(): a Result<T> with f's caught panic as its Err (runtime/future.h) */
+        Type *rt = type_unqual(n->type)->base;
+        char *R = ctype(rt);
+        char *val = type_unqual(elem)->kind == TY_VOID ? xstrdup("0") : xfmt("(int64_t)offsetof(%s, val)", R);
+        return own(xfmt("mxy_future_result(%s, %s, %s, (int64_t)offsetof(%s, ok), %s, (int64_t)offsetof(%s, err), %s)", f,
+                        vw_of(elem), vw_of(rt), R, val, R, loc_lit(n->loc)));
+    }
     char *ms = gen_value(n->list.items[0], c);
     Type *rt = type_unqual(n->type)->base;
     char *tag, *val;

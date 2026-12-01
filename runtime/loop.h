@@ -39,6 +39,8 @@ static MXY_TLS int64_t mxy_async_live;
 /* runs an async call's body to its end, then wakes whoever awaits it */
 MXY_FN void mxy_async_exec(mxy_future *f) {
     mxy_future *outer = mxy_cur_task;
+    void *catching = mxy_catching;
+    mxy_catching = NULL; /* a panic in an async call is fatal, even one an actor made */
     mxy_cur_task = f;
     __atomic_store_n(&f->runner, mxy_parker_self(), __ATOMIC_SEQ_CST);
 #ifdef MXY_GATES
@@ -52,6 +54,7 @@ MXY_FN void mxy_async_exec(mxy_future *f) {
 #endif
     mxy_task_drop_args(f);
     mxy_cur_task = outer;
+    mxy_catching = catching;
     mxy_lock *l = mxy_task_stripe(f);
     mxy_lock_take(l);
     __atomic_store_n(&f->state, MXY_TASK_DONE, __ATOMIC_RELEASE);

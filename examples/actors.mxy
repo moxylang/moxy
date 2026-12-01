@@ -1,0 +1,87 @@
+// actors for state, parallel helpers for CPU work
+// Run with: moxy run examples/actors.mxy
+//
+// A word-count service in the shape of an Elixir GenServer: one actor owns
+// the counts and the cache, every caller talks to it with messages, and no
+// field needs a lock. The counting itself is spread over the pool.
+
+// one message at a time: methods read and write the fields directly
+actor WordStore {
+    map[string, int] counts;
+    map[string, string[]] cache;
+    int requests;
+
+    // void: a cast. The caller goes on at once; messages stay in order
+    void add(string word, int n) {
+        self.counts[word] = self.counts.get_or(word, 0) + n;
+    }
+
+    // a value: a call. The caller gets a Future and awaits it
+    int count(string word) {
+        self.requests += 1;
+        return self.counts.get_or(word, 0);
+    }
+
+    // a cached computation; calls on self are plain calls
+    string[] top(int k) {
+        string key = "top \(k)";
+        if (self.cache.has(key)) { return self.cache[key]; }
+        string[] words = self.counts.keys();
+        words.sort();
+        string[] best = [];
+        for w in words {
+            if (self.count(w) >= k) { best.push(w); }
+        }
+        self.cache[key] = best;
+        return best;
+    }
+
+    // a panic fails this message only: its caller gets the error, and the
+    // store goes on serving with its fields as they were
+    int strict(string word) {
+        int n = self.counts.get_or(word, -1);
+        if (n < 0) { panic("unknown word '\(word)'"); }
+        return n;
+    }
+}
+
+// CPU work: score each line of a long document on the pool
+int score(string line) {
+    int s = 0;
+    for c in line { s = (s * 31 + c) % 1000003; }
+    return s;
+}
+
+int main() {
+    WordStore store = WordStore{ .counts = {}, .cache = {} };
+    string text = "the quick brown fox jumps over the lazy dog the end";
+    for w in text.split(" ") { store.add(w, 1); }
+
+    print("the:", await store.count("the"));
+    print("at least 1:", await store.top(1));
+
+    Result<int> missing = await store.strict("cat").result();
+    print("strict cat failed:", missing.is_err());
+    print("fox still there:", await store.count("fox"));
+
+    // parallel map: one result per line, in order
+    string[] lines = [];
+    for i in 0..2000 { lines.push("line \(i): \(text)"); }
+    int[] scores = lines.par_map((string l) => score(l));
+    print("scored", scores.len(), "lines; first", scores[0]);
+
+    // parallel for: results written by index into a list made before the loop
+    long[] squares = [];
+    for i in 0..1000 { squares.push(0); }
+    parallel for i in 0..1000 { squares[i] = (long)i * i; }
+    print("squares[999] =", squares[999]);
+
+    // spawn: one block on the pool, its value awaited later
+    Future<int> total = spawn {
+        int t = 0;
+        for s in scores { t = (t + s) % 1000003; }
+        return t;
+    };
+    print("checksum", await total);
+    return 0;
+}

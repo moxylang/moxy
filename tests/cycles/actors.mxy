@@ -1,0 +1,36 @@
+// the cycle collector with actors: cycles an actor's messages make are its
+// worker's garbage, found by that worker's collections. The actor itself is
+// shared from the start (any thread may send to it), so it is never collected
+#include "std/cycles.mxy"
+
+int freed = 0;
+
+ref struct Node { int id; Node? next; }
+
+impl Drop for Node {
+    void drop() { freed++; }
+}
+
+actor Maker {
+    int made;
+
+    void churn(int n) {
+        for i in 0..n {
+            Node a = Node{ .id = i };
+            Node b = Node{ .id = i + 1, .next = a };
+            a.next = b;
+        }
+        self.made += n;
+    }
+
+    long collect() { return cycles::collect(); }
+
+    int count() { return self.made; }
+}
+
+void main() {
+    Maker m = Maker{};
+    for i in 0..4 { m.churn(1000); }
+    await m.collect();
+    print(await m.count(), freed);
+}

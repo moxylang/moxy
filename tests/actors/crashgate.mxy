@@ -1,0 +1,29 @@
+// a gate opened inside a failing message is closed as the panic unwinds, so
+// the actor's next messages allocate on the heap as before
+actor Builder {
+    string[] kept;
+
+    int build(int n) {
+        int len = 0;
+        gate {
+            string[] parts = [];
+            for i in 0..n { parts.push("p\(i)"); }
+            if (n > 3) { panic("too many parts: \(n)"); }
+            self.kept.push(parts.join(","));
+            len = (int)parts.len();
+        }
+        return len;
+    }
+
+    string[] all() { return self.kept; }
+}
+
+int main() {
+    Builder b = Builder{ .kept = [] };
+    print(await b.build(2));
+    Result<int> r = await b.build(5).result();
+    print(r.is_err());
+    print(await b.build(3));
+    print(await b.all());
+    return 0;
+}

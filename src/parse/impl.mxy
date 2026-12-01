@@ -98,33 +98,39 @@ static void no_method_tparams(void) {
     }
 }
 
+/* the next declaration of a block as methods: `self` added unless static */
+void method_group(Node *owner, int iface, const char *what) {
+    Loc loc = peek()->loc;
+    no_method_tparams();
+    Node *group = parse_decl_group(1);
+    for (int i = 0; i < group->list.len; i++) {
+        Node *d = group->list.items[i];
+        if (d->kind != N_FUNC) fail(d->loc.line ? d->loc : loc, "%s", what);
+        if (d->tparams.len) fail(d->loc, "methods can't have their own type parameters yet");
+        d->flags |= F_METHOD;
+        if (d->flags & F_STATIC) {
+            d->flags &= ~F_STATIC;
+        } else {
+            d->flags |= F_SELF;
+            ParamList params = {0};
+            vec_push(params, self_param(d->loc));
+            for (int j = 0; j < d->params.len; j++) vec_push(params, d->params.items[j]);
+            d->params = params;
+        }
+        if (!iface && !d->a) fail(d->loc, "method '%s' needs a body", d->name);
+        vec_push(owner->list, d);
+    }
+}
+
+int self_scope_push(TypeParamList *tparams) { return push_self(tparams); }
+
 static void method_list(Node *owner, int iface) {
     expect(P_LBRACE, "'{'");
     while (!at(P_RBRACE)) {
         if (at(T_EOF)) fail(owner->loc, "unterminated %s block", iface ? "interface" : "impl");
         if (accept(P_SEMI)) continue;
-        Loc loc = peek()->loc;
-        no_method_tparams();
-        Node *group = parse_decl_group(1);
-        for (int i = 0; i < group->list.len; i++) {
-            Node *d = group->list.items[i];
-            if (d->kind != N_FUNC)
-                fail(d->loc.line ? d->loc : loc, iface ? "an interface holds method declarations only"
-                                                        : "an impl block holds methods only; fields belong in the type");
-            if (d->tparams.len) fail(d->loc, "methods can't have their own type parameters yet");
-            d->flags |= F_METHOD;
-            if (d->flags & F_STATIC) {
-                d->flags &= ~F_STATIC;
-            } else {
-                d->flags |= F_SELF;
-                ParamList params = {0};
-                vec_push(params, self_param(d->loc));
-                for (int j = 0; j < d->params.len; j++) vec_push(params, d->params.items[j]);
-                d->params = params;
-            }
-            if (!iface && !d->a) fail(d->loc, "method '%s' needs a body", d->name);
-            vec_push(owner->list, d);
-        }
+        method_group(owner, iface, iface ? "an interface holds method declarations only"
+                                         : "an impl block holds methods only; fields belong in the type");
     }
     expect(P_RBRACE, iface ? "'}' to close the interface" : "'}' to close the impl block");
 }

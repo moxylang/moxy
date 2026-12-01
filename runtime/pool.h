@@ -44,6 +44,14 @@ struct mxy_future {
     void (*drop_args)(void *args);
     char *result;
     const void *home;    /* an async call: the thread it belongs to (loop.h); NULL for a pool task */
+    struct mxy_mbox *mbox; /* an actor message: the mailbox it was sent to (actor.h); never cancelled */
+    mxy_future *mnext;   /* the next message in that mailbox */
+    const char *what;    /* what failed, for reports: "actor Counter's get()", "a spawn block" */
+    const char *sent;    /* where a message was sent or a block spawned */
+    char *failed;        /* a caught panic's text and place (catch.h), set before DONE */
+    int catches;         /* runs inside a panic boundary: a spawn block */
+    int reported;        /* the failure was raised in an awaiter or printed */
+    int packed;          /* args live in the same block as the task (an actor message) */
 };
 
 /* Chase-Lev deque. Older rings stay alive: a thief may still be reading one */
@@ -60,6 +68,9 @@ typedef struct {
 } mxy_deque;
 
 #define MXY_STEAL_RETRY ((mxy_future *)1)
+
+MXY_FN char *mxy_caught_run(void (*run)(void *, void *), void *args, void *out);
+MXY_FN MXY_NORETURN void mxy_repanic(const char *failed, const char *what, const char *loc);
 
 MXY_FN mxy_ring *mxy_ring_new(int64_t cap, mxy_ring *prev) {
     mxy_ring *r = (mxy_ring *)mxy_zalloc(sizeof(mxy_ring) + (size_t)cap * sizeof(mxy_future *));
@@ -216,12 +227,35 @@ MXY_FN bool mxy_cancelled(void) {
 MXY_FN void mxy_task_unref(mxy_future *f) {
     if (__atomic_sub_fetch(&f->refs, 1, __ATOMIC_ACQ_REL)) return;
     if (__atomic_load_n(&f->state, __ATOMIC_ACQUIRE) == MXY_TASK_DONE && f->vw->size) mxy_vw_drop(f->vw, f->result);
+    free(f->failed);
+    /* a message keeps its actor's memory while anyone holds it (actor.h) */
+    if (f->mbox) mxy_obj_weak_release((char *)f->mbox - sizeof(mxy_obj));
     free(f);
+}
+
+/* a caught panic nobody will await (a cast, a dropped call or spawn): printed once */
+MXY_FN void mxy_task_report(mxy_future *f) {
+    if (!f->failed || __atomic_exchange_n(&f->reported, 1, __ATOMIC_ACQ_REL)) return;
+    fflush(stdout);
+    fprintf(stderr, "panic: %s\n  in %s%s%s; %s\n", f->failed, f->what ? f->what : "a task", f->sent ? " sent at " : "",
+            f->sent ? f->sent : "", f->mbox ? "the actor goes on with its next message" : "nothing awaited it");
+}
+
+/* the work is over (done, or failed with a caught panic): wakes whoever awaits it */
+MXY_FN void mxy_task_finish(mxy_future *f, char *failed) {
+    f->failed = failed;
+    mxy_lock *l = mxy_task_stripe(f);
+    mxy_lock_take(l);
+    __atomic_store_n(&f->state, MXY_TASK_DONE, __ATOMIC_RELEASE);
+    for (mxy_waiter *w = f->waiters; w; w = w->next) mxy_unpark(w->parker);
+    f->waiters = NULL;
+    mxy_lock_give(l);
+    if (failed && __atomic_load_n(&f->handles, __ATOMIC_ACQUIRE) == 0) mxy_task_report(f);
 }
 
 MXY_FN void mxy_task_drop_args(mxy_future *f) {
     if (f->drop_args) f->drop_args(f->args);
-    free(f->args);
+    if (!f->packed) free(f->args);
     f->args = NULL;
 }
 
@@ -230,32 +264,45 @@ MXY_FN void mxy_task_run(mxy_future *f) {
     mxy_future *outer = mxy_cur_task;
     f->outer = outer;
     mxy_cur_task = f;
+    /* a task run in place by an await inside a boundary has none of its own:
+       a panic there is fatal, as in any task */
+    void *catching = mxy_catching;
+    mxy_catching = NULL;
     __atomic_store_n(&f->runner, mxy_parker_self(), __ATOMIC_SEQ_CST);
 #ifdef MXY_GATES
     /* a task allocates on the heap, even run in place by an await inside a gate */
     mxy_gate_state gates = mxy_gate_leave();
 #endif
-    f->run(f->args, f->result);
+    char *failed = NULL;
+    if (f->catches) failed = mxy_caught_run(f->run, f->args, f->result);
+    else f->run(f->args, f->result);
 #ifdef MXY_GATES
     mxy_gate_resume(gates);
 #endif
     /* the result is read by whoever awaits it, on any thread */
-    if (f->vw->size) mxy_vw_share_as(f->vw, f->result, "returned from a future");
+    if (f->vw->size && !failed) mxy_vw_share_as(f->vw, f->result, "returned from a future");
     if (mxy_ndirty) mxy_globals_share();
     mxy_task_drop_args(f);
     mxy_cur_task = outer;
-    /* waiters unlink themselves under this lock before they return, so
+    mxy_catching = catching;
+    /* waiters unlink themselves under the stripe lock before they return, so
        their nodes stay valid while it is held */
-    mxy_lock *l = mxy_task_stripe(f);
-    mxy_lock_take(l);
-    __atomic_store_n(&f->state, MXY_TASK_DONE, __ATOMIC_RELEASE);
-    for (mxy_waiter *w = f->waiters; w; w = w->next) mxy_unpark(w->parker);
-    f->waiters = NULL;
-    mxy_lock_give(l);
+    mxy_task_finish(f, failed);
 }
 
-/* a queue entry: run it unless an awaiter took it or it was cancelled */
+MXY_FN void mxy_actor_drain(struct mxy_mbox *mb);
+
+/* a queue entry: run it unless an awaiter took it or it was cancelled. An
+   entry with the low bit set is an actor's mailbox with messages waiting */
 MXY_FN void mxy_task_exec(mxy_future *f) {
+    if ((uintptr_t)f & 1) {
+        mxy_actor_drain((struct mxy_mbox *)((uintptr_t)f & ~(uintptr_t)1));
+#ifdef MXY_CYCLES
+        mxy_cycles_collect();
+#endif
+        __atomic_fetch_sub(&mxy_pool.live, 1, __ATOMIC_ACQ_REL);
+        return;
+    }
     int s = MXY_TASK_QUEUED;
     if (__atomic_compare_exchange_n(&f->state, &s, MXY_TASK_RUNNING, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         mxy_task_run(f);
@@ -281,6 +328,7 @@ MXY_FN void mxy_pool_settle(void) {
 }
 
 MXY_FN void mxy_task_cancel(mxy_future *f) {
+    if (f->mbox) return; /* a message is always handled: the actor may change its state in it */
     __atomic_store_n(&f->cancel, 1, __ATOMIC_SEQ_CST);
     int s = MXY_TASK_QUEUED;
     if (__atomic_compare_exchange_n(&f->state, &s, MXY_TASK_SKIPPED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -461,6 +509,18 @@ MXY_FN void mxy_block_begin(void) {
 
 MXY_INLINE void mxy_block_end(void) {
     if (mxy_self_worker && !mxy_on_fiber()) __atomic_fetch_add(&mxy_pool.active, 1, __ATOMIC_SEQ_CST);
+}
+
+/* an entry to run after what is queued already: the shared queue, which every
+   worker reaches only when its own deque is empty */
+MXY_FN void mxy_pool_submit_last(mxy_future *f) {
+    __atomic_fetch_add(&mxy_pool.live, 1, __ATOMIC_ACQ_REL);
+    mxy_queue_push(f);
+    if (__atomic_load_n(&mxy_pool.sleepers, __ATOMIC_SEQ_CST)) {
+        mxy_lock_take(&mxy_pool.lock);
+        mxy_cond_wake_one(&mxy_pool.idle);
+        mxy_lock_give(&mxy_pool.lock);
+    }
 }
 
 MXY_FN void mxy_pool_submit(mxy_future *f) {

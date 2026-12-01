@@ -1,0 +1,35 @@
+// an actor's fields may hold plain ref structs: they never leave it
+ref struct Node {
+    string name;
+    Node[] kids;
+}
+
+actor Tree {
+    Node? root;
+
+    void plant(string name) { self.root = Node{ .name = name, .kids = [] }; }
+
+    void grow(string name) {
+        Node? r = self.root;
+        if (r != null) { r.kids.push(Node{ .name = name, .kids = [] }); }
+    }
+
+    string[] names() {
+        string[] out = [];
+        Node? r = self.root;
+        if (r != null) {
+            out.push(r.name);
+            for k in r.kids { out.push(k.name); }
+        }
+        return out;
+    }
+}
+
+int main() {
+    Tree t = Tree{};
+    t.plant("root");
+    t.grow("a");
+    t.grow("b");
+    print(await t.names());
+    return 0;
+}

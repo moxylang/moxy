@@ -1,0 +1,33 @@
+#include "std/time.mxy"
+
+// a message that waits keeps its actor busy: the next message starts only
+// after it ends, so no other message sees its state half-changed
+Future<int> slow(int v) {
+    sleep_ms(30);
+    return v;
+}
+
+actor Account {
+    string[] steps;
+    long balance;
+
+    long deposit(int v) {
+        self.steps.push("start \(v)");
+        int got = await slow(v);
+        self.balance += got;
+        self.steps.push("end \(v)");
+        return self.balance;
+    }
+
+    string[] log() { return self.steps; }
+}
+
+int main() {
+    Account a = Account{ .steps = [] };
+    Future<long> x = a.deposit(1);
+    Future<long> y = a.deposit(2);
+    print(await y);
+    print(await x);
+    print(await a.log());
+    return 0;
+}

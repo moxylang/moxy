@@ -166,6 +166,11 @@ static void pat_struct(Node *p, Type *t, PatBinds *bs) {
         free(ts);
         return;
     }
+    if (u->is_actor) {
+        diag_error(p->loc, "a pattern cannot read the fields of actor %s", u->name);
+        diag_hint("add a method that returns what to match on, and match on its awaited result");
+        return;
+    }
     if (u->is_shared) {
         diag_error(p->loc, "a pattern cannot read the fields of a shared ref struct");
         diag_hint("read them inside lock (...) { } and match on the values");

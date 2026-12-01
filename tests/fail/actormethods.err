@@ -1,0 +1,5 @@
+a method of actor Svc can't be async: called from outside, it is a message already
+a method of actor Svc can't return a Future: called from outside, it returns one already
+actor Svc can't implement Format: its methods would be called directly, from any thread
+a pattern cannot read the fields of actor Svc
+lock needs a shared ref struct, found Svc

@@ -115,6 +115,7 @@ static void emit_struct(Type *u) {
     open_cond(&b, decl->cond);
     buf_fmt(&b, "%s %s {\n", u->is_union ? "union" : "struct", type_tag(u));
     if (u->is_ref) buf_put(&b, "    mxy_obj __hdr;\n");
+    if (u->is_actor) buf_put(&b, "    mxy_mbox __mbox;\n");
     if (u->is_shared) buf_put(&b, "    struct mxy_olock *__lock;\n");
     emit_fields(&b, decl, 1);
     if (!decl->list.len && !u->is_ref) buf_put(&b, "    char __empty;\n");
@@ -246,10 +247,11 @@ static int ref_cycles(Type *u) { return gopts->cycles && type_may_cycle(u); }
 /* the type descriptor closes a ref struct's helpers, which then join the rest */
 static void ref_descriptor(Type *u, Buf *own) {
     const char *T = u->cname;
-    char *share = gen_shares() ? xfmt("__mxy_sharef_%s", T) : xstrdup("NULL");
+    /* an actor's fields never cross: they stay with its messages */
+    char *share = gen_shares() && !u->is_actor ? xfmt("__mxy_sharef_%s", T) : xstrdup("NULL");
     char *cyc = ref_cycles(u) ? xfmt(", &__mxy_cyc_%s", T) : xstrdup("");
     buf_fmt(own, "static const mxy_type __mxy_type_%s = {__mxy_dropf_%s, __mxy_fmtf_%s, \"%s\", sizeof(%s), MXY_DEBUG, %s, %d%s};\n",
-            T, T, T, u->name, T, share, u->is_shared ? 1 : 0, cyc);
+            T, T, T, u->name, T, share, u->is_shared || u->is_actor ? 1 : 0, cyc);
     free(share);
     free(cyc);
     buf_put(&out.helpers, buf_str(own));
@@ -311,12 +313,18 @@ static void emit_ref_helpers(Type *u) {
     }
     if (u->is_shared) raw_line(b, 1, "mxy_olock_free(o->__lock);");
     buf_put(b, "}\n");
-    if (gen_shares()) ref_share(u, b);
+    if (gen_shares() && !u->is_actor) ref_share(u, b);
     buf_fmt(b, "static void __mxy_fmtf_%s(mxy_buf *b, const void *p) {\n    const %s *x = (const %s *)p;\n    (void)x;\n",
             T, T, T);
     if (u->std[STD_FORMAT]) {
         need_proto(u->std[STD_FORMAT]);
         buf_fmt(b, "    %s((%s *)p, b);\n}\n", u->std[STD_FORMAT]->cname, T);
+        ref_descriptor(u, b);
+        return;
+    }
+    /* an actor's fields belong to its running message, on whatever thread */
+    if (u->is_actor) {
+        buf_fmt(b, "    mxy_buf_puts(b, \"actor %s\");\n}\n", u->name);
         ref_descriptor(u, b);
         return;
     }

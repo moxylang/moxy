@@ -25,6 +25,7 @@ static TypeList rest_params(Type *ft) {
 CExpr gen_method_call(Node *n, Ctx *c) {
     Node *callee = n->a;
     Sym *s = callee->sym;
+    if (n->op == METHOD_MESSAGE) return gen_actor_send(n, c);
     int writes = own_writes(s);
     char *self = receiver(callee->a, n->op, writes, c);
     TypeList rest = rest_params(s->type);

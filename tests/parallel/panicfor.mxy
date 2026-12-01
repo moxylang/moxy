@@ -1,0 +1,12 @@
+// a panic in a parallel for stops the loop and panics the caller once the
+// running chunks end, with both places
+int main() {
+    int[] out = [];
+    for i in 0..1000 { out.push(0); }
+    int[] small = [1, 2, 3];
+    parallel for i in 0..1000 {
+        out[i] = small[i % 4];
+    }
+    print("not reached");
+    return 0;
+}

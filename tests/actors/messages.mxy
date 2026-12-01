@@ -1,0 +1,56 @@
+#include "std/time.mxy"
+
+// a dropped call is still handled; an unused result is no warning; static
+// methods and impl blocks; actor references cross into channels, shared
+// structs, globals and other actors' messages
+actor Counter {
+    long n;
+    long bump() {
+        self.n += 1;
+        return self.n;
+    }
+    long get() { return self.n; }
+    static Counter starting(long n) { return Counter{ .n = n }; }
+}
+
+impl Counter {
+    long doubled() { return self.n * 2; }
+}
+
+shared ref struct Registry {
+    Counter? main;
+}
+
+Counter? global_counter;
+
+actor Relay {
+    void forward(Counter c, int times) {
+        for i in 0..times { c.bump(); }
+    }
+}
+
+int main() {
+    Counter c = Counter::starting(10);
+    c.bump();
+    Future<long> dropped = c.bump();
+    dropped = c.get();
+    print(await dropped);
+    print(await c.doubled());
+
+    chan<Counter> ch = chan<Counter>(1);
+    ch.send(c);
+    Counter? got = ch.recv();
+    print(got! == c);
+
+    Registry r = Registry{ .main = c };
+    Counter? held = null;
+    lock (r) { held = r.main; }
+    print(held! == c);
+
+    global_counter = c;
+    Relay relay = Relay{};
+    relay.forward(global_counter!, 3);
+    sleep_ms(50);
+    print(await c.get());
+    return 0;
+}

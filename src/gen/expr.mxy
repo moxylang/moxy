@@ -237,7 +237,8 @@ static char *hoist_array(Ctx *c, const char *e, Type *t) {
 CExpr gen_ref_lit(Node *n, Type *u, Ctx *c, const char *slot) {
     char *o = fresh("o");
     char *site = site_lit(n->loc);
-    char *alloc = xfmt("(%s *)mxy_obj_new(&__mxy_type_%s, MXY_SITE(%s))", u->cname, u->cname, site);
+    const char *make = u->is_actor ? "mxy_actor_new" : "mxy_obj_new";
+    char *alloc = xfmt("(%s *)%s(&__mxy_type_%s, MXY_SITE(%s))", u->cname, make, u->cname, site);
     /* a shared ref struct is made on the heap, even inside a gate (runtime/arena.h) */
     if (prog.gates && u->is_shared) raw_line(&c->pre, c->indent, "mxy_gate_adopted();");
     if (!slot) raw_line(&c->pre, c->indent, "%s *%s = %s;", u->cname, o, alloc);
@@ -290,7 +291,7 @@ CExpr gen_ref_lit(Node *n, Type *u, Ctx *c, const char *slot) {
         raw_line(&c->pre, c->indent, "mxy_site *%s = MXY_SITE(%s);", s, site);
         raw_line(&c->pre, c->indent, "%s *%s = (%s *)%s(&%s, &__mxy_type_%s, %s);", u->cname, o, u->cname,
                  prog.gates ? "mxy_gate_reuse" : "mxy_obj_reuse", slot, u->cname, s);
-        raw_line(&c->pre, c->indent, "if (!%s) %s = (%s *)mxy_obj_new(&__mxy_type_%s, %s);", o, o, u->cname, u->cname, s);
+        raw_line(&c->pre, c->indent, "if (!%s) %s = (%s *)%s(&__mxy_type_%s, %s);", o, o, u->cname, make, u->cname, s);
         const char *p = buf_str(&sets);
         while (*p) {
             const char *e = strchr(p, '\n');
@@ -299,6 +300,7 @@ CExpr gen_ref_lit(Node *n, Type *u, Ctx *c, const char *slot) {
         }
         buf_free(&sets);
     }
+    if (u->is_actor) actor_lit_share(u, o, c);
     return own(o);
 }
 
@@ -659,6 +661,8 @@ CExpr gen_expr(Node *n, Ctx *c) {
         return gen_await(n, c);
     case N_CHANNEW:
         return gen_chan_new(n, c);
+    case N_SPAWN:
+        return gen_spawn(n, c);
     case N_LAMBDA: {
         int owned = 0;
         char *v = lambda_value(n, c, &owned);

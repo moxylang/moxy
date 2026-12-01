@@ -1,0 +1,4 @@
+panic: index 3 out of range for list of length 3
+  at tests/parallel/panicfor.mxy:8:23
+  in a parallel for
+  at tests/parallel/panicfor.mxy:7:5

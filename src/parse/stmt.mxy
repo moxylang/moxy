@@ -347,6 +347,14 @@ static Node *stmt_inner(void) {
         n->a = at(P_RBRACE) ? mk(N_EMPTY, t->loc) : parse_stmt();
         return n;
     }
+    if (parallel_ahead()) {
+        next();
+        Node *n = parse_for(next());
+        if (n->kind != N_FORIN) fail(t->loc, "parallel for needs a range: parallel for i in 0..n { ... }");
+        n->loc = t->loc;
+        n->op = FORIN_PARALLEL;
+        return n;
+    }
     if (match_ahead()) return parse_match();
     if (select_ahead()) return parse_select();
     if (lock_ahead()) return parse_lock(t);

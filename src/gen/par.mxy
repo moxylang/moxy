@@ -1,0 +1,95 @@
+#include "index.mxy"
+
+/* Parallel work (runtime/par.h). A parallel for's body is a lambda over a
+   chunk of its range (src/sema/par.mxy), handed to mxy_par_for:
+
+     long long __lo3 = 0, __hi4 = n;
+     mxy_par_out(&out, &mxy_vw_long);        a list the body writes by index
+     mxy_fn *__f5 = __mxy_mk7(out, scale);
+     mxy_par_for(__lo3, __hi4, __f5, "a.mxy:4:5");
+     mxy_fn_release(__f5);
+
+   par_map and spawn call their closure through a small function per site
+   that knows its types. */
+
+extern Buf glue;
+static int par_sites;
+
+/* the list behind an `out[i] = ...` of this parallel lambda: its closure
+   borrows it, so the writes land in the caller's list */
+int par_out_capture(Node *lam, Sym *s) {
+    if (!lam || lam->kind != N_LAMBDA) return 0;
+    for (int i = 0; i < lam->list.len; i++)
+        if (lam->list.items[i]->sym == s) return 1;
+    return 0;
+}
+
+void gen_parallel_for(Node *n, Buf *b, int indent) {
+    Node *it = n->a, *lam = n->c;
+    raw_line(b, indent, "{");
+    int in = indent + 1;
+    Ctx c;
+    ctx_init(&c, in);
+    char *start = gen_value(it->a, &c);
+    char *end = gen_value(it->b, &c);
+    char *lo = fresh("lo"), *hi = fresh("hi");
+    put_pre(&c, b, n->loc);
+    line_at(b, in, n->loc, "long long %s = (long long)(%s);", lo, start);
+    line_at(b, in, n->loc, "long long %s = (long long)(%s)%s;", hi, end, (it->flags & F_INCLUSIVE) ? " + 1" : "");
+    ctx_release(&c, b);
+    ctx_free(&c);
+    for (int i = 0; i < lam->list.len; i++) {
+        Sym *s = lam->list.items[i]->sym;
+        int seen = 0;
+        for (int j = 0; j < i; j++)
+            if (lam->list.items[j]->sym == s) seen = 1;
+        if (!seen) raw_line(b, in, "mxy_par_out(&%s, %s);", sym_ref(s), vw_of(type_unqual(s->type)->base));
+    }
+    Ctx fc;
+    ctx_init(&fc, in);
+    int owned = 0;
+    char *f = lambda_value(lam, &fc, &owned);
+    put_pre(&fc, b, n->loc);
+    ctx_free(&fc);
+    char *fv = fresh("f");
+    raw_line(b, in, "mxy_fn *%s = %s;", fv, f);
+    line_at(b, in, n->loc, "mxy_par_for(%s, %s, %s, %s);", lo, hi, fv, loc_lit(n->loc));
+    if (owned) raw_line(b, in, "mxy_fn_release(%s);", fv);
+    raw_line(b, indent, "}");
+}
+
+/* spawn { ... }: the block's closure, run as a task inside a panic boundary */
+CExpr gen_spawn(Node *n, Ctx *c) {
+    Node *lam = n->a;
+    Type *ct = type_unqual(lam->type);
+    Type *ret = type_unqual(n->type)->base;
+    int id = ++par_sites;
+    int owned = 0;
+    char *f = lambda_value(lam, c, &owned);
+    if (!owned) f = xfmt("mxy_fn_retain(%s)", f);
+    char *loc = loc_lit(n->loc);
+    /* the block runs on the heap: a closure made in a gate is copied out first */
+    if (prog.gates) f = xfmt("mxy_fn_keep(%s, NULL, %s)", f, loc);
+    char *sig = xfmt("%s (*)(mxy_fn *)", ctype(type_unqual(ct)->base));
+    buf_fmt(&glue, "static void __mxy_spawn%d(void *a, void *out) {\n    mxy_fn *f = *(mxy_fn **)a;\n", id);
+    if (type_unqual(ret)->kind == TY_VOID) buf_fmt(&glue, "    (void)out;\n    ((%s)f->fn)(f);\n}\n", sig);
+    else buf_fmt(&glue, "    %s = ((%s)f->fn)(f);\n    memcpy(out, &r, sizeof r);\n}\n", cdecl(ret, "r"), sig);
+    return own(xfmt("mxy_spawn(%s, %s, __mxy_spawn%d, %s)", vw_of(ret), f, id, loc));
+}
+
+/* xs.par_map(f) */
+CExpr gen_par_map(Node *n, Node *recv, Ctx *c) {
+    Type *lt = type_unqual(recv->type);
+    Type *elem = lt->base;
+    Type *rt = type_unqual(n->type)->base;
+    char *l = hoist(c, gen_borrow(recv, c), lt, 0);
+    Node *fn = n->list.items[0];
+    char *f = hoist(c, gen_borrow(fn, c), fn->type, 0);
+    int id = ++par_sites;
+    char *sig = xfmt("%s (*)(mxy_fn *, %s)", ctype(rt), ctype(elem));
+    buf_fmt(&glue, "static void __mxy_pmap%d(mxy_fn *f, const void *in, void *out) {\n", id);
+    buf_fmt(&glue, "    %s = ((%s)f->fn)(f, *(%s const *)in);\n    memcpy(out, &r, sizeof r);\n}\n", cdecl(rt, "r"), sig,
+            ctype(elem));
+    return own(xfmt("mxy_par_map(%s, %s, mxy_fn_check(%s, %s), __mxy_pmap%d, %s)", l, vw_of(rt), f, loc_lit(n->loc), id,
+                    loc_lit(n->loc)));
+}

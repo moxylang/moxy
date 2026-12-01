@@ -761,6 +761,7 @@ static Type *check_inner(Node **slot, Type *expected) {
         } else {
             check_init(&n->b, t);
         }
+        check_actor_literal(n, t);
         return t;
     }
     case N_INITLIST:
@@ -787,6 +788,7 @@ static Type *check_inner(Node **slot, Type *expected) {
         return u->base;
     }
     case N_CHANNEW: return check_chan_new(n);
+    case N_SPAWN: return check_spawn(n, expected);
     case N_LAMBDA: return check_lambda(n, expected);
     case N_RANGE:
         diag_error(n->loc, "ranges are only valid in for-in loops");

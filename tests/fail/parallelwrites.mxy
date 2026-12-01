@@ -1,0 +1,29 @@
+// a parallel for's body runs on several threads at once: it writes outer
+// lists only by its loop variable, and nothing else outside
+int counter;
+
+int first(int[] xs) {
+    parallel for i in 0..xs.len() {
+        if (xs[i] == 3) { return i; }
+    }
+    return -1;
+}
+
+void main() {
+    int[] out = [0, 0, 0, 0];
+    long sum = 0;
+    parallel for i in 0..4 {
+        sum += i;
+        counter += 1;
+        out[i] = out[i + 1];
+        if (i == 2) { break; }
+    }
+    parallel for i in 0..4 {
+        int j = i;
+        out[j] = 1;
+    }
+    Future<void> f = spawn { sum = 1; };
+    await f;
+    int[] xs = [1, 2, 3];
+    parallel for x in xs { print(x); }
+}

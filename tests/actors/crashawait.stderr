@@ -1,0 +1,4 @@
+panic: unwrapped a null int?
+  at tests/actors/crashawait.mxy:11:17
+  in actor Parser's parse(), awaited
+  at tests/actors/crashawait.mxy:18:15

@@ -62,6 +62,9 @@ const src = [
   'test "adds" {', // 14
   "int test = test2(test);", // 15
   "  Some(Point{ .x = 0 }) | None if ok => go(),", // 16
+  "actor Counter {", // 17
+  "parallel for i in 0..n { f = spawn { g(); }; }", // 18
+  "int actor = parallel + spawn;", // 19
 ];
 
 has(src, 0, "include", "keyword.control.directive");
@@ -108,6 +111,12 @@ has(src, 14, "test", "keyword.other.test");
 has(src, 14, "adds", "string.quoted.double");
 not(src, 15, "test", "keyword");
 has(src, 16, "if", "keyword.control");
+has(src, 17, "actor", "storage.type.actor");
+has(src, 17, "Counter", "entity.name.type");
+has(src, 18, "parallel", "keyword.control.parallel");
+has(src, 18, "spawn", "keyword.control.spawn");
+not(src, 19, "actor", "storage.type.actor");
+not(src, 19, "parallel", "keyword");
 has(src, 16, "=>", "keyword.operator.arrow");
 not(src, 16, "Point", "comment");
 

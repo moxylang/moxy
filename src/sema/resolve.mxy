@@ -194,6 +194,10 @@ Type *define_struct(Node *decl, const char *typedef_name) {
     t->is_union = (decl->flags & F_UNION) != 0;
     if (decl->flags & F_REF) t->is_ref = 1;
     if (decl->flags & F_SHARED) t->is_shared = 1;
+    if (decl->flags & F_ACTOR) {
+        t->is_actor = 1;
+        prog.threads = 1;
+    }
     if (decl->name) {
         t->name = xstrdup(decl->name);
         if (!t->ctag) t->cname = cname_for(decl->ns, decl->name);

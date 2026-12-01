@@ -1,0 +1,28 @@
+// a panic travels through actors that await each other: each awaiting message
+// fails in turn, and each actor goes on
+actor Inner {
+    int risky(int x) {
+        if (x < 0) { panic("negative: \(x)"); }
+        return x * 2;
+    }
+}
+
+actor Outer {
+    Inner inner;
+    int calls;
+    int relay(int x) {
+        self.calls += 1;
+        return await self.inner.risky(x) + 1;
+    }
+    int count() { return self.calls; }
+}
+
+int main() {
+    Outer o = Outer{ .inner = Inner{} };
+    print(await o.relay(4));
+    Result<int> r = await o.relay(-1).result();
+    print(r.error());
+    print(await o.relay(5));
+    print(await o.count());
+    return 0;
+}

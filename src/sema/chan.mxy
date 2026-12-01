@@ -130,6 +130,7 @@ void check_select(Node *n) {
 void warn_dropped_future(Node *e) {
     Type *u = type_unqual(e->type);
     if (!u || u->kind != TY_FUTURE || e->kind != N_CALL) return;
+    if (e->builtin == B_METHOD && e->op == METHOD_MESSAGE) return; /* a message is handled anyway */
     diag_warn(e->loc, "this Future is dropped at once, which cancels the call");
     if (u->local) diag_hint("keep it (Future<T> f = ...) and await it: an async call whose Future is dropped is cancelled where it first waits");
     else diag_hint("keep it (Future<T> f = ...) and await it, or call a plain function instead");

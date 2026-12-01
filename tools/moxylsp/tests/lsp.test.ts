@@ -361,6 +361,17 @@ try {
     eq(applyEdits(typo, tacts[0].edit.changes[tdoc.uri]).split("\n")[2], "    print(counter);", "the name is replaced");
   }
 
+  // actors: a clean file has no diagnostics; a field read from outside is an error
+  const actor = "actor Counter {\n    long n;\n    long get() { return self.n; }\n}\nvoid main() {\n    Counter c = Counter{};\n    print(await c.get());\n}\n";
+  const adoc = await open(join(dir, "actor.mxy"), actor);
+  eq(adoc.diags, [], "an actor program is clean");
+  const adef = (await request("textDocument/definition", { textDocument: { uri: adoc.uri }, position: at(actor, "get()", 1, 1) })).result;
+  ok(adef && adef.range.start.line === 2, "go to an actor's method from a message", adef);
+  const amark = notes.length;
+  notify("textDocument/didChange", { textDocument: { uri: adoc.uri, version: 2 }, contentChanges: [{ text: actor.replace("await c.get()", "c.n") }] });
+  const afield = await diagnosticsFor(adoc.uri, amark);
+  ok(afield.some((d: any) => d.severity === 1 && /reached only by its own methods/.test(d.message)), "reading an actor's field from outside is an error", afield);
+
   const ring = "ref struct Dir {\n    Dir[] subdirs;\n    Dir up;\n}\nvoid main() {}\n";
   const rdoc = await open(join(dir, "ring.mxy"), ring);
   const cycle = rdoc.diags.find((d: any) => /strong reference cycle/.test(d.message));

@@ -112,7 +112,7 @@ typedef enum {
     N_WHILE,       /* a cond, b body */
     N_DO,          /* a body, b cond */
     N_FOR,         /* a init, b cond, c step, d body (any may be NULL except d); op FOR_MACRO */
-    N_FORIN,       /* name, name2 (optional), a = iterable | N_RANGE, d = body */
+    N_FORIN,       /* name, name2 (optional), a = iterable | N_RANGE, d = body; op FORIN_* */
     N_RETURN,      /* a */
     N_BREAK,
     N_CONTINUE,
@@ -159,6 +159,7 @@ typedef enum {
     N_ERR,         /* a */
     N_AWAIT,       /* a */
     N_CHANNEW,     /* tref = chan<T>, a = capacity | NULL */
+    N_SPAWN,       /* spawn { ... }: a = the block as a lambda with no parameters */
     N_LAMBDA,      /* params, a = body (expr or N_BLOCK), flags F_EXPRBODY */
     N_RANGE,       /* a, b, flags F_INCLUSIVE */
     N_STRUCTLIT,   /* tref, b = N_INITLIST */
@@ -212,7 +213,12 @@ enum {
     F_GATE = 1 << 27,     /* block: the body of `gate { ... }`, whose values come from an arena freed at its end */
     F_ASYNC = 1 << 28,    /* function or lambda: `async`, runs on the calling thread's loop and returns a Future */
     F_INGATE = 1 << 29,   /* function: `T f(...) in gate`, allocates into its caller's gate (src/sema/gate.mxy) */
+    F_ACTOR = 1 << 30,    /* struct: `actor Name { ... }`, a ref struct whose methods are messages */
 };
+
+/* N_FORIN op: FORIN_PARALLEL is `parallel for i in a..b { }`; sema gives it c = the body as a
+   lambda over a chunk (i64 lo, i64 hi), whose own loop is FORIN_CHUNK */
+enum { FORIN_PLAIN, FORIN_PARALLEL, FORIN_CHUNK };
 
 /* patterns (N_PAT op). PK_NAME is a bare name sema resolves into a variant, a constant or a binding.
    PK_CTOR: name = path ("Shape::Circle", "Some", "Ok"), list = payload patterns; sema sets builtin = the

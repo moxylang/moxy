@@ -229,8 +229,8 @@ async User load(Session s, int id) {          // s is a plain ref struct: fine
 
 actor Cache {
     map[string, User] users;
-    void put(string k, User u) { users[k] = u; }      // c.put(...) returns at once
-    User? get(string k) { return users.get(k); }      // await c.get(k)
+    void put(string k, User u) { self.users[k] = u; }      // c.put(...) returns at once
+    User? get(string k) { return self.users.get(k); }      // await c.get(k)
 }
 
 parallel for i in 0..n { out[i] = work(i); }
@@ -243,6 +243,20 @@ Future<int> f = spawn { return heavy(); };
 - An `actor` is a reference type with a mailbox. Calls from outside are messages handled one at a time in arrival order (per sender) on the pool; inside its methods, `self`'s fields are accessed directly. A `void` method is a cast (fire and forget, ordered); any other method returns `Future<T>` (a call). Arguments and results cross threads, so they follow the crossing rules; an actor reference itself may cross. Calls from an actor to itself are direct.
 - A panic inside an actor message is caught at the message boundary: the caller's future fails (awaiting it yields the panic as an error, or re-panics in the awaiter if its type can't carry one) and the actor serves the next message. Memory allocated by the failed message may leak and C resources may stay open; the actor's own fields are left as the message left them. Restarting from a fresh state is a std library concern (supervisors), after 1.0.
 - `await f()?` is `(await f())?`. `all`, `race` and `.timeout(ms)` work on both kinds of future.
+
+### Actors and parallel helpers as built (2026-12-01)
+
+- **Syntax.** `actor Name { fields; methods }` at file scope (or in a namespace); `actor` is contextual (before an identifier and `{`). Methods use `self.field` like any method; `impl Name { ... }` may add more. Construction is a ref struct literal; no `init`. `parallel for i in a..b { }` (ranges only), `xs.par_map(f)`, `spawn { ... }` (an expression; `parallel` and `spawn` are contextual too).
+- **Messages.** A call from anywhere but the actor's own methods is a message; `self.m()` inside one of its methods is a direct call. Inside a lambda in a method, `self.m()` is a message and `self.f` is an error, since the lambda may run elsewhere later. Arguments, results and literal field values follow the crossing rules; checks are at the call site, so a method only ever called on `self` may take plain ref structs.
+- **Reentrancy: none.** A message that awaits keeps its actor busy until it returns (Swift's actors interleave at awaits; Moxy doesn't). This keeps "one message at a time" literally true, at the price of deadlock when actors await each other in a cycle. Such a cycle is detected when the closing await starts (each actor notes which actor its running message awaits, under one global lock taken only by actor-to-actor awaits) and panics with every await's place; awaiting a call to oneself panics at once. Cycles through tasks or channels aren't detected.
+- **Messages are never cancelled.** Dropping a call's Future gives up the result only; the method may change state, so skipping it silently would be worse. Unused call results aren't warned about.
+- **Crash API.** A panic inside a message (panic, assert, bounds, `!` on null, runtime crossing checks) is caught at the message boundary with setjmp/longjmp. `await` re-raises it in the awaiter with both places; `f.result()` gives `Future<Result<T>>` with the panic text as `Err`, never raising. One API, usable with `?`. A cast's failure is printed once; so is a call's that nobody awaits. The design text above said "awaiting it yields the panic as an error … if its type can carry one"; that was dropped: making `Result`-returning methods special would change what a type means depending on where a panic happens.
+- **What a caught panic costs.** Frames between the panic and the boundary are abandoned: no defers, no releases. Leaks are accepted and documented; the debug leak report notes caught panics. Gates opened inside are closed and the drop/share worklists reset before the jump (on the panicking stack, while the gate records still exist). A panic while holding a lock stays fatal (releasing would expose half-written shared state; Rust poisons instead). A panic in a pool task or an async call stays fatal even if an actor started it, as do memory faults.
+- **Lifetime.** The scheduled mailbox holds the actor strongly while messages are pending; a message's Future holds it weakly, so a leaked or kept handle doesn't pin the fields.
+- **Scheduling.** Senders push onto a lock-free stack (one CAS) and count `pending`; the 0-to-1 sender schedules the mailbox as a tagged entry in the pool's deques. The runner reverses the stack into arrival order and handles up to 64 messages before yielding to the shared queue.
+- **Parallel-for writes.** Only `out[i] = v` with `out` a list declared before the loop and `i` the loop variable; no other use of `out` in the body. The list is made unique before the loop and its closure borrows it, so writes land in place. Everything else from outside is read-only. Results that aren't per index go through `par_map` or are combined after the loop.
+- **Parallel cost.** About 32 chunks per worker (fine enough that a panic or cancel waits for little), claimed with an atomic counter. The first chunk runs inline and is timed; under about 50 µs of estimated remaining work no worker is woken. Each chunk runs inside a panic boundary; the first panic stops the loop and is raised in the caller after the running chunks end.
+- **spawn** is a pool task whose body is a closure, run inside a boundary (unlike a `Future` function's task, whose panic stays fatal). Dropping its Future cancels it, as with any task.
 
 ## Pattern matching additions (decided 2026-12-01)
 

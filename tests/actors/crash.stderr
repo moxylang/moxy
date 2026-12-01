@@ -1,0 +1,7 @@
+panic: cast failed
+  at tests/actors/crash.mxy:14:9
+  in actor Box's boom() sent at tests/actors/crash.mxy:31:7; the actor goes on with its next message
+panic: assertion failed: v < 3 (left: 5, right: 3)
+  message: too big
+  at tests/actors/crash.mxy:18:9
+  in actor Box's check() sent at tests/actors/crash.mxy:33:7; the actor goes on with its next message
