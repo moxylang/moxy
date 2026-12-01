@@ -210,6 +210,21 @@ static void array_items(Buf *b, Node *list, Type *t, Ctx *c) {
     buf_putc(b, '}');
 }
 
+static int is_carray(Type *t) {
+    Type *u = type_unqual(t);
+    return u && u->kind == TY_ARRAY;
+}
+
+/* a C array copied out of e before e's storage can change */
+static char *hoist_array(Ctx *c, const char *e, Type *t) {
+    char *name = fresh("t");
+    char *decl = cdecl(t, name);
+    raw_line(&c->pre, c->indent, "%s;", decl);
+    raw_line(&c->pre, c->indent, "memcpy(%s, %s, sizeof %s);", name, e, name);
+    free(decl);
+    return name;
+}
+
 /* a ref struct literal. With `slot` (a variable about to be overwritten) the fields
    are computed first, then the variable's object is reused when it is unique */
 CExpr gen_ref_lit(Node *n, Type *u, Ctx *c, const char *slot) {
@@ -247,8 +262,14 @@ CExpr gen_ref_lit(Node *n, Type *u, Ctx *c, const char *slot) {
         } else {
             char *v = consume(c, gen_init(val, field->type, c), field->type);
             if (is_brace(v)) v = xfmt("(%s)%s", ctype(field->type), v);
-            if (slot) v = hoist(c, v, field->type, 0);
-            line = xfmt("%s->%s = %s;", o, field->name, v);
+            if (is_carray(field->type)) {
+                /* C arrays don't assign: the elements are copied in */
+                if (slot) v = hoist_array(c, v, field->type);
+                line = xfmt("memcpy(%s->%s, %s, sizeof %s->%s);", o, field->name, v, o, field->name);
+            } else {
+                if (slot) v = hoist(c, v, field->type, 0);
+                line = xfmt("%s->%s = %s;", o, field->name, v);
+            }
         }
         if (slot) buf_fmt(&sets, "%s\n", line);
         else raw_line(&c->pre, c->indent, "%s", line);

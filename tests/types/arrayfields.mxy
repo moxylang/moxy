@@ -1,0 +1,39 @@
+// C array fields set from brace lists in struct literals. A ref struct's
+// fields are stored one by one into the new object, and C arrays don't
+// assign, so they are copied in
+ref struct Grid {
+    int cells[3];
+    string tags[2];
+    int k;
+}
+
+ref struct Vec { float v[3]; }
+
+impl Vec {
+    static Self splat(float x) { return Self{ .v = { x, x, x } }; }
+    static Self first(float x) { return Self{ .v = { x } }; }
+}
+
+struct Pair { int arr[2]; string name; }
+
+void main() {
+    Grid g = Grid{ .cells = { 1, 2, 3 }, .tags = { "a", "b" }, .k = 1 };
+    print(g.cells[0], g.cells[2], g.tags[1], g.k);
+
+    // the new fields read the old object, which may be reused for them
+    g = Grid{ .cells = { g.cells[2], g.cells[1], g.cells[0] }, .tags = { g.tags[1], "c" }, .k = 2 };
+    print(g.cells[0], g.cells[2], g.tags[0], g.tags[1], g.k);
+
+    int src[3] = { 7, 8, 9 };
+    Grid h = Grid{ .cells = src };
+    print(h.cells[1], h.k);
+
+    Vec a = Vec::splat(1.5);
+    Vec b = Vec::first(2.5);
+    print(a.v[2], b.v[0], b.v[1]);
+
+    Pair p = Pair{ .arr = { 4, 5 }, .name = "p" };
+    Pair[] ps = [p];
+    ps.push(Pair{ .arr = { 6 }, .name = "q" });
+    print(ps[0].arr[1], ps[1].arr[0], ps[1].arr[1]);
+}
