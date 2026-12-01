@@ -122,6 +122,37 @@ int[][] grid = [[1, 2], [3, 4]];
 
 `int[] xs = [];` is an empty list. `null` is also an empty list. Lists of any type work, including structs, enums, other lists, maps, strings, closures and ref objects.
 
+### Slices: `T[..]`
+
+A view of part of a list, a C array or another slice: a pointer to the first element, a length, and (for a list) a reference to the list, so the elements stay alive as long as the view does. Taking a slice copies nothing.
+
+```c
+int[] xs = [1, 2, 3, 4, 5];
+int[..] mid = xs[1..4];       // [2, 3, 4]
+mid[0] = 20;                  // writes through: xs is [1, 20, 3, 4, 5]
+int buf[64];
+int[..] head = buf[0..n];     // a view of a C array
+string s = "hello"[1..3];     // "el": a string slice is a string
+```
+
+| Range | Elements |
+|---|---|
+| `a[i..j]` | `i` up to, not including, `j` |
+| `a[i..=j]` | `i` through `j` |
+| `a[i..]` | `i` to the end |
+| `a[..j]`, `a[..=j]` | the start up to `j` (or through `j`) |
+| `a[..]` | all of it |
+
+- Bounds are integers, evaluated once. A range outside the value, or one that ends before it starts, panics with the range and its location: `panic: slice 1..4 out of range for list of length 3`. `s[i]` on a slice is bounds-checked like a list.
+- Lists, C arrays and slices (and list literals) are all accepted where a `T[..]` is expected, so one function serves all three: `long sum(int[..] xs)` takes `sum(xs)`, `sum(buf)`, `sum(xs[2..])` and `sum([1, 2])`. Generic functions work the same way: `T first<T>(T[..] xs)` infers `T` from any of them.
+- Writes through a slice of a list reach that list. Slicing a list variable (or field, or element) makes its storage unique first, the same copy-on-write step as `xs[0] = 1`, so a write through the view never shows up in another list that shared the storage. While a slice views a list, a copy of the list (`int[] ys = xs;`, passing it to a function that keeps it) gets storage of its own.
+- Changing the list itself while a slice views it (`xs[0] = 1`, `xs.push(x)`) gives the list new storage; the slice keeps viewing the old elements. Reassigning the list variable does the same: the slice keeps the old list alive.
+- A `T[]` parameter is the caller's value, so slicing it inside the function copies the list first (writes through that slice stay in the function). Declare the parameter `T[..]` to view the caller's elements without a copy. Slices that are only read (printed, compared, iterated, or asked for `len`, `contains` and the like) never copy.
+- A view of a C array holds no reference and follows C lifetime rules: don't keep it after the array goes away. A C array's slice is checked against its declared length; an array of unknown length needs an explicit end (`a[0..n]`) and is checked only against that.
+- Strings are immutable, so `s[i..j]` on a string is a new `string` rather than a view.
+- `==` and `!=` compare elements, also against a list or C array of the same element type (`mid == [2, 3, 4]`). `print` and interpolation show a slice like a list.
+- A slice can't be used as a condition and can't be assigned to as a whole (`xs[1..3] = ys` is an error); assign its elements.
+
 ### Maps: `map[K, V]`
 
 Hash maps that remember insertion order, with value semantics. Keys can be any type with equality: numbers, chars, bools, strings, enums, or structs of those.
@@ -567,7 +598,7 @@ Precedence, highest first:
 
 | Level | Operators | Associativity |
 |---|---|---|
-| postfix | `f(x)` `a[i]` `a.b` `a->b` `x++` `x--` | left |
+| postfix | `f(x)` `a[i]` `a[i..j]` `a.b` `a->b` `x++` `x--` | left |
 | unary | `-` `+` `!` `~` `*` `&` `++x` `--x` `sizeof` `_Alignof` `(T)x` `await` | right |
 | multiplicative | `*` `/` `%` | left |
 | additive | `+` `-` | left |
@@ -585,6 +616,7 @@ Moxy-specific meanings:
 
 - `string + string` concatenates; `s += t` appends.
 - `list + list` concatenates; `xs += ys` appends.
+- `a[i..j]`, `a[i..=j]`, `a[i..]`, `a[..j]` and `a[..]` slice lists, C arrays, slices and strings (see [Slices](#slices-t)).
 - `==` and `!=` compare lists, maps, `Result`s, enums and structs by value, through `eq()` when the type implements `Eq` (see [Standard interfaces](#standard-interfaces)). On `ref struct`s they compare identity unless the type implements `Eq`.
 - `<`, `<=`, `>` and `>=` on a struct or enum call its `cmp()` when it implements `Ord`.
 - `a |> f(b)` means `f(a, b)`, and `a |> f` means `f(a)`.
@@ -632,6 +664,7 @@ for k, v in m { }         // keys and values, in insertion order
 for c in "text" { }       // chars
 for i, c in "text" { }
 for v in fixed_array { }  // C arrays with a known length
+for x in xs[1..] { }      // slices
 for x in make_list() { }  // any expression
 ```
 
@@ -704,7 +737,7 @@ int v = r.unwrap();                 // panics with the error message on Err
 
 `Ok(...)` and `Err(...)` need a known `Result` type from their context: a return, an assignment, an argument, or a typed declaration.
 
-A **panic** stops the program with a message and exit code 101. It happens on `panic("message")`, an out-of-range index, a missing map key, `unwrap()` of an `Err`, calling a null closure, reading through a `weak` field whose object is gone, or (in debug builds) reading an `unowned` field whose object is gone. A failed **assert** exits with code 1. It prints the condition as written and, when the condition is a comparison (`==`, `!=`, `<`, `>`, `<=`, `>=`), the value of each side formatted as `print` would:
+A **panic** stops the program with a message and exit code 101. It happens on `panic("message")`, an out-of-range index or slice range, a missing map key, `unwrap()` of an `Err`, calling a null closure, reading through a `weak` field whose object is gone, or (in debug builds) reading an `unowned` field whose object is gone. A failed **assert** exits with code 1. It prints the condition as written and, when the condition is a comparison (`==`, `!=`, `<`, `>`, `<=`, `>=`), the value of each side formatted as `print` would:
 
 ```
 assertion failed: x + 1 == 4 (left: 3, right: 4)
@@ -773,6 +806,15 @@ The `at` line names the statement that was running. Debug builds record it as ea
 | `xs.slice(a, b)` | `T[]` |
 | `xs.join(sep)` | `string` of the formatted elements |
 | `xs.map(f)`, `xs.filter(f)`, `xs.each(f)` | new list, new list, `void` |
+
+### T[..]
+
+| Method | Result |
+|---|---|
+| `s.len`, `s.len()`, `s.is_empty()` | `long`, `bool` |
+| `s.to_list()` | a new `T[]` holding copies of the elements |
+| `s.contains(x)`, `s.index_of(x)` | `bool`, index or `-1`; need `T: Eq` |
+| `s.sort()` | sorts the viewed elements in place, so `xs[2..].sort()` sorts the end of `xs`; needs `T: Ord` |
 
 ### map[K, V]
 

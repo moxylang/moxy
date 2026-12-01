@@ -1,0 +1,50 @@
+// a slice of a list keeps the list's storage alive; run with --sanitize to check it
+struct Holder { string[..] names; }
+
+ref struct Cursor { int[..] rest; }
+
+string[..] middle() {
+    string[] local = ["a", "b", "c", "d"];
+    return local[1..3]; // outlives `local`
+}
+
+Holder hold() {
+    string[] names = ["x".repeat(3), "y".repeat(3)];
+    return Holder{ .names = names };
+}
+
+void main() {
+    string[] xs = ["one".repeat(2), "two".repeat(2), "three".repeat(2)];
+    string[..] s = xs[1..];
+    xs = ["fresh"]; // the old list lives on in s
+    print(s, xs);
+    xs.clear();
+    print(s[0], s[1]);
+
+    string[..] m = middle();
+    print(m);
+    string[..] inner = m[1..];
+    m = []; // the view of the view still holds the list
+    print(inner);
+
+    Holder h = hold();
+    Holder copy = h;
+    h.names = [];
+    print(copy.names);
+
+    Cursor c = Cursor{ .rest = [1, 2, 3][1..] };
+    int[..] r = c.rest;
+    c.rest = [];
+    print(r);
+
+    string[..][] views = [];
+    for i in 0..3 {
+        string[] row = ["r\(i)", "s\(i)"];
+        views.push(row[..]);
+    }
+    print(views);
+
+    fn() -> string keep = () => s[0] + "!";
+    s = [];
+    print(keep());
+}

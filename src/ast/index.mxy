@@ -45,6 +45,7 @@ typedef enum {
     TR_ARRAY,   /* inner, size (may be NULL) */
     TR_FUNC,    /* inner = return, params, variadic */
     TR_LIST,    /* inner */
+    TR_SLICE,   /* inner: T[..] */
     TR_MAP,     /* key, inner = value */
     TR_RESULT,  /* inner */
     TR_FUTURE,  /* inner */
@@ -155,6 +156,7 @@ typedef enum {
     N_LAMBDA,      /* params, a = body (expr or N_BLOCK), flags F_EXPRBODY */
     N_RANGE,       /* a, b, flags F_INCLUSIVE */
     N_STRUCTLIT,   /* tref, b = N_INITLIST */
+    N_SLICE,       /* a[b..c]: b, c may be NULL, flags F_INCLUSIVE; sema sets op (SL_ below) */
 
     N_TYPEARG,     /* tref: a type passed to a C macro such as va_arg(ap, int), or a type in a static if */
 

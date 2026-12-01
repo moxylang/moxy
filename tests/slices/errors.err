@@ -1,0 +1,11 @@
+cannot slice a pointer (int*): its length is unknown
+initializer: expected double[..], found int[]
+slice bounds must be integers
+a slice cannot be used as a condition
+'==' is not defined between int[..] and string[..]
+cannot slice a value of type int
+int[..] has no method 'push'
+cannot assign to a slice; assign to its elements, as in s[i] = x
+contains() needs elements that implement Eq; Job does not
+sort() needs elements that implement Ord; Point does not
+the length of this array is unknown, so its slice needs an end

@@ -1,0 +1,16 @@
+#include "index.mxy"
+
+/* a[i..j], a[i..=j], a[i..], a[..j], a[..]: at the '..' or '..=', with the start parsed */
+Node *parse_slice(Node *base, Node *from, Loc loc) {
+    Token *op = next();
+    Node *n = mk(N_SLICE, loc);
+    n->a = base;
+    n->b = from;
+    if (op->kind == P_DOTDOTEQ) {
+        n->flags |= F_INCLUSIVE;
+        if (at(P_RBRACKET)) fail(peek()->loc, "'..=' needs an end: a[i..=j]");
+    }
+    if (!at(P_RBRACKET)) n->c = parse_expr();
+    expect(P_RBRACKET, "']' to close the slice");
+    return n;
+}

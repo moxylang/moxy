@@ -338,6 +338,9 @@ Type *resolve_type(TypeRef *tr) {
     case TR_LIST:
         t = type_list(resolve_type(tr->inner));
         break;
+    case TR_SLICE:
+        t = type_slice(resolve_type(tr->inner));
+        break;
     case TR_MAP:
         t = type_map(resolve_type(tr->key), resolve_type(tr->inner));
         break;

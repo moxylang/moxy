@@ -1,0 +1,93 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* a[i..j] and friends: views of lists, C arrays and slices, and string slices */
+
+static CExpr owned_expr(char *s) { return (CExpr){s, 1}; }
+
+/* a bound as int64_t; a missing start is 0, and a missing end is ignored (MXY_RANGE_OPEN) */
+static char *bound(Node *e, Ctx *c) {
+    if (!e) return xstrdup("0");
+    char *v = gen_value(e, c);
+    return e->kind == N_INT ? v : xfmt("(int64_t)(%s)", v);
+}
+
+static const char *range_mode(Node *n) {
+    if (!n->c) return "MXY_RANGE_OPEN";
+    return (n->flags & F_INCLUSIVE) ? "MXY_RANGE_INCL" : "MXY_RANGE";
+}
+
+/* a C array's length; INT64_MAX when C doesn't know it, so only the given end limits the view */
+static char *array_len(Type *u) {
+    if (u->len >= 0) return xfmt("%ld", u->len);
+    if (u->cname) return xfmt("(int64_t)(%s)", u->cname);
+    return xstrdup("INT64_MAX");
+}
+
+/* the list being viewed: a place made unique where it is, or a temporary the view owns */
+static char *list_place(Node *n, Ctx *c) {
+    if (n->op == SL_PLACE) return gen_lvalue(n->a, c);
+    return hoist(c, gen_consume(n->a, c), n->a->type, 1);
+}
+
+CExpr gen_slice(Node *n, Ctx *c) {
+    Type *u = type_unqual(n->a->type);
+    char *loc = loc_lit(n->loc);
+    const char *mode = range_mode(n);
+    switch (u->kind) {
+    case TY_STRING: {
+        char *s = gen_borrow(n->a, c);
+        char *a = bound(n->b, c), *b = bound(n->c, c);
+        return owned_expr(xfmt("mxy_str_range(%s, %s, %s, %s, %s)", s, a, b, mode, loc));
+    }
+    case TY_SLICE: {
+        char *s = gen_borrow(n->a, c);
+        char *a = bound(n->b, c), *b = bound(n->c, c);
+        return owned_expr(xfmt("mxy_slice_sub(%s, %s, %s, %s, %s)", s, a, b, mode, loc));
+    }
+    case TY_ARRAY: {
+        char *arr = gen_value(n->a, c);
+        char *a = bound(n->b, c), *b = bound(n->c, c);
+        return owned_expr(xfmt("mxy_slice_array(%s, %s, %s, %s, %s, %s, %s)", arr, array_len(u), vw_of(u->base), a, b,
+                               mode, loc));
+    }
+    default: {
+        char *vw = vw_of(u->base);
+        if (n->op == SL_READ) {
+            char *l = gen_borrow(n->a, c);
+            char *a = bound(n->b, c), *b = bound(n->c, c);
+            return owned_expr(xfmt("mxy_slice_list_read(%s, %s, %s, %s, %s, %s)", l, vw, a, b, mode, loc));
+        }
+        char *place = list_place(n, c);
+        char *a = bound(n->b, c), *b = bound(n->c, c);
+        return owned_expr(xfmt("mxy_slice_list(&%s, %s, %s, %s, %s, %s)", place, vw, a, b, mode, loc));
+    }
+    }
+}
+
+/* s[i], read or written: the element in the viewed storage */
+char *slice_elem(Node *n, Ctx *c) {
+    Type *u = type_unqual(n->a->type);
+    char *s = gen_borrow(n->a, c);
+    char *i = gen_value(n->b, c);
+    return xfmt("(*(%s *)mxy_slice_at(%s, %s, %s))", ctype(u->base), s, i, loc_lit(n->loc));
+}
+
+CExpr gen_slice_method(Node *n, Node *recv, Ctx *c) {
+    Type *elem = type_unqual(recv->type)->base;
+    char *s = gen_borrow(recv, c);
+    switch (n->builtin) {
+    case B_SLICE_LEN: return (CExpr){xfmt("(%s).len", s), 0};
+    case B_SLICE_IS_EMPTY: return (CExpr){xfmt("((%s).len == 0)", s), 0};
+    case B_SLICE_TO_LIST: return owned_expr(xfmt("mxy_slice_to_list(%s)", s));
+    case B_SLICE_SORT: return (CExpr){xfmt("mxy_slice_sort(%s, %s)", s, loc_lit(n->loc)), 0};
+    default: {
+        CExpr e = gen_init(n->list.items[0], elem, c);
+        if (e.s[0] == '{') e.s = xfmt("(%s)%s", ctype(elem), e.s);
+        char *t = hoist(c, e.s, elem, e.owned && managed(elem));
+        char *find = xfmt("mxy_slice_index_of(%s, &%s)", s, t);
+        return (CExpr){n->builtin == B_SLICE_CONTAINS ? xfmt("(%s >= 0)", find) : find, 0};
+    }
+    }
+}

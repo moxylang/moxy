@@ -411,6 +411,7 @@ static CExpr gen_index(Node *n, Ctx *c) {
         char *i = gen_value(n->b, c);
         return bor(xfmt("mxy_str_at(%s, %s, %s)", s, i, loc));
     }
+    if (u->kind == TY_SLICE) return bor(slice_elem(n, c));
     char *a = gen_value(n->a, c);
     char *i = gen_value(n->b, c);
     return bor(xfmt("%s[%s]", a, i));
@@ -514,6 +515,8 @@ CExpr gen_expr(Node *n, Ctx *c) {
         return gen_call(n, c);
     case N_INDEX:
         return gen_index(n, c);
+    case N_SLICE:
+        return gen_slice(n, c);
     case N_MEMBER:
         return gen_member(n, c);
     case N_CAST: {

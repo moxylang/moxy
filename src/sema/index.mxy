@@ -141,6 +141,14 @@ enum {
     B_STD_EQ, B_STD_CMP, B_STD_HASH, B_STD_FORMAT, /* standard methods of built-in and structural types */
     B_BUF_PUT,      /* b.put(value) on a Buf */
     B_OP_EQ, B_OP_CMP, /* == and < on user types, through eq() and cmp(): node->sym */
+    B_SLICE_LEN, B_SLICE_IS_EMPTY, B_SLICE_TO_LIST, B_SLICE_CONTAINS, B_SLICE_INDEX_OF, B_SLICE_SORT,
+};
+
+/* how N_SLICE views a list (node->op) */
+enum {
+    SL_VALUE, /* a temporary list: owned by the view, copied first if shared */
+    SL_PLACE, /* a variable, field or element: made unique in place, then viewed */
+    SL_READ,  /* compared and dropped by the compiler: viewed as it is */
 };
 
 typedef struct {
@@ -208,6 +216,8 @@ int coerce(Node **slot, Type *to, const char *what);
 int assignable(Type *to, Type *from);
 Node *wrap_conv(Node *n, Type *to, int kind);
 void mark_mutated(Node *target);
+int viewable_place(Node *target);
+void mark_viewed(Node *target);
 int is_lvalue(Node *n);
 
 Type *check_call(Node **slot, Type *expected);
@@ -340,6 +350,15 @@ void reflect_bind(Sym *s, Rval item);
 void reflect_unbind(void);
 void mark_names_used(Node *n);
 
+/* slice.mxy */
+Type *check_slice(Node *n, Type *expected);
+void slice_read(Node *n);
+void slice_flush(void);
+int slice_view(Node **slot, Type *to, int readonly);
+int slice_compare(Node *n, Type *a, Type *b);
+int slice_property(Node *member);
+Type *check_slice_method(Node *call, Type *t);
+
 /* staticfor.mxy, staticif.mxy */
 void check_static_for(Node *n);
 void check_static_if(Node *n);
@@ -366,6 +385,7 @@ int type_implements(Type *t, TypeRef *iface, Loc loc);
 #include "method.mxy"
 #include "reflect.mxy"
 #include "resolve.mxy"
+#include "slice.mxy"
 #include "scope.mxy"
 #include "staticfor.mxy"
 #include "staticif.mxy"

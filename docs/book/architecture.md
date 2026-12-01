@@ -48,6 +48,7 @@ The parser is a recursive-descent parser for C11 declarations and statements plu
 | `span.mxy` | the source text between two tokens; an `assert` call keeps its condition's text for the failure message |
 | `generic.mxy` | a prescan for generic names (`struct Name<`, `name<T>(`), type-parameter and type-argument lists (bounds included), and the rule that `<` after any other name is less-than |
 | `impl.mxy` | `impl` and `interface` blocks, a prescan for interface names so `dyn Name` parses anywhere, `dyn` types, and the implicit `self` parameter |
+| `slice.mxy` | `a[i..j]` and the other range forms inside index brackets (`T[..]` types are a suffix in `types.mxy`) |
 
 Each top-level declaration records the preprocessor condition it sits under, for example `defined(DEBUG) && !(X)`, so code generation can reproduce `#if` blocks around everything it emits, even after reordering.
 
@@ -72,6 +73,7 @@ Sema resolves every name and computes a type for every expression.
 | `conform.mxy` | an impl of an interface has every required method, nothing extra, and the declared signatures |
 | `dispatch.mxy` | method calls: user methods, bounded type parameters, standard methods on built-in types, `Type::name` paths, `==` and `<` through `eq()` and `cmp()` |
 | `dyn.mxy` | conversions to `dyn`, calls through the vtable, and the methods each vtable needs |
+| `slice.mxy` | slicing, lists and C arrays converted to `T[..]`, slice methods; how each view of a list is taken (`SL_PLACE` makes the list unique where it is, `SL_VALUE` owns a temporary, `SL_READ` for views only read), decided when the statement is checked |
 
 Generics are monomorphized in sema. A generic declaration itself is never checked; `ast/copy.mxy` copies it. One copy is checked against the type parameters as opaque `TY_PARAM` types, so errors in a generic body are reported once, at the body. Each distinct argument list gets another copy, resolved under a scope that binds the parameter names to the arguments, and named `Pair__int__string` or `first__long`; from then on it is an ordinary struct, enum or (static) function in `prog`, so code generation knows nothing about generics. Each generic keeps a cache of its instances keyed by the arguments, so every instantiation in the program happens once.
 
@@ -110,6 +112,8 @@ Functions are generated first and type definitions last, so every type a functio
 
 **Methods** (`method.mxy`, `dyn.mxy`): a method call is a plain call with the receiver first (`Point_len(&p)`; a receiver that isn't a variable is stored in a temporary first). A user type's `eq`, `hash`, `cmp`, `format` and `drop` methods go into its value witness and release helper, so lists, maps, printing and releases use them. Each `dyn` interface gets a vtable struct (`mxy_vt_Shape`), and each interface and type a static vtable of thunks that take the boxed value as `void *`.
 
+**Slices** (`slice.mxy`): `a[i..j]` becomes `mxy_slice_list(&xs, ...)`, `mxy_slice_array`, `mxy_slice_sub` or `mxy_str_range` with the range mode (`MXY_RANGE`, `MXY_RANGE_INCL`, `MXY_RANGE_OPEN`); `s[i]` is `*(T *)mxy_slice_at(s, i, loc)`, read or written.
+
 **Functions** (`func.mxy`):
 
 - Lambdas become functions that take their closure as the first argument; captured variables live in an environment struct after the closure header.
@@ -129,7 +133,8 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 | `arith.h` | checked integer arithmetic (`MXY_ADD`, `MXY_SET`, ...), plain operators when optimized; `wrapping_` and `saturating_` methods |
 | `str.h` | strings: header `{rc, len}` before the bytes; literals have rc −1 (immortal) |
 | `fmt.h` | printing and value witnesses for builtin types; `MXY_FMT_ANY` uses `_Generic` for C values of unknown type |
-| `list.h` | copy-on-write lists, bounds checks, sort, slices |
+| `list.h` | copy-on-write lists, bounds checks, sort, `slice()` copies; a count of the slices viewing each list, so copying a viewed list copies its storage |
+| `slice.h` | `T[..]` views (data pointer, length, element witness, retained owner list or NULL), range checks, string ranges |
 | `map.h` | insertion-ordered hash maps (an entry array plus an open-addressing index) |
 | `leak.h` | the debug-build leak report: live counts per allocation site (`MXY_SITE`), printed by `mxy_leaks` when `main` returns |
 | `obj.h` | ref objects: a 16-byte header (count word, pointer to a static `mxy_type` descriptor); `weak` and `unowned` fields |

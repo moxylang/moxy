@@ -1,0 +1,178 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* the bounds of a[i..j]: integers */
+static void slice_bound(Node **slot) {
+    if (!*slot) return;
+    Type *t = check_expr(slot, NULL);
+    if (!type_is_integer(t) && !type_is_unknownish(t)) diag_error((*slot)->loc, "slice bounds must be integers");
+}
+
+/* views of list places, waiting for the end of their statement: by then the ones
+   only read (printed, compared, iterated) are SL_READ, and the rest mark their list changed */
+static NodeList place_views;
+
+/* how a view of a list is taken: the list is made unique first, so writes through
+   the view reach it and nothing that shared its storage */
+static int list_view_mode(Node *slice) {
+    if (!is_lvalue(slice->a) || !viewable_place(slice->a)) return SL_VALUE;
+    vec_push(place_views, slice);
+    return SL_PLACE;
+}
+
+void slice_flush(void) {
+    for (int i = 0; i < place_views.len; i++)
+        if (place_views.items[i]->op == SL_PLACE) mark_viewed(place_views.items[i]->a);
+    place_views.len = 0;
+}
+
+/* a view the program only reads needs no unique list, and leaves the list unchanged */
+void slice_read(Node *n) {
+    while (n && n->kind == N_CONV) n = n->a;
+    if (!n || n->kind != N_SLICE) return;
+    if (n->a->type && type_unqual(n->a->type)->kind == TY_LIST) n->op = SL_READ;
+    slice_read(n->a);
+}
+
+/* after an error: what the context wanted, so one mistake reports once */
+static Type *failed(Type *expected) {
+    Type *u = type_unqual(expected);
+    return u && (u->kind == TY_SLICE || u->kind == TY_STRING) ? expected : ty_unknown;
+}
+
+Type *check_slice(Node *n, Type *expected) {
+    Type *t = check_expr(&n->a, NULL);
+    Type *u = type_unqual(t);
+    slice_bound(&n->b);
+    slice_bound(&n->c);
+    switch (u->kind) {
+    case TY_STRING:
+        return ty_string;
+    case TY_LIST:
+        n->op = list_view_mode(n);
+        return type_slice(u->base);
+    case TY_SLICE:
+        return type_slice(u->base);
+    case TY_ARRAY:
+        if (u->len < 0 && !u->cname && !n->c) {
+            diag_error(n->loc, "the length of this array is unknown, so its slice needs an end");
+            diag_hint("give the end explicitly: a[i..n]");
+        }
+        return type_slice(u->base);
+    case TY_PTR: {
+        char *s = type_str(t);
+        diag_error(n->loc, "cannot slice a pointer (%s): its length is unknown", s);
+        diag_hint("slice the C array it points into, or copy the elements into a list");
+        free(s);
+        return failed(expected);
+    }
+    default: {
+        char *s = type_str(t);
+        diag_error(n->loc, "cannot slice a value of type %s", s);
+        diag_hint(type_is_unknownish(u) ? "declare the C value's type so Moxy knows it is an array"
+                                        : "lists, strings, slices and C arrays can be sliced");
+        free(s);
+        return failed(expected);
+    }
+    }
+}
+
+/* a whole list, C array or slice as a T[..]: wraps *slot in a view; 0 if it can't be one */
+int slice_view(Node **slot, Type *to, int readonly) {
+    Node *n = *slot;
+    Type *f = type_unqual(n->type), *t = type_unqual(to);
+    if (!f || (f->kind != TY_LIST && f->kind != TY_ARRAY && f->kind != TY_SLICE)) return 0;
+    if (!type_eq(f->base, t->base)) return 0;
+    if (f->kind == TY_SLICE) return 1;
+    if (f->kind == TY_ARRAY && f->len < 0 && !f->cname) {
+        diag_error(n->loc, "an array of unknown length cannot be a slice");
+        diag_hint("slice it with an explicit end: a[0..n]");
+        return 1;
+    }
+    Node *s = node_new(N_SLICE, n->loc);
+    s->a = n;
+    s->type = to;
+    if (f->kind == TY_LIST) s->op = readonly ? SL_READ : list_view_mode(s);
+    *slot = s;
+    return 1;
+}
+
+/* `s == xs` and `xs == s`: a list or C array beside a slice is compared as a view */
+int slice_compare(Node *n, Type *a, Type *b) {
+    Type *ua = type_unqual(a), *ub = type_unqual(b);
+    if (ua->kind != TY_SLICE && ub->kind != TY_SLICE) return 0;
+    if (ua->kind == TY_SLICE && ub->kind != TY_SLICE) slice_view(&n->b, a, 1);
+    else if (ub->kind == TY_SLICE && ua->kind != TY_SLICE) slice_view(&n->a, b, 1);
+    slice_read(n->a);
+    slice_read(n->b);
+    return type_eq(n->a->type, n->b->type);
+}
+
+/* the methods of T[..] */
+static int slice_builtin(const char *name, int *nargs) {
+    static const struct { const char *name; int builtin; int nargs; } table[] = {
+        {"len", B_SLICE_LEN, 0}, {"is_empty", B_SLICE_IS_EMPTY, 0}, {"to_list", B_SLICE_TO_LIST, 0},
+        {"contains", B_SLICE_CONTAINS, 1}, {"index_of", B_SLICE_INDEX_OF, 1}, {"sort", B_SLICE_SORT, 0},
+        {NULL, 0, 0},
+    };
+    for (int i = 0; table[i].name; i++)
+        if (strcmp(table[i].name, name) == 0) {
+            *nargs = table[i].nargs;
+            return table[i].builtin;
+        }
+    return 0;
+}
+
+int slice_property(Node *member) {
+    int nargs = 0;
+    int b = slice_builtin(member->name, &nargs);
+    if (b == B_SLICE_LEN) {
+        member->builtin = b;
+        slice_read(member->a);
+    }
+    return b;
+}
+
+static void needs(Node *call, Type *elem, int which, const char *method) {
+    Type *u = type_unqual(elem);
+    if (type_is_unknownish(u) || satisfies(elem, std_iface(which), NULL)) return;
+    char *s = type_str(elem);
+    diag_error(call->loc, "%s() needs elements that implement %s; %s does not", method, std_iface(which)->name, s);
+    if (u->kind == TY_PARAM)
+        diag_hint("add %s to the bounds of %s: <%s: %s>", std_iface(which)->name, s, s, std_iface(which)->name);
+    else if (u->kind == TY_STRUCT || u->kind == TY_ENUM)
+        diag_hint("give it impl %s for %s", std_iface(which)->name, s);
+    free(s);
+}
+
+/* s.len(), s.to_list(), s.sort() ...: NULL when the name isn't a slice method */
+Type *check_slice_method(Node *call, Type *t) {
+    Node *callee = call->a;
+    Type *elem = type_unqual(t)->base;
+    int nargs = 0;
+    int b = slice_builtin(callee->name, &nargs);
+    if (!b) return NULL;
+    if (call->list.len != nargs) {
+        diag_error(call->loc, "%s() takes %d argument%s, got %d", callee->name, nargs, nargs == 1 ? "" : "s",
+                   call->list.len);
+        for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
+        return ty_unknown;
+    }
+    call->builtin = b;
+    callee->builtin = b;
+    callee->type = ty_void;
+    if (b != B_SLICE_SORT) slice_read(callee->a);
+    switch (b) {
+    case B_SLICE_LEN: return ty_long;
+    case B_SLICE_IS_EMPTY: return ty_bool;
+    case B_SLICE_TO_LIST: return type_list(elem);
+    case B_SLICE_SORT: needs(call, elem, STD_ORD, "sort"); return ty_void;
+    default:
+        needs(call, elem, STD_EQ, callee->name);
+        check_init(&call->list.items[0], elem);
+        coerce(&call->list.items[0], elem, callee->name);
+        return b == B_SLICE_CONTAINS ? ty_bool : ty_long;
+    }
+}

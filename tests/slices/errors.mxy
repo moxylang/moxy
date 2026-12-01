@@ -1,0 +1,23 @@
+struct Job { fn() -> int run; }
+struct Point { int x; }
+
+void main() {
+    int[] xs = [1, 2, 3];
+    int *p = 0;
+    int[..] a = p[0..2];
+    double[..] d = xs;
+    int[..] b = xs["a"..1];
+    if (b) { }
+    string[..] ss = ["a"];
+    bool e = b == ss;
+    int k = 3;
+    int[..] q = k[1..];
+    b.push(1);
+    b[0..1] = xs;
+    Job[..] jobs = [];
+    bool has = jobs.contains(jobs[0]);
+    Point[..] ps = [];
+    ps.sort();
+    extern int open[];
+    int[..] o = open[1..];
+}

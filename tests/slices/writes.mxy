@@ -1,0 +1,61 @@
+// writing through a slice reaches the list it views, and only that list
+int[..] tail(int[] xs) { return xs[1..]; }
+
+void zero(int[..] xs) {
+    for i in 0..xs.len { xs[i] = 0; }
+}
+
+void main() {
+    int[] xs = [1, 2, 3, 4, 5];
+    int[] before = xs; // shares storage with xs until one of them changes
+    int[..] mid = xs[1..4];
+    mid[0] = 20;
+    mid[2] += 2;
+    mid[1]++;
+    assert(xs == [1, 20, 4, 6, 5]);
+    assert(before == [1, 2, 3, 4, 5]);
+
+    // a copy taken while a slice views the list doesn't see later writes
+    int[] after = xs;
+    mid[0] = 99;
+    assert(xs[1] == 99);
+    assert(after[1] == 20);
+
+    // a function can fill part of a list through a slice parameter
+    zero(xs[3..]);
+    assert(xs == [1, 99, 4, 0, 0]);
+
+    // C arrays are written in place
+    int buf[4] = { 1, 2, 3, 4 };
+    zero(buf[..2]);
+    assert(buf[0] == 0 && buf[1] == 0 && buf[2] == 3);
+
+    // a T[] parameter is the caller's value: slicing it never writes back
+    int[] ys = [7, 8, 9];
+    int[..] t = tail(ys);
+    t[0] = 80;
+    assert(ys == [7, 8, 9] && t == [80, 9]);
+
+    // changing the list itself gives it new storage; the slice keeps the old
+    int[] zs = [1, 2, 3];
+    int[..] view = zs[..];
+    zs[0] = 100;
+    zs.push(4);
+    view[1] = 200;
+    assert(zs == [100, 2, 3, 4]);
+    assert(view == [1, 200, 3]);
+
+    // strings in a list: the old value is released, the new one retained
+    string[] names = ["ann", "bob", "cy"];
+    string[..] ns = names[1..];
+    ns[0] = "bea";
+    string joined = names.join(",");
+    assert(joined == "ann,bea,cy");
+
+    // a slice of a slice writes to the same list
+    int[] ws = [1, 2, 3, 4];
+    int[..] w = ws[1..];
+    w[1..][0] = 30;
+    assert(ws == [1, 2, 30, 4]);
+    print("ok");
+}

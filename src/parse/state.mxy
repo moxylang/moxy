@@ -240,9 +240,14 @@ int name_at(int ahead) {
     return k == T_IDENT || k == K_STRING || k == K_NULL;
 }
 
+int slice_brackets_at(int ahead) {
+    return peek_at(ahead)->kind == P_LBRACKET && peek_at(ahead + 1)->kind == P_DOTDOT &&
+           peek_at(ahead + 2)->kind == P_RBRACKET;
+}
+
 static int string_type_at(int ahead) {
     TokKind n = peek_at(ahead + 1)->kind;
-    if (n == P_LBRACKET) return peek_at(ahead + 2)->kind == P_RBRACKET;
+    if (n == P_LBRACKET) return peek_at(ahead + 2)->kind == P_RBRACKET || slice_brackets_at(ahead + 1);
     return n == T_IDENT || n == P_STAR || n == P_RPAREN || n == P_COMMA || n == P_GT || n == P_RBRACKET ||
            n == K_STRING || n == K_NULL || n == K_CONST || n == K_VOLATILE;
 }
@@ -306,5 +311,6 @@ int is_decl_start(void) {
         return k == P_SEMI || k == P_ASSIGN || k == P_COMMA || k == P_LBRACKET;
     }
     if (after->kind == P_LBRACKET && peek_at(2)->kind == P_RBRACKET && peek_at(3)->kind == T_IDENT) return 1;
+    if (slice_brackets_at(1) && peek_at(4)->kind == T_IDENT) return 1;
     return 0;
 }

@@ -31,6 +31,8 @@ int at_word(const char *word);
 int word_at(int ahead, const char *word);
 int accept(TokKind kind);
 int name_at(int ahead);
+/* `[..]` starts `ahead` tokens on: the suffix of a slice type, int[..] */
+int slice_brackets_at(int ahead);
 Token *expect(TokKind kind, const char *what);
 _Noreturn void fail(Loc loc, const char *fmt, ...);
 int match_paren(int open);
@@ -91,6 +93,9 @@ Node *parse_static(void);
 Node *parse_cond_operand(void);
 Node *parse_field_select(Node *value);
 
+/* slice.mxy */
+Node *parse_slice(Node *base, Node *from, Loc loc);
+
 /* generic.mxy */
 int is_generic_type(const char *name);
 int is_generic_fn(const char *name);
@@ -124,6 +129,7 @@ Node *parse_interface(void);
 #include "span.mxy"
 #include "impl.mxy"
 #include "reflect.mxy"
+#include "slice.mxy"
 #include "state.mxy"
 #include "stmt.mxy"
 #include "top.mxy"

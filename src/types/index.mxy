@@ -35,6 +35,7 @@ typedef enum {
     TY_NULL,    /* type of null */
     TY_PARAM,   /* a generic's type parameter while its body is checked: name, bound */
     TY_DYN,     /* dyn Iface: a boxed value and a vtable; decl = N_INTERFACE, args */
+    TY_SLICE,   /* T[..]: a view of a list, C array or slice; base = element */
 } TypeKind;
 
 /* the standard interfaces a user type can implement with its own methods */
@@ -82,6 +83,7 @@ Type *type_new(TypeKind kind);
 Type *type_ptr(Type *base);
 Type *type_array(Type *base, long len);
 Type *type_list(Type *elem);
+Type *type_slice(Type *elem);
 Type *type_map(Type *key, Type *val);
 Type *type_result(Type *inner);
 Type *type_future(Type *inner);

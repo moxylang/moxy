@@ -1,6 +1,7 @@
 /* moxy runtime: lists (copy-on-write, reference counted; NULL is the empty list) */
 typedef struct mxy_list {
     int64_t rc;
+    int64_t views; /* how many of rc are slices (slice.h): a list with views is copied, not shared */
     int64_t len;
     int64_t cap;
     const mxy_vw *vw;
@@ -12,6 +13,7 @@ typedef struct mxy_list {
 MXY_FN mxy_list *mxy_list_new(const mxy_vw *vw, int64_t cap) {
     mxy_list *l = (mxy_list *)mxy_alloc(sizeof(mxy_list));
     l->rc = 1;
+    l->views = 0;
     l->len = 0;
     l->cap = cap < 4 ? 4 : cap;
     l->vw = vw;
@@ -19,8 +21,14 @@ MXY_FN mxy_list *mxy_list_new(const mxy_vw *vw, int64_t cap) {
     return l;
 }
 
+MXY_FN mxy_list *mxy_list_clone(const mxy_list *src, const mxy_vw *vw, int64_t cap);
+
+/* a slice writes through to its list, so a copy of a list that slices view gets
+   storage of its own rather than sharing theirs */
 MXY_INLINE mxy_list *mxy_list_retain(mxy_list *l) {
-    if (l) mxy_rc_inc(&l->rc);
+    if (!l) return l;
+    if (__builtin_expect(__atomic_load_n(&l->views, __ATOMIC_RELAXED) != 0, 0)) return mxy_list_clone(l, l->vw, l->len);
+    mxy_rc_inc(&l->rc);
     return l;
 }
 

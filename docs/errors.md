@@ -56,6 +56,7 @@ In the messages below, `<name>`, `<type>` and `<n>` stand for the actual values.
 | `'string' is a type; did you mean string(value)?` | `string` used where a value is expected |
 | `unclosed match` | a `match` block was never closed |
 | `#else without #if`, `#elif without #if`, `#endif without #if`, `unterminated #if block` | unbalanced conditional directives |
+| `'..=' needs an end: a[i..=j]` | `xs[1..=]` |
 
 Unsupported C extensions such as `__attribute__((...))` on a declaration also show up as syntax errors; see [C syntax Moxy doesn't parse](book/reference.md#c-syntax-moxy-doesnt-parse) for workarounds.
 
@@ -105,6 +106,7 @@ print(x)           // fine
 | `strings are immutable; build a new string instead` | `s[0] = 'x'` |
 | `the left side of an assignment must be a variable, field or element` | |
 | `'<name>' is read-only` | assigning to a property such as `xs.len` |
+| `cannot assign to a slice; assign to its elements, as in s[i] = x` | `xs[1..3] = ys` |
 | `'<op>' needs a variable` | `5++` |
 | `'-' needs a number, found <type>`, `'~' needs an integer` | |
 | `cannot dereference a value of type <type>` | `*x` on a non-pointer |
@@ -112,7 +114,7 @@ print(x)           // fine
 | `cannot cast <type> to <type>` | casts between managed types, or from a managed type to a plain one |
 | `cannot cast to string; use string(value) to format a value` | `(string)42` |
 | `the branches of '?:' have different types: <type> and <type>` | |
-| `a void value cannot be used as a condition`, `a list cannot be used as a condition` (+ help: use `.is_empty()`), `a Result cannot be used as a condition`, `a struct value cannot be used as a condition` | |
+| `a void value cannot be used as a condition`, `a list cannot be used as a condition` (also `a map`, `a slice`; + help: use `.is_empty()`), `a Result cannot be used as a condition`, `a struct value cannot be used as a condition` | |
 | `cannot infer the element type of an empty list` | `auto xs = [];`; write `int[] xs = [];` |
 | `cannot infer the type of this initializer` | a `{...}` where no type is known |
 | `map literals need 'key: value' entries` | `map[string, int] m = {1, 2};` |
@@ -125,7 +127,12 @@ print(x)           // fine
 | `'<name>' is a namespace, not a value` | |
 | `unknown name 'A::B'`, `unknown function 'A::B'` | a path that resolves to nothing |
 | `cannot interpolate a void value`, `cannot print a void value`, `cannot convert a void value to a string` | |
-| `ranges are only valid in for-in loops` | `int[] r = 0..5;` |
+| `ranges are only valid in for-in loops` | `int[] r = 0..5;`; inside brackets a range is a slice, `xs[0..5]` |
+| `cannot slice a value of type <type>` (+ help) | `n[1..]` on something that isn't a list, string, slice or C array, including a C value whose type Moxy can't see |
+| `cannot slice a pointer (<type>): its length is unknown` (+ help) | `p[0..n]` on a `T *`; slice the C array, or copy into a list |
+| `slice bounds must be integers` | `xs["a"..2]` |
+| `the length of this array is unknown, so its slice needs an end` (+ help: `a[i..n]`) | `ext[2..]` on `extern int ext[];` |
+| `an array of unknown length cannot be a slice` | passing such an array where a `T[..]` is expected; slice it with an end |
 
 **Warning** `'<name>' is not declared in Moxy code; assuming it comes from C` (+ help: `did you mean '<other>'?`) appears when an unknown name is one or two edits away from a Moxy name. If it really is a C name you can ignore it; otherwise it's almost always a typo.
 
@@ -137,6 +144,7 @@ print(x)           // fine
 | `<method>() takes <n> argument(s), got <n>` | builtin methods on strings, lists, maps and Results |
 | `<Type> has no method '<name>'`, `<Type> has no field or method '<name>'` | |
 | `'<name>' is a method; call it as <name>()` | `xs.push` without parentheses (`.len` is the exception: it's a property) |
+| `<method>() needs elements that implement Eq; <type> does not`, `sort() needs elements that implement Ord; <type> does not` (+ help) | `contains`, `index_of` or `sort` on a slice whose element type lacks the interface |
 | `cannot call <method>() on a temporary value` (+ help: store it in a variable first) | `make().push(1)`: mutating methods need a variable, field or element |
 | `<name> is not callable (type <type>)`, `field '<name>' is not a function` | |
 | `construct <T> with <T>{ ... } instead of calling it`, `'<T>' is a type, not a function` | `Point(1, 2)` |
@@ -247,6 +255,8 @@ panic: index 10 out of range for list of length 3
 |---|---|
 | `index <i> out of range for list of length <n>` | `xs[i]`, `insert`, `remove`, `first`, `last` |
 | `slice [<a>, <b>) out of range for list of length <n>` | `xs.slice(a, b)` |
+| `slice <a>..<b> out of range for <list, string, array or slice> of length <n>` (also `<a>..=<b>`, `<a>..`) | `xs[a..b]` and the other range forms, when the range leaves the value or ends before it starts |
+| `index <i> out of range for slice of length <n>` | `s[i]` on a `T[..]` |
 | `pop from an empty list` | |
 | `key <key> not found in map` | `m[k]` or `m.get(k)` with a missing key; use `get_or` or `has` |
 | `string index <i> out of range (length <n>)`, `string slice [<a>, <b>) out of range (length <n>)` | |

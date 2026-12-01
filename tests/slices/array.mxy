@@ -1,0 +1,6 @@
+// C arrays are checked against their declared length
+void main() {
+    int buf[4] = { 1, 2, 3, 4 };
+    int start = 5;
+    print(buf[start..]);
+}

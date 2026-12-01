@@ -151,6 +151,11 @@ char *arith_step(Node *n, const char *lv);
 CExpr gen_int_method(Node *n, Ctx *c);
 int loop_step_bounded(Node *loop);
 
+/* slice.mxy */
+CExpr gen_slice(Node *n, Ctx *c);
+char *slice_elem(Node *n, Ctx *c);
+CExpr gen_slice_method(Node *n, Node *recv, Ctx *c);
+
 /* lvalue.mxy */
 char *gen_lvalue(Node *n, Ctx *c);
 CExpr gen_assign(Node *n, Ctx *c);
@@ -219,5 +224,6 @@ void dyn_gen_reset(void);
 #include "method.mxy"
 #include "out.mxy"
 #include "own.mxy"
+#include "slice.mxy"
 #include "stmt.mxy"
 #include "types.mxy"

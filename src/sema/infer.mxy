@@ -61,6 +61,10 @@ static void infer_unify(Infer *in, Type *pat, Type *act, Loc loc) {
     case TY_LIST: case TY_RESULT: case TY_FUTURE:
         if (act->kind == pat->kind) infer_unify(in, pat->base, act->base, loc);
         return;
+    case TY_SLICE:
+        /* lists, C arrays and slices all become a T[..] argument */
+        if (act->kind == TY_SLICE || act->kind == TY_LIST || act->kind == TY_ARRAY) infer_unify(in, pat->base, act->base, loc);
+        return;
     case TY_MAP:
         if (act->kind == TY_MAP) {
             infer_unify(in, pat->key, act->key, loc);
@@ -131,6 +135,7 @@ static Type *subst(Infer *in, Type *t, int loose, Loc loc) {
         r->cname = u->cname;
         break;
     case TY_LIST: r = type_list(subst(in, u->base, loose, loc)); break;
+    case TY_SLICE: r = type_slice(subst(in, u->base, loose, loc)); break;
     case TY_RESULT: r = type_result(subst(in, u->base, loose, loc)); break;
     case TY_FUTURE: r = type_future(subst(in, u->base, loose, loc)); break;
     case TY_MAP: r = type_map(subst(in, u->key, loose, loc), subst(in, u->base, loose, loc)); break;

@@ -17,16 +17,19 @@ static TypeRef *name_ref(const char *name, Loc loc) {
     return t;
 }
 
+/* T[] and T[..], repeated: int[][], string[..][] */
 static TypeRef *list_suffix(TypeRef *base) {
-    while (at(P_LBRACKET) && peek_at(1)->kind == P_RBRACKET) {
+    for (;;) {
+        int slice = slice_brackets_at(0);
+        if (!slice && !(at(P_LBRACKET) && peek_at(1)->kind == P_RBRACKET)) return base;
         Loc loc = peek()->loc;
         next();
+        if (slice) next();
         next();
-        TypeRef *l = tref_new(TR_LIST, loc);
+        TypeRef *l = tref_new(slice ? TR_SLICE : TR_LIST, loc);
         l->inner = base;
         base = l;
     }
-    return base;
 }
 
 /* Result<T>, Future<T>, map[K, V], fn(A, B) -> R */
