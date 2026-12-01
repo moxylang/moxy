@@ -1,0 +1,79 @@
+#include "index.mxy"
+
+/* the case of each channel arm, filled in its order; returns its C initializer */
+static char *select_case(Node *arm, char **slot, Ctx *c) {
+    Type *elem = type_unqual(arm->a->type)->base;
+    char *ch = gen_borrow(arm->a, c);
+    if (arm->op == SEL_SEND) {
+        *slot = chan_value(arm->b, elem, c);
+        return xfmt("{%s, 1, &%s, %s, 0}", ch, *slot, vw_of(elem));
+    }
+    *slot = fresh("r");
+    raw_line(&c->pre, c->indent, "%s = {0};", cdecl(elem, *slot));
+    return xfmt("{%s, 0, &%s, %s, 0}", ch, *slot, vw_of(elem));
+}
+
+/* what a fired receive binds: Result<T> from the case */
+static void select_bind(Node *arm, const char *slot, const char *k, Buf *b, int indent) {
+    Type *elem = type_unqual(arm->a->type)->base;
+    if (!arm->sym) {
+        if (managed(elem)) add_cleanup_var(slot, elem, NULL);
+        return;
+    }
+    Sym *s = arm->sym;
+    line_at(b, indent, arm->loc, "%s = {0};", cdecl(s->type, s->cname));
+    chan_result(b, indent, s->cname, xfmt("%s.ok", k), slot);
+    if (managed(s->type)) add_cleanup_var(s->cname, s->type, s);
+}
+
+/* select { ... }: every channel, sent value and timeout is evaluated first;
+   mxy_select picks one case, and its arm runs. A cancelled task runs none */
+void gen_select(Node *n, Buf *b, int indent) {
+    int in = indent + 1;
+    raw_line(b, indent, "{");
+    gscope_push(GS_BLOCK);
+    Ctx c;
+    ctx_init(&c, in);
+    char **slots = xmalloc(sizeof(char *) * (size_t)(n->list.len + 1));
+    int *index = xmalloc(sizeof(int) * (size_t)(n->list.len + 1));
+    Buf cases = {0};
+    int count = 0, has_default = 0;
+    char *timeout = xstrdup("-1");
+    for (int i = 0; i < n->list.len; i++) {
+        Node *arm = n->list.items[i];
+        slots[i] = NULL;
+        if (arm->op == SEL_RECV || arm->op == SEL_SEND) {
+            if (count) buf_put(&cases, ", ");
+            buf_put(&cases, select_case(arm, &slots[i], &c));
+            index[i] = count++;
+        } else if (arm->op == SEL_TIMEOUT) {
+            timeout = xfmt("(int64_t)(%s)", gen_value(arm->a, &c));
+        } else {
+            has_default = 1;
+        }
+    }
+    for (int i = 0; i < n->list.len; i++)
+        if (n->list.items[i]->op == SEL_TIMEOUT || n->list.items[i]->op == SEL_DEFAULT) index[i] = count;
+    ctx_flush_pre(&c, b);
+    char *cs = fresh("cs"), *which = fresh("which");
+    if (count) line_at(b, in, n->loc, "mxy_case %s[%d] = {%s};", cs, count, buf_str(&cases));
+    else line_at(b, in, n->loc, "mxy_case *%s = NULL;", cs);
+    line_at(b, in, n->loc, "int %s = mxy_select(%s, %d, %d, %s, %s);", which, cs, count, has_default, timeout,
+            loc_lit(n->loc));
+    ctx_release(&c, b);
+    ctx_free(&c);
+    for (int i = 0; i < n->list.len; i++) {
+        Node *arm = n->list.items[i];
+        line_at(b, in, arm->loc, i ? "} else if (%s == %d) {" : "if (%s == %d) {", which, index[i]);
+        gscope_push(GS_BLOCK);
+        if (arm->op == SEL_RECV) select_bind(arm, slots[i], xfmt("%s[%d]", cs, index[i]), b, in + 1);
+        Node *body = arm->d;
+        if (body->kind == N_BLOCK) gen_block_body(&body->list, b, in + 1);
+        else gen_stmt(body, b, in + 1);
+        gscope_pop(b, in + 1);
+    }
+    if (n->list.len) raw_line(b, in, "}");
+    buf_free(&cases);
+    gscope_pop(b, in);
+    raw_line(b, indent, "}");
+}

@@ -1,0 +1,55 @@
+#include "index.mxy"
+
+CExpr gen_chan_new(Node *n, Ctx *c) {
+    Type *elem = type_unqual(n->type)->base;
+    char *cap = n->a ? gen_value(n->a, c) : xstrdup("0");
+    return own(xfmt("mxy_chan_new(%s, (int64_t)(%s), %s)", vw_of(elem), cap, loc_lit(n->loc)));
+}
+
+/* an owned copy of a value going into a channel, in a temporary the runtime consumes */
+char *chan_value(Node *v, Type *elem, Ctx *c) {
+    char *e = consume(c, gen_init(v, elem, c), elem);
+    if (e[0] == '{') e = xfmt("(%s)%s", ctype(elem), e);
+    char *t = fresh("s");
+    raw_line(&c->pre, c->indent, "%s = %s;", cdecl(elem, t), e);
+    return t;
+}
+
+/* the Result<T> of a receive: the value, or why there is none */
+void chan_result(Buf *b, int indent, const char *r, const char *ok, const char *v) {
+    raw_line(b, indent, "if (%s > 0) { %s.ok = 1; %s.val = %s; } else { %s.err = %s == 0 ? %s : %s; }", ok, r, r, v, r,
+             ok, lit_ref("closed"), lit_ref("cancelled"));
+}
+
+CExpr gen_chan_method(Node *n, Node *recv, Ctx *c) {
+    Type *elem = type_unqual(recv->type)->base;
+    char *ch = gen_borrow(recv, c);
+    char *loc = loc_lit(n->loc);
+    switch (n->builtin) {
+    case B_CHAN_SEND: {
+        char *t = chan_value(n->list.items[0], elem, c);
+        return bor(xfmt("mxy_chan_put(%s, &%s, %s)", ch, t, loc));
+    }
+    case B_CHAN_RECV: {
+        char *v = fresh("v"), *st = fresh("st"), *r = fresh("r");
+        raw_line(&c->pre, c->indent, "%s = {0};", cdecl(elem, v));
+        raw_line(&c->pre, c->indent, "int %s = mxy_chan_recv(%s, &%s, %s);", st, ch, v, loc);
+        raw_line(&c->pre, c->indent, "%s = {0};", cdecl(n->type, r));
+        chan_result(&c->pre, c->indent, r, st, v);
+        return own(r);
+    }
+    default:
+        return bor(xfmt("mxy_chan_close(%s, %s)", ch, loc));
+    }
+}
+
+/* for v in c: receive until the channel is closed and empty, or the task is cancelled */
+void gen_chan_loop(Node *n, const char *ch, Buf *b, int indent) {
+    Sym *v = n->sym;
+    Type *elem = v->type;
+    line_at(b, indent, n->loc, "for (;;) {");
+    gscope_push(GS_BLOCK);
+    raw_line(b, indent + 1, "%s = {0};", cdecl(elem, v->cname));
+    raw_line(b, indent + 1, "if (mxy_chan_recv(%s, &%s, %s) <= 0) break;", ch, v->cname, loc_lit(n->loc));
+    if (managed(elem)) add_cleanup_var(v->cname, elem, v);
+}

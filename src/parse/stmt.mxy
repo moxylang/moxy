@@ -152,7 +152,7 @@ static Node *parse_pattern(Node *arm) {
     return arm;
 }
 
-static Node *parse_arm_body(void) {
+Node *parse_arm_body(void) {
     if (at(P_LBRACE)) {
         Node *b = parse_block();
         accept(P_COMMA);
@@ -317,6 +317,7 @@ static Node *stmt_inner(void) {
         return n;
     }
     if (match_ahead()) return parse_match();
+    if (select_ahead()) return parse_select();
     if (defer_ahead()) {
         next();
         Node *n = mk(N_DEFER, t->loc);

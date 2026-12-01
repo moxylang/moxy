@@ -1,0 +1,9 @@
+Future<int> compute(int x) {
+    return x * 2;
+}
+
+void main() {
+    compute(1);
+    Future<int> kept = compute(2);
+    print(await kept);
+}

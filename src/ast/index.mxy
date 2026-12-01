@@ -49,6 +49,7 @@ typedef enum {
     TR_MAP,     /* key, inner = value */
     TR_RESULT,  /* inner */
     TR_FUTURE,  /* inner */
+    TR_CHAN,    /* inner */
     TR_CLOSURE, /* inner = return, params */
     TR_TAG,     /* struct/union/enum tag: tag = K_STRUCT..., name, def */
     TR_DYN,     /* dyn Iface: name, targs */
@@ -123,6 +124,8 @@ typedef enum {
     N_MATCH,       /* a scrutinee, list = N_ARM */
     N_ARM,         /* name = pattern path ("Shape::Circle", "Ok", "_"), list = bindings (N_IDENT), b = literal pattern, a = body */
     N_DEFER,       /* a = statement */
+    N_SELECT,      /* list = N_SELARM */
+    N_SELARM,      /* op = SEL_*, name = binding (recv), a = channel or timeout, b = value (send), d = body */
     N_EMPTY,
 
     /* expressions */
@@ -154,6 +157,7 @@ typedef enum {
     N_OK,          /* a */
     N_ERR,         /* a */
     N_AWAIT,       /* a */
+    N_CHANNEW,     /* tref = chan<T>, a = capacity | NULL */
     N_LAMBDA,      /* params, a = body (expr or N_BLOCK), flags F_EXPRBODY */
     N_RANGE,       /* a, b, flags F_INCLUSIVE */
     N_STRUCTLIT,   /* tref, b = N_INITLIST */
@@ -199,6 +203,9 @@ enum {
     F_DEFAULT = 1 << 19,  /* an interface's default body, copied into an impl */
     F_OPTCHAIN = 1 << 20, /* member access written `?.` */
 };
+
+/* select arms (N_SELARM op) */
+enum { SEL_RECV, SEL_SEND, SEL_TIMEOUT, SEL_DEFAULT };
 
 /* the field qualifiers weak, unowned and strong */
 #define F_REFQUAL (F_WEAK | F_UNOWNED | F_STRONG)

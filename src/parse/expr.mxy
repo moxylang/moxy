@@ -390,6 +390,7 @@ static Node *parse_primary(void) {
         return inner;
     }
     case T_IDENT: {
+        if (chan_type_at(0)) return parse_chan_new();
         next();
         if ((strcmp(t->text, "Ok") == 0 || strcmp(t->text, "Err") == 0) && at(P_LPAREN)) {
             Node *n = mk(t->text[0] == 'O' ? N_OK : N_ERR, t->loc);

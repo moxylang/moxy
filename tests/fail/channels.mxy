@@ -1,0 +1,27 @@
+void main() {
+    chan<void> v = chan<void>();
+    chan<int> c = chan<int>(1);
+    c.send("text");
+    c.push(1);
+    c.recv(1);
+    int n = 3;
+    n.recv();
+    for a, b in c { }
+    chan<int> d = chan<int>("big");
+    select {
+        x = c.recv() => print(x.unwrap()),
+        default => print("idle"),
+        timeout(5) => print("slow"),
+    }
+    select {
+        timeout("soon") => print("never"),
+    }
+    select {
+        default => print("a"),
+        default => print("b"),
+    }
+    select {
+        n.send(1) => print("no"),
+    }
+    print(cancelled(1));
+}

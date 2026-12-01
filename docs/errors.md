@@ -55,6 +55,10 @@ In the messages below, `<name>`, `<type>` and `<n>` stand for the actual values.
 | `expected 'in' in for-in loop` | `for x of xs` or a missing `in` |
 | `'string' is a type; did you mean string(value)?` | `string` used where a value is expected |
 | `unclosed match` | a `match` block was never closed |
+| `unclosed select` | a `select` block was never closed |
+| `a select arm is c.recv(), v = c.recv(), c.send(value), timeout(ms) or default` | a `select` arm that isn't a channel operation, such as `print(x) => ...` |
+| `only a receive binds a value: v = c.recv()` | `v = c.send(1) => ...` |
+| `expected '(' after the channel type: chan<T>(capacity) or chan<T>()` | `chan<int> c = chan<int>;` |
 | `#else without #if`, `#elif without #if`, `#endif without #if`, `unterminated #if block` | unbalanced conditional directives |
 | `'..=' needs an end: a[i..=j]` | `xs[1..=]` |
 
@@ -91,6 +95,8 @@ print(x)           // fine
 | `unions cannot hold managed values like strings, lists or maps` | use a Moxy `enum` with payloads instead |
 | `ref unions are not supported` | |
 | `static locals of managed types need a literal or null initializer` | `static string s = make();` |
+| `a channel carries values; chan<void> has none` | |
+| `a channel's capacity is an integer, found <type>` | `chan<int>("big")` |
 | `main must return void or int` | |
 | `main takes no parameters, (string[] args), or (int argc, char **argv)` | |
 
@@ -172,6 +178,10 @@ Narrowing ends at an assignment, so `if (n != null) { n = find(); print(n.name);
 | `cannot sort a list of <type>` | `sort()` needs an element type that implements `Ord`: numbers, strings, or a type with `impl Ord` |
 | `map needs a function that returns a value`, `filter needs a function that returns bool`, `<method> expects a function like (x) => ...`, `<method> expects a function taking <type>` | |
 | `await needs a Future, found <type>` | |
+| `chan<T> has no method '<name>'` (+ help: channels have `send(value)`, `recv()` and `close()`) | |
+| `sent value: expected <type>, found <type>` | `c.send("text")` on a `chan<int>` |
+| `cancelled() takes no arguments` | |
+| warning `this Future is dropped at once, which cancels the call` (+ help) | a `Future` function called as a statement; dropping the handle cancels the task. Keep the handle and `await` it, or call a plain function |
 | `assert takes a condition and an optional message`, `panic takes one message`, `string(...) takes one value` | |
 | `'<T>' is not a struct defined in Moxy` | `T{...}` literals need a Moxy struct |
 
@@ -221,6 +231,16 @@ Narrowing ends at an assignment, so `if (n != null) { n = find(); print(n.name);
 | `this function must return a value` | `return;` in a non-void function |
 | `a void function cannot return a value` | |
 
+## select
+
+| Message | Cause |
+|---|---|
+| `a select receive needs a channel, found <type>`, `a select send needs a channel, found <type>` | `n.recv() => ...` where `n` isn't a channel |
+| `timeout takes milliseconds as an integer, found <type>` | |
+| `select has more than one default arm`, `select has more than one timeout arm` | |
+| `select has both a default and a timeout arm` (+ help) | `default` runs at once when nothing is ready, so the timeout could never fire |
+| `select needs at least one arm` | `select {}` |
+
 ## match
 
 | Message | Cause |
@@ -244,7 +264,8 @@ Narrowing ends at an assignment, so `if (n != null) { n = find(); print(n.name);
 | `break outside of a loop or switch`, `continue outside of a loop` | |
 | `return is not allowed inside defer`, `break is not allowed inside defer`, `continue is not allowed inside defer` | deferred code runs during cleanup and can't jump |
 | `switch needs an integer, found <type>` (+ help for strings: use `match`) | |
-| `cannot iterate over a value of type <type>` | for-in works on lists, maps, strings, C arrays and ranges |
+| `cannot iterate over a value of type <type>` | for-in works on lists, maps, strings, C arrays, channels and ranges |
+| `a channel loop has one variable` | `for i, v in c` on a channel |
 | `cannot iterate over an array of unknown length` | |
 | `range bounds must be integers`, `a range loop has one variable` | |
 | `function declarations inside functions are not supported` | |
@@ -296,6 +317,9 @@ panic: index 10 out of range for list of length 3
 | `read through a dead unowned reference` | reading an `unowned` field after its object was freed (debug builds only) |
 | `call through an empty dyn value` | calling a method on a `dyn` variable that was never given a value |
 | `await on a null future` | |
+| `send on a null channel`, `receive from a null channel`, `close of a null channel` | a `chan<T>` variable that was declared but never given a channel |
+| `channel capacity <n> is negative` | `chan<int>(-1)` |
+| `select has no channel to wait on` | every channel in a `select` without `default` or `timeout` is `null`, so it would wait forever |
 | `values of type <type> cannot be sorted` | |
 | `out of memory` | allocation failed |
 | `<message>` | `panic("message")` |

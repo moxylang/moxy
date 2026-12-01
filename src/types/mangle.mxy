@@ -15,7 +15,7 @@ int type_has_param(Type *t) {
     if (!t) return 0;
     switch (t->kind) {
     case TY_PARAM: return 1;
-    case TY_PTR: case TY_ARRAY: case TY_LIST: case TY_SLICE: case TY_FUTURE: case TY_OPT:
+    case TY_PTR: case TY_ARRAY: case TY_LIST: case TY_SLICE: case TY_FUTURE: case TY_OPT: case TY_CHAN:
         return type_has_param(t->base);
     case TY_RESULT:
         return type_has_param(t->base) || type_has_param(type_err(t));
@@ -70,6 +70,7 @@ char *type_mangle_arg(Type *t, int exact) {
         free(b);
         return r;
     case TY_FUTURE: return wrap("Future_", u->base, exact);
+    case TY_CHAN: return wrap("chan_", u->base, exact);
     case TY_ARRAY: {
         char *pre = xfmt("arr%ld_", u->len < 0 ? 0 : u->len);
         r = wrap(pre, u->base, exact);

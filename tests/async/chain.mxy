@@ -1,0 +1,16 @@
+// each step awaits the step before it, so with two workers most of them
+// block on a future that is already running elsewhere
+Future<int> first() {
+    return 1;
+}
+
+Future<int> step(Future<int> prev, int i) {
+    return await prev + i;
+}
+
+void main() {
+    putenv("MOXY_THREADS=2");
+    Future<int> f = first();
+    for i in 1..100 { f = step(f, i); }
+    print(await f);
+}

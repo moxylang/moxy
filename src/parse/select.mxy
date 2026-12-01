@@ -1,0 +1,55 @@
+#include <string.h>
+
+#include "index.mxy"
+
+int select_ahead(void) { return at_word("select") && !types_has("select") && peek_at(1)->kind == P_LBRACE; }
+
+/* v = c.recv(), c.recv(), c.send(x), timeout(ms), default (or _) */
+static Node *parse_select_arm(void) {
+    Token *t = peek();
+    Node *arm = mk(N_SELARM, t->loc);
+    if (t->kind == K_DEFAULT || (t->kind == T_IDENT && strcmp(t->text, "_") == 0)) {
+        next();
+        arm->op = SEL_DEFAULT;
+    } else if (at_word("timeout") && peek_at(1)->kind == P_LPAREN) {
+        next();
+        next();
+        arm->op = SEL_TIMEOUT;
+        arm->a = parse_assign();
+        expect(P_RPAREN, "')'");
+    } else {
+        if (t->kind == T_IDENT && peek_at(1)->kind == P_ASSIGN) {
+            arm->name = xstrdup(t->text);
+            next();
+            next();
+        }
+        int saved = P.no_struct_lit;
+        P.no_struct_lit = 1;
+        Node *e = parse_ternary();
+        P.no_struct_lit = saved;
+        Node *m = e->kind == N_CALL ? e->a : NULL;
+        int recv = m && m->kind == N_MEMBER && strcmp(m->name, "recv") == 0 && e->list.len == 0;
+        int send = m && m->kind == N_MEMBER && strcmp(m->name, "send") == 0 && e->list.len == 1;
+        if (!recv && !send)
+            fail(e->loc, "a select arm is c.recv(), v = c.recv(), c.send(value), timeout(ms) or default");
+        if (send && arm->name) fail(t->loc, "only a receive binds a value: v = c.recv()");
+        arm->op = recv ? SEL_RECV : SEL_SEND;
+        arm->a = m->a;
+        if (send) arm->b = e->list.items[0];
+    }
+    expect(P_FATARROW, "'=>' after the select arm");
+    arm->d = parse_arm_body();
+    return arm;
+}
+
+Node *parse_select(void) {
+    Token *kw = next();
+    Node *s = mk(N_SELECT, kw->loc);
+    expect(P_LBRACE, "'{' to start select arms");
+    while (!at(P_RBRACE)) {
+        if (at(T_EOF)) fail(kw->loc, "unclosed select");
+        vec_push(s->list, parse_select_arm());
+    }
+    next();
+    return s;
+}

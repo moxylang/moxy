@@ -1,0 +1,4 @@
+void main() {
+    chan<int> c;
+    c.send(1);
+}

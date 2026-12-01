@@ -187,6 +187,10 @@ static void check_forin(Node *n) {
             loop_var(n->name, u->key, n, 1);
             if (n->name2) loop_var(n->name2, u->base, n, 2);
             break;
+        case TY_CHAN:
+            if (n->name2) diag_error(n->loc, "a channel loop has one variable");
+            loop_var(n->name, u->base, n, 1);
+            break;
         case TY_ARRAY:
             if (u->len < 0 && !u->cname) diag_error(n->a->loc, "cannot iterate over an array of unknown length");
             if (n->name2) {
@@ -199,7 +203,7 @@ static void check_forin(Node *n) {
         default: {
             char *s = type_str(t);
             diag_error(n->a->loc, "cannot iterate over a value of type %s", s);
-            if (type_is_unknownish(u)) diag_hint("Moxy can iterate over lists, maps, strings, arrays and ranges");
+            if (type_is_unknownish(u)) diag_hint("Moxy can iterate over lists, maps, strings, arrays, channels and ranges");
             free(s);
             loop_var(n->name, ty_unknown, n, 1);
             if (n->name2) loop_var(n->name2, ty_unknown, n, 2);
@@ -264,6 +268,7 @@ void check_stmt(Node *n) {
         break;
     case N_EXPR:
         check_expr(&n->a, NULL);
+        warn_dropped_future(n->a);
         break;
     case N_IF:
         warn_empty(n->b, "if");
@@ -391,6 +396,9 @@ void check_stmt(Node *n) {
         break;
     case N_MATCH:
         check_match(n);
+        break;
+    case N_SELECT:
+        check_select(n);
         break;
     case N_DEFER: {
         /* it runs at the end of the scope, after whatever happens in between */

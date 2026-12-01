@@ -753,6 +753,7 @@ static Type *check_inner(Node **slot, Type *expected) {
         prog.threads = 1;
         return u->base;
     }
+    case N_CHANNEW: return check_chan_new(n);
     case N_LAMBDA: return check_lambda(n, expected);
     case N_RANGE:
         diag_error(n->loc, "ranges are only valid in for-in loops");

@@ -96,6 +96,11 @@ char *type_mangle(Type *t) {
         r = xfmt("fut_%s", a);
         free(a);
         return r;
+    case TY_CHAN:
+        a = type_mangle(t->base);
+        r = xfmt("chan_%s", a);
+        free(a);
+        return r;
     case TY_CLOSURE: case TY_FUNC: {
         Buf buf = {0};
         buf_put(&buf, t->kind == TY_CLOSURE ? "fn" : "cfn");
@@ -170,6 +175,11 @@ char *type_str(Type *t) {
     case TY_FUTURE:
         a = type_str(u->base);
         r = xfmt("Future<%s>", a);
+        free(a);
+        return r;
+    case TY_CHAN:
+        a = type_str(u->base);
+        r = xfmt("chan<%s>", a);
         free(a);
         return r;
     case TY_CLOSURE: case TY_FUNC: {
@@ -251,6 +261,7 @@ char *type_cdecl(Type *t, const char *name) {
         case TY_MAP: base = "mxy_map *"; break;
         case TY_CLOSURE: base = "mxy_fn *"; break;
         case TY_FUTURE: base = "mxy_future *"; break;
+        case TY_CHAN: base = "mxy_chan *"; break;
         case TY_DYN: base = "mxy_dyn"; break;
         case TY_RESULT: case TY_OPT: {
             char *m = type_mangle(u);

@@ -23,7 +23,9 @@ void __stdcall ReleaseSRWLockExclusive(struct _RTL_SRWLOCK *lock);
 MXY_WINIMPORT int __stdcall SleepConditionVariableSRW(struct _RTL_CONDITION_VARIABLE *cond,
                                                       struct _RTL_SRWLOCK *lock, unsigned long ms,
                                                       unsigned long flags);
+MXY_WINIMPORT void __stdcall WakeConditionVariable(struct _RTL_CONDITION_VARIABLE *cond);
 MXY_WINIMPORT void __stdcall WakeAllConditionVariable(struct _RTL_CONDITION_VARIABLE *cond);
+MXY_WINIMPORT unsigned long __stdcall GetActiveProcessorCount(unsigned short group);
 MXY_WINIMPORT mxy_win_filter __stdcall SetUnhandledExceptionFilter(mxy_win_filter filter);
 MXY_WINIMPORT int __stdcall SetThreadStackGuarantee(unsigned long *bytes);
 MXY_WINIMPORT int __stdcall QueryPerformanceCounter(union _LARGE_INTEGER *count);

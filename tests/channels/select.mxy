@@ -1,0 +1,67 @@
+// select over receives, sends, a timeout and default
+Future<void> later(chan<string> c, chan<int> go) {
+    go.recv();
+    c.send("late");
+}
+
+void main() {
+    chan<int> a = chan<int>(1);
+    chan<int> b = chan<int>(1);
+    b.send(7);
+    select {
+        v = a.recv() => print("a", v.unwrap()),
+        v = b.recv() => print("b", v.unwrap()),
+    }
+    select {
+        v = a.recv() => print("a", v.unwrap()),
+        default => print("nothing ready"),
+    }
+    select {
+        a.recv() => print("a"),
+        timeout(10) => print("timed out"),
+    }
+    select {
+        a.send(3) => print("sent 3"),
+        default => print("full"),
+    }
+    select {
+        a.send(4) => print("sent 4"),
+        default => print("full"),
+    }
+    print(a.recv().unwrap());
+
+    chan<string> s = chan<string>();
+    chan<int> go = chan<int>(1);
+    Future<void> f = later(s, go);
+    go.send(1);
+    select {
+        v = s.recv() => print(v.unwrap()),
+        timeout(10000) => print("too slow"),
+    }
+    await f;
+
+    s.close();
+    select {
+        v = s.recv() => print("closed:", v.is_err(), v.error()),
+        timeout(10000) => print("too slow"),
+    }
+
+    int seen = 0;
+    for i in 0..10 {
+        chan<int> x = chan<int>(1);
+        chan<int> y = chan<int>(1);
+        x.send(i);
+        y.send(i);
+        select {
+            x.recv() => { seen = seen | 1; },
+            y.recv() => { seen = seen | 2; },
+        }
+    }
+    print("both arms ran:", seen == 3);
+
+    for i in 0..3 {
+        select {
+            timeout(1) => { if (i == 1) { continue; } print("tick", i); },
+        }
+    }
+}

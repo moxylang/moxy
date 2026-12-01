@@ -1,6 +1,6 @@
 # Moxy language reference
 
-Moxy is C11 plus a small set of additions: managed strings, lists and maps, tagged enums with `match`, optionals (`T?`), `Result` error values, closures, futures, namespaces, `defer`, and automatic memory management. Any C you write inside a `.mxy` file means what it means in C. This reference covers what Moxy adds and how it interacts with C.
+Moxy is C11 plus a small set of additions: managed strings, lists and maps, tagged enums with `match`, optionals (`T?`), `Result` error values, closures, futures and channels, namespaces, `defer`, and automatic memory management. Any C you write inside a `.mxy` file means what it means in C. This reference covers what Moxy adds and how it interacts with C.
 
 - [Lexical structure](#lexical-structure)
 - [Types](#types)
@@ -29,7 +29,7 @@ Memory management has its own chapter: [memory.md](memory.md).
 
 **Reserved words**: every C11 keyword, plus `bool`, `true` and `false` (keywords in C23 too). `string` and `null` are the string type and the null pointer, but they can also name a variable, parameter, field or function, as they can in C.
 
-**Contextual words**: `match`, `in`, `defer`, `await`, `namespace`, `using`, `ref`, `weak`, `unowned`, `strong`, `fn`, `map`, `Result`, `Future`, `Ok`, `Err`, `Some`, `None`, `impl`, `interface`, `dyn`, `self` and `Self` have meaning only in their own syntax. They remain valid identifiers elsewhere, so C code that uses `map`, `in` or `match` as variable names keeps compiling.
+**Contextual words**: `match`, `in`, `defer`, `await`, `namespace`, `using`, `ref`, `weak`, `unowned`, `strong`, `fn`, `map`, `Result`, `Future`, `chan`, `select`, `Ok`, `Err`, `Some`, `None`, `impl`, `interface`, `dyn`, `self` and `Self` have meaning only in their own syntax. They remain valid identifiers elsewhere, so C code that uses `map`, `in` or `match` as variable names keeps compiling.
 
 **Literals**
 
@@ -179,7 +179,11 @@ A success value of type `T` or an error of type `E`; `Result<T>` is `Result<T, s
 
 ### `Future<T>`
 
-The handle of a function running on another thread. See [Concurrency](#concurrency).
+The handle of a function call running as a task on the thread pool. See [Concurrency](#concurrency).
+
+### Channels: `chan<T>`
+
+A queue that passes values between tasks: `chan<T>(n)` holds up to `n` values, `chan<T>()` hands each value directly from sender to receiver. Copies of a channel share it; a declared but unassigned `chan<T>` is `null`. See [Channels](#channels).
 
 ### Closures: `fn(A, B) -> R`
 
@@ -973,7 +977,7 @@ int[] doubled = [1, 2, 3].map((int x) => x * 2);
 
 ## Concurrency
 
-A function that returns `Future<T>` runs on its own thread when called. `await` waits for it and returns the result.
+A function that returns `Future<T>` runs as a task when called, and the call returns its handle at once. `await` waits for the task and returns its result.
 
 ```c
 Future<long> sum_to(long n) {
@@ -987,10 +991,90 @@ Future<long> b = sum_to(2000000);
 print(await a + await b);
 ```
 
-- Arguments are copied into the thread.
-- Reference counts are atomic, so managed values can be shared safely.
-- A future that's never awaited keeps running in the background, but the program doesn't wait for it before exiting.
-- Programs that use futures link with `-lpthread` automatically. On Windows they use Win32 threads instead; MinGW gcc builds of them are linked with `-static` so the program doesn't need `libwinpthread-1.dll`.
+- Tasks run on a pool of worker threads, one per CPU. `MOXY_THREADS=n` in the environment sets the count; it is read when the first task starts, which is also when the pool's threads start. A program that never calls a `Future` function starts no threads.
+- Each worker keeps its own queue of the tasks it started and takes the newest; idle workers steal the oldest from the others. Tasks started outside the pool (from `main`) go to a shared queue.
+- `await` on a task no thread has picked up yet runs it right there, on the awaiting thread. On a task that's running elsewhere, the thread sleeps, and if it is a pool worker another thread takes its place until it wakes. Futures that await futures, nested deeper than the pool is wide, can't deadlock the pool.
+- Arguments are copied into the task when it's created.
+- Reference counts are atomic, so managed values can be shared between tasks.
+- The program exits when `main` returns, whether or not tasks are still running.
+- Programs that use futures or channels link with `-lpthread` automatically. On Windows they use Win32 threads, SRW locks and condition variables instead; MinGW gcc builds of them are linked with `-static` so the program doesn't need `libwinpthread-1.dll`.
+
+### Cancellation
+
+Dropping the last handle to a future cancels its task. That happens when the handle is reassigned, set to `null`, or goes out of scope without being returned or stored.
+
+```c
+Future<void> poll(chan<string> out) {
+    while (!cancelled()) { out.send(check()); }
+}
+
+void watch() {
+    Future<void> p = poll(updates);
+    ...
+}   // p is dropped here: poll stops at its next check
+```
+
+- A task that hasn't started never runs.
+- In a task that is running, `cancelled()` turns `true`, and the operations that wait return early instead of waiting: `await` returns the zero value of its type (`0`, `false`, or `null` for strings, lists, maps and other handles), `send` returns `false`, `recv` returns `Err("cancelled")`, a `for v in c` loop ends, and a `select` runs none of its arms.
+- A task that an `await` is running in place is cancelled with the task awaiting it, unless another handle to it exists.
+- Cancellation is cooperative: a task that never waits and never calls `cancelled()` runs to the end. Nothing is killed in the middle of a statement.
+- `cancelled()` outside any task (in `main`) is `false`.
+- Calling a `Future` function as a statement, `work();`, drops the handle at once and is a warning.
+
+### Channels
+
+```c
+chan<int> c = chan<int>(16);        // buffered: up to 16 values
+chan<int> u = chan<int>();          // unbuffered: send waits for a receiver
+
+Future<void> producer(chan<int> c) {
+    for i in 0..10 { c.send(i); }
+    c.close();
+}
+
+Future<void> p = producer(c);
+for v in c { print(v); }            // until c is closed and empty
+await p;
+```
+
+| Operation | Result |
+|---|---|
+| `chan<T>(n)`, `chan<T>()` | a new channel with room for `n` values, or none. A negative `n` panics. |
+| `c.send(v)` | waits for room (or, unbuffered, for a receiver), then `true`. `false` when `c` is closed or the task is cancelled. |
+| `c.recv()` | waits for a value: `Result<T>`, `Ok(v)`, or `Err("closed")` once `c` is closed and empty, or `Err("cancelled")`. |
+| `c.close()` | no more sends. Values already buffered can still be received. Closing twice does nothing. |
+| `for v in c` | receives until `c` is closed and empty, or the task is cancelled. |
+
+- Values move into the channel. A value that can't be delivered (closed channel, cancelled task) is released.
+- `send`, `recv` and `close` on a `null` channel panic.
+- `recv` returns `Result<T>` because Moxy has no optional type yet; when `T?` arrives it will return that instead.
+- `chan<void>` is an error: a channel carries values.
+
+### `select`
+
+`select` waits on several channel operations and runs the arm of the first one that can go.
+
+```c
+select {
+    v = jobs.recv() => handle(v.unwrap()),
+    done.send(true) => print("reported"),
+    timeout(100)    => print("idle for 100 ms"),
+}
+
+select {
+    v = results.recv() => print(v.unwrap()),
+    default            => print("nothing yet"),
+}
+```
+
+- An arm is `v = c.recv()` (`v` is a `Result<T>`, as from `recv`), `c.recv()` (the value is discarded), `c.send(value)`, `timeout(ms)`, or `default` (also `_`). The arm's body follows `=>`, as in `match`.
+- Every channel and sent value is evaluated once, in order, before `select` waits.
+- When several arms are ready, `select` takes them in turn rather than always the first, so no arm starves.
+- `default` runs when no arm is ready right now; `timeout(ms)` runs when none became ready within `ms` milliseconds. A `select` can have one of them, not both.
+- A receive from a closed channel is ready: it fires with `Err("closed")`. A send to a closed channel fires and returns nothing to the arm; its value is released.
+- An arm whose channel is `null` is never ready. `select { timeout(10) => {} }` sleeps for 10 ms.
+- The value of a send arm that didn't fire is released.
+- `break` and `continue` inside an arm apply to the loop around the `select`.
 
 ## Modules
 
@@ -1149,7 +1233,7 @@ The command line wins over `moxy.yaml`. Triples are [zig's](https://ziglang.org/
 
 Windows programs build with MinGW-w64 gcc or `zig cc` (`x86_64-windows-gnu`, `aarch64-windows-gnu`). MSVC is not supported yet: the generated C uses GNU builtins and attributes.
 
-- The runtime uses Win32 directly: threads and condition variables for futures, an unhandled-exception filter that reports access violations and stack overflows as panics (exit 101), and the performance counter for `monotonic_ms`. It declares the handful of Win32 functions it calls rather than including `<windows.h>`, so names like `min`, `max`, `near`, `far`, `DELETE` or `ERROR` stay free in your code. You can still `#include <windows.h>` yourself.
+- The runtime uses Win32 directly: threads, SRW locks and condition variables for the task pool and channels, an unhandled-exception filter that reports access violations and stack overflows as panics (exit 101), and the performance counter for `monotonic_ms`. It declares the handful of Win32 functions it calls rather than including `<windows.h>`, so names like `min`, `max`, `near`, `far`, `DELETE` or `ERROR` stay free in your code. You can still `#include <windows.h>` yourself.
 - `long` is 32 bits on Windows, as in C there. Use `long long` (or `int64_t`) for values that need 64 bits.
 - Standard output is in text mode, as in C: `\n` is written as `\r\n`. `moxy test` ignores that difference when comparing `.out` files.
 - `std/os` `run()` runs the command with `cmd.exe /d /s /c`, so the command is a `cmd.exe` command line.

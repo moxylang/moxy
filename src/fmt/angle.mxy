@@ -1,7 +1,7 @@
 #include <string.h>
 
 /* Find the '<' ... '>' pairs that are type arguments or parameters, so they stay tight:
-   Pair<int, string>, first<T>(xs). A '<' counts after Result, Future, a name this file
+   Pair<int, string>, first<T>(xs). A '<' counts after Result, Future, chan, a name this file
    declares generic (struct Name<, enum Name<, name<T>(...)) or a name written right
    against it, as long as what follows closes like a type list on the same line. */
 
@@ -31,7 +31,8 @@ static int angle_close_at(FTokVec *v, int open) {
 }
 
 static int angle_named(StrMap *names, const FTok *w) {
-    return strcmp(w->text, "Result") == 0 || strcmp(w->text, "Future") == 0 || strmap_get(names, w->text) != NULL;
+    return strcmp(w->text, "Result") == 0 || strcmp(w->text, "Future") == 0 || strcmp(w->text, "chan") == 0 ||
+           strmap_get(names, w->text) != NULL;
 }
 
 static void mark_angles(FTokVec *v) {

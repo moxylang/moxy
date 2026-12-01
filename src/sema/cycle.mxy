@@ -113,6 +113,9 @@ static void cyc_walk(Cyc *g, Type *t, int from, Node *field, int many, TypeList 
     case TY_OPT:
         cyc_walk(g, u->base, from, field, many, seen);
         return;
+    case TY_CHAN:
+        cyc_walk(g, u->base, from, field, 1, seen);
+        return;
     default:
         return;
     }

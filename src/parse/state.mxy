@@ -212,12 +212,13 @@ static int is_type_keyword(TokKind k) {
     }
 }
 
-/* contextual Moxy type constructors: map[K,V], Result<T>, Future<T>, fn(..) */
+/* contextual Moxy type constructors: map[K,V], Result<T>, Future<T>, chan<T>, fn(..) */
 static int moxy_type_at(int ahead) {
     Token *t = peek_at(ahead);
     if (t->kind != T_IDENT) return 0;
     TokKind n = peek_at(ahead + 1)->kind;
     if (strcmp(t->text, "Result") == 0 || strcmp(t->text, "Future") == 0) return n == P_LT;
+    if (chan_type_at(ahead)) return 1;
     if (strcmp(t->text, "map") == 0 && n == P_LBRACKET) {
         int close = match_paren(P.pos + ahead + 1);
         if (close < 0) return 0;

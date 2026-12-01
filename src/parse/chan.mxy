@@ -1,0 +1,36 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* `chan` names the channel type only before a type list, `chan<int>`, and only
+   when the program doesn't declare a variable, field or function of that name */
+static int chan_taken;
+
+void chans_prescan(void) {
+    chan_taken = 0;
+    for (int i = 1; i + 1 < P.len; i++) {
+        Token *t = &P.toks[i];
+        if (t->kind != T_IDENT || strcmp(t->text, "chan") != 0) continue;
+        if (declares_after(&P.toks[i - 1]) && ends_declarator(P.toks[i + 1].kind)) chan_taken = 1;
+    }
+}
+
+int chan_type_at(int ahead) {
+    Token *t = peek_at(ahead);
+    if (t->kind != T_IDENT || strcmp(t->text, "chan") != 0 || chan_taken || types_has("chan")) return 0;
+    return angle_ahead(ahead + 1);
+}
+
+/* chan<T>(capacity) or chan<T>() */
+Node *parse_chan_new(void) {
+    Loc loc = peek()->loc;
+    Node *n = mk(N_CHANNEW, loc);
+    n->tref = moxy_type();
+    expect(P_LPAREN, "'(' after the channel type: chan<T>(capacity) or chan<T>()");
+    int saved = P.no_struct_lit;
+    P.no_struct_lit = 0;
+    if (!at(P_RPAREN)) n->a = parse_assign();
+    P.no_struct_lit = saved;
+    expect(P_RPAREN, "')'");
+    return n;
+}

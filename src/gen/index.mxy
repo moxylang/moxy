@@ -178,6 +178,14 @@ void gen_loop(Node *n, Buf *b, int indent);
 /* match.mxy */
 void gen_match(Node *n, Buf *b, int indent);
 
+/* chan.mxy, select.mxy: channels (runtime/chan.h) */
+CExpr gen_chan_new(Node *n, Ctx *c);
+CExpr gen_chan_method(Node *n, Node *recv, Ctx *c);
+char *chan_value(Node *v, Type *elem, Ctx *c);
+void chan_result(Buf *b, int indent, const char *r, const char *ok, const char *v);
+void gen_chan_loop(Node *n, const char *ch, Buf *b, int indent);
+void gen_select(Node *n, Buf *b, int indent);
+
 /* macros.mxy: where user code sees redefined macros */
 typedef struct {
     int *have; /* per tracked macro: how many of its directives the output has applied, -1 unknown */
@@ -223,6 +231,7 @@ void dyn_gen_reset(void);
 #include "arith.mxy"
 #include "assert.mxy"
 #include "call.mxy"
+#include "chan.mxy"
 #include "codegen.mxy"
 #include "dyn.mxy"
 #include "expr.mxy"
@@ -238,5 +247,6 @@ void dyn_gen_reset(void);
 #include "out.mxy"
 #include "own.mxy"
 #include "slice.mxy"
+#include "select.mxy"
 #include "stmt.mxy"
 #include "types.mxy"
