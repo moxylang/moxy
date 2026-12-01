@@ -215,6 +215,9 @@ void complete_struct(Node *decl) {
         Type *u = type_unqual(f->type);
         if (u->kind == TY_STRUCT && u->decl && !u->is_ref && u != t && !u->decl->name && f->name == NULL) {
             u->decl->flags |= F_INLINE;
+        } else if (f->name == NULL && !f->a && f->tref->kind != TR_TAG) {
+            diag_error(f->loc, "this field needs a name");
+            diag_hint("only a struct or union defined in place can be an anonymous member");
         }
         if (f->flags & F_ATOMIC) check_atomic_field(t, f);
         if (f->flags & F_REFQUAL) {
