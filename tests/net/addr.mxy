@@ -1,0 +1,28 @@
+// std/net: IP and socket addresses, parsing and printing, and name lookup
+#include "std/net.mxy"
+
+void main() {
+    IpAddr a = IpAddr::v4(192, 168, 1, 20);
+    print(a, a.is_v4(), a.is_loopback());
+    print(IpAddr::parse("127.0.0.1").unwrap().is_loopback());
+    IpAddr v6 = IpAddr::parse("2001:db8::ff00:42:8329").unwrap();
+    print(v6, v6.is_v6());
+    print(IpAddr::v6_localhost(), IpAddr::v6_localhost().is_loopback(), IpAddr::v6_any().is_unspecified());
+    print(IpAddr::parse("300.1.1.1"));
+    print(IpAddr::parse("10.0.0.1").unwrap() == IpAddr::v4(10, 0, 0, 1));
+
+    SockAddr s = SockAddr::parse("10.0.0.7:8080").unwrap();
+    print(s, s.port);
+    print(SockAddr::parse("[::1]:443").unwrap());
+    print(SockAddr::parse("10.0.0.7"));
+    print(SockAddr::parse("10.0.0.7:99999"));
+    print(SockAddr::of(IpAddr::localhost(), 80));
+
+    print(net_resolve("localhost").unwrap());
+    print(net_resolve("8.8.4.4").unwrap());
+    print(net_resolve_addr("[fe80::1]:22").unwrap());
+    print(net_resolve(""));
+    // getaddrinfo itself, which "localhost" otherwise skips
+    IpAddr[] found = std_dns_lookup("localhost").unwrap();
+    print(found.len > 0, found[0].is_loopback());
+}

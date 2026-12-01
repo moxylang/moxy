@@ -1,0 +1,95 @@
+// std/httpclient.mxy — an HTTP/1.1 client (part of std/http; include std/http.mxy)
+//
+//     HttpResponse r = http_get("http://127.0.0.1:8080/hello")?;
+//     print(r.status, r.body);
+//     http_post("http://127.0.0.1:8080/items", "{\"n\":1}", "application/json")?;
+//
+// One request per connection (Connection: close). Response bodies may be
+// sized by Content-Length, chunked, or run to the end of the connection.
+// Only http:// URLs: there is no TLS.
+
+struct StdHttpUrl {
+    string host; // as written, IPv6 in brackets
+    int port;
+    string target; // path and query
+}
+
+Result<StdHttpUrl, HttpError> std_http_url(string url) {
+    if (!url.starts_with("http://")) { return Err(HttpError::BadUrl(url)); }
+    string rest = url.slice(7, url.len);
+    long slash = rest.find("/");
+    string authority = slash < 0 ? rest : rest.slice(0, slash);
+    string target = slash < 0 ? "/" : rest.slice(slash, rest.len);
+    long hash = target.find("#");
+    if (hash >= 0) { target = target.slice(0, hash); }
+    if (authority.len == 0 || authority.contains("@")) { return Err(HttpError::BadUrl(url)); }
+    int port = 80;
+    string host = authority;
+    long close = authority.find("]");
+    long colon = -1;
+    for (long i = 0; i < authority.len; i++) {
+        if (authority[i] == ':') { colon = i; }
+    }
+    if (colon > close) {
+        port = std_net_port(authority);
+        if (port <= 0) { return Err(HttpError::BadUrl(url)); }
+        host = authority.slice(0, colon);
+    }
+    return Ok(StdHttpUrl{ .host = host, .port = port, .target = target });
+}
+
+// any request; timeout_ms bounds connecting and each read and write (0: none)
+Result<HttpResponse, HttpError> http_request(string method, string url, HttpHeader[] headers, string body, int timeout_ms) {
+    StdHttpUrl u = std_http_url(url)?;
+    TcpStream c = TcpStream::connect_timeout("\(u.host):\(u.port)", timeout_ms)?;
+    defer c.close();
+    c.set_timeout(timeout_ms, timeout_ms);
+    string host = "\(u.host):\(u.port)";
+    if (u.port == 80) { host = u.host; }
+    HttpHeader[] sent = [HttpHeader{ .name = "Host", .value = host }];
+    for h in headers {
+        if (std_http_ieq(h.name, "Host") || std_http_ieq(h.name, "Content-Length") || std_http_ieq(h.name, "Connection")) {
+            continue;
+        }
+        sent.push(h);
+    }
+    if (body.len > 0 || method == "POST" || method == "PUT" || method == "PATCH") {
+        sent.push(HttpHeader{ .name = "Content-Length", .value = "\(body.len)" });
+    }
+    sent.push(HttpHeader{ .name = "Connection", .value = "close" });
+    c.write_all(std_http_head_text("\(method) \(u.target) HTTP/1.1", sent) + body)?;
+
+    StdHttpIn in = StdHttpIn{ .conn = c, .buf = "" };
+    for (;;) {
+        string head = in.head(65536)?;
+        if (head.len == 0) { return Err(HttpError::BadMessage("no response")); }
+        string[] lines = head.split("\r\n");
+        string status_line = lines[0];
+        if (!status_line.starts_with("HTTP/1.") || status_line.len < 12 || status_line[8] != ' ') {
+            return Err(HttpError::BadMessage("bad status line"));
+        }
+        long status = std_http_length(status_line.slice(9, 12));
+        if (status < 100 || status > 999) { return Err(HttpError::BadMessage("bad status code")); }
+        HttpHeader[] got = std_http_headers(lines, 1000)?;
+        if (status < 200) { continue; } // 100 Continue and friends
+        HttpResponse r = HttpResponse{ .status = (int)status, .headers = got, .body = "", .chunks = [] };
+        if (method == "HEAD" || status == 204 || status == 304) { return Ok(r); }
+        long size = std_http_body_size(got)?;
+        long max = 67108864;
+        if (size == -2) {
+            r.body = in.chunked(max)?;
+        } else if (size >= 0) {
+            if (size > max) { return Err(HttpError::TooLarge("body")); }
+            r.body = in.exact(size)?;
+        } else {
+            r.body = in.rest(max)?;
+        }
+        return Ok(r);
+    }
+}
+
+Result<HttpResponse, HttpError> http_get(string url) { return http_request("GET", url, [], "", 30000); }
+
+Result<HttpResponse, HttpError> http_post(string url, string body, string content_type) {
+    return http_request("POST", url, [HttpHeader{ .name = "Content-Type", .value = content_type }], body, 30000);
+}

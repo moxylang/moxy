@@ -1,0 +1,140 @@
+// std/netudp.mxy — UDP sockets (part of std/net; include std/net.mxy)
+//
+//     UdpSocket a = UdpSocket::bind("127.0.0.1:0")?;
+//     UdpSocket b = UdpSocket::bind("127.0.0.1:0")?;
+//     a.send_to("ping", b.local_addr())?;
+//     Datagram d = b.recv_from(1500)?;      // d.data == "ping", d.from == a.local_addr()
+
+struct Datagram {
+    string data;
+    SockAddr from;
+}
+
+shared ref struct UdpSocket {
+    long long fd[1];
+    int closed[1];
+    int busy[1];
+    int read_ms;
+    int write_ms;
+    SockAddr local;
+}
+
+impl Drop for UdpSocket {
+    void drop() { std_net_release(self.fd); }
+}
+
+Result<UdpSocket, NetError> std_udp_bind(SockAddr a) {
+    long long fd = std_net_socket(a.ip.v6 ? AF_INET6 : AF_INET, SOCK_DGRAM);
+    if (fd < 0) { return Err(std_net_last()); }
+    struct sockaddr_storage ss;
+    int len = std_sa_fill(a, &ss);
+    if (bind(fd, (struct sockaddr *)&ss, len) != 0) {
+        NetError e = std_net_last();
+        std_net_close_fd(fd);
+        return Err(e);
+    }
+    UdpSocket u = UdpSocket{ .read_ms = 0, .write_ms = 0, .local = std_sa_of(fd, false) };
+    __atomic_store_n(u.fd, fd, __ATOMIC_RELAXED);
+    return Ok(u);
+}
+
+impl UdpSocket {
+    // a socket bound to "host:port"; port 0 picks a free one
+    static Result<UdpSocket, NetError> bind(string addr) {
+        SockAddr[] addrs = net_resolve_addr(addr)?;
+        NetError last = NetError::Invalid("no address for \(addr)");
+        for a in addrs {
+            Result<UdpSocket, NetError> r = std_udp_bind(a);
+            if (r.is_ok()) { return r; }
+            last = r.error();
+        }
+        return Err(last);
+    }
+
+    static Result<UdpSocket, NetError> bind_addr(SockAddr a) { return std_udp_bind(a); }
+
+    // one datagram to `to`; the bytes sent
+    Result<int, NetError> send_to(string data, SockAddr to) {
+        if (!std_net_enter(self.busy, self.closed)) { return Err(NetError::Closed); }
+        defer std_net_leave(self.busy, self.closed, self.fd);
+        struct sockaddr_storage ss;
+        int slen = std_sa_fill(to, &ss);
+        const char *p = data;
+        double deadline = std_net_deadline(self.write_ms);
+        for (;;) {
+            long n = (long)sendto(self.fd[0], p, (int)data.len, STD_NET_SEND_FLAGS, (struct sockaddr *)&ss, slen);
+            if (n >= 0) { return Ok((int)n); }
+            int e = std_net_errno();
+            if (!std_net_again(e)) { return Err(std_net_error(e)); }
+            int r = std_net_wait(self.fd[0], 2, deadline, self.closed);
+            if (r != STD_NET_READY) { return Err(std_net_wait_error(r)); }
+        }
+    }
+
+    // the next datagram, cut to max bytes, and who sent it
+    Result<Datagram, NetError> recv_from(int max) {
+        if (!std_net_enter(self.busy, self.closed)) { return Err(NetError::Closed); }
+        defer std_net_leave(self.busy, self.closed, self.fd);
+        if (max <= 0) { max = 1; }
+        char small[2048];
+        char *buf = max <= 2048 ? small : (char *)malloc((size_t)max);
+        defer {
+            if (buf != small) { free(buf); }
+        }
+        double deadline = std_net_deadline(self.read_ms);
+        for (;;) {
+            struct sockaddr_storage ss;
+            socklen_t slen = sizeof(ss);
+            long n = (long)recvfrom(self.fd[0], buf, max, 0, (struct sockaddr *)&ss, &slen);
+            if (n >= 0) {
+                return Ok(Datagram{ .data = mxy_str_fromn(buf, n), .from = std_sa_read((const struct sockaddr *)&ss) });
+            }
+            int e = std_net_errno();
+            if (!std_net_again(e) && !std_net_aborted(e)) { return Err(std_net_error(e)); }
+            if (std_net_aborted(e)) { continue; }
+            int r = std_net_wait(self.fd[0], 1, deadline, self.closed);
+            if (r != STD_NET_READY) { return Err(std_net_wait_error(r)); }
+        }
+    }
+
+    // sends and receives only with `peer` from now on (send, recv)
+    Result<void, NetError> connect(SockAddr peer) {
+        struct sockaddr_storage ss;
+        int slen = std_sa_fill(peer, &ss);
+        if (connect(self.fd[0], (struct sockaddr *)&ss, slen) != 0) { return Err(std_net_last()); }
+        return Ok();
+    }
+
+    Result<int, NetError> send(string data) {
+        if (!std_net_enter(self.busy, self.closed)) { return Err(NetError::Closed); }
+        defer std_net_leave(self.busy, self.closed, self.fd);
+        const char *p = data;
+        double deadline = std_net_deadline(self.write_ms);
+        for (;;) {
+            long n = (long)send(self.fd[0], p, (int)data.len, STD_NET_SEND_FLAGS);
+            if (n >= 0) { return Ok((int)n); }
+            int e = std_net_errno();
+            if (!std_net_again(e)) { return Err(std_net_error(e)); }
+            int r = std_net_wait(self.fd[0], 2, deadline, self.closed);
+            if (r != STD_NET_READY) { return Err(std_net_wait_error(r)); }
+        }
+    }
+
+    Result<string, NetError> recv(int max) {
+        Datagram d = self.recv_from(max)?;
+        return Ok(d.data);
+    }
+
+    void set_timeout(int read_ms, int write_ms) {
+        lock (self) {
+            self.read_ms = read_ms;
+            self.write_ms = write_ms;
+        }
+    }
+
+    SockAddr local_addr() { return self.local; }
+
+    bool is_closed() { return __atomic_load_n(self.closed, __ATOMIC_ACQUIRE) != 0; }
+
+    void close() { std_net_close(self.fd, self.busy, self.closed); }
+}

@@ -1,0 +1,37 @@
+// std/http: a server task and the client over loopback
+#include "std/http.mxy"
+
+HttpResponse hello(HttpRequest r) { return HttpResponse::text(200, "hello \(r.query)\n"); }
+
+void main() {
+    HttpServer srv = HttpServer::bind("127.0.0.1:0").unwrap();
+    srv.get("/hello", hello);
+    srv.get("/items/:id", (HttpRequest r) => HttpResponse::json(200, "{\"id\": \"\(r.params["id"])\"}"));
+    srv.post("/echo", (HttpRequest r) => HttpResponse::text(201, r.body));
+    srv.get("/files/*", (HttpRequest r) => HttpResponse::text(200, r.params["*"]));
+    srv.get("/chunks", (HttpRequest r) => HttpResponse::chunked(200, "text/plain", ["one ", "two ", "three"]));
+    Future<int> running = http_serve(srv);
+    string base = "http://127.0.0.1:\(srv.local_addr().port)";
+
+    HttpResponse a = http_get(base + "/hello?x=1").unwrap();
+    print(a.status, a.body.trim(), a.header("content-type"));
+    HttpResponse b = http_get(base + "/items/42").unwrap();
+    print(b.status, b.body);
+    HttpResponse c = http_post(base + "/echo", "posted body", "text/plain").unwrap();
+    print(c.status, c.body);
+    print(http_get(base + "/files/a/b/c.txt").unwrap().body);
+    HttpResponse d = http_get(base + "/chunks").unwrap();
+    print(d.body, d.header("Transfer-Encoding"));
+    HttpResponse e = http_get(base + "/nope").unwrap();
+    print(e.status, e.body.trim());
+    HttpResponse f = http_request("DELETE", base + "/hello", [], "", 5000).unwrap();
+    print(f.status, f.header("Allow"));
+    HttpResponse g = http_request("HEAD", base + "/hello", [], "", 5000).unwrap();
+    print(g.status, g.body.len, g.header("Content-Length"));
+
+    print(http_get("https://example.com/"));
+    print(http_get("ftp://x"));
+
+    srv.stop();
+    print("connections", await running);
+}

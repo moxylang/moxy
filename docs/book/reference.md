@@ -1004,7 +1004,8 @@ print(await a + await b);
 
 - Tasks run on a pool of worker threads, one per CPU. `MOXY_THREADS=n` in the environment sets the count; it is read when the first task starts, which is also when the pool's threads start. A program that never calls a `Future` function starts no threads.
 - Each worker keeps its own queue of the tasks it started and takes the newest; idle workers steal the oldest from the others. Tasks started outside the pool (from `main`) go to a shared queue.
-- `await` on a task no thread has picked up yet runs it right there, on the awaiting thread. On a task that's running elsewhere, the thread sleeps, and if it is a pool worker another thread takes its place until it wakes. Futures that await futures, nested deeper than the pool is wide, can't deadlock the pool.
+- `await` on a task no thread has picked up yet runs it right there, on the awaiting thread. On a task that's running elsewhere, the awaiting task parks and its worker goes on with other tasks; outside the pool (in `main`) the thread sleeps. Futures that await futures, nested deeper than the pool is wide, can't deadlock the pool.
+- A task that waits (`await`, `send`, `recv`, `select`, and socket operations in [std/net](#stdnet)) doesn't hold its worker thread: the task keeps the stack it is running on, and the worker carries on with other tasks on another stack until the task is woken, then resumes it. A program with thousands of waiting tasks keeps one thread per worker. Each extra stack reserves 8 MB of address space and only takes memory as it grows; they are kept for reuse. A parked task resumes on the worker it parked on. This needs x86_64 or arm64 (macOS, Linux, the BSDs) or any Windows target; elsewhere, and in builds with `-DMXY_NO_FIBERS`, a waiting task sleeps its thread and the pool starts another worker in its place until it wakes.
 - Arguments are copied into the task when it's created.
 - What may be passed to a task, returned from one or sent on a channel is checked at compile time: see [Sharing between threads](#sharing-between-threads).
 - The program exits when `main` returns, whether or not tasks are still running.
@@ -1044,7 +1045,8 @@ lock (acct) { print(acct.balance); }   // 30
 `lock (x) { ... }`:
 
 - Each object gets a mutex the first time it is locked. Every way out of the block unlocks it, as with `defer`: the end of the block, `return`, `break`, `continue`, and `?`.
-- A thread may lock an object it already holds, so a locked method can call another one on `self`.
+- A task may lock an object it already holds, so a locked method can call another one on `self`.
+- A task that waits inside `lock` (an `await`, a channel, a socket) keeps the lock and sleeps its worker thread rather than parking, and the pool starts a stand-in worker meanwhile. The same holds while a `std/sync` lock is held.
 - Two tasks locking two objects in opposite orders can deadlock, as with any mutex.
 - Writing a field outside a lock is an error, and so are taking its address (`&a.balance`), calling a mutating method on it (`a.history.push(x)`), and calling a method of a struct field that receives it by address. Assigning the locked variable inside its own block is an error.
 - Reading a field doesn't need the lock. A field that another thread may be writing at the same time must be read inside `lock` too; the compiler does not check this.
@@ -1300,6 +1302,7 @@ Windows programs build with MinGW-w64 gcc or `zig cc` (`x86_64-windows-gnu`, `aa
 - `long` is 32 bits on Windows, as in C there. Use `long long` (or `int64_t`) for values that need 64 bits.
 - Standard output is in text mode, as in C: `\n` is written as `\r\n`. `moxy test` ignores that difference when comparing `.out` files.
 - `std/os` `run()` runs the command with `cmd.exe /d /s /c`, so the command is a `cmd.exe` command line.
+- Programs are linked with `ws2_32` for [std/net](#stdnet). Including `std/net.mxy` (or `std/http.mxy`) includes `<winsock2.h>`, and with it `<windows.h>` (with `WIN32_LEAN_AND_MEAN` and `NOMINMAX`), so its macros are visible in that program. Its waits use `WSAPoll`.
 
 ## Standard library
 
@@ -1322,6 +1325,8 @@ Include with `#include "std/<module>.mxy"`.
 | `std/json.mxy` | `Json`, `JsonError`, `json_parse`, `json_emit`, `json_pretty`, derive-style `to_json`, `from_json<T>`, `json_of`, `from_value<T>`, `ToJson`, `FromJson` (see [std/json](#stdjson)) |
 | `std/sync.mxy` | `Mutex<T>`, `RwLock<T>`, `Atomic<T>`, `Once`, `WaitGroup` (see [std/sync](#stdsync)) |
 | `std/set.mxy`, `std/deque.mxy`, `std/heap.mxy`, `std/orderedmap.mxy` | `Set<T>`, `Deque<T>`, `Heap<T>`, `OrderedMap<K, V>` (see [Collections](#collections-beyond-list-and-map)) |
+| `std/net.mxy` | `TcpListener`, `TcpStream`, `UdpSocket`, `IpAddr`, `SockAddr`, `net_resolve`, `net_resolve_addr`, `NetError`; tasks waiting on sockets park instead of blocking a worker (see [std/net](#stdnet)) |
+| `std/http.mxy` | `HttpServer` with routes and a task per connection, `http_serve`, `http_get`, `http_post`, `http_request`, `HttpRequest`, `HttpResponse`, `HttpError` (see [std/http](#stdhttp)) |
 | `std/test.mxy` | `assert_eq_int`, `assert_eq_float`, `assert_eq_str`, `assert_true`, `assert_false` |
 | `std/debug.mxy` | `todo`, `unreachable` |
 
@@ -1653,3 +1658,68 @@ lock (total) { total.value += 5; }
 ```
 
 Locks are not reentrant (calling a Mutex's methods inside `lock (m)` without `m.lock()` takes the two locks in the other order), and holding one across an `await`, a channel operation or another lock invites a deadlock. A `Mutex` is for several tasks that update one value in place; a `chan<T>` is for handing values from one task to another, and needs no lock at all. Methods cannot take type parameters yet, so a result comes back through the function `locked` instead of a method.
+
+### std/net
+
+```c
+#include "std/net.mxy"
+
+TcpListener l = TcpListener::bind("127.0.0.1:0")?;   // port 0: any free port
+print(l.local_addr());                               // 127.0.0.1:52144
+TcpStream c = l.accept()?;
+string got = c.read(4096)?;                          // up to 4096 bytes; "" once the peer is done
+c.write_all("echo: " + got)?;
+```
+
+Every operation returns `Result<T, NetError>`. Sockets are non-blocking underneath. Inside a task (a `Future` function), waiting for a socket parks the task and frees its worker for other tasks: one poller thread watches the sockets (kqueue on macOS and the BSDs, epoll on Linux, `WSAPoll` on Windows) and wakes the task when its socket is ready. Outside a task, a wait blocks the thread. A timeout, `close()` on the socket from another task, and dropping the task's future all end a wait early, with `NetError::TimedOut`, `Closed` or `Cancelled`.
+
+| Type | |
+|---|---|
+| `IpAddr` | a value: `IpAddr::v4(a, b, c, d)`, `localhost()`, `any()`, `v6_localhost()`, `v6_any()`, `IpAddr::parse(s)` (numeric only); `is_v4()`, `is_v6()`, `is_loopback()`, `is_unspecified()`; prints as `127.0.0.1` or `::1` |
+| `SockAddr` | `{ ip, port }`: `SockAddr::of(ip, port)`, `SockAddr::parse("1.2.3.4:80")` or `"[::1]:80"`; prints the same way |
+| `TcpListener` | `TcpListener::bind("host:port")`, `bind_addr(sockaddr)`; `accept()`, `accept_timeout(ms)`, `local_addr()`, `close()`, `is_closed()` |
+| `TcpStream` | `TcpStream::connect("host:port")`, `connect_timeout(addr, ms)`, `connect_addr(sockaddr, ms)`; `read(max)`, `read_exact(n)`, `read_all()`, `write(s)` (some bytes), `write_all(s)`, `set_timeout(read_ms, write_ms)`, `set_nodelay(on)`, `shutdown_write()`, `peer_addr()`, `local_addr()`, `close()`, `is_closed()` |
+| `UdpSocket` | `UdpSocket::bind("host:port")`; `send_to(s, sockaddr)`, `recv_from(max)` (a `Datagram { data, from }`), `connect(sockaddr)`, `send(s)`, `recv(max)`, `set_timeout`, `local_addr()`, `close()` |
+| `NetError` | `Refused`, `Reset`, `Closed`, `TimedOut`, `Cancelled`, `AddrInUse`, `AddrUnavailable`, `Unreachable`, `NotFound(host)`, `Invalid(reason)`, `Os(code, message)`; prints as a message (`connection refused`) |
+
+- Listeners, streams, UDP sockets and `HttpServer` are `shared ref struct`s, so tasks can share them: the socket closes when the last reference goes. `close()` closes it at once and wakes every operation waiting on it; the descriptor itself is released when the last operation using it returns. A stream can be read by one task and written by another at the same time.
+- Timeouts are milliseconds, `0` for none (the default). A stream's read timeout applies to each `read`, not to `read_all` as a whole.
+- Data is bytes in a `string`, which may hold any byte, `\0` included.
+- `net_resolve(host)` gives the `IpAddr[]` of a name, `net_resolve_addr("host:port")` the `SockAddr[]`. Numeric addresses come back as they are and `localhost` is `127.0.0.1` and `::1` without a lookup; other names go to `getaddrinfo`, which a task runs on a thread of its own while it parks. `bind` and `connect` resolve names the same way and try each address in turn.
+- `TcpListener::bind` sets `SO_REUSEADDR` (except on Windows, where it means something else) and listens with a backlog of 512. Writes never raise `SIGPIPE`: a write to a closed connection fails with `NetError::Reset`.
+- On Windows, Winsock starts with the first socket. `WSAPoll` before Windows 10 version 2004 doesn't report a refused connection; use `connect_timeout` there.
+
+### std/http
+
+```c
+#include "std/http.mxy"
+
+HttpServer srv = HttpServer::bind("127.0.0.1:8080").unwrap();
+srv.get("/hello", (HttpRequest r) => HttpResponse::text(200, "hello\n"));
+srv.get("/items/:id", (HttpRequest r) => HttpResponse::json(200, "{\"id\": \"\(r.params["id"])\"}"));
+srv.post("/echo", (HttpRequest r) => HttpResponse::text(200, r.body));
+Future<int> running = http_serve(srv);      // a task: accepts until stop()
+
+HttpResponse got = http_get("http://127.0.0.1:8080/items/7").unwrap();
+print(got.status, got.body);                 // 200 {"id": "7"}
+
+srv.stop();                                  // closes the listener and open connections
+print(await running);                        // the number of connections served
+```
+
+HTTP/1.1 over `std/net`, without TLS (only `http://`), HTTP/2 or compression. `std/http` uses futures, so a program that includes it starts the task pool when it serves or fetches.
+
+**Server.** `HttpServer::bind(addr)` (or `HttpServer::on(listener)`) makes a server; `route(method, path, handler)`, `get`, `post`, `put` and `delete` add routes, whose handlers are `fn(HttpRequest) -> HttpResponse`. `http_serve(srv)` is a `Future<int>` that accepts connections and handles each one in its own task until `srv.stop()`, then closes what is still open, waits for those tasks and returns how many connections it served. Dropping that future cancels it: it stops accepting and closes its open connections, but the listener stays open until `stop()` or the server's last reference goes.
+
+- Routes match the method and the whole path. A `:name` part matches any one part and is captured in `r.params["name"]`; a final `*` matches the rest of the path (`r.params["*"]`). A path that matches only other methods gets `405` with an `Allow` header, any other `404`. `HEAD` runs the `GET` route and sends no body.
+- `HttpRequest` has `method`, `target` (as sent), `path`, `query` (after `?`, undecoded), `version`, `headers` (`HttpHeader { name, value }`, in order), `body`, `params` and `peer`; `r.header(name)` is the first header of that name in any case, as a `string?`.
+- Request bodies are read by `Content-Length` or `Transfer-Encoding: chunked`; `Expect: 100-continue` is answered before the body is read.
+- Limits (`set_limits(max_head, max_headers, max_body)`): the request line and headers together, 16 KiB by default (`414` when the request line alone is over it, `431` otherwise); 100 header lines (`431`); a 1 MiB body (`413`). A malformed request gets `400`, an HTTP version other than 1.0 and 1.1 `505`, and the connection is closed.
+- Connections are kept alive (HTTP/1.1 unless the request says `Connection: close`; HTTP/1.0 only with `Connection: keep-alive`) until idle for 5 seconds (`set_idle_timeout(ms)`).
+- Handlers run on any worker, several at once; what they share must be safe to share between threads. Add routes before calling `http_serve`.
+
+**Responses.** `HttpResponse::text(status, body)`, `html`, `json`, `empty(status)` and `chunked(status, content_type, chunks)` (sent with `Transfer-Encoding: chunked`, one chunk per string); `r.set_header(name, value)` adds or replaces a header; `r.header(name)` reads one. The server sets `Content-Length` (or `Transfer-Encoding`) and `Connection` itself. `http_reason(status)` is the reason phrase.
+
+**Client.** `http_get(url)`, `http_post(url, body, content_type)` and `http_request(method, url, headers, body, timeout_ms)` return `Result<HttpResponse, HttpError>`. Each request uses its own connection (`Connection: close`) and a 30-second timeout for connecting and for each read and write (`http_request` takes it as an argument, `0` for none). The response body may be sized by `Content-Length`, chunked, or run to the end of the connection, up to 64 MiB; `1xx` responses are skipped.
+
+`HttpError` is `Net(NetError)`, `BadUrl(url)`, `BadMessage(reason)` or `TooLarge(what)`, and a `NetError` converts to it with `?`.

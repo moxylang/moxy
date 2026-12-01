@@ -49,7 +49,7 @@ MXY_FN void *mxy_future_wait(mxy_future *f) {
     mxy_block_begin();
     mxy_lock_take(&p->lock);
     while (__atomic_load_n(&f->state, __ATOMIC_ACQUIRE) != MXY_TASK_DONE && !mxy_cancelled())
-        mxy_cond_wait(&p->cond, &p->lock);
+        mxy_park(p);
     mxy_lock_give(&p->lock);
     mxy_block_end();
     mxy_lock_take(l);

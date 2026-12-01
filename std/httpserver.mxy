@@ -1,0 +1,268 @@
+// std/httpserver.mxy — an HTTP/1.1 server (part of std/http; include std/http.mxy)
+//
+//     HttpServer srv = HttpServer::bind("127.0.0.1:8080").unwrap();
+//     srv.get("/hello", (HttpRequest r) => HttpResponse::text(200, "hello\n"));
+//     srv.get("/items/:id", (HttpRequest r) => HttpResponse::text(200, r.params["id"]));
+//     Future<int> running = http_serve(srv);   // serves until srv.stop()
+//     ...
+//     srv.stop();
+//     await running;
+//
+// Every connection is handled by its own task, and a task waiting on its
+// socket parks, so a few workers serve many connections. Connections are
+// kept alive between requests (HTTP/1.1, unless the client asks otherwise)
+// until they are idle for idle_ms. Routes are matched by method and path:
+// a ":name" segment captures into params, a final "*" matches the rest.
+// Add routes before serving; a handler runs on any worker, so what it shares
+// must be safe to share between threads.
+
+extern bool mxy_future_done(Future<void> f);
+
+struct StdHttpRoute {
+    string method;
+    string[] parts;
+    fn(HttpRequest) -> HttpResponse handler;
+}
+
+shared ref struct HttpServer {
+    TcpListener listener;
+    StdHttpRoute[] routes;
+    int max_head; // request line and headers, in bytes (431, or 414 for the line)
+    int max_headers; // header lines (431)
+    long max_body; // body bytes (413)
+    int idle_ms; // a kept-alive connection waits this long for its next request
+    int stopping[1]; // set once by stop(), through the atomic builtins
+}
+
+impl HttpServer {
+    // a server listening on "host:port"; port 0 picks a free one (local_addr())
+    static Result<HttpServer, NetError> bind(string addr) {
+        TcpListener l = TcpListener::bind(addr)?;
+        return Ok(HttpServer::on(l));
+    }
+
+    // a server on a listener that is already bound
+    static HttpServer on(TcpListener l) {
+        return HttpServer{ .listener = l, .routes = [], .max_head = 16384, .max_headers = 100, .max_body = 1048576, .idle_ms = 5000 };
+    }
+
+    SockAddr local_addr() { return self.listener.local_addr(); }
+
+    void route(string method, string path, fn(HttpRequest) -> HttpResponse handler) {
+        lock (self) { self.routes.push(StdHttpRoute{ .method = method, .parts = path.split("/"), .handler = handler }); }
+    }
+
+    void get(string path, fn(HttpRequest) -> HttpResponse handler) { self.route("GET", path, handler); }
+    void post(string path, fn(HttpRequest) -> HttpResponse handler) { self.route("POST", path, handler); }
+    void put(string path, fn(HttpRequest) -> HttpResponse handler) { self.route("PUT", path, handler); }
+    void delete(string path, fn(HttpRequest) -> HttpResponse handler) { self.route("DELETE", path, handler); }
+
+    void set_limits(int max_head, int max_headers, long max_body) {
+        lock (self) {
+            self.max_head = max_head;
+            self.max_headers = max_headers;
+            self.max_body = max_body;
+        }
+    }
+
+    void set_idle_timeout(int ms) {
+        lock (self) { self.idle_ms = ms; }
+    }
+
+    bool is_stopping() { return __atomic_load_n(self.stopping, __ATOMIC_ACQUIRE) != 0; }
+
+    // stops accepting and closes open connections; http_serve then returns
+    void stop() {
+        __atomic_store_n(self.stopping, 1, __ATOMIC_RELEASE);
+        self.listener.close();
+    }
+}
+
+// the route's parts match the path's: ":name" matches any one part, a final "*" the rest
+bool std_http_match(string[] route, string[] path) {
+    for (long i = 0; i < route.len; i++) {
+        string r = route[i];
+        if (r == "*" && i == route.len - 1) { return true; }
+        if (i >= path.len) { return false; }
+        if (!(r.len > 1 && r[0] == ':') && r != path[i]) { return false; }
+    }
+    return route.len == path.len;
+}
+
+// what a matching route captures: params["name"] for ":name", params["*"] for the rest
+map[string, string] std_http_params(string[] route, string[] path) {
+    map[string, string] params = {};
+    for (long i = 0; i < route.len && i < path.len; i++) {
+        string r = route[i];
+        if (r == "*" && i == route.len - 1) {
+            string[] tail = [];
+            for (long j = i; j < path.len; j++) { tail.push(path[j]); }
+            params["*"] = tail.join("/");
+        } else if (r.len > 1 && r[0] == ':') {
+            params[r.slice(1, r.len)] = path[i];
+        }
+    }
+    return params;
+}
+
+HttpResponse std_http_dispatch(HttpServer s, HttpRequest req) {
+    string[] parts = req.path.split("/");
+    string allowed = "";
+    string method = req.method == "HEAD" ? "GET" : req.method;
+    for r in s.routes {
+        if (!std_http_match(r.parts, parts)) { continue; }
+        if (r.method == method) {
+            req.params = std_http_params(r.parts, parts);
+            return r.handler(req);
+        }
+        allowed = allowed.len == 0 ? r.method : allowed + ", " + r.method;
+    }
+    if (allowed.len > 0) {
+        HttpResponse no = HttpResponse::text(405, "method not allowed\n");
+        no.set_header("Allow", allowed);
+        return no;
+    }
+    return HttpResponse::text(404, "not found\n");
+}
+
+// the next request on the connection; one with an empty method when the
+// client closed the connection between requests
+Result<HttpRequest, HttpError> std_http_read_request(StdHttpIn *in, HttpServer s) {
+    string head = in.head(s.max_head)?;
+    HttpRequest req = HttpRequest{ .method = "", .target = "", .path = "", .query = "", .version = "", .headers = [], .body = "", .params = {}, .peer = in->conn.peer_addr() };
+    if (head.len == 0) { return Ok(req); }
+    string[] lines = head.split("\r\n");
+    string[] start = lines[0].split(" ");
+    if (start.len != 3 || !std_http_token(start[0]) || start[1].len == 0) {
+        return Err(HttpError::BadMessage("bad request line"));
+    }
+    if (start[2] != "HTTP/1.1" && start[2] != "HTTP/1.0") { return Err(HttpError::BadMessage("version")); }
+    req.method = start[0];
+    req.target = start[1];
+    req.version = start[2];
+    long q = req.target.find("?");
+    req.path = q < 0 ? req.target : req.target.slice(0, q);
+    req.query = q < 0 ? "" : req.target.slice(q + 1, req.target.len);
+    req.headers = std_http_headers(lines, s.max_headers)?;
+    long size = std_http_body_size(req.headers)?;
+    if (size > s.max_body) { return Err(HttpError::TooLarge("body")); }
+    if (size != 0 && size != -1 && std_http_has_token(req.headers, "Expect", "100-continue")) {
+        in->conn.write_all("HTTP/1.1 100 Continue\r\n\r\n")?;
+    }
+    if (size == -2) {
+        req.body = in.chunked(s.max_body)?;
+    } else if (size > 0) {
+        req.body = in.exact(size)?;
+    }
+    return Ok(req);
+}
+
+bool std_http_keep_alive(HttpRequest req) {
+    if (std_http_has_token(req.headers, "Connection", "close")) { return false; }
+    if (req.version == "HTTP/1.0") { return std_http_has_token(req.headers, "Connection", "keep-alive"); }
+    return true;
+}
+
+Result<void, NetError> std_http_send(TcpStream c, HttpResponse r, bool head_only, bool keep) {
+    HttpHeader[] headers = [];
+    for h in r.headers {
+        if (std_http_ieq(h.name, "Content-Length") || std_http_ieq(h.name, "Transfer-Encoding") ||
+            std_http_ieq(h.name, "Connection")) {
+            continue;
+        }
+        headers.push(h);
+    }
+    bool bodyless = r.status < 200 || r.status == 204 || r.status == 304;
+    bool chunked = r.chunks.len > 0;
+    if (!bodyless) {
+        if (chunked) {
+            headers.push(HttpHeader{ .name = "Transfer-Encoding", .value = "chunked" });
+        } else {
+            headers.push(HttpHeader{ .name = "Content-Length", .value = "\(r.body.len)" });
+        }
+    }
+    headers.push(HttpHeader{ .name = "Connection", .value = keep ? "keep-alive" : "close" });
+    string out = std_http_head_text("HTTP/1.1 \(r.status) \(http_reason(r.status))", headers);
+    if (!head_only && !bodyless) {
+        if (chunked) {
+            for chunk in r.chunks {
+                if (chunk.len == 0) { continue; }
+                out = out + std_http_hexstr(chunk.len) + "\r\n" + chunk + "\r\n";
+            }
+            out = out + "0\r\n\r\n";
+        } else {
+            out = out + r.body;
+        }
+    }
+    return c.write_all(out);
+}
+
+// the status that answers a request the server couldn't read, or 0 to just hang up
+int std_http_error_status(HttpError e) {
+    match e {
+        Net(n) => return 0,
+        BadUrl(u) => return 400,
+        BadMessage(m) => return m == "version" ? 505 : 400,
+        TooLarge(w) => return w == "body" ? 413 : w == "request line" ? 414 : 431,
+    }
+}
+
+Future<void> std_http_conn(HttpServer s, TcpStream c) {
+    c.set_timeout(s.idle_ms, s.idle_ms);
+    c.set_nodelay(true);
+    StdHttpIn in = StdHttpIn{ .conn = c, .buf = "" };
+    while (!s.is_stopping()) {
+        Result<HttpRequest, HttpError> got = std_http_read_request(&in, s);
+        if (got.is_err()) {
+            int status = std_http_error_status(got.error());
+            if (status != 0) { std_http_send(c, HttpResponse::text(status, "\(http_reason(status))\n"), false, false); }
+            break;
+        }
+        HttpRequest req = got.unwrap();
+        if (req.method.len == 0) { break; }
+        HttpResponse resp = std_http_dispatch(s, req);
+        bool keep = std_http_keep_alive(req) && !s.is_stopping();
+        if (std_http_send(c, resp, req.method == "HEAD", keep).is_err() || !keep) { break; }
+    }
+    c.close();
+}
+
+// accepts connections and serves each in its own task until s.stop() (or
+// until this future is dropped); then closes what is still open and waits
+// for it. The number of connections served.
+Future<int> http_serve(HttpServer s) {
+    Future<void>[] tasks = [];
+    TcpStream[] conns = [];
+    int served = 0;
+    long prune_at = 64;
+    while (!s.is_stopping()) {
+        Result<TcpStream, NetError> r = s.listener.accept();
+        if (r.is_err()) {
+            NetError e = r.error();
+            if (s.is_stopping() || e == NetError::Closed || e == NetError::Cancelled) { break; }
+            sleep_ms(10); // out of descriptors, say: let connections finish
+            continue;
+        }
+        TcpStream c = r.unwrap();
+        served++;
+        conns.push(c);
+        tasks.push(std_http_conn(s, c));
+        if (tasks.len >= prune_at) {
+            // keep the handles of the connections still being served
+            Future<void>[] live = [];
+            TcpStream[] open = [];
+            for (long i = 0; i < tasks.len; i++) {
+                if (!mxy_future_done(tasks[i])) {
+                    live.push(tasks[i]);
+                    open.push(conns[i]);
+                }
+            }
+            tasks = live;
+            conns = open;
+            prune_at = tasks.len * 2 > 64 ? tasks.len * 2 : 64;
+        }
+    }
+    for c in conns { c.close(); }
+    for t in tasks { await t; }
+    return served;
+}

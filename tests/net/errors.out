@@ -1,0 +1,10 @@
+Err(connection refused)
+Err(address in use)
+Err(timed out)
+Err(timed out)
+Err(socket closed)
+Err(socket closed)
+Ok("")
+Err(invalid: no valid port in 127.0.0.1)
+true
+Err(invalid: no valid port in 127.0.0.1:http)

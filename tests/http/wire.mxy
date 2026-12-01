@@ -1,0 +1,55 @@
+// std/http server: raw requests over one socket: keep-alive, chunked and
+// 100-continue bodies, HTTP/1.0, and the limits on request size
+#include "std/http.mxy"
+
+// sends raw bytes and returns the status line of each response that comes back
+string exchange(int port, string raw) {
+    TcpStream c = TcpStream::connect("127.0.0.1:\(port)").unwrap();
+    c.set_timeout(2000, 2000);
+    c.write_all(raw).unwrap();
+    string all = c.read_all().unwrap_or("");
+    string[] found = [];
+    long at = all.find("HTTP/1.1 ");
+    while (at >= 0) {
+        string rest = all.slice(at, all.len);
+        found.push(rest.slice(0, rest.find("\r\n")));
+        all = rest.slice(9, rest.len);
+        at = all.find("HTTP/1.1 ");
+    }
+    return found.join(" | ");
+}
+
+void main() {
+    HttpServer srv = HttpServer::bind("127.0.0.1:0").unwrap();
+    srv.set_limits(1024, 8, 64);
+    srv.set_idle_timeout(500);
+    srv.post("/len", (HttpRequest r) => HttpResponse::text(200, "\(r.body.len):\(r.body)"));
+    srv.get("/", (HttpRequest r) => HttpResponse::text(200, "root"));
+    Future<int> running = http_serve(srv);
+    int port = srv.local_addr().port;
+
+    // two requests on one connection, the second asking to close
+    print(exchange(port, "GET / HTTP/1.1\r\nHost: x\r\n\r\nGET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"));
+    // HTTP/1.0 closes after one response
+    print(exchange(port, "GET / HTTP/1.0\r\n\r\nGET / HTTP/1.0\r\n\r\n"));
+    // a chunked request body
+    TcpStream c = TcpStream::connect("127.0.0.1:\(port)").unwrap();
+    c.write_all("POST /len HTTP/1.1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nabcd\r\n3;x=y\r\nefg\r\n0\r\n\r\n").unwrap();
+    string reply = c.read_all().unwrap();
+    print(reply.slice(reply.find("\r\n\r\n") + 4, reply.len));
+    // Expect: 100-continue gets an interim response first
+    print(exchange(port, "POST /len HTTP/1.1\r\nContent-Length: 2\r\nExpect: 100-continue\r\nConnection: close\r\n\r\nhi"));
+
+    print(exchange(port, "GET /\(string("a").repeat(2000)) HTTP/1.1\r\n\r\n"));
+    print(exchange(port, "GET / HTTP/1.1\r\nA: 1\r\nB: 2\r\nC: 3\r\nD: 4\r\nE: 5\r\nF: 6\r\nG: 7\r\nH: 8\r\nI: 9\r\n\r\n"));
+    print(exchange(port, "POST /len HTTP/1.1\r\nContent-Length: 65\r\n\r\n"));
+    print(exchange(port, "GET / HTTP/2.0\r\n\r\n"));
+    print(exchange(port, "BROKEN\r\n\r\n"));
+    print(exchange(port, "GET / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n"));
+    print(exchange(port, "POST /len HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n"));
+    // an idle kept-alive connection is closed after idle_ms
+    print(exchange(port, "GET / HTTP/1.1\r\n\r\n"));
+
+    srv.stop();
+    print("connections", await running);
+}

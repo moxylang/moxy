@@ -1,0 +1,61 @@
+// std/neterror.mxy — NetError, what socket operations fail with (part of std/net; include std/net.mxy)
+#include <string.h>
+
+enum NetError {
+    Refused, // nothing listens at the address
+    Reset, // the peer reset or aborted the connection
+    Closed, // the socket was closed, by close() or for writing by the peer
+    TimedOut, // the operation's timeout passed
+    Cancelled, // the task running the operation was cancelled
+    AddrInUse, // bind: the address is taken
+    AddrUnavailable, // bind: the address is not on this machine
+    Unreachable, // no route to the network or host
+    NotFound(string host), // DNS has no address for the host
+    Invalid(string reason), // an address or argument that can't work
+    Os(int code, string message)
+}
+
+impl Format for NetError {
+    void format(Buf *b) {
+        match *self {
+            Refused => { b.put("connection refused"); },
+            Reset => { b.put("connection reset"); },
+            Closed => { b.put("socket closed"); },
+            TimedOut => { b.put("timed out"); },
+            Cancelled => { b.put("cancelled"); },
+            AddrInUse => { b.put("address in use"); },
+            AddrUnavailable => { b.put("address not available"); },
+            Unreachable => { b.put("network unreachable"); },
+            NotFound(h) => { b.put("host not found: \(h)"); },
+            Invalid(r) => { b.put("invalid: \(r)"); },
+            Os(c, m) => { b.put("\(m) (os error \(c))"); },
+        }
+    }
+}
+
+#ifdef _WIN32
+NetError std_net_error(int code) {
+    if (code == WSAECONNREFUSED) { return NetError::Refused; }
+    if (code == WSAECONNRESET || code == WSAECONNABORTED || code == WSAENETRESET) { return NetError::Reset; }
+    if (code == WSAETIMEDOUT) { return NetError::TimedOut; }
+    if (code == WSAEADDRINUSE) { return NetError::AddrInUse; }
+    if (code == WSAEADDRNOTAVAIL) { return NetError::AddrUnavailable; }
+    if (code == WSAENETUNREACH || code == WSAEHOSTUNREACH || code == WSAENETDOWN) { return NetError::Unreachable; }
+    if (code == WSAENOTSOCK || code == WSAESHUTDOWN || code == WSAENOTCONN) { return NetError::Closed; }
+    return NetError::Os(code, "winsock error");
+}
+#else
+NetError std_net_error(int code) {
+    if (code == ECONNREFUSED) { return NetError::Refused; }
+    if (code == ECONNRESET || code == ECONNABORTED || code == EPIPE) { return NetError::Reset; }
+    if (code == ETIMEDOUT) { return NetError::TimedOut; }
+    if (code == EADDRINUSE) { return NetError::AddrInUse; }
+    if (code == EADDRNOTAVAIL) { return NetError::AddrUnavailable; }
+    if (code == ENETUNREACH || code == EHOSTUNREACH || code == ENETDOWN) { return NetError::Unreachable; }
+    if (code == EBADF || code == ENOTSOCK || code == ENOTCONN) { return NetError::Closed; }
+    return NetError::Os(code, string(strerror(code)));
+}
+#endif
+
+// the error of the last failed socket call
+NetError std_net_last() { return std_net_error(std_net_errno()); }

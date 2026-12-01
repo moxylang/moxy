@@ -1,0 +1,42 @@
+// std/net: one stream read by one task while another writes to it, any
+// byte (NUL included) carried in a string, and writes to a connection the
+// peer closed failing with an error instead of SIGPIPE; also a name lookup
+// from inside a task
+#include "std/net.mxy"
+
+Future<string> reader(TcpStream s, int n) { return s.read_exact(n).unwrap(); }
+
+Future<int> writer(TcpStream s, string data) {
+    s.write_all(data).unwrap();
+    return (int)data.len;
+}
+
+Future<int> lookup() { return (int)std_dns_lookup("localhost").unwrap().len; }
+
+void main() {
+    TcpListener l = TcpListener::bind("127.0.0.1:0").unwrap();
+    TcpStream a = TcpStream::connect("127.0.0.1:\(l.local_addr().port)").unwrap();
+    TcpStream b = l.accept().unwrap();
+
+    string big = "x".repeat(1000000);
+    Future<string> r = reader(a, 1000000);
+    Future<int> w = writer(a, "ping");
+    print(b.read_exact(4).unwrap());
+    b.write_all(big).unwrap();
+    print(await w, (await r).len);
+
+    a.write_all("a\0b").unwrap();
+    string got = b.read_exact(3).unwrap();
+    print(got.len, got[1] == '\0');
+
+    a.close();
+    Result<void, NetError> sent = Ok();
+    for i in 0..100 {
+        sent = b.write_all("more");
+        if (sent.is_err()) { break; }
+        sleep_ms(1);
+    }
+    print(sent);
+
+    print(await lookup() > 0);
+}

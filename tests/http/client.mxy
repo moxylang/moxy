@@ -1,0 +1,40 @@
+// std/http client against raw servers: an interim 100 response, chunked and
+// close-delimited bodies, a bad status line
+#include "std/http.mxy"
+
+// answers one connection with canned bytes, after reading its request head
+Future<void> canned(TcpListener l, string reply) {
+    TcpStream c = l.accept().unwrap();
+    string got = "";
+    while (got.find("\r\n\r\n") < 0) {
+        string part = c.read(4096).unwrap();
+        if (part.len == 0) { break; }
+        got = got + part;
+    }
+    c.write_all(reply).unwrap();
+    c.close();
+}
+
+void show(string reply) {
+    TcpListener l = TcpListener::bind("127.0.0.1:0").unwrap();
+    Future<void> server = canned(l, reply);
+    Result<HttpResponse, HttpError> r = http_get("http://127.0.0.1:\(l.local_addr().port)/x");
+    if (r.is_ok()) {
+        HttpResponse ok = r.unwrap();
+        print(ok.status, ok.body);
+    } else {
+        print(r);
+    }
+    await server;
+}
+
+void main() {
+    show("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    show("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\nX-Trailer: 1\r\n\r\n");
+    show("HTTP/1.0 200 OK\r\n\r\nuntil the end");
+    show("HTTP/1.1 204 No Content\r\n\r\n");
+    show("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort");
+    show("SMTP ready\r\n\r\n");
+    show("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n");
+    print(http_get("http://127.0.0.1:1"));
+}

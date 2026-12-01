@@ -1,0 +1,8 @@
+4
+ping true
+pong
+one
+trunc
+Err(timed out)
+Err(socket closed)
+Err(socket closed)

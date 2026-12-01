@@ -35,6 +35,10 @@ MXY_WINIMPORT int __stdcall QueryPerformanceCounter(union _LARGE_INTEGER *count)
 MXY_WINIMPORT int __stdcall QueryPerformanceFrequency(union _LARGE_INTEGER *freq);
 MXY_WINIMPORT void __stdcall Sleep(unsigned long ms);
 MXY_WINIMPORT unsigned char __stdcall SystemFunction036(void *buffer, unsigned long size);
+MXY_WINIMPORT void *__stdcall CreateFiberEx(size_t commit, size_t reserve, unsigned long flags,
+                                            void(__stdcall *start)(void *), void *param);
+MXY_WINIMPORT void *__stdcall ConvertThreadToFiberEx(void *param, unsigned long flags);
+MXY_WINIMPORT void __stdcall SwitchToFiber(void *fiber);
 
 #define MXY_WIN_INFINITE 0xffffffffUL
 

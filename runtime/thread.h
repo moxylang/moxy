@@ -85,14 +85,32 @@ MXY_INLINE double mxy_now_ms(void) {
 }
 #endif
 
-/* A parker is how a thread sleeps: one lock and condition per thread. A
-   waiter tests its condition under the parker's lock; whoever changes that
-   condition does so first, then takes the lock and wakes it, so no wakeup
-   is lost. Parkers live as long as the program. */
+/* Tasks run on fibers (fiber.h) where the platform allows: x86_64 and arm64
+   on macOS, Linux and the BSDs, and every Windows target */
+#if !defined(MXY_NO_FIBERS) && !defined(__TINYC__) &&                                                   \
+    (defined(_WIN32) || ((defined(__x86_64__) || defined(__aarch64__)) && (defined(__unix__) || defined(__APPLE__))))
+#define MXY_FIBERS 1
+#endif
+
+/* A parker is how a thread, or a task on a fiber, sleeps: one lock and
+   condition per thread or fiber. A waiter tests its condition under the
+   parker's lock and sleeps in mxy_park; whoever changes that condition does
+   so first, then takes the lock and calls mxy_park_wake, so no wakeup is
+   lost. A fiber's parker (ctx set) sleeps by switching its worker to other
+   work instead of blocking the thread. Parkers live as long as the program. */
+struct mxy_ctx;
+
 typedef struct mxy_parker {
     mxy_lock lock;
     mxy_cond cond;
+    struct mxy_ctx *ctx; /* the fiber this parker belongs to, or NULL for a thread */
+    int asleep;          /* the fiber is parked; under lock */
+    int holds;           /* locks the fiber holds (lock.h, std/sync): it then sleeps its thread rather than switch */
 } mxy_parker;
+
+MXY_FN void mxy_park(mxy_parker *p);
+MXY_FN void mxy_park_ms(mxy_parker *p, int64_t ms);
+MXY_FN void mxy_park_wake(mxy_parker *p);
 
 static MXY_TLS mxy_parker *mxy_my_parker;
 
@@ -110,7 +128,7 @@ MXY_INLINE mxy_parker *mxy_parker_self(void) {
 
 MXY_FN void mxy_unpark(mxy_parker *p) {
     mxy_lock_take(&p->lock);
-    mxy_cond_wake_all(&p->cond);
+    mxy_park_wake(p);
     mxy_lock_give(&p->lock);
 }
 #endif

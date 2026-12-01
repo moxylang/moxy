@@ -1,51 +1,62 @@
-// Threaded HTTP server written in Moxy
+// HTTP server written in Moxy, on std/http
 //
-// Prerequisites: none (POSIX only)
+// Every connection is handled by its own task on the thread pool; a task
+// waiting on its socket parks, so a few threads serve many connections.
 //
 // Usage:
 //   cd examples/webserver && moxy build
-//   ./webserver
+//   ./webserver                  (PORT=8080 ./webserver for another port)
 //
 // Test:
 //   curl http://localhost:9999/
 //   curl http://localhost:9999/health
 //   curl http://localhost:9999/hello
+//   curl http://localhost:9999/hello/ada
+//   curl -d 'some text' http://localhost:9999/echo
+#include "std/http.mxy"
+#include "std/os.mxy"
+#include <signal.h>
 
-#include "../lib/http.mxy"
-#include "../lib/router.mxy"
-#include "../lib/server.mxy"
+static int interrupted = 0;
 
-void handle_index(int fd, HttpRequest *req) {
-    (void)req;
-    string html = "<html><head><title>Moxy Web Server</title><style>body{font-family:sans-serif;max-width:600px;margin:80px auto;text-align:center}h1{color:#333}p{color:#666}</style></head><body><h1>Moxy Web Server</h1><p>A threaded HTTP server written in Moxy.</p><p>Routes: / | /health | /hello</p></body></html>\n";
-    http_send_response(fd, 200, "text/html", html);
+void on_interrupt(int sig) { interrupted = 1; }
+
+HttpResponse handle_index(HttpRequest req) {
+    string html = "<html><head><title>Moxy Web Server</title><style>body{font-family:sans-serif;max-width:600px;margin:80px auto;text-align:center}h1{color:#333}p{color:#666}</style></head><body><h1>Moxy Web Server</h1><p>An HTTP server written in Moxy on std/http.</p><p>Routes: / | /health | /hello | /hello/:name | POST /echo</p></body></html>\n";
+    return HttpResponse::html(200, html);
 }
 
-void handle_health(int fd, HttpRequest *req) {
-    (void)req;
-    http_send_response(fd, 200, "application/json", "{\"status\":\"ok\"}\n");
-}
+HttpResponse handle_health(HttpRequest req) { return HttpResponse::json(200, "{\"status\":\"ok\"}\n"); }
 
-void handle_hello(int fd, HttpRequest *req) {
-    (void)req;
-    http_send_response(fd, 200, "text/plain", "Hello, World!\n");
-}
+HttpResponse handle_hello(HttpRequest req) { return HttpResponse::text(200, "Hello, World!\n"); }
 
-void main() {
-    nroutes = 0;
+HttpResponse handle_hello_name(HttpRequest req) { return HttpResponse::text(200, "Hello, \(req.params["name"])!\n"); }
 
-    router_add("GET", "/", handle_index);
-    router_add("GET", "/health", handle_health);
-    router_add("GET", "/hello", handle_hello);
+HttpResponse handle_echo(HttpRequest req) { return HttpResponse::text(200, req.body); }
 
-    if (!server_init(SERVER_PORT)) {
-        return;
+int main() {
+    string port = env("PORT");
+    if (port == null) { port = "9999"; }
+    Result<HttpServer, NetError> bound = HttpServer::bind("0.0.0.0:\(port)");
+    if (bound.is_err()) {
+        print("Error: cannot listen on port \(port): \(bound.error())");
+        return 1;
     }
+    HttpServer srv = bound.unwrap();
+    srv.get("/", handle_index);
+    srv.get("/health", handle_health);
+    srv.get("/hello", handle_hello);
+    srv.get("/hello/:name", handle_hello_name);
+    srv.post("/echo", handle_echo);
 
-    printf("Listening on http://localhost:%d\n", SERVER_PORT);
-    printf("Press Ctrl+C to stop\n");
+    signal(SIGINT, on_interrupt);
+    Future<int> running = http_serve(srv);
+    print("Listening on http://localhost:\(port)");
+    print("Press Ctrl+C to stop");
+    while (!interrupted) { sleep_ms(100); }
 
-    server_run();
-
-    printf("\nShutdown complete\n");
+    srv.stop();
+    int served = await running;
+    print("\nShutdown complete (\(served) connections)");
+    return 0;
 }

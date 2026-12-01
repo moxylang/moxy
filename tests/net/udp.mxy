@@ -1,0 +1,26 @@
+// std/net: UDP datagrams over loopback, addressed and connected
+#include "std/net.mxy"
+
+void main() {
+    UdpSocket a = UdpSocket::bind("127.0.0.1:0").unwrap();
+    UdpSocket b = UdpSocket::bind("127.0.0.1:0").unwrap();
+    print(a.send_to("ping", b.local_addr()).unwrap());
+    Datagram d = b.recv_from(1500).unwrap();
+    print(d.data, d.from == a.local_addr());
+    b.send_to("pong", d.from).unwrap();
+    print(a.recv(1500).unwrap());
+
+    // connected: send and recv talk to one peer
+    a.connect(b.local_addr()).unwrap();
+    a.send("one").unwrap();
+    print(b.recv(3).unwrap());
+    // a datagram longer than the buffer is cut
+    a.send("truncated").unwrap();
+    print(b.recv(5).unwrap());
+
+    b.set_timeout(30, 0);
+    print(b.recv(10));
+    b.close();
+    print(b.recv(10));
+    print(b.send_to("x", a.local_addr()));
+}

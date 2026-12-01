@@ -1,0 +1,167 @@
+// std/netsys.mxy — the operating system's sockets (part of std/net; include std/net.mxy)
+//
+// A socket is its descriptor in a `long long` (a SOCKET on Windows), always
+// non-blocking: std/netpoll.mxy does the waiting. On Windows this includes
+// <winsock2.h> (with WIN32_LEAN_AND_MEAN and NOMINMAX), and Winsock is
+// started once, by the first socket.
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <poll.h>
+#endif
+#include <errno.h>
+#include <string.h>
+
+// Winsock's type names, for casts before any declaration has shown them
+@type SOCKET;
+@type WSAPOLLFD;
+@type u_long;
+@type socklen_t;
+
+#ifdef MSG_NOSIGNAL
+#define STD_NET_SEND_FLAGS MSG_NOSIGNAL
+#else
+#define STD_NET_SEND_FLAGS 0
+#endif
+
+#ifdef _WIN32
+static int std_net_started = 0;
+
+void std_net_init() {
+    if (__atomic_load_n(&std_net_started, __ATOMIC_ACQUIRE)) { return; }
+    WSADATA data;
+    WSAStartup(MAKEWORD(2, 2), &data);
+    __atomic_store_n(&std_net_started, 1, __ATOMIC_RELEASE);
+}
+
+int std_net_errno() { return WSAGetLastError(); }
+
+// the call would have waited
+bool std_net_again(int e) { return e == WSAEWOULDBLOCK || e == WSAEINTR; }
+
+// a non-blocking connect has started
+bool std_net_pending(int e) { return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS || e == WSAEALREADY; }
+
+// accept: the connection went away before it was taken; take the next one
+bool std_net_aborted(int e) { return e == WSAECONNRESET || e == WSAECONNABORTED; }
+
+// the pending error of a socket (a non-blocking connect's outcome)
+int std_net_sockerr(long long fd) {
+    int err = 0;
+    int len = sizeof(err);
+    if (getsockopt((SOCKET)fd, SOL_SOCKET, SO_ERROR, (char *)&err, &len) != 0) { return WSAGetLastError(); }
+    return err;
+}
+
+void std_net_setup(long long fd) {
+    u_long on = 1;
+    ioctlsocket((SOCKET)fd, FIONBIO, &on);
+}
+
+void std_net_close_fd(long long fd) { closesocket((SOCKET)fd); }
+
+long long std_net_socket(int family, int type) {
+    std_net_init();
+    SOCKET s = socket(family, type, 0);
+    if (s == INVALID_SOCKET) { return -1; }
+    std_net_setup((long long)s);
+    return (long long)s;
+}
+
+void std_net_shutdown(long long fd, bool read, bool write) {
+    shutdown((SOCKET)fd, read && write ? SD_BOTH : read ? SD_RECEIVE : SD_SEND);
+}
+#else
+void std_net_init() {}
+
+int std_net_errno() { return errno; }
+
+bool std_net_again(int e) { return e == EAGAIN || e == EWOULDBLOCK || e == EINTR; }
+
+bool std_net_pending(int e) { return e == EINPROGRESS || e == EINTR || e == EALREADY; }
+
+bool std_net_aborted(int e) { return e == ECONNABORTED || e == EPROTO; }
+
+int std_net_sockerr(long long fd) {
+    int err = 0;
+    socklen_t len = sizeof(err);
+    if (getsockopt((int)fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0) { return errno; }
+    return err;
+}
+
+// non-blocking, closed on exec, and no SIGPIPE where the platform has the option
+void std_net_setup(long long fd) {
+    int s = (int)fd;
+    fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
+    fcntl(s, F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+    int on = 1;
+    setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+#endif
+}
+
+void std_net_close_fd(long long fd) { close((int)fd); }
+
+long long std_net_socket(int family, int type) {
+    int s = socket(family, type, 0);
+    if (s < 0) { return -1; }
+    std_net_setup((long long)s);
+    return (long long)s;
+}
+
+void std_net_shutdown(long long fd, bool read, bool write) {
+    shutdown((int)fd, read && write ? SHUT_RDWR : read ? SHUT_RD : SHUT_WR);
+}
+#endif
+
+// the descriptor in *fd, closed once by whoever swaps it out first
+void std_net_release(long long *fd) {
+    long long f = __atomic_exchange_n(fd, -1, __ATOMIC_ACQ_REL);
+    if (f >= 0) { std_net_close_fd(f); }
+}
+
+// Every operation on a socket runs between std_net_enter and std_net_leave,
+// so close() can wake it and release the descriptor only once nothing uses it.
+bool std_net_enter(int *busy, int *closed) {
+    __atomic_add_fetch(busy, 1, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(closed, __ATOMIC_SEQ_CST)) {
+        __atomic_sub_fetch(busy, 1, __ATOMIC_SEQ_CST);
+        return false;
+    }
+    return true;
+}
+
+void std_net_leave(int *busy, int *closed, long long *fd) {
+    if (__atomic_sub_fetch(busy, 1, __ATOMIC_SEQ_CST) == 0 && __atomic_load_n(closed, __ATOMIC_SEQ_CST)) {
+        std_net_release(fd);
+    }
+}
+
+// marks the socket closed, wakes what waits on it, and releases the
+// descriptor now if nothing is using it
+void std_net_close(long long *fd, int *busy, int *closed) {
+    if (__atomic_exchange_n(closed, 1, __ATOMIC_SEQ_CST)) { return; }
+    long long f = __atomic_load_n(fd, __ATOMIC_ACQUIRE);
+    if (f < 0) { return; }
+    std_np_kick(f);
+    if (__atomic_load_n(busy, __ATOMIC_SEQ_CST) == 0) {
+        std_net_release(fd);
+    } else {
+        std_net_shutdown(f, true, true);
+    }
+}

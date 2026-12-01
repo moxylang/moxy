@@ -1,0 +1,72 @@
+// 2000 tasks waiting on a channel at once, on a pool of 4 workers: a waiting
+// task parks and its worker runs the next, so no worker thread is added
+#include <stdlib.h>
+#include <string.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
+
+int os_threads() {
+#ifdef __APPLE__
+    thread_act_array_t list;
+    mach_msg_type_number_t n = 0;
+    if (task_threads(mach_task_self(), &list, &n) != KERN_SUCCESS) { return -1; }
+    vm_deallocate(mach_task_self(), (vm_address_t)list, n * sizeof(thread_act_t));
+    return (int)n;
+#elif defined(__linux__)
+    FILE *f = fopen("/proc/self/status", "r");
+    if (!f) { return -1; }
+    char line[256];
+    int n = -1;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "Threads:", 8) == 0) { n = atoi(line + 8); }
+    }
+    fclose(f);
+    return n;
+#else
+    return -1;
+#endif
+}
+
+Future<int> waiter(chan<int> c, int k) {
+    int? v = c.recv();
+    if (v != null) { return v + k; }
+    return -1;
+}
+
+Future<long> gather(int n, chan<int> c) {
+    Future<int>[] fs = [];
+    for i in 0..n { fs.push(waiter(c, i)); }
+    long total = 0;
+    for f in fs { total += await f; }
+    return total;
+}
+
+Future<int> timed(chan<int> c) {
+    int got = -1;
+    select {
+        v = c.recv() => got = v,
+        timeout(20) => got = -1,
+    }
+    return got;
+}
+
+void main() {
+#ifndef _WIN32
+    setenv("MOXY_THREADS", "4", 1);
+#endif
+    chan<int> c = chan<int>();
+    Future<long> all = gather(2000, c);
+    for i in 0..2000 { c.send(1); }
+    print(await all);
+    // a timed wait parks too, and its deadline wakes it
+    Future<int>[] ts = [];
+    for i in 0..100 { ts.push(timed(chan<int>())); }
+    int late = 0;
+    for t in ts { late += await t == -1 ? 1 : 0; }
+    print("timed out", late);
+    int threads = os_threads();
+    // 4 workers, main and the timer thread
+    print("threads near the pool size", threads < 0 || threads <= 7);
+    if (threads > 7) { print("threads:", threads); }
+}

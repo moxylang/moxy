@@ -154,10 +154,12 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 | `fn.h` | closures |
 | `dyn.h` | `dyn` values: a reference-counted box holding a copy of the value, and the vtable head (drop, format, name, size) every vtable starts with |
 | `thread.h` | threads, locks, condition variables and per-thread parkers: pthreads, or Win32 threads, SRW locks and condition variables |
-| `pool.h` | the task pool behind futures: workers started on first use (one per CPU, or `MOXY_THREADS`), Chase-Lev work-stealing deques plus a shared queue for tasks from outside the pool, stand-in workers while one sleeps in a blocking call, and cancellation (`mxy_cancelled`) |
+| `fiber.h` | the contexts tasks run on: each worker's loop runs on a context, and a task that waits parks its context (`mxy_park`) while the worker switches to a spare one; woken contexts go on their worker's ready list and resume only there. The switch is assembly on x86_64 and arm64 and Win32 fibers on Windows (`MXY_FIBERS`); stacks are `mmap`ed with a guard page and told to AddressSanitizer. Timed parks share one timer thread |
+| `pool.h` | the task pool behind futures: workers started on first use (one per CPU, or `MOXY_THREADS`), Chase-Lev work-stealing deques plus a shared queue for tasks from outside the pool, ready fibers resumed before new tasks, stand-in workers while one sleeps in a blocking call (only without fibers), and cancellation (`mxy_cancelled`) |
 | `future.h` | future handles: spawning a task, `await` (runs an unstarted task in place, otherwise sleeps), and cancel on the last release |
 | `chan.h` | channels and `select`: a lock, a ring buffer and queues of sleeping senders and receivers per channel; every operation is a select over its cases. Channels are shared from birth; a sent value is marked shared |
 | `lock.h` | `lock (x) { ... }`: a re-entrant mutex per `shared ref struct`, made on first use, and re-marking the fields shared on the way out |
+| `io.h` | what std/net needs from the pool: `mxy_io_park` and `mxy_io_fire` (a task parks until its poller fires a flag, a timeout or a cancel), a lock and a helper thread for std code, `mxy_future_done` |
 | `process.h` | `args()`, assertions, file reading, `std/os` `run()` (`sh`, or `cmd.exe /d /s /c` on Windows) |
 | `fault.h` | SIGSEGV/SIGBUS handlers (an unhandled-exception filter on Windows), installed by `main`, that report faults as panics |
 

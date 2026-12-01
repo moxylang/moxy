@@ -1,0 +1,353 @@
+// std/netpoll.mxy — waiting for sockets (part of std/net; include std/net.mxy)
+//
+// A task on the pool doesn't block its worker thread on a socket. It
+// registers with the poller, one thread that waits on kqueue (macOS and the
+// BSDs), epoll (Linux) or WSAPoll (Windows), and parks; the poller wakes it
+// when the socket is ready, and the worker runs other tasks meanwhile.
+// Timeouts and cancellation wake it too. Code that isn't such a task (main,
+// or programs without futures) polls the one socket and blocks.
+//
+// Windows uses WSAPoll rather than IOCP: readiness fits the non-blocking
+// calls the other platforms make, at the cost of rebuilding the poll set
+// each time it changes. WSAPoll before Windows 10 2004 doesn't report a
+// refused connect; the connect timeout covers that case.
+#include "std/clock.mxy"
+
+#define STD_NET_READY 0
+#define STD_NET_TIMEOUT 1
+#define STD_NET_CANCELLED 2
+#define STD_NET_CLOSED 3
+
+#ifdef MXY_THREADS
+extern bool mxy_io_parks();
+extern void *mxy_io_waker();
+extern int mxy_io_park(int *flag, i64 ms);
+extern void mxy_io_fire(void *waker, int *flag);
+extern void mxy_io_block(bool begin);
+extern void *mxy_io_lock_new();
+extern void mxy_io_lock(void *lock);
+extern void mxy_io_unlock(void *lock);
+extern bool mxy_io_thread(void(*fn)(void *), void *arg);
+
+// a task parked on a socket: dir 1 is readable, 2 writable
+struct StdNpWait {
+    long long fd;
+    int dir;
+    int fired;
+    void *waker;
+    struct StdNpWait *next;
+}
+
+static void *std_np_lock = null;
+static int std_np_state = 0; // 0 not started, 1 starting, 2 running, 3 unavailable
+#ifndef _WIN32
+static long long std_np_fd = -1;
+#endif
+static StdNpWait *std_np_table[256];
+
+int std_np_slot(long long fd) { return (int)((unsigned long long)fd % 256); }
+
+// with the lock held: wakes the tasks waiting on fd for any direction in dirs
+void std_np_fire(long long fd, int dirs) {
+    StdNpWait **at = &std_np_table[std_np_slot(fd)];
+    while (*at != null) {
+        StdNpWait *w = *at;
+        if (w->fd == fd && (w->dir & dirs) != 0) {
+            *at = w->next;
+            w->next = null;
+            mxy_io_fire(w->waker, &w->fired);
+        } else {
+            at = &w->next;
+        }
+    }
+}
+
+// with the lock held: the directions still waited for on fd
+int std_np_mask(long long fd) {
+    int m = 0;
+    for (StdNpWait *w = std_np_table[std_np_slot(fd)]; w != null; w = w->next) {
+        if (w->fd == fd) { m |= w->dir; }
+    }
+    return m;
+}
+#endif
+
+#if defined(MXY_THREADS) && (defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__))
+#include <sys/event.h>
+
+bool std_np_open() {
+    std_np_fd = (long long)kqueue();
+    return std_np_fd >= 0;
+}
+
+// with the lock held: one wakeup when fd is ready in direction dir
+void std_np_arm(long long fd, int dir) {
+    struct kevent ev;
+    EV_SET(&ev, (uintptr_t)fd, dir == 1 ? EVFILT_READ : EVFILT_WRITE, EV_ADD | EV_ONESHOT, 0, 0, null);
+    if (kevent((int)std_np_fd, &ev, 1, null, 0, null) < 0) { std_np_fire(fd, dir); }
+}
+
+void std_np_main(void *arg) {
+    (void)arg;
+    struct kevent evs[64];
+    for (;;) {
+        int n = kevent((int)std_np_fd, null, 0, evs, 64, null);
+        if (n <= 0) { continue; }
+        mxy_io_lock(std_np_lock);
+        for (int i = 0; i < n; i++) {
+            std_np_fire((long long)evs[i].ident, evs[i].filter == EVFILT_READ ? 1 : 2);
+        }
+        mxy_io_unlock(std_np_lock);
+    }
+}
+#elif defined(MXY_THREADS) && defined(__linux__)
+#include <sys/epoll.h>
+
+bool std_np_open() {
+    std_np_fd = (long long)epoll_create1(EPOLL_CLOEXEC);
+    return std_np_fd >= 0;
+}
+
+// with the lock held: one wakeup (EPOLLONESHOT) for every direction still waited for on fd
+void std_np_arm(long long fd, int dir) {
+    (void)dir;
+    int m = std_np_mask(fd);
+    if (m == 0) { return; }
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = EPOLLONESHOT | ((m & 1) != 0 ? EPOLLIN | EPOLLRDHUP : 0) | ((m & 2) != 0 ? EPOLLOUT : 0);
+    ev.data.fd = (int)fd;
+    if (epoll_ctl((int)std_np_fd, EPOLL_CTL_MOD, (int)fd, &ev) == 0) { return; }
+    if (errno == ENOENT && epoll_ctl((int)std_np_fd, EPOLL_CTL_ADD, (int)fd, &ev) == 0) { return; }
+    std_np_fire(fd, 3);
+}
+
+void std_np_main(void *arg) {
+    (void)arg;
+    struct epoll_event evs[64];
+    for (;;) {
+        int n = epoll_wait((int)std_np_fd, evs, 64, -1);
+        if (n <= 0) { continue; }
+        mxy_io_lock(std_np_lock);
+        for (int i = 0; i < n; i++) {
+            unsigned int e = evs[i].events;
+            int dirs = 0;
+            if ((e & (EPOLLIN | EPOLLRDHUP | EPOLLHUP | EPOLLERR)) != 0) { dirs |= 1; }
+            if ((e & (EPOLLOUT | EPOLLHUP | EPOLLERR)) != 0) { dirs |= 2; }
+            long long fd = (long long)evs[i].data.fd;
+            std_np_fire(fd, dirs);
+            std_np_arm(fd, 0);
+        }
+        mxy_io_unlock(std_np_lock);
+    }
+}
+#elif defined(MXY_THREADS) && defined(_WIN32)
+// a UDP socket connected to itself: a byte sent to it interrupts WSAPoll
+static long long std_np_wake = -1;
+
+bool std_np_open() {
+    std_net_init();
+    SOCKET s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s == INVALID_SOCKET) { return false; }
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int len = sizeof(a);
+    if (bind(s, (struct sockaddr *)&a, len) != 0 || getsockname(s, (struct sockaddr *)&a, &len) != 0 ||
+        connect(s, (struct sockaddr *)&a, len) != 0) {
+        closesocket(s);
+        return false;
+    }
+    std_net_setup((long long)s);
+    std_np_wake = (long long)s;
+    return true;
+}
+
+void std_np_arm(long long fd, int dir) {
+    (void)fd;
+    (void)dir;
+    char c = 0;
+    send((SOCKET)std_np_wake, &c, 1, 0);
+}
+
+void std_np_main(void *arg) {
+    (void)arg;
+    WSAPOLLFD *fds = null;
+    int *dirs = null;
+    int cap = 0;
+    char drain[64];
+    for (;;) {
+        mxy_io_lock(std_np_lock);
+        int k = 1;
+        for (int b = 0; b < 256; b++) {
+            for (StdNpWait *w = std_np_table[b]; w != null; w = w->next) { k++; }
+        }
+        if (k > cap) {
+            cap = k * 2;
+            fds = (WSAPOLLFD *)realloc(fds, sizeof(WSAPOLLFD) * cap);
+            dirs = (int *)realloc(dirs, sizeof(int) * cap);
+        }
+        fds[0].fd = (SOCKET)std_np_wake;
+        fds[0].events = POLLRDNORM;
+        fds[0].revents = 0;
+        int n = 1;
+        for (int b = 0; b < 256; b++) {
+            for (StdNpWait *w = std_np_table[b]; w != null; w = w->next) {
+                fds[n].fd = (SOCKET)w->fd;
+                fds[n].events = w->dir == 1 ? POLLRDNORM : POLLWRNORM;
+                fds[n].revents = 0;
+                dirs[n] = w->dir;
+                n++;
+            }
+        }
+        mxy_io_unlock(std_np_lock);
+        WSAPoll(fds, (unsigned long)n, -1);
+        while (recv((SOCKET)std_np_wake, drain, sizeof(drain), 0) > 0) {}
+        mxy_io_lock(std_np_lock);
+        for (int i = 1; i < n; i++) {
+            if (fds[i].revents != 0) { std_np_fire((long long)fds[i].fd, dirs[i]); }
+        }
+        mxy_io_unlock(std_np_lock);
+    }
+}
+#elif defined(MXY_THREADS)
+bool std_np_open() { return false; }
+void std_np_arm(long long fd, int dir) {
+    (void)fd;
+    (void)dir;
+}
+void std_np_main(void *arg) { (void)arg; }
+#endif
+
+#ifdef MXY_THREADS
+// starts the poller once; false where there is none, and waits then block
+bool std_np_start() {
+    int s = __atomic_load_n(&std_np_state, __ATOMIC_ACQUIRE);
+    if (s == 2) { return true; }
+    if (s == 3) { return false; }
+    int idle = 0;
+    if (__atomic_compare_exchange_n(&std_np_state, &idle, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        std_np_lock = mxy_io_lock_new();
+        bool ok = std_np_open() && mxy_io_thread(std_np_main, null);
+        __atomic_store_n(&std_np_state, ok ? 2 : 3, __ATOMIC_RELEASE);
+        return ok;
+    }
+    while (__atomic_load_n(&std_np_state, __ATOMIC_ACQUIRE) == 1) {}
+    return __atomic_load_n(&std_np_state, __ATOMIC_ACQUIRE) == 2;
+}
+
+void std_np_add(StdNpWait *w) {
+    mxy_io_lock(std_np_lock);
+    int slot = std_np_slot(w->fd);
+    w->next = std_np_table[slot];
+    std_np_table[slot] = w;
+    std_np_arm(w->fd, w->dir);
+    mxy_io_unlock(std_np_lock);
+}
+
+void std_np_remove(StdNpWait *w) {
+    mxy_io_lock(std_np_lock);
+    StdNpWait **at = &std_np_table[std_np_slot(w->fd)];
+    while (*at != null) {
+        if (*at == w) {
+            *at = w->next;
+            break;
+        }
+        at = &(*at)->next;
+    }
+    mxy_io_unlock(std_np_lock);
+}
+
+// wakes every task waiting on fd (its socket is being closed)
+void std_np_kick(long long fd) {
+    if (__atomic_load_n(&std_np_state, __ATOMIC_ACQUIRE) != 2) { return; }
+    mxy_io_lock(std_np_lock);
+    std_np_fire(fd, 3);
+    mxy_io_unlock(std_np_lock);
+}
+
+// parks this task until fd is ready, the deadline passes, the socket closes or the task is cancelled
+int std_net_park(long long fd, int dir, double deadline, int *closed) {
+    StdNpWait w;
+    w.fd = fd;
+    w.dir = dir;
+    w.fired = 0;
+    w.waker = mxy_io_waker();
+    w.next = null;
+    std_np_add(&w);
+    i64 ms = -1;
+    if (deadline > 0) {
+        double left = deadline - monotonic_ms();
+        ms = left > 0 ? (i64)left + 1 : 0;
+    }
+    int r = mxy_io_park(&w.fired, ms);
+    std_np_remove(&w);
+    if (__atomic_load_n(closed, __ATOMIC_ACQUIRE)) { return STD_NET_CLOSED; }
+    if (r > 0) { return STD_NET_READY; }
+    if (r < 0) { return STD_NET_CANCELLED; }
+    return STD_NET_TIMEOUT;
+}
+#else
+void std_np_kick(long long fd) { (void)fd; }
+#endif
+
+#ifdef _WIN32
+int std_net_poll(long long fd, int dir, int ms) {
+    WSAPOLLFD p;
+    p.fd = (SOCKET)fd;
+    p.events = dir == 1 ? POLLRDNORM : POLLWRNORM;
+    p.revents = 0;
+    return WSAPoll(&p, 1, ms);
+}
+#else
+int std_net_poll(long long fd, int dir, int ms) {
+    struct pollfd p;
+    p.fd = (int)fd;
+    p.events = dir == 1 ? POLLIN : POLLOUT;
+    p.revents = 0;
+    return poll(&p, 1, ms);
+}
+#endif
+
+// blocks this thread in slices, so a close or a cancel is noticed within 100 ms
+int std_net_block(long long fd, int dir, double deadline, int *closed) {
+    for (;;) {
+        int slice = 100;
+        if (deadline > 0) {
+            double left = deadline - monotonic_ms();
+            if (left <= 0) { return STD_NET_TIMEOUT; }
+            if (left < slice) { slice = (int)left + 1; }
+        }
+        int n = std_net_poll(fd, dir, slice);
+        if (__atomic_load_n(closed, __ATOMIC_ACQUIRE)) { return STD_NET_CLOSED; }
+        if (n != 0) { return STD_NET_READY; }
+        if (cancelled()) { return STD_NET_CANCELLED; }
+    }
+}
+
+// waits until fd is ready for reading (dir 1) or writing (dir 2). deadline is
+// on the monotonic_ms clock, 0 for none. Readiness can be spurious: callers
+// retry their call and wait again
+int std_net_wait(long long fd, int dir, double deadline, int *closed) {
+    if (__atomic_load_n(closed, __ATOMIC_ACQUIRE)) { return STD_NET_CLOSED; }
+    if (cancelled()) { return STD_NET_CANCELLED; }
+#ifdef MXY_THREADS
+    if (mxy_io_parks() && std_np_start()) { return std_net_park(fd, dir, deadline, closed); }
+    mxy_io_block(true);
+#endif
+    int r = std_net_block(fd, dir, deadline, closed);
+#ifdef MXY_THREADS
+    mxy_io_block(false);
+#endif
+    return r;
+}
+
+// a deadline `ms` from now, or none when ms <= 0
+double std_net_deadline(int ms) { return ms > 0 ? monotonic_ms() + (double)ms : 0; }
+
+NetError std_net_wait_error(int r) {
+    if (r == STD_NET_TIMEOUT) { return NetError::TimedOut; }
+    if (r == STD_NET_CANCELLED) { return NetError::Cancelled; }
+    return NetError::Closed;
+}

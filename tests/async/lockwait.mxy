@@ -1,0 +1,36 @@
+// a task that waits inside lock (x) keeps the lock: another task on the same
+// worker (one worker, fibers) waits for it instead of entering as if it held it
+shared ref struct Box {
+    string[] log;
+}
+
+Future<void> holder(Box b, chan<int> ready, chan<int> go) {
+    lock (b) {
+        b.log.push("holder in");
+        ready.send(1);
+        go.recv();
+        b.log.push("holder out");
+    }
+}
+
+Future<void> other(Box b, chan<int> go) {
+    go.send(1);
+    lock (b) {
+        b.log.push("other");
+    }
+}
+
+void main() {
+    putenv("MOXY_THREADS=1");
+    Box b = Box{ .log = [] };
+    chan<int> ready = chan<int>(1);
+    chan<int> go = chan<int>(1);
+    Future<void> h = holder(b, ready, go);
+    ready.recv();
+    Future<void> o = other(b, go);
+    await h;
+    await o;
+    lock (b) {
+        print(b.log.join(", "));
+    }
+}

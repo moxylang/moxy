@@ -11,6 +11,10 @@
 #include <pthread.h>
 #endif
 
+// the runtime's count of locks a task holds: a task on a fiber that holds
+// one sleeps its thread when it waits instead of switching (runtime/fiber.h)
+extern void mxy_hold(int d);
+
 static void *mxysync_block(size_t n) {
     void *p = calloc(1, n);
     if (!p) { fputs("out of memory\n", stderr); abort(); }
@@ -21,16 +25,20 @@ static void *mxysync_block(size_t n) {
 // an SRW lock and a condition variable are one pointer, valid when zeroed
 void *mxysync_mutex_new(void) { return mxysync_block(sizeof(void *)); }
 void mxysync_mutex_free(void *m) { free(m); }
-void mxysync_mutex_lock(void *m) { AcquireSRWLockExclusive((struct _RTL_SRWLOCK *)m); }
-int mxysync_mutex_try(void *m) { return TryAcquireSRWLockExclusive((struct _RTL_SRWLOCK *)m) != 0; }
-void mxysync_mutex_unlock(void *m) { ReleaseSRWLockExclusive((struct _RTL_SRWLOCK *)m); }
+void mxysync_mutex_lock(void *m) { AcquireSRWLockExclusive((struct _RTL_SRWLOCK *)m); mxy_hold(1); }
+int mxysync_mutex_try(void *m) {
+    if (!(TryAcquireSRWLockExclusive((struct _RTL_SRWLOCK *)m) != 0)) return 0;
+    mxy_hold(1);
+    return 1;
+}
+void mxysync_mutex_unlock(void *m) { mxy_hold(-1); ReleaseSRWLockExclusive((struct _RTL_SRWLOCK *)m); }
 
 void *mxysync_rw_new(void) { return mxysync_block(sizeof(void *)); }
 void mxysync_rw_free(void *m) { free(m); }
-void mxysync_rw_rdlock(void *m) { AcquireSRWLockShared((struct _RTL_SRWLOCK *)m); }
-void mxysync_rw_rdunlock(void *m) { ReleaseSRWLockShared((struct _RTL_SRWLOCK *)m); }
-void mxysync_rw_wrlock(void *m) { AcquireSRWLockExclusive((struct _RTL_SRWLOCK *)m); }
-void mxysync_rw_wrunlock(void *m) { ReleaseSRWLockExclusive((struct _RTL_SRWLOCK *)m); }
+void mxysync_rw_rdlock(void *m) { AcquireSRWLockShared((struct _RTL_SRWLOCK *)m); mxy_hold(1); }
+void mxysync_rw_rdunlock(void *m) { mxy_hold(-1); ReleaseSRWLockShared((struct _RTL_SRWLOCK *)m); }
+void mxysync_rw_wrlock(void *m) { AcquireSRWLockExclusive((struct _RTL_SRWLOCK *)m); mxy_hold(1); }
+void mxysync_rw_wrunlock(void *m) { mxy_hold(-1); ReleaseSRWLockExclusive((struct _RTL_SRWLOCK *)m); }
 
 void *mxysync_cond_new(void) { return mxysync_block(sizeof(void *)); }
 void mxysync_cond_free(void *c) { free(c); }
@@ -46,9 +54,13 @@ void *mxysync_mutex_new(void) {
     return m;
 }
 void mxysync_mutex_free(void *m) { pthread_mutex_destroy((pthread_mutex_t *)m); free(m); }
-void mxysync_mutex_lock(void *m) { pthread_mutex_lock((pthread_mutex_t *)m); }
-int mxysync_mutex_try(void *m) { return pthread_mutex_trylock((pthread_mutex_t *)m) == 0; }
-void mxysync_mutex_unlock(void *m) { pthread_mutex_unlock((pthread_mutex_t *)m); }
+void mxysync_mutex_lock(void *m) { pthread_mutex_lock((pthread_mutex_t *)m); mxy_hold(1); }
+int mxysync_mutex_try(void *m) {
+    if (!(pthread_mutex_trylock((pthread_mutex_t *)m) == 0)) return 0;
+    mxy_hold(1);
+    return 1;
+}
+void mxysync_mutex_unlock(void *m) { mxy_hold(-1); pthread_mutex_unlock((pthread_mutex_t *)m); }
 
 void *mxysync_rw_new(void) {
     pthread_rwlock_t *m = (pthread_rwlock_t *)mxysync_block(sizeof(pthread_rwlock_t));
@@ -56,10 +68,10 @@ void *mxysync_rw_new(void) {
     return m;
 }
 void mxysync_rw_free(void *m) { pthread_rwlock_destroy((pthread_rwlock_t *)m); free(m); }
-void mxysync_rw_rdlock(void *m) { pthread_rwlock_rdlock((pthread_rwlock_t *)m); }
-void mxysync_rw_rdunlock(void *m) { pthread_rwlock_unlock((pthread_rwlock_t *)m); }
-void mxysync_rw_wrlock(void *m) { pthread_rwlock_wrlock((pthread_rwlock_t *)m); }
-void mxysync_rw_wrunlock(void *m) { pthread_rwlock_unlock((pthread_rwlock_t *)m); }
+void mxysync_rw_rdlock(void *m) { pthread_rwlock_rdlock((pthread_rwlock_t *)m); mxy_hold(1); }
+void mxysync_rw_rdunlock(void *m) { mxy_hold(-1); pthread_rwlock_unlock((pthread_rwlock_t *)m); }
+void mxysync_rw_wrlock(void *m) { pthread_rwlock_wrlock((pthread_rwlock_t *)m); mxy_hold(1); }
+void mxysync_rw_wrunlock(void *m) { mxy_hold(-1); pthread_rwlock_unlock((pthread_rwlock_t *)m); }
 
 void *mxysync_cond_new(void) {
     pthread_cond_t *c = (pthread_cond_t *)mxysync_block(sizeof(pthread_cond_t));

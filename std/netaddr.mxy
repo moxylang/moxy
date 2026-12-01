@@ -1,0 +1,189 @@
+// std/netaddr.mxy — IP addresses and socket addresses (part of std/net; include std/net.mxy)
+//
+//     IpAddr a = IpAddr::v4(127, 0, 0, 1);
+//     IpAddr b = IpAddr::parse("::1")?;
+//     SockAddr s = SockAddr::parse("[::1]:8080")?;   // numeric; net_resolve_addr looks names up
+//     print(s, s.ip.is_v6(), s.port);                // [::1]:8080 true 8080
+//
+// An IpAddr is a value: 128 bits as two big-endian halves, the IPv4 address
+// in the low 32 bits of `lo` when `v6` is false.
+
+struct IpAddr {
+    bool v6;
+    u64 hi;
+    u64 lo;
+}
+
+struct SockAddr {
+    IpAddr ip;
+    int port;
+}
+
+// the address's bytes in network order: 4 for IPv4, 16 for IPv6
+void std_ip_bytes(IpAddr ip, unsigned char *out) {
+    if (!ip.v6) {
+        for (int i = 0; i < 4; i++) { out[i] = (unsigned char)((ip.lo >> (24 - 8 * i)) & 255); }
+        return;
+    }
+    for (int i = 0; i < 8; i++) {
+        out[i] = (unsigned char)((ip.hi >> (56 - 8 * i)) & 255);
+        out[8 + i] = (unsigned char)((ip.lo >> (56 - 8 * i)) & 255);
+    }
+}
+
+IpAddr std_ip_from(bool v6, const unsigned char *p) {
+    if (!v6) {
+        u64 v = ((u64)p[0] << 24) | ((u64)p[1] << 16) | ((u64)p[2] << 8) | (u64)p[3];
+        return IpAddr{ .v6 = false, .hi = 0, .lo = v };
+    }
+    u64 hi = 0;
+    u64 lo = 0;
+    for (int i = 0; i < 8; i++) {
+        hi = (hi << 8) | (u64)p[i];
+        lo = (lo << 8) | (u64)p[8 + i];
+    }
+    return IpAddr{ .v6 = true, .hi = hi, .lo = lo };
+}
+
+impl IpAddr {
+    static IpAddr v4(int a, int b, int c, int d) {
+        u64 v = ((u64)(a & 255) << 24) | ((u64)(b & 255) << 16) | ((u64)(c & 255) << 8) | (u64)(d & 255);
+        return IpAddr{ .v6 = false, .hi = 0, .lo = v };
+    }
+
+    // 127.0.0.1
+    static IpAddr localhost() { return IpAddr::v4(127, 0, 0, 1); }
+
+    // 0.0.0.0, every IPv4 interface
+    static IpAddr any() { return IpAddr::v4(0, 0, 0, 0); }
+
+    // ::1
+    static IpAddr v6_localhost() { return IpAddr{ .v6 = true, .hi = 0, .lo = 1 }; }
+
+    // ::, every interface
+    static IpAddr v6_any() { return IpAddr{ .v6 = true, .hi = 0, .lo = 0 }; }
+
+    // dotted IPv4 or textual IPv6, nothing else (net_resolve looks up names)
+    static Result<IpAddr, NetError> parse(string s) {
+        std_net_init();
+        unsigned char buf[16];
+        if (inet_pton(AF_INET, s, buf) == 1) { return Ok(std_ip_from(false, buf)); }
+        if (inet_pton(AF_INET6, s, buf) == 1) { return Ok(std_ip_from(true, buf)); }
+        return Err(NetError::Invalid("not an IP address: \(s)"));
+    }
+
+    bool is_v4() { return !self.v6; }
+    bool is_v6() { return self.v6; }
+
+    bool is_loopback() {
+        if (self.v6) { return self.hi == 0 && self.lo == 1; }
+        return (self.lo >> 24) == 127;
+    }
+
+    bool is_unspecified() { return self.hi == 0 && self.lo == 0; }
+}
+
+impl Format for IpAddr {
+    void format(Buf *b) {
+        std_net_init();
+        unsigned char raw[16];
+        char text[64];
+        std_ip_bytes(*self, raw);
+        if (inet_ntop(self.v6 ? AF_INET6 : AF_INET, raw, text, sizeof(text)) == null) {
+            b.put("?");
+            return;
+        }
+        b.put(string(text));
+    }
+}
+
+// the port after the last ':' of "host:port", or -1
+int std_net_port(string s) {
+    long at = -1;
+    for (long i = 0; i < s.len; i++) {
+        if (s[i] == ':') { at = i; }
+    }
+    if (at < 0 || at == s.len - 1) { return -1; }
+    long port = 0;
+    for (long i = at + 1; i < s.len; i++) {
+        char c = s[i];
+        if (c < '0' || c > '9') { return -1; }
+        port = port * 10 + (c - '0');
+        if (port > 65535) { return -1; }
+    }
+    return (int)port;
+}
+
+// the host part of "host:port" or "[v6]:port"
+string std_net_host(string s) {
+    long at = -1;
+    for (long i = 0; i < s.len; i++) {
+        if (s[i] == ':') { at = i; }
+    }
+    if (at < 0) { return s; }
+    string h = s.slice(0, at);
+    if (h.len >= 2 && h[0] == '[' && h[h.len - 1] == ']') { return h.slice(1, h.len - 1); }
+    return h;
+}
+
+impl SockAddr {
+    static SockAddr of(IpAddr ip, int port) { return SockAddr{ .ip = ip, .port = port }; }
+
+    // "1.2.3.4:80" or "[::1]:80"; names need net_resolve_addr
+    static Result<SockAddr, NetError> parse(string s) {
+        int port = std_net_port(s);
+        if (port < 0) { return Err(NetError::Invalid("no valid port in \(s)")); }
+        IpAddr ip = IpAddr::parse(std_net_host(s))?;
+        return Ok(SockAddr{ .ip = ip, .port = port });
+    }
+}
+
+impl Format for SockAddr {
+    void format(Buf *b) {
+        if (self.ip.v6) {
+            b.put("[\(self.ip)]:\(self.port)");
+        } else {
+            b.put("\(self.ip):\(self.port)");
+        }
+    }
+}
+
+// fills a sockaddr for `a`; returns its length
+int std_sa_fill(SockAddr a, struct sockaddr_storage *ss) {
+    memset(ss, 0, sizeof(struct sockaddr_storage));
+    unsigned char raw[16];
+    std_ip_bytes(a.ip, raw);
+    if (a.ip.v6) {
+        struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)ss;
+        s6->sin6_family = AF_INET6;
+        s6->sin6_port = htons((unsigned short)a.port);
+        memcpy(&s6->sin6_addr, raw, 16);
+        return (int)sizeof(struct sockaddr_in6);
+    }
+    struct sockaddr_in *s4 = (struct sockaddr_in *)ss;
+    s4->sin_family = AF_INET;
+    s4->sin_port = htons((unsigned short)a.port);
+    memcpy(&s4->sin_addr, raw, 4);
+    return (int)sizeof(struct sockaddr_in);
+}
+
+SockAddr std_sa_read(const struct sockaddr *sa) {
+    if (sa->sa_family == AF_INET6) {
+        const struct sockaddr_in6 *s6 = (const struct sockaddr_in6 *)sa;
+        IpAddr ip6 = std_ip_from(true, (const unsigned char *)&s6->sin6_addr);
+        return SockAddr{ .ip = ip6, .port = (int)ntohs(s6->sin6_port) };
+    }
+    const struct sockaddr_in *s4 = (const struct sockaddr_in *)sa;
+    IpAddr ip4 = std_ip_from(false, (const unsigned char *)&s4->sin_addr);
+    return SockAddr{ .ip = ip4, .port = (int)ntohs(s4->sin_port) };
+}
+
+// the address a socket is bound to (local) or connected to (peer)
+SockAddr std_sa_of(long long fd, bool peer) {
+    struct sockaddr_storage ss;
+    socklen_t len = sizeof(ss);
+    memset(&ss, 0, sizeof(ss));
+    int r = peer ? getpeername(fd, (struct sockaddr *)&ss, &len) : getsockname(fd, (struct sockaddr *)&ss, &len);
+    if (r != 0) { return SockAddr{ .ip = IpAddr::any(), .port = 0 }; }
+    return std_sa_read((const struct sockaddr *)&ss);
+}
