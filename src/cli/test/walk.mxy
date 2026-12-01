@@ -1,0 +1,71 @@
+#include <dirent.h>
+#include <string.h>
+
+#include "index.mxy"
+
+static int skip_dir(const char *name) {
+    return name[0] == '.' || strcmp(name, "build") == 0 || strcmp(name, "packages") == 0 ||
+           strcmp(name, "node_modules") == 0;
+}
+
+static int is_test_file(const char *path, int in_tests) {
+    if (!str_ends(path, ".mxy")) return 0;
+    return in_tests || str_ends(path, ".test.mxy") || str_ends(path, "_test.mxy");
+}
+
+/* a file-scope `test "` line (the formatter keeps them at column 0) or a doc example:
+   cheap checks, so walking a project compiles only the sources that have tests */
+int test_text_blocks(const char *text) {
+    if (!text) return 0;
+    for (const char *p = text; p; p = strchr(p, '\n')) {
+        if (*p == '\n') p++;
+        if (strncmp(p, "test \"", 6) == 0) return 1;
+    }
+    return 0;
+}
+
+int test_text_inline(const char *text) {
+    if (test_text_blocks(text)) return 1;
+    if (!text || !strstr(text, "```moxy")) return 0;
+    DocTestList docs = {0};
+    doctest_scan(text, &docs);
+    return docs.len > 0;
+}
+
+static void sort_names(StrList *names) {
+    for (int i = 0; i < names->len; i++)
+        for (int j = i + 1; j < names->len; j++)
+            if (strcmp(names->items[i], names->items[j]) > 0) {
+                char *t = names->items[i];
+                names->items[i] = names->items[j];
+                names->items[j] = t;
+            }
+}
+
+void test_walk(const char *dir, int in_tests, TestFileList *out) {
+    DIR *d = opendir(dir);
+    if (!d) return;
+    StrList names = {0};
+    struct dirent *e;
+    while ((e = readdir(d))) vec_push(names, xstrdup(e->d_name));
+    closedir(d);
+    sort_names(&names);
+    for (int i = 0; i < names.len; i++) {
+        const char *name = names.items[i];
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+        char *path = strcmp(dir, ".") == 0 ? xstrdup(name) : path_join(dir, name);
+        if (dir_exists(path)) {
+            if (!skip_dir(name)) test_walk(path, in_tests || strcmp(name, "tests") == 0, out);
+        } else if (is_test_file(path, in_tests)) {
+            TestFile f = {path, 1};
+            vec_push(*out, f);
+        } else if (str_ends(path, ".mxy")) {
+            char *text = file_read(path);
+            if (test_text_inline(text)) {
+                TestFile f = {path, 0};
+                vec_push(*out, f);
+            }
+            free(text);
+        }
+    }
+}

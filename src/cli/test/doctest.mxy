@@ -1,0 +1,177 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* Doc examples: the ```moxy fences in /// and slash-star-star comments. Each becomes a
+   test block in a program that includes the documented file, laid out so the example's
+   lines keep their line and column numbers. */
+
+typedef struct {
+    int in_star; /* inside a slash-star-star comment */
+    int fence;   /* 0 outside a fence, 1 in a moxy fence, 2 in another one */
+    DocTest cur;
+    Buf code;
+} DocScan;
+
+/* the text of a doc comment line and where it starts, or NULL for any other line */
+static const char *doc_content(DocScan *s, const char *line, size_t n, size_t *len) {
+    const char *p = line;
+    const char *e = line + n;
+    while (p < e && (*p == ' ' || *p == '\t')) p++;
+    if (s->in_star) {
+        const char *close = strstr(p, "*/");
+        if (close && close < e) {
+            s->in_star = 0;
+            e = close;
+        }
+        if (p < e && *p == '*') p++;
+    } else if (e - p >= 3 && strncmp(p, "///", 3) == 0 && (e - p == 3 || p[3] != '/')) {
+        p += 3;
+    } else if (e - p >= 3 && strncmp(p, "/**", 3) == 0 && !(e - p >= 4 && (p[3] == '/' || p[3] == '*'))) {
+        p += 3;
+        const char *close = strstr(p, "*/");
+        if (close && close < e) e = close;
+        else s->in_star = 1;
+    } else {
+        return NULL;
+    }
+    if (p < e && *p == ' ') p++;
+    *len = (size_t)(e - p);
+    return p;
+}
+
+static int fence_at(const char *p, size_t n) {
+    while (n && *p == ' ') p++, n--;
+    return n >= 3 && strncmp(p, "```", 3) == 0;
+}
+
+/* opens a fence: 1 for ```moxy (cur.norun set for ```moxy norun), 2 for any other */
+static int fence_open(DocScan *s, const char *p, size_t n) {
+    while (*p == ' ') p++, n--;
+    p += 3;
+    n -= 3;
+    char *info = xstrndup(p, n);
+    char *w = info;
+    while (*w == ' ') w++;
+    int moxy = strncmp(w, "moxy", 4) == 0 && (w[4] == '\0' || w[4] == ' ');
+    s->cur.norun = moxy && strstr(w + 4, "norun") != NULL;
+    free(info);
+    return moxy ? 1 : 2;
+}
+
+static void doc_line(DocScan *s, const char *line, size_t n, int lineno, DocTestList *out) {
+    size_t len = 0;
+    const char *p = doc_content(s, line, n, &len);
+    if (!p) {
+        s->fence = 0; /* an example never runs past its comment */
+        s->code.len = 0;
+        return;
+    }
+    if (!s->fence) {
+        if (!fence_at(p, len)) return;
+        s->fence = fence_open(s, p, len);
+        s->cur.line = lineno;
+        s->code.len = 0;
+        return;
+    }
+    if (fence_at(p, len)) {
+        if (s->fence == 1) {
+            s->cur.end = lineno;
+            s->cur.code = xstrdup(buf_str(&s->code));
+            vec_push(*out, s->cur);
+        }
+        s->fence = 0;
+        return;
+    }
+    if (s->fence != 1) return;
+    /* the comment marker becomes spaces, so columns match the source */
+    for (const char *q = line; q < p; q++) buf_putc(&s->code, *q == '\t' ? '\t' : ' ');
+    buf_putn(&s->code, p, len);
+    buf_putc(&s->code, '\n');
+}
+
+/* the expected output an example states with `// prints: text` comments */
+static char *doc_prints(const char *code) {
+    Buf b = {0};
+    int any = 0;
+    for (const char *p = strstr(code, "// prints:"); p; p = strstr(p, "// prints:")) {
+        p += 10;
+        if (*p == ' ') p++;
+        size_t n = strcspn(p, "\n");
+        buf_putn(&b, p, n);
+        buf_putc(&b, '\n');
+        any = 1;
+    }
+    if (!any) {
+        buf_free(&b);
+        return NULL;
+    }
+    return buf_take(&b);
+}
+
+void doctest_scan(const char *text, DocTestList *out) {
+    DocScan s = {0};
+    int lineno = 0;
+    for (const char *p = text; p && *p;) {
+        const char *eol = strchr(p, '\n');
+        size_t n = eol ? (size_t)(eol - p) : strlen(p);
+        if (n && p[n - 1] == '\r') n--;
+        doc_line(&s, p, n, ++lineno, out);
+        p = eol ? eol + 1 : NULL;
+    }
+    buf_free(&s.code);
+    for (int i = 0; i < out->len; i++) out->items[i].prints = doc_prints(out->items[i].code);
+}
+
+/* the documented file included, then each example as a test block whose lines sit where
+   they are in that file */
+char *doctest_program(const char *origin, const DocTestList *docs) {
+    Buf b = {0};
+    char *real = path_real(origin);
+    if (!real) real = xstrdup(origin);
+    for (char *p = real; *p; p++)
+        if (*p == '\\') *p = '/';
+    buf_fmt(&b, "#include \"%s\"\n", real);
+    int line = 2;
+    for (int i = 0; i < docs->len; i++) {
+        const DocTest *d = &docs->items[i];
+        for (; line < d->line; line++) buf_putc(&b, '\n');
+        buf_fmt(&b, "test \"line %d\" {\n", d->line);
+        buf_put(&b, d->code);
+        buf_put(&b, "}\n");
+        line += 2;
+        for (const char *p = d->code; *p; p++)
+            if (*p == '\n') line++;
+    }
+    return buf_take(&b);
+}
+
+/* returns how many examples ran or were reported */
+int test_doctests(const char *path, const char *tmp, int sanitize, int release, const char *target) {
+    char *text = file_read(path);
+    if (!text || !strstr(text, "```")) return 0;
+    DocTestList docs = {0};
+    doctest_scan(text, &docs);
+    if (!docs.len) return 0;
+    int wanted = 0;
+    for (int i = 0; i < docs.len && !wanted; i++) wanted = test_wanted(xfmt("%s:%d (doc)", path, docs.items[i].line));
+    if (!wanted) {
+        for (int i = 0; i < docs.len; i++) test_count_filtered();
+        return 0;
+    }
+    double t0 = sys_now_ms();
+    char *entry = test_cache ? path_join(test_cache, cache_hash_text(xfmt("%s#doc", path))) : NULL;
+    char *dir = entry ? entry : xfmt("%s/doc", tmp);
+    dir_make(dir);
+    char *program = path_join(dir, "doc.mxy");
+    char *src = doctest_program(path, &docs);
+    char *old = file_read(program);
+    if (!old || !str_eq(old, src)) file_write(program, src);
+    char *why = NULL;
+    Build b = {program, path, path_dir(path), target, sanitize, release, entry, tmp, BUILD_DOC, NULL, 0, {0}};
+    Outcome r = test_build(&b, &why);
+    if (r == T_PASS) return test_blocks(&b, path, &docs);
+    char *label = xfmt("%s (doc examples)", path);
+    test_report(label, r == T_SKIP ? T_FAIL : r, why, t0);
+    return 1;
+}

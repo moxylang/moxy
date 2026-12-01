@@ -181,6 +181,10 @@ static TokenVec finish(TokenVec out, int file) {
     return out;
 }
 
+static const char *root_display;
+
+void load_root_display(const char *display) { root_display = display; }
+
 TokenVec load_program(const char *path) {
     TokenVec out = {0};
     probe_reset();
@@ -191,7 +195,8 @@ TokenVec load_program(const char *path) {
     }
     char *real = path_real(path);
     seen(real);
-    char *disp = display_path(real);
+    char *disp = root_display ? xstrdup(root_display) : display_path(real);
+    root_display = NULL;
     int file = diag_add_file(disp, disp, text);
     char *dir = path_dir(real);
     load_into(&out, file, dir, real);

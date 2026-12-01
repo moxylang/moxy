@@ -11,6 +11,10 @@ void load_dirs_restore(int mark);
 /* read, lex and splice includes (each .mxy file at most once) */
 TokenVec load_program(const char *path);
 
+/* the next load_program names its root file `display` in diagnostics and #line
+   directives (a doc example's program stands in for the file it came from); NULL clears */
+void load_root_display(const char *display);
+
 /* lex a source string as a program (used by fmt/lint/tests) */
 TokenVec load_source(const char *display, const char *src);
 

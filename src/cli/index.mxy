@@ -94,10 +94,12 @@ int cmd_run_file(int argc, char **argv);
 int cmd_build_file(int argc, char **argv);
 int cmd_check(int argc, char **argv);
 
-/* test.mxy */
+/* test/: `moxy test`. `paths` are test files and directories of them; `sources` are
+   directories whose files count only for their test blocks and doc examples */
 void tests_cache_dir(const char *dir);
-int run_tests(StrList *paths, int sanitize, int release, const char *target);
+int run_tests(StrList *paths, StrList *sources, int sanitize, int release, const char *target);
 int cmd_test_files(int argc, char **argv);
+void test_take_filter(int *argc, char **argv); /* --filter <text>, for every form of moxy test */
 
 /* fmtcmd.mxy / lintcmd.mxy */
 int cmd_fmt(int argc, char **argv);
@@ -129,5 +131,5 @@ int clean_main(int argc, char **argv); /* goose has its own cmd_clean */
 #include "spawn.mxy"
 #include "target.mxy"
 #include "tcc.mxy"
-#include "test.mxy"
+#include "test/index.mxy"
 #include "xcrun.mxy"

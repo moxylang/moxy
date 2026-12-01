@@ -1,0 +1,191 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+
+/* runs the test binary with stdout and stderr captured */
+static int run_capture(const char *bin, const char *out_path, const char *err_path, int sanitize) {
+    char *args[] = {(char *)bin, NULL};
+    int rc = sys_spawn(bin, args, out_path, err_path, sanitize, NULL);
+    return rc < 0 ? 127 : rc;
+}
+
+/* a test with a .err file must fail to compile with each listed message */
+static int expect_failure(const char *path, const char *errfile, const char *log, char **why) {
+    CompileOpts co = {0, 0, "x.c", 0, 0, 0};
+    char *c = compile_captured(path, &co, NULL, NULL, log);
+    char *got = file_read(log);
+    char *want = file_read(errfile);
+    if (c) {
+        *why = xstrdup("compiled, but errors were expected");
+        return 0;
+    }
+    char *line = missing_line(want, got);
+    if (line) {
+        *why = xfmt("missing diagnostic: %s", line);
+        if (got) fputs(got, stderr);
+        return 0;
+    }
+    return 1;
+}
+
+/* the program's own main against its .out, .code and .stderr files */
+static Outcome check_main(const Build *b, char **why) {
+    const char *path = b->path;
+    char *out = xfmt("%s/stdout", b->tmp);
+    /* with a .stderr file the program's stderr is the expectation, so it is shown only on failure */
+    char *stderr_path = test_sibling(path, ".stderr");
+    int check_stderr = file_exists(stderr_path);
+    char *err = xfmt("%s/stderr", b->tmp);
+    int rc = run_capture(b->bin, out, err, b->sanitize);
+    char *errs = file_read(err);
+    if (!check_stderr && errs && *errs) fputs(errs, stderr);
+    char *exp_path = test_sibling(path, ".out");
+    char *got = lf_only(file_read(out));
+    char *code_path = test_sibling(path, ".code");
+    int want_rc = 0;
+    if (file_exists(code_path)) want_rc = atoi(file_read(code_path));
+    Outcome result = T_PASS;
+    if (rc != want_rc) {
+        *why = xfmt("exit code %d, expected %d", rc, want_rc);
+        result = T_FAIL;
+    } else if (reports_leak(errs)) {
+        *why = xstrdup("ref objects still alive at exit (see the leak report)");
+        result = T_FAIL;
+    } else if (file_exists(exp_path)) {
+        char *want = lf_only(file_read(exp_path));
+        if (!str_eq(want, got ? got : "")) {
+            *why = xfmt("output differs from %s", exp_path);
+            result = T_FAIL;
+            fprintf(stderr, "--- expected\n%s--- got\n%s", want, got ? got : "");
+        }
+    }
+    if (result == T_PASS && check_stderr) {
+        char *line = missing_line(file_read(stderr_path), errs);
+        if (line) {
+            *why = xfmt("missing on stderr: %s", line);
+            result = T_FAIL;
+        }
+    }
+    if (result == T_FAIL && check_stderr && errs && *errs) fputs(errs, stderr);
+    if (result == T_FAIL && got && *got && !file_exists(exp_path)) fputs(got, stderr);
+    return result;
+}
+
+static int rerun_test(const char *path, int sanitize, int release, const char *target, char **why);
+
+/* builds the file and, when run_main, checks its main. *b is left ready to run test
+   blocks when the binary can run here. T_NONE: the main was not run, nothing failed */
+static Outcome run_one(const char *path, const char *tmp, int run_main, int sanitize, int release, const char *target,
+                       Build *b, char **why) {
+    *why = NULL;
+    char *dir = path_dir(path);
+    int mark = load_dirs_mark();
+    load_add_include_dir(dir);
+    char *errfile = test_sibling(path, ".err");
+    if (file_exists(errfile)) {
+        char *log = xfmt("%s/stderr", tmp);
+        Outcome r = !run_main ? T_NONE : expect_failure(path, errfile, log, why) ? T_PASS : T_FAIL;
+        load_dirs_restore(mark);
+        return r;
+    }
+    int kind = run_main ? BUILD_FILE : BUILD_BLOCKS;
+    Build fresh = {path, path, dir, target, sanitize, release, NULL, tmp, kind, NULL, 0, {0}};
+    *b = fresh;
+    Outcome result = test_build(b, why);
+    if (result == T_PASS) {
+        if (b->has_main && run_main) result = check_main(b, why);
+        else result = b->tests.len ? T_NONE : T_SKIP;
+    }
+    if (result == T_PASS && fix_test(path, sanitize, release, b->target, rerun_test, why)) result = T_FAIL;
+    load_dirs_restore(mark);
+    return result;
+}
+
+/* runs a moxy fix result through the same checks; its temporary path would only litter the cache */
+static int rerun_test(const char *path, int sanitize, int release, const char *target, char **why) {
+    const char *saved = test_cache;
+    test_cache = NULL;
+    char *tmp = sys_temp_dir();
+    Build b;
+    int failed = !tmp || run_one(path, tmp, 1, sanitize, release, target, &b, why) == T_FAIL;
+    if (tmp) sys_remove_tree(tmp);
+    test_cache = saved;
+    return failed;
+}
+
+/* one file: its main, its test blocks, then its doc examples */
+static void test_file(const TestFile *f, int sanitize, int release, const char *target) {
+    const char *path = f->path;
+    int run_main = f->main && test_wanted(path);
+    /* a source file is built only for its test blocks */
+    int build = run_main;
+    if (!build) {
+        char *text = file_read(path);
+        build = test_text_blocks(text);
+        free(text);
+    }
+    char *tmp = sys_temp_dir();
+    if (!tmp) {
+        test_report(path, T_FAIL, "cannot create a temporary directory", sys_now_ms());
+        return;
+    }
+    double t0 = sys_now_ms();
+    char *why = NULL;
+    Build b = {0};
+    Outcome r = build ? run_one(path, tmp, run_main, sanitize, release, target, &b, &why) : T_SKIP;
+    int seen = 0;
+    if (r == T_PASS || r == T_FAIL || r == T_BUILT) {
+        test_report(path, r, why, t0);
+        seen = 1;
+    }
+    if ((r == T_PASS || r == T_NONE) && b.bin) seen += test_blocks(&b, path, NULL);
+    if (!file_exists(test_sibling(path, ".err"))) seen += test_doctests(path, tmp, sanitize, release, target);
+    if (!seen && r == T_SKIP && run_main) test_count_skip();
+    sys_remove_tree(tmp);
+}
+
+int run_tests(StrList *paths, StrList *sources, int sanitize, int release, const char *target) {
+    TestFileList files = {0};
+    for (int i = 0; i < paths->len; i++) {
+        const char *p = paths->items[i];
+        if (dir_exists(p)) {
+            test_walk(p, 1, &files);
+        } else {
+            TestFile f = {xstrdup(p), 1};
+            vec_push(files, f);
+        }
+    }
+    for (int i = 0; i < sources->len; i++) test_walk(sources->items[i], 0, &files);
+    if (!paths->len && !sources->len) test_walk(".", 0, &files);
+    if (!files.len) {
+        printf("no tests found (put them in tests/, name them *.test.mxy, or add test blocks)\n");
+        return 0;
+    }
+    double start = sys_now_ms();
+    for (int i = 0; i < files.len; i++) test_file(&files.items[i], sanitize, release, target);
+    if (test_cache) {
+        /* after a run: entries of deleted or renamed tests go, then the least recently used
+           beyond MOXY_TEST_CACHE_MB (default 256) */
+        long long mb = cache_limit("MOXY_TEST_CACHE_MB", CACHE_TESTS_MB);
+        StrList none = {0};
+        cache_prune(test_cache, &none); /* loose files from the flat layout of 0.3 */
+        cache_evict(test_cache, 1 << 30, mb * 1024 * 1024, test_entry_alive);
+    }
+    return test_summary(start, target);
+}
+
+int cmd_test_files(int argc, char **argv) {
+    StrList paths = {0}, sources = {0};
+    int sanitize = 0, release = 0;
+    const char *target = NULL;
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--sanitize") == 0) sanitize = 1;
+        else if (target_arg(argc, argv, &i, &target)) continue;
+        else if (strcmp(argv[i], "--release") == 0 || strcmp(argv[i], "-r") == 0) release = 1;
+        else if (str_starts(argv[i], "--enable-")) continue;
+        else vec_push(paths, argv[i]);
+    }
+    return run_tests(&paths, &sources, sanitize, release, target);
+}

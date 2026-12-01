@@ -1,0 +1,102 @@
+#include "cli/index.mxy"
+#include "gen/index.mxy"
+#include "load/index.mxy"
+
+/* moxy test: test files (a main, with .out, .err, .warn ... files beside them), test
+   blocks, and the examples in doc comments */
+
+int project_flags_for(const char *dir, char **cflags, char **ldflags, StrList *includes, StrList *sources);
+const char *project_target_for(const char *dir);
+
+/* T_BUILT: compiled for a target that can't run here; T_NONE: nothing to report for the
+   file itself (its test blocks report on their own) */
+typedef enum { T_PASS, T_FAIL, T_SKIP, T_BUILT, T_NONE } Outcome;
+
+/* main: run the file's main and its expectation files, not only its test blocks */
+typedef struct {
+    char *path;
+    int main;
+} TestFile;
+
+typedef struct {
+    TestFile *items;
+    int len;
+    int cap;
+} TestFileList;
+
+/* walk.mxy */
+void test_walk(const char *dir, int in_tests, TestFileList *out);
+int test_text_blocks(const char *text);
+int test_text_inline(const char *text);
+
+/* expect.mxy: comparing what a test did with what its files expect */
+char *lf_only(char *s);
+char *test_sibling(const char *path, const char *ext);
+char *missing_line(const char *want, const char *got);
+char *own_mismatch(const char *want, const char *got);
+int reports_leak(const char *err);
+char *failure_reason(const char *err, int rc, int sig);
+
+/* report.mxy: one line per test, then the totals */
+extern const char *test_filter;
+int test_wanted(const char *label);
+void test_report(const char *label, Outcome r, const char *note, double t0);
+void test_count_skip(void);
+void test_count_filtered(void);
+int test_summary(double start, const char *target);
+
+/* build.mxy: compiles a file in test mode into a binary that runs its main and, given
+   --moxy-test N, test block N */
+typedef struct {
+    const char *path;   /* the .mxy file compiled */
+    const char *origin; /* the file it stands for: names in diagnostics, cache liveness */
+    const char *dir;    /* project settings and includes are looked up from here */
+    const char *target;
+    int sanitize;
+    int release;
+    const char *entry;  /* the cache entry, or NULL to derive one from path */
+    const char *tmp;
+    int kind;           /* BUILD_FILE, BUILD_BLOCKS or BUILD_DOC: what keeps its cache entry */
+    /* filled in */
+    char *bin;
+    int has_main;
+    StrList tests; /* test block names, in order */
+} Build;
+
+/* a test file stays cached while it exists; a source file while it has test blocks; a
+   doc example program while its file has examples */
+enum { BUILD_FILE, BUILD_BLOCKS, BUILD_DOC };
+
+extern const char *test_cache;
+char *compile_captured(const char *path, CompileOpts *co, int *threads, int *has_main, const char *log);
+Outcome test_build(Build *b, char **why);
+
+/* blocks.mxy: each block in its own process */
+typedef struct {
+    int line;      /* the opening fence */
+    int end;       /* the closing fence */
+    int norun;     /* compiled, never run */
+    char *code;    /* the lines between the fences */
+    char *prints;  /* the text of its `// prints:` comments, NULL when it has none */
+} DocTest;
+
+typedef struct {
+    DocTest *items;
+    int len;
+    int cap;
+} DocTestList;
+
+int test_blocks(const Build *b, const char *file, const DocTestList *docs);
+
+/* doctest.mxy */
+void doctest_scan(const char *text, DocTestList *out);
+char *doctest_program(const char *origin, const DocTestList *docs);
+int test_doctests(const char *path, const char *tmp, int sanitize, int release, const char *target);
+
+#include "walk.mxy"
+#include "expect.mxy"
+#include "report.mxy"
+#include "build.mxy"
+#include "blocks.mxy"
+#include "doctest.mxy"
+#include "one.mxy"

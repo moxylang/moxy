@@ -369,12 +369,14 @@ static int on_test(const Config *cfg, int release, const char *build_dir, const 
     (void)ud;
     const char *target = target_of((MoxyConf *)fw.custom_data);
     tests_cache_dir(path_join(out_dir_for(build_dir, target, release), "cache/tests"));
-    load_add_include_dir(cfg->src_dir[0] ? cfg->src_dir : "src");
+    const char *src = cfg->src_dir[0] ? cfg->src_dir : "src";
+    load_add_include_dir(src);
     for (int i = 0; i < cfg->include_count; i++) load_add_include_dir(cfg->includes[i]);
     add_dep_paths(cfg, pkg_dir);
-    StrList paths = {0};
+    StrList paths = {0}, sources = {0};
     if (dir_exists(test_dir)) vec_push(paths, (char *)test_dir);
-    return run_tests(&paths, getenv("MOXY_SANITIZE") != NULL, release, target);
+    if (dir_exists(src)) vec_push(sources, (char *)src);
+    return run_tests(&paths, &sources, getenv("MOXY_SANITIZE") != NULL, release, target);
 }
 
 static int on_install(const Config *cfg, const char *prefix, const char *build_dir, const char *pkg_dir,

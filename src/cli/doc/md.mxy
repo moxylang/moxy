@@ -44,7 +44,7 @@ char *doc_render_md(const DocItemList *items) {
             }
         }
         buf_fmt(&out, "### %s `%s`\n\n```moxy\n%s\n```\n\n", doc_kind_word(it->kind), dc_qualified(it, &tmp), it->sig);
-        if (it->doc) buf_fmt(&out, "%s\n", it->doc);
+        if (it->doc) buf_fmt(&out, "%s\n", doc_shown(it->doc));
         dc_md_members(&out, it);
     }
     buf_free(&tmp);

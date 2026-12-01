@@ -1,0 +1,39 @@
+// doc examples: ```moxy fences run, ```moxy norun ones only compile, other fences
+// are left alone
+
+/// Clamps `x` to `[lo, hi]`.
+///
+/// ```moxy
+/// assert(clamp(5, 0, 3) == 3);
+/// print(clamp(-1, 0, 3)) // prints: 0
+/// ```
+///
+/// ```moxy norun
+/// panic("compiled, never run");
+/// ```
+///
+/// ```
+/// not moxy, so not compiled
+/// ```
+int clamp(int x, int lo, int hi) {
+    if (x < lo) { return lo; }
+    if (x > hi) { return hi; }
+    return x;
+}
+
+/**
+ * Block comments hold examples too.
+ *
+ * ```moxy
+ * assert(halve(7) == 3);
+ * ```
+ */
+int halve(int x) { return x / 2; }
+
+static int private_helper(void) { return 1; }
+
+/// Examples see the file's private functions.
+/// ```moxy
+/// assert(private_helper() == 1);
+/// ```
+int uses_helper(void) { return private_helper(); }

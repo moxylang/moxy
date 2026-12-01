@@ -1,0 +1,85 @@
+#include <stdio.h>
+#include <string.h>
+
+#include "index.mxy"
+
+/* a Windows program's text-mode stdout ends lines with \r\n, and a Windows
+   checkout may give .out files the same endings */
+char *lf_only(char *s) {
+    if (!s) return s;
+    char *w = s;
+    for (char *r = s; *r; r++)
+        if (!(r[0] == '\r' && r[1] == '\n')) *w++ = *r;
+    *w = '\0';
+    return s;
+}
+
+/* x.mxy -> x.out */
+char *test_sibling(const char *path, const char *ext) {
+    size_t n = strlen(path);
+    return xfmt("%.*s%s", (int)(n - 4), path, ext);
+}
+
+/* each line of `want` must appear somewhere in `got`; returns the first missing one */
+char *missing_line(const char *want, const char *got) {
+    char *copy = xstrdup(want ? want : "");
+    char *line = copy;
+    while (line && *line) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = '\0';
+        if (*line && (!got || !strstr(got, line))) {
+            char *m = xstrdup(line);
+            free(copy);
+            return m;
+        }
+        line = nl ? nl + 1 : NULL;
+    }
+    free(copy);
+    return NULL;
+}
+
+/* a .own file lists ownership decisions (moxy emit --explain-ownership): each line
+   must appear in the report, and a line starting with ! must not */
+char *own_mismatch(const char *want, const char *got) {
+    char *copy = xstrdup(want ? want : "");
+    char *line = copy;
+    char *bad = NULL;
+    while (line && *line && !bad) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = '\0';
+        if (line[0] == '!' && line[1] && strstr(got, line + 1)) bad = xfmt("unexpected ownership decision: %s", line + 1);
+        else if (*line && line[0] != '!' && !strstr(got, line)) bad = xfmt("missing ownership decision: %s", line);
+        line = nl ? nl + 1 : NULL;
+    }
+    free(copy);
+    return bad;
+}
+
+/* the debug-build leak report (runtime/leak.h) */
+int reports_leak(const char *err) {
+    return err && (str_starts(err, "leak: ") || strstr(err, "\nleak: "));
+}
+
+/* why a test block failed, from what it printed: the first line of a failed assert or a
+   panic and the location it names */
+char *failure_reason(const char *err, int rc, int sig) {
+    const char *first = err;
+    while (first && (*first == '\n' || *first == ' ')) first++;
+    if (!first || !*first) return sig ? xfmt("killed by signal %d", sig) : xfmt("exit code %d", rc);
+    size_t n = strcspn(first, "\n");
+    Buf b = {0};
+    buf_putn(&b, first, n);
+    const char *msg = strstr(first, "\n  message: ");
+    if (msg) {
+        msg += 12;
+        buf_put(&b, ": ");
+        buf_putn(&b, msg, strcspn(msg, "\n"));
+    }
+    const char *at = strstr(first, "\n  at ");
+    if (at) {
+        at += 6;
+        buf_put(&b, " at ");
+        buf_putn(&b, at, strcspn(at, "\n"));
+    }
+    return buf_take(&b);
+}

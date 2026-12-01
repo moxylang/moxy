@@ -1,0 +1,59 @@
+#include <stdio.h>
+#include <string.h>
+
+#include "index.mxy"
+
+const char *test_filter;
+
+static struct {
+    int passed;
+    int failed;
+    int skipped;
+    int built;
+    int filtered;
+    StrList failures;
+} tally;
+
+/* --filter: a test runs when its label (the file, or file: block name) contains the text */
+int test_wanted(const char *label) { return !test_filter || strstr(label, test_filter) != NULL; }
+
+void test_take_filter(int *argc, char **argv) {
+    int n = 2;
+    for (int i = 2; i < *argc; i++) {
+        if (strcmp(argv[i], "--filter") == 0 && i + 1 < *argc) test_filter = argv[++i];
+        else if (str_starts(argv[i], "--filter=")) test_filter = argv[i] + 9;
+        else argv[n++] = argv[i];
+    }
+    if (n < *argc) argv[n] = NULL;
+    *argc = n;
+}
+
+void test_report(const char *label, Outcome r, const char *note, double t0) {
+    printf("  test %s ... ", label);
+    double ms = sys_now_ms() - t0;
+    if (r == T_PASS) {
+        tally.passed++;
+        printf("ok (%s%s%.0fms)\n", note ? note : "", note ? ", " : "", ms);
+    } else if (r == T_BUILT) {
+        tally.built++;
+        printf("built (%.0fms)\n", ms);
+    } else {
+        tally.failed++;
+        printf("FAILED (%s)\n", note ? note : "?");
+        vec_push(tally.failures, xstrdup(label));
+    }
+    fflush(stdout);
+}
+
+void test_count_skip(void) { tally.skipped++; }
+void test_count_filtered(void) { tally.filtered++; }
+
+int test_summary(double start, const char *target) {
+    printf("\n  %d passed, %d failed", tally.passed, tally.failed);
+    if (tally.built) printf(", %d built for %s but not run", tally.built, target ? target : "another target");
+    if (tally.skipped) printf(", %d skipped (no main)", tally.skipped);
+    if (tally.filtered) printf(", %d filtered out", tally.filtered);
+    printf(" in %.1fs\n", (sys_now_ms() - start) / 1000.0);
+    for (int i = 0; i < tally.failures.len; i++) printf("    failed: %s\n", tally.failures.items[i]);
+    return tally.failed ? 1 : 0;
+}

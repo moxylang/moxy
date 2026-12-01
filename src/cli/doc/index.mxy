@@ -68,6 +68,7 @@ void doc_collect(Node *root, TokenVec toks, const DocBlockList *blocks, DocItemL
 const char *doc_ns_doc(const char *ns);
 
 /* text.mxy */
+char *doc_shown(const char *doc);
 char *doc_summary(const char *doc);
 const char *doc_kind_word(DocKind k);
 

@@ -19,6 +19,28 @@ const char *doc_kind_word(DocKind k) {
     return "item";
 }
 
+/* doc text for readers: a ```moxy norun fence is shown as ```moxy (norun only tells
+   moxy test not to run the example) */
+char *doc_shown(const char *doc) {
+    Buf b = {0};
+    for (const char *p = doc; *p;) {
+        const char *eol = strchr(p, '\n');
+        size_t n = eol ? (size_t)(eol - p) : strlen(p);
+        const char *s = p;
+        while (s < p + n && *s == ' ') s++;
+        if (strncmp(s, "```moxy ", 8) == 0 && strstr(s + 8, "norun") && strstr(s + 8, "norun") < p + n) {
+            buf_putn(&b, p, (size_t)(s - p));
+            buf_put(&b, "```moxy");
+        } else {
+            buf_putn(&b, p, n);
+        }
+        if (!eol) break;
+        buf_putc(&b, '\n');
+        p = eol + 1;
+    }
+    return buf_take(&b);
+}
+
 /* the first sentence of the first paragraph, on dc_one line */
 char *doc_summary(const char *doc) {
     if (!doc) return xstrdup("");

@@ -1,0 +1,30 @@
+// test blocks next to a main: the main still runs against passing.out, and each
+// block runs in its own process
+ref struct Box { int v; }
+
+int test = 2; // `test` is still an ordinary name
+int twice(int test) { return test * 2; }
+static int hidden(int x) { return x + test; }
+
+void main() {
+    print("main", twice(test));
+}
+
+test "a static function is visible" {
+    assert(hidden(1) == 3);
+}
+
+test "a block that changes a global" {
+    assert(test == 2);
+    test = 5;
+}
+
+test "does not change it for the next one" {
+    assert(test == 2);
+}
+
+test "releases what it allocates" {
+    Box b = Box{ .v = twice(4) };
+    string[] words = "a b c".split(" ");
+    assert(b.v == 8 && words.len == 3);
+}

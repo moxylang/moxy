@@ -1,0 +1,183 @@
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "index.mxy"
+
+/* project tests keep their emitted C and binaries here between runs, one directory per
+   test file; NULL turns that off */
+const char *test_cache;
+
+void tests_cache_dir(const char *dir) { test_cache = dir; }
+
+static int test_entry_alive(const char *entry) {
+    Manifest m;
+    char *emit = path_join(entry, "emit");
+    int ok = manifest_read(emit, &m) && m.meta;
+    free(emit);
+    const char *path = ok ? strstr(m.meta, " path=") : NULL;
+    const char *kind = ok ? strstr(m.meta, " kind=") : NULL;
+    if (!path || !file_exists(path + 6)) return 0;
+    int k = kind ? atoi(kind + 6) : BUILD_FILE;
+    if (k == BUILD_FILE) return 1;
+    char *text = file_read(path + 6);
+    int alive = k == BUILD_BLOCKS ? test_text_blocks(text) : test_text_inline(text);
+    free(text);
+    return alive;
+}
+
+/* compiles with stderr captured into `log`; returns the generated C or NULL */
+char *compile_captured(const char *path, CompileOpts *co, int *threads, int *has_main, const char *log) {
+    fflush(stderr);
+    int saved = dup(2);
+    int fd = open(log, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        dup2(fd, 2);
+        close(fd);
+    }
+    char *c = compile_to_c(path, co, threads, has_main);
+    fflush(stderr);
+    dup2(saved, 2);
+    close(saved);
+    return c;
+}
+
+static void names_write(const char *path, const StrList *names) {
+    Buf b = {0};
+    for (int i = 0; i < names->len; i++) buf_fmt(&b, "%s\n", names->items[i]);
+    char *old = file_read(path);
+    if (!old || !str_eq(old, buf_str(&b))) file_write(path, buf_str(&b));
+    free(old);
+    buf_free(&b);
+}
+
+static int names_read(const char *path, int n, StrList *out) {
+    char *text = file_read(path);
+    if (!text) return 0;
+    for (char *line = text; *line && out->len < n;) {
+        char *nl = strchr(line, '\n');
+        if (!nl) break;
+        *nl = '\0';
+        vec_push(*out, xstrdup(line));
+        line = nl + 1;
+    }
+    free(text);
+    return out->len == n;
+}
+
+Outcome test_build(Build *b, char **why) {
+    const char *path = b->path;
+    if (!b->target) b->target = project_target_for(b->dir);
+    const char *target = b->target;
+    const char *exe = target_is_windows(target) ? ".exe" : "";
+    char *cpath = xfmt("%s/test.c", b->tmp);
+    b->bin = xfmt("%s/test%s", b->tmp, exe);
+    int threads = 0, ntests = 0;
+    char *cflags = NULL, *ldflags = NULL;
+    CcOpts cc = {0};
+    project_flags_for(b->dir, &cflags, &ldflags, &cc.includes, &cc.sources);
+    StrList sources = cc.sources; /* the project's extra C sources, before the program's own */
+    char *emit_manifest = NULL, *key = NULL, *names = NULL;
+    int fresh = 0;
+    StrList inputs = {0};
+    char *warnfile = test_sibling(path, ".warn");
+    int want_warn = file_exists(warnfile);
+    char *ownfile = test_sibling(path, ".own");
+    int want_own = file_exists(ownfile);
+    int cycles = cycles_for(b->dir);
+    char *missing = NULL;
+    if (test_cache && !want_warn && !want_own) {
+        char *entry = b->entry ? xstrdup(b->entry) : path_join(test_cache, cache_hash_text(path));
+        cpath = path_join(entry, "test.c");
+        b->bin = xfmt("%s/test%s", entry, exe);
+        emit_manifest = path_join(entry, "emit");
+        names = path_join(entry, "tests");
+        dir_make(entry);
+        cache_touch(entry);
+        Buf extra = {0};
+        for (int i = 0; i < cc.includes.len; i++) buf_fmt(&extra, "%s\n", cc.includes.items[i]);
+        for (int i = 0; i < sources.len; i++) buf_fmt(&extra, "%s\n", sources.items[i]);
+        char *parts[] = {MOXY_VERSION_STR, cache_exe_stamp(), b->release ? "release" : "debug", b->sanitize ? "asan" : "",
+                         (char *)path, cflags, ldflags, buf_take(&extra), cycles ? "cycles" : ""};
+        key = cache_key(parts, 9);
+        Manifest m;
+        if (manifest_read(emit_manifest, &m) && manifest_fresh(&m, key) &&
+            sscanf(m.meta ? m.meta : "", "threads=%d main=%d tests=%d", &threads, &b->has_main, &ntests) == 3 &&
+            (!(b->has_main || ntests) || file_exists(cpath)) && names_read(names, ntests, &b->tests)) {
+            fresh = 1;
+            inputs = m.files;
+        }
+    }
+    char *c = NULL;
+    if (!fresh) {
+        CompileOpts co = {1, 0, cpath, want_own, cycles, 1};
+        if (want_warn) {
+            /* a test with a .warn file must compile with each listed warning */
+            char *log = xfmt("%s/warnings", b->tmp);
+            c = compile_captured(path, &co, &threads, &b->has_main, log);
+            char *got = file_read(log);
+            char *want = file_read(warnfile);
+            /* an empty .warn file means no warnings at all */
+            if (want && !*want && got && strstr(got, "warning:")) missing = xstrdup("");
+            else missing = missing_line(want, got);
+            if (missing && got) fputs(got, stderr);
+        } else {
+            if (b->origin && !str_eq(b->origin, path)) load_root_display(b->origin);
+            c = compile_to_c(path, &co, &threads, &b->has_main);
+            load_root_display(NULL);
+        }
+        b->tests.len = 0;
+        if (c)
+            for (int i = 0; i < ast_tests.len; i++) vec_push(b->tests, xstrdup(ast_tests.items[i].name));
+        char *own_bad = c && want_own ? own_mismatch(file_read(ownfile), own_report()) : NULL;
+        if (!c) {
+            *why = xstrdup("compile error");
+            return T_FAIL;
+        } else if (own_bad) {
+            *why = own_bad;
+            fputs(own_report(), stderr);
+            return T_FAIL;
+        } else if (missing) {
+            *why = *missing ? xfmt("missing warning: %s", missing) : xstrdup("compiled with warnings, none expected");
+            return T_FAIL;
+        }
+        int runs = b->has_main || b->tests.len;
+        if (emit_manifest) {
+            if (runs) {
+                char *old = file_read(cpath);
+                if (!old || strcmp(old, c) != 0) file_write(cpath, c);
+                free(old);
+            }
+            source_files(&inputs);
+            names_write(names, &b->tests);
+            const char *origin = b->origin ? b->origin : path;
+            char *meta = xfmt("threads=%d main=%d tests=%d kind=%d path=%s", threads, b->has_main, b->tests.len, b->kind, origin);
+            manifest_write(emit_manifest, key, meta, &inputs);
+        } else if (runs) {
+            file_write(cpath, c);
+        }
+    }
+    if (!b->has_main && !b->tests.len) return T_SKIP;
+    if (emit_manifest) cache_dirs(&inputs, &cc.includes);
+    else source_dirs(&cc.includes);
+    cc.cflags = cflags;
+    cc.ldflags = ldflags;
+    cc.output = b->bin;
+    cc.target = target;
+    cc.threads = threads;
+    cc.sanitize = b->sanitize;
+    cc.release = b->release;
+    cc.scratch = 1;
+    cc.ctext = c;
+    cc.prefix = codegen_prefix_len();
+    vec_push(cc.sources, cpath);
+    int ran = 0;
+    int built = test_cache ? cc_cached(&cc, xfmt("%s.cc", emit_manifest), &ran) : cc_run(&cc);
+    if (built != 0) {
+        *why = xstrdup("C compile error");
+        return T_FAIL;
+    }
+    return target_runs_here(target) ? T_PASS : T_BUILT;
+}

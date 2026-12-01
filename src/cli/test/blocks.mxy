@@ -1,0 +1,71 @@
+#include <stdio.h>
+#include <string.h>
+
+#include "index.mxy"
+
+static char *block_label(const char *file, const char *name, const DocTest *doc) {
+    if (doc) return xfmt("%s:%d (doc)", file, doc->line);
+    return xfmt("%s: %s", file, name);
+}
+
+/* runs block i in its own process, so a failed assert, a panic or a crash ends only it */
+/* the runner's exit status for a block left out by a false #if (gen/func.mxy) */
+#define BLOCK_LEFT_OUT 77
+
+static Outcome run_block(const Build *b, int i, const DocTest *doc, char **why) {
+    char *out = xfmt("%s/block.out", b->tmp);
+    char *err = xfmt("%s/block.err", b->tmp);
+    char *index = xfmt("%d", i);
+    char *args[] = {b->bin, "--moxy-test", index, NULL};
+    int sig = 0;
+    int rc = sys_spawn(b->bin, args, out, err, b->sanitize, &sig);
+    char *errs = file_read(err);
+    char *got = lf_only(file_read(out));
+    Outcome r = T_PASS;
+    if (rc < 0) {
+        *why = xstrdup("could not start the test binary");
+        r = T_FAIL;
+    } else if (rc == BLOCK_LEFT_OUT && !sig) {
+        *why = xstrdup("left out by #if");
+    } else if (rc != 0) {
+        *why = failure_reason(errs, rc, sig);
+        r = T_FAIL;
+    } else if (reports_leak(errs)) {
+        *why = xstrdup("ref objects still alive after the test (see the leak report)");
+        r = T_FAIL;
+    } else if (doc && doc->prints && !str_eq(doc->prints, got ? got : "")) {
+        *why = xstrdup("output differs from its // prints: comments");
+        fprintf(stderr, "--- expected\n%s--- got\n%s", doc->prints, got ? got : "");
+        r = T_FAIL;
+    }
+    if (r == T_FAIL) {
+        if (got && *got && !(doc && doc->prints)) fputs(got, stderr);
+        if (errs && *errs) fputs(errs, stderr);
+    }
+    free(errs);
+    free(got);
+    return r;
+}
+
+/* returns how many blocks ran or were reported */
+int test_blocks(const Build *b, const char *file, const DocTestList *docs) {
+    int seen = 0;
+    for (int i = 0; i < b->tests.len; i++) {
+        const DocTest *doc = docs && i < docs->len ? &docs->items[i] : NULL;
+        char *label = block_label(file, b->tests.items[i], doc);
+        if (!test_wanted(label)) {
+            test_count_filtered();
+            continue;
+        }
+        seen++;
+        double t0 = sys_now_ms();
+        if (doc && doc->norun) {
+            test_report(label, T_PASS, "norun", t0);
+            continue;
+        }
+        char *why = NULL;
+        Outcome r = run_block(b, i, doc, &why);
+        test_report(label, r, why, t0);
+    }
+    return seen;
+}

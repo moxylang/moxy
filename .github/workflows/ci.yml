@@ -25,6 +25,11 @@ jobs:
       - name: Test
         run: ./build/moxy test tests
 
+      - name: Test blocks and doc examples
+        run: |
+          ./build/moxy test --filter "(doc)" std
+          sh tests/blocks/run.sh
+
       - name: Examples
         run: |
           for f in examples/*.mxy; do
