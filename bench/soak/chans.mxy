@@ -1,0 +1,132 @@
+// soak: channels, select and async. Each round runs producer, stage and
+// consumer pipelines over buffered and unbuffered channels, starts pipelines
+// and drops them half way (their tasks are cancelled while they wait in
+// send, recv or select), races and times out futures, and makes a burst of
+// async calls that sleep on timers, so task stacks pile up and go back.
+//
+//     moxy build --release bench/soak/chans.mxy -o build/soak/chans
+//     build/soak/chans 1800         (seconds; 0 runs until killed)
+#include "std/time.mxy"
+#include "std/os.mxy"
+#include "stats.h"
+
+Future<void> produce(chan<long> out, long n) {
+    for i in 0..n {
+        if (!out.send(i)) { break; }
+    }
+    out.close();
+}
+
+// values a stage gave up on: its consumer didn't take them within a second
+long dropped = 0;
+
+Future<void> stage(chan<long> inp, chan<long> out) {
+    for v in inp {
+        select {
+            out.send(v * 2) => {},
+            timeout(1000) => __atomic_add_fetch(&dropped, 1, __ATOMIC_RELAXED),
+        }
+    }
+    out.close();
+}
+
+Future<long> consume(chan<long> inp) {
+    long sum = 0;
+    for v in inp { sum += v; }
+    return sum;
+}
+
+// waits on a channel nobody sends to, until it is cancelled
+Future<long> stuck(chan<long> never) {
+    long got = 0;
+    select {
+        v = never.recv() => got = v,
+        timeout(600000) => got = -1,
+    }
+    return got;
+}
+
+Future<string> slowly(int ms, string tag) {
+    sleep_ms(ms);
+    return tag;
+}
+
+async long nap(long i) {
+    sleep_ms((int)(i % 7) + 1);
+    return i;
+}
+
+void main() {
+    string[] a = args();
+    double seconds = a.len > 1 ? (double)(a[1].to_int().unwrap_or(60)) : 60;
+    print("soak chans");
+    fflush(stdout);
+
+    long piped = 0;
+    long cancelled = 0;
+    long naps = 0;
+    long bad = 0; // wrong sums: a lost or repeated value
+    long late = 0; // timing upsets under load: a race won by the slower task
+    double start = monotonic_ms();
+    double next = start;
+    long round = 0;
+    while (seconds <= 0 || monotonic_ms() - start < seconds * 1000) {
+        // pipelines that finish
+        Future<long>[] sums = [];
+        Future<void>[] parts = [];
+        for p in 0..8 {
+            chan<long> a1 = chan<long>(p % 2 == 0 ? 0 : 16);
+            chan<long> a2 = chan<long>(4);
+            parts.push(produce(a1, 500));
+            parts.push(stage(a1, a2));
+            sums.push(consume(a2));
+        }
+        long gone = __atomic_load_n(&dropped, __ATOMIC_RELAXED);
+        long[] got = [];
+        for s in sums { got.push(await s); }
+        // a stage that gave up on a value under load makes its sum short; anything else is wrong
+        if (__atomic_load_n(&dropped, __ATOMIC_RELAXED) == gone) {
+            for g in got {
+                if (g != 249500) { bad++; }
+            }
+        }
+        await all(parts);
+        piped += 8 * 500;
+
+        // pipelines dropped half way: tasks cancelled in send, recv and select
+        for p in 0..8 {
+            chan<long> b1 = chan<long>(p % 2 == 0 ? 0 : 4);
+            chan<long> b2 = chan<long>();
+            chan<long> never = chan<long>();
+            Future<void> pr = produce(b1, 1000000);
+            Future<void> st = stage(b1, b2);
+            Future<long> sk = stuck(never);
+            for _ in 0..10 { b2.recv(); }
+            pr = null;
+            st = null;
+            sk = null;
+            b1.close();
+            b2.close();
+            cancelled += 3;
+        }
+
+        // race, timeout and a timer burst of async calls on this thread
+        string first = await race([slowly(5, "a"), slowly(50, "b")]);
+        if (first != "a") { late++; }
+        string? tardy = await slowly(200, "late").timeout(5);
+        if (tardy != null) { bad++; }
+        if (round % 10 == 0) {
+            Future<long>[] ns = [];
+            for i in 0..2000 { ns.push(nap(i)); }
+            long[] rs = await all(ns);
+            naps += rs.len;
+        }
+        round++;
+        if (monotonic_ms() >= next) {
+            print("soak t=\((long)((monotonic_ms() - start) / 1000)) rounds=\(round) piped=\(piped) cancelled=\(cancelled) naps=\(naps) bad=\(bad) late=\(late) dropped=\(dropped) stacks=\(soak_stacks())");
+            fflush(stdout);
+            next = next + 5000;
+        }
+    }
+    print("soak done rounds=\(round) piped=\(piped) cancelled=\(cancelled) naps=\(naps) bad=\(bad) late=\(late) dropped=\(dropped)");
+}

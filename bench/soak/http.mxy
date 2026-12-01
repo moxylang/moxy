@@ -1,0 +1,197 @@
+// soak: an HTTP server under continuous load from clients in the same
+// process. Every round mixes new connections (http_get), kept-alive ones
+// sending several requests each, requests the server rejects (400, 404, 431)
+// and clients that time out on a slow route; meanwhile a few connections at a
+// time are left idle until the server closes them. Handlers build their
+// replies inside a gate.
+//
+//     moxy build --release bench/soak/http.mxy -o build/soak/http
+//     build/soak/http 1800          (seconds; 0 runs until killed)
+//
+// Prints a line every few seconds; bench/soak.ts samples the process.
+#include "std/http.mxy"
+#include "std/time.mxy"
+#include "std/os.mxy"
+#include "stats.h"
+
+shared ref struct Tally {
+    atomic long ok;
+    atomic long failed;
+}
+
+shared ref struct Flag {
+    atomic int set;
+}
+
+// a failure, the first few of them described on stderr: under heavy load
+// some are timeouts, anything else is worth a look
+void miss(Tally t, string what) {
+    long n = t.failed++;
+    if (n < 20) {
+        fprintf(stderr, "soak http: %s\n", what);
+        fflush(stderr);
+    }
+}
+
+// a JSON-ish reply, built in a gate: the arena goes away with the request
+HttpResponse item(HttpRequest r) {
+    gate {
+        string id = r.params["id"];
+        string[] parts = [];
+        for i in 0..20 { parts.push("\"k\(i)\":\"\(id)-\(i)\""); }
+        string body = "{" + parts.join(",") + "}";
+        return HttpResponse::text(200, body);
+    }
+}
+
+HttpResponse slow(HttpRequest r) {
+    sleep_ms(300);
+    return HttpResponse::text(200, "late\n");
+}
+
+HttpResponse big(HttpRequest r) { return HttpResponse::text(200, "x".repeat(65536)); }
+
+// reads one response off a kept-alive connection: the head, then Content-Length bytes
+bool read_reply(TcpStream c, string *bufp) {
+    string buf = *bufp;
+    for (;;) {
+        long end = buf.find("\r\n\r\n");
+        if (end >= 0) {
+            string head = buf.slice(0, end);
+            long at = head.lower().find("content-length: ");
+            long size = 0;
+            if (at >= 0) {
+                long i = at + 16;
+                while (i < head.len && head[i] >= '0' && head[i] <= '9') {
+                    size = size * 10 + (head[i] - '0');
+                    i++;
+                }
+            }
+            long total = end + 4 + size;
+            while (buf.len < total) {
+                Result<string, NetError> more = c.read(65536);
+                if (more.is_err() || more.unwrap().len == 0) { return false; }
+                buf = buf + more.unwrap();
+            }
+            *bufp = buf.slice(total, buf.len);
+            return head.starts_with("HTTP/1.1 200");
+        }
+        Result<string, NetError> got = c.read(65536);
+        if (got.is_err() || got.unwrap().len == 0) { return false; }
+        buf = buf + got.unwrap();
+    }
+}
+
+// one connection, several requests on it
+Future<void> kept(string addr, Tally t, int n) {
+    Result<TcpStream, NetError> r = TcpStream::connect_timeout(addr, 2000);
+    if (r.is_err()) {
+        miss(t, "kept: connect: \(r.error())");
+        return;
+    }
+    TcpStream c = r.unwrap();
+    c.set_timeout(2000, 2000);
+    string buf = "";
+    for i in 0..n {
+        string path = i % 3 == 0 ? "/big" : "/items/\(i)";
+        if (c.write_all("GET \(path) HTTP/1.1\r\nHost: soak\r\n\r\n").is_err() || !read_reply(c, &buf)) {
+            miss(t, "kept: request \(i) on \(path)");
+            break;
+        }
+        t.ok++;
+    }
+    c.close();
+}
+
+// a new connection per request
+Future<void> fresh(string base, Tally t, int i) {
+    Result<HttpResponse, HttpError> r = http_get(base + "/items/\(i)");
+    if (r.is_ok() && r.unwrap().status == 200) { t.ok++; } else { miss(t, r.is_ok() ? "fresh: status \(r.unwrap().status)" : "fresh: \(r.error())"); }
+    Result<HttpResponse, HttpError> m = http_get(base + "/missing");
+    if (m.is_ok() && m.unwrap().status == 404) { t.ok++; } else { miss(t, m.is_ok() ? "missing: status \(m.unwrap().status)" : "missing: \(m.error())"); }
+}
+
+// requests the server refuses, and a client that gives up first
+Future<void> rude(string addr, string base, Tally t) {
+    Result<TcpStream, NetError> r = TcpStream::connect_timeout(addr, 2000);
+    if (r.is_ok()) {
+        TcpStream c = r.unwrap();
+        c.set_timeout(2000, 2000);
+        c.write_all("NONSENSE\r\n\r\n");
+        Result<string, NetError> got = c.read(4096);
+        if (got.is_ok() && got.unwrap().starts_with("HTTP/1.1 400")) { t.ok++; } else { miss(t, "no 400"); }
+        c.close();
+    }
+    Result<TcpStream, NetError> r2 = TcpStream::connect_timeout(addr, 2000);
+    if (r2.is_ok()) {
+        TcpStream c = r2.unwrap();
+        c.set_timeout(2000, 2000);
+        c.write_all("GET / HTTP/1.1\r\nX-Big: \("y".repeat(20000))\r\n\r\n");
+        Result<string, NetError> got = c.read(4096);
+        if (got.is_ok() && got.unwrap().starts_with("HTTP/1.1 431")) { t.ok++; } else { miss(t, "no 431"); }
+        c.close();
+    }
+    // times out before the reply: the server writes to a closed socket
+    Result<HttpResponse, HttpError> s = http_request("GET", base + "/slow", [], "", 50);
+    if (s.is_err()) { t.ok++; } else { miss(t, "slow: no timeout"); }
+}
+
+// connects and says nothing, over and over: the server's idle timeout closes each
+Future<void> idler(string addr, Tally t, Flag stop) {
+    while (stop.set == 0) {
+        Result<TcpStream, NetError> r = TcpStream::connect_timeout(addr, 2000);
+        if (r.is_err()) {
+            miss(t, "idle: connect: \(r.error())");
+            sleep_ms(100);
+            continue;
+        }
+        TcpStream c = r.unwrap();
+        c.set_timeout(5000, 5000);
+        Result<string, NetError> got = c.read(16);
+        if (got.is_ok() && got.unwrap().len == 0) { t.ok++; } else { miss(t, "idle: not closed"); }
+        c.close();
+    }
+}
+
+void main() {
+    string[] a = args();
+    double seconds = a.len > 1 ? (double)(a[1].to_int().unwrap_or(60)) : 60;
+    HttpServer srv = HttpServer::bind("127.0.0.1:0").unwrap();
+    // long enough that a kept-alive client on a loaded machine isn't cut off between requests
+    srv.set_idle_timeout(1000);
+    srv.set_limits(8192, 50, 65536);
+    srv.get("/items/:id", item);
+    srv.get("/slow", slow);
+    srv.get("/big", big);
+    srv.get("/", (HttpRequest r) => HttpResponse::text(200, "up\n"));
+    Future<int> running = http_serve(srv);
+    string addr = "127.0.0.1:\(srv.local_addr().port)";
+    string base = "http://" + addr;
+    print("soak http on", addr);
+    fflush(stdout);
+
+    Tally t = Tally{};
+    Flag stop = Flag{};
+    Future<void>[] idlers = [];
+    for _ in 0..4 { idlers.push(idler(addr, t, stop)); }
+    double start = monotonic_ms();
+    double next = start;
+    long round = 0;
+    while (seconds <= 0 || monotonic_ms() - start < seconds * 1000) {
+        Future<void>[] fs = [];
+        for _ in 0..16 { fs.push(kept(addr, t, 20)); }
+        for i in 0..32 { fs.push(fresh(base, t, i)); }
+        if (round % 4 == 0) { fs.push(rude(addr, base, t)); }
+        await all(fs);
+        round++;
+        if (monotonic_ms() >= next) {
+            print("soak t=\((long)((monotonic_ms() - start) / 1000)) rounds=\(round) ok=\(t.ok) failed=\(t.failed) stacks=\(soak_stacks())");
+            fflush(stdout);
+            next = next + 5000;
+        }
+    }
+    stop.set = 1;
+    await all(idlers);
+    srv.stop();
+    print("soak done rounds=\(round) ok=\(t.ok) failed=\(t.failed) served=\(await running)");
+}

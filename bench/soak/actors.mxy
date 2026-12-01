@@ -1,0 +1,107 @@
+// soak: actors. A standing set of actors takes casts and calls from many
+// tasks, actors call each other, short-lived actors are made and dropped
+// every round, and some messages panic: each failure is caught, the message
+// fails alone and its actor goes on.
+//
+//     moxy build --release bench/soak/actors.mxy -o build/soak/actors
+//     build/soak/actors 1800        (seconds; 0 runs until killed)
+#include "std/time.mxy"
+#include "std/os.mxy"
+#include "stats.h"
+
+actor Counter {
+    long n;
+    long[] recent;
+
+    void add(long v) {
+        self.n += v;
+        self.recent.push(v);
+        if (self.recent.len > 64) { self.recent = []; }
+    }
+
+    long get() { return self.n; }
+
+    // fails without allocating first: a caught panic abandons what its frames held
+    long checked(long v) {
+        assert(v % 97 != 0, "bad value");
+        self.n += 1;
+        return self.n;
+    }
+}
+
+actor Relay {
+    Counter target;
+
+    long forward(long v) {
+        self.target.add(v);
+        return await self.target.get();
+    }
+}
+
+actor Temp {
+    string name;
+    int hits;
+
+    int touch(int i) {
+        self.hits += 1;
+        return self.hits + i;
+    }
+}
+
+Future<long> client(Counter[] cs, Relay r, long seed) {
+    long sum = 0;
+    for i in 0..200 {
+        Counter c = cs[(seed + i) % cs.len];
+        c.add(i);
+        if (i % 10 == 0) { sum += await c.get(); }
+        if (i % 25 == 0) { sum += await r.forward(i); }
+    }
+    return sum;
+}
+
+void main() {
+    string[] a = args();
+    double seconds = a.len > 1 ? (double)(a[1].to_int().unwrap_or(60)) : 60;
+    Counter[] cs = [];
+    for _ in 0..32 { cs.push(Counter{ .recent = [] }); }
+    Relay relay = Relay{ .target = cs[0] };
+    print("soak actors");
+    fflush(stdout);
+
+    long calls = 0;
+    long caught = 0;
+    long made = 0;
+    double start = monotonic_ms();
+    double next = start;
+    long round = 0;
+    while (seconds <= 0 || monotonic_ms() - start < seconds * 1000) {
+        // traffic on the standing actors
+        Future<long>[] fs = [];
+        for i in 0..16 { fs.push(client(cs, relay, round * 16 + i)); }
+        await all(fs);
+        calls += 16 * 200;
+
+        // churn: actors made, used and dropped
+        Temp[] temps = [];
+        for i in 0..200 { temps.push(Temp{ .name = "t\(i)" }); }
+        Future<int>[] ts = [];
+        for i in 0..temps.len { ts.push(temps[i].touch(i)); }
+        await all(ts);
+        temps = [];
+        made += 200;
+
+        // failures, isolated
+        Counter victim = cs[round % cs.len];
+        for v in 0..200 {
+            Result<long> r = await victim.checked(round * 200 + v).result();
+            if (r.is_err()) { caught++; }
+        }
+        round++;
+        if (monotonic_ms() >= next) {
+            print("soak t=\((long)((monotonic_ms() - start) / 1000)) rounds=\(round) calls=\(calls) made=\(made) caught=\(caught) stacks=\(soak_stacks())");
+            fflush(stdout);
+            next = next + 5000;
+        }
+    }
+    print("soak done rounds=\(round) calls=\(calls) made=\(made) caught=\(caught)");
+}
