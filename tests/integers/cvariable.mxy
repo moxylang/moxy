@@ -10,7 +10,7 @@ void main() {
     i64 sum = u8 + i32;
     print(u8, i32, i16(5), sum);
     u8 = u8 + 1;
-    struct Packet p = {7};
+    struct Packet p = { 7 };
     p.u16 += u8;
     print(u8, p.u16, sizeof(u32));
 }

@@ -1,0 +1,62 @@
+#include <string.h>
+
+/* Find the ')' that close a cast, `(u64)`, `(Node *)`, `(struct S *)`, so what follows
+   reads as a unary operand: (u64)(uintptr_t)&x, (int)-1. */
+
+static int cast_word(const char *w) {
+    static const char *const known[] = {"int", "char", "long", "short", "float", "double", "void", "signed", "unsigned",
+                                        "const", "volatile", "struct", "enum", "union", "bool", "string", "usize",
+                                        "isize", NULL};
+    for (int i = 0; known[i]; i++)
+        if (strcmp(w, known[i]) == 0) return 1;
+    size_t n = strlen(w);
+    if (n > 2 && strcmp(w + n - 2, "_t") == 0) return 1;
+    /* u8 i32 f64 */
+    return n >= 2 && n <= 3 && (w[0] == 'u' || w[0] == 'i' || w[0] == 'f') && w[1] >= '0' && w[1] <= '9';
+}
+
+/* is the group between `open` and `close` a type name */
+static int cast_type(FTokVec *v, int open, int close) {
+    int known = 0, stars = 0;
+    for (int i = open + 1; i < close; i++) {
+        FTok *t = &v->items[i];
+        if (t->newlines) return 0;
+        if (t->kind == F_WORD) {
+            if (stars) return 0;
+            if (cast_word(t->text)) known = 1;
+        } else if (strcmp(t->text, "*") == 0) {
+            stars++;
+        } else {
+            return 0;
+        }
+    }
+    return close > open + 1 && (known || stars);
+}
+
+/* a name, literal or closing bracket before the group makes it a call, a condition or
+   an index, `sizeof(int)` included; the keywords that take an expression do not */
+static int cast_after_value(const FTok *b) {
+    if (!b) return 0;
+    if (b->kind == F_WORD)
+        return strcmp(b->text, "return") != 0 && strcmp(b->text, "case") != 0 && strcmp(b->text, "else") != 0 &&
+               strcmp(b->text, "in") != 0;
+    if (b->kind == F_NUM || b->kind == F_STR || b->kind == F_CHAR) return 1;
+    return (strcmp(b->text, ")") == 0 && !b->cast) || strcmp(b->text, "]") == 0;
+}
+
+static void mark_casts(FTokVec *v) {
+    int stack[256];
+    int depth = 0;
+    for (int i = 0; i < v->len; i++) {
+        FTok *t = &v->items[i];
+        if (strcmp(t->text, "(") == 0) {
+            if (depth < 256) stack[depth] = i;
+            depth++;
+        } else if (strcmp(t->text, ")") == 0 && depth > 0) {
+            depth--;
+            if (depth >= 256) continue;
+            int open = stack[depth];
+            if (!cast_after_value(open > 0 ? &v->items[open - 1] : NULL) && cast_type(v, open, i)) t->cast = 1;
+        }
+    }
+}

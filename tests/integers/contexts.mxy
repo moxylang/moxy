@@ -6,32 +6,32 @@
 
 enum Color { RED, GREEN = RED + 2, BLUE };
 
-struct Flags { unsigned int low : 3; int signed_bits : 4; };
+struct Flags { unsigned int low: 3; int signed_bits: 4; };
 
 static const int table_size = 4 * 8 + 1;
-int grid[2 * 3] = {[1 + 1] = 5};
+int grid[2 * 3] = { [1 + 1] = 5 };
 _Static_assert(sizeof(int) * 2 == 8, "int is 32 bits");
 
 int classify(int n) {
     static int calls = 10 * 10;
     calls++;
     switch (n) {
-    case 1 + 1: return calls;
-    case RED + 5: return -1;
-    default: return n * SCALE;
+        case 1 + 1: return calls;
+        case RED + 5: return -1;
+        default: return n * SCALE;
     }
 }
 
 void main() {
     print(table_size, grid[2], GREEN + BLUE, classify(2), classify(5), classify(4));
-    int xs[4] = {1, 2, 3, 4};
+    int xs[4] = { 1, 2, 3, 4 };
     int *p = xs;
     p++;
     p += 1;
     print(*p, p - xs, *(p + 1));
     double d = 1e308;
     print(d * 10 > 1e308, 7.0 / 0.0 > 0);
-    struct Flags f = {7, 7};
+    struct Flags f = { 7, 7 };
     f.low += 1;
     f.signed_bits += 1;
     print(f.low, f.signed_bits < 8);
