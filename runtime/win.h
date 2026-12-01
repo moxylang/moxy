@@ -20,6 +20,9 @@ MXY_WINIMPORT unsigned long __stdcall WaitForSingleObject(void *handle, unsigned
 MXY_WINIMPORT int __stdcall CloseHandle(void *handle);
 void __stdcall AcquireSRWLockExclusive(struct _RTL_SRWLOCK *lock);
 void __stdcall ReleaseSRWLockExclusive(struct _RTL_SRWLOCK *lock);
+void __stdcall AcquireSRWLockShared(struct _RTL_SRWLOCK *lock);
+void __stdcall ReleaseSRWLockShared(struct _RTL_SRWLOCK *lock);
+unsigned char __stdcall TryAcquireSRWLockExclusive(struct _RTL_SRWLOCK *lock);
 MXY_WINIMPORT int __stdcall SleepConditionVariableSRW(struct _RTL_CONDITION_VARIABLE *cond,
                                                       struct _RTL_SRWLOCK *lock, unsigned long ms,
                                                       unsigned long flags);

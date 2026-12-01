@@ -75,7 +75,7 @@ static char *dc_spell_inner(const TypeRef *t) {
         free(b);
         return r;
     case TR_DYN: return dc_join_targs(t, xfmt("dyn %s", t->name));
-    case TR_REFLECT: return xfmt("%s.type", t->name);
+    case TR_REFLECT: return xfmt("%s.%s", t->name, t->tag == 1 ? "elem" : t->tag == 2 ? "key" : t->tag == 3 ? "value" : "type");
     case TR_TAG: {
         const char *kw = t->tag == K_ENUM ? "enum" : t->tag == K_UNION ? "union" : "struct";
         return xfmt("%s %s", kw, t->name ? t->name : "");

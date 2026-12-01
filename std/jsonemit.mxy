@@ -1,0 +1,113 @@
+// std/jsonemit.mxy — a Json value to JSON text
+//
+//     string a = json_emit(j);             // {"a":[1,2.5,null]}
+//     string b = json_pretty(j);           // two spaces per level, one member per line
+//     string c = json_pretty_with(j, 4);   // another indent width
+//
+// Strings are escaped as JSON needs (quote, backslash, control characters as \n, \t, \u00XX);
+// UTF-8 text is written as it is. A Num that is NaN or infinite has no JSON form and is
+// written as null. A Num with no fraction prints as `3.0`, an Int as `3`. `print(j)` and
+// string interpolation of a Json give the compact text.
+#include "std/jsonvalue.mxy"
+
+// "text" with the escapes JSON needs
+string json_quote(string s) {
+    string out = "\"";
+    long start = 0;
+    for i in 0..s.len {
+        int c = (int)(u8)s[i];
+        if (c >= 0x20 && c != '"' && c != '\\') continue;
+        out += s.slice(start, i);
+        start = i + 1;
+        if (c == '"') out += "\\\"";
+        else if (c == '\\') out += "\\\\";
+        else if (c == 10) out += "\\n";
+        else if (c == 13) out += "\\r";
+        else if (c == 9) out += "\\t";
+        else if (c == 8) out += "\\b";
+        else if (c == 12) out += "\\f";
+        else {
+            string digits = "0123456789abcdef";
+            out += "\\u00" + string(digits[(c >> 4) & 15]) + string(digits[c & 15]);
+        }
+    }
+    out += s.slice(start, s.len);
+    return out + "\"";
+}
+
+string json_number(double d) {
+    if (isnan(d) || isinf(d)) return "null";
+    return string(d);
+}
+
+// a newline and `depth` levels of indentation; nothing when `indent` is 0 (compact)
+void json_break(string *out, int indent, int depth) {
+    if (indent == 0) return;
+    *out += "\n";
+    *out += " ".repeat(indent * depth);
+}
+
+void json_write(Json v, string *out, int indent, int depth) {
+    match v {
+        Null => { *out += "null"; }
+        Bool(b) => { *out += b ? "true" : "false"; }
+        Int(i) => { *out += string(i); }
+        Num(d) => { *out += json_number(d); }
+        Str(s) => { *out += json_quote(s); }
+        Arr(items) => {
+            if (items.len == 0) {
+                *out += "[]";
+                return;
+            }
+            *out += "[";
+            for i in 0..items.len {
+                if (i > 0) *out += ",";
+                json_break(out, indent, depth + 1);
+                json_write(items[i], out, indent, depth + 1);
+            }
+            json_break(out, indent, depth);
+            *out += "]";
+        }
+        Obj(members) => {
+            if (members.len == 0) {
+                *out += "{}";
+                return;
+            }
+            *out += "{";
+            bool first = true;
+            for k, x in members {
+                if (!first) *out += ",";
+                first = false;
+                json_break(out, indent, depth + 1);
+                *out += json_quote(k);
+                *out += indent == 0 ? ":" : ": ";
+                json_write(x, out, indent, depth + 1);
+            }
+            json_break(out, indent, depth);
+            *out += "}";
+        }
+    }
+}
+
+string json_emit(Json v) {
+    string out = "";
+    json_write(v, &out, 0, 0);
+    return out;
+}
+
+string json_pretty_with(Json v, int indent) {
+    string out = "";
+    json_write(v, &out, indent, 0);
+    return out;
+}
+
+string json_pretty(Json v) { return json_pretty_with(v, 2); }
+
+impl Format for Json {
+    void format(Buf *b) { b.put(json_emit(*self)); }
+}
+
+impl Json {
+    string emit() { return json_emit(*self); }
+    string pretty() { return json_pretty(*self); }
+}

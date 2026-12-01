@@ -20,19 +20,30 @@ static int reflect_visible(const char *name) {
     return 0;
 }
 
-/* f.type, with f a static for variable */
+/* 1, 2 or 3 for T.elem, T.key and T.value, with T a type parameter */
+static int part_word_at(int ahead) {
+    if (word_at(ahead, "elem")) return 1;
+    if (word_at(ahead, "key")) return 2;
+    if (word_at(ahead, "value")) return 3;
+    return 0;
+}
+
+/* f.type, with f a static for variable, or T.elem, T.key, T.value, with T a type parameter */
 int reflect_type_at(int ahead) {
     Token *t = peek_at(ahead);
-    return t->kind == T_IDENT && peek_at(ahead + 1)->kind == P_DOT && word_at(ahead + 2, "type") &&
-           reflect_visible(t->text);
+    if (t->kind != T_IDENT || peek_at(ahead + 1)->kind != P_DOT) return 0;
+    if (word_at(ahead + 2, "type") && reflect_visible(t->text)) return 1;
+    return part_word_at(ahead + 2) && tparam_visible(t->text);
 }
 
 TypeRef *parse_reflect_type(void) {
+    int tag = word_at(2, "type") ? 0 : part_word_at(2);
     Token *v = next();
     next();
     next();
     TypeRef *t = tref_new(TR_REFLECT, v->loc);
     t->name = xstrdup(v->text);
+    t->tag = tag;
     return t;
 }
 

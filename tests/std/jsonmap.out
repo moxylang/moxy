@@ -1,0 +1,35 @@
+{"name":"tri","outline":[{"x":0,"y":0},{"x":4,"y":0},{"x":0,"y":3}],"color":"Blue","weight":2.5,"tags":{"sides":3,"corners":3}}
+{
+  "x": 1,
+  "y": -1
+}
+true 3 Color::Blue 2.5 {"sides": 3, "corners": 3}
+{"name":"tri","outline":[{"x":0,"y":0},{"x":4,"y":0},{"x":0,"y":3}],"color":"Blue","weight":null,"tags":{"sides":3,"corners":3}} true
+p true Color::Red
+{"name":"root","nodes":[{"label":"a","next":null},{"label":"b","next":{"label":"b2","next":null}}],"subtrees":[{"name":"leaf","nodes":[],"subtrees":[]}]}
+root 2 b2 leaf true
+{"a":-128,"b":255,"c":-32768,"d":65535,"e":-2147483648,"f":4294967295,"g":-9223372036854775808,"h":9223372036854775807,"i":5,"j":7,"k":0.5}
+-128 255 -32768 65535 -2147483648 4294967295 -9223372036854775808 9223372036854775807 5 7 0.5
+Err($: number 128 out of range for a signed 8-bit integer) Ok(-128) Err($: number -1 out of range for an unsigned 8-bit integer) Err($: number 65536 out of range for an unsigned 16-bit integer) Err($: number 4294967296 out of range for an unsigned 32-bit integer)
+Ok(18446744073709551615) Err($: number -1 out of range for an unsigned 64-bit integer) Err($: number out of range) Ok(3) Err($: expected an integer, found 3.5)
+1.8446744073709552e+19 -5 1.5 3.0 null
+Ok(true) Ok("hi") Ok(2.0) Ok([1, 2, 3]) Ok([["a"], []])
+Ok({"a": 1.0, "b": 2.5}) Ok({2: "b", 10: "c"})
+["a","b"] "Green" ["Red","Blue"] null "s"
+{"3":true,"1":false} true
+Ok({"keep":[1,{"as":"is"}]}) [1,null]
+Err($: expected object, found array)
+Err($.outline[1].x: expected number, found string)
+Err($.color: unknown Color variant "Pink")
+Err($.tags.a: expected number, found bool)
+Err($.tags: missing member)
+Err(line 1, column 28: unexpected end of input, expected ',' or '}')
+Err($: expected string, found number) Err($: expected bool, found number) Err($: expected string, found null) Err($: expected array, found object) Err($.nodes[0].label: expected string, found number)
+[{"click":[3,4]},{"key":"q"},"quit"]
+Ok([Event::Click(3, 4), Event::Key("q"), Event::Quit])
+Err($: expected string, found number)
+Err($[1]: unknown event object)
+{"name":"moxy","version":"0.4","events":["quit"]}
+4 Err($.version: expected major.minor)
+Err($.version: expected string, found number)
+3 "Blue" true

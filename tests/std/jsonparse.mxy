@@ -1,0 +1,67 @@
+// std/json: parsing, errors with positions, emitting, and the Json value's accessors
+#include "std/json.mxy"
+
+void show(string text) {
+    Result<Json, JsonError> r = json_parse(text);
+    match r {
+        Ok(j) => print("ok  ", j),
+        Err(e) => print("err ", e),
+    }
+}
+
+void main() {
+    // every kind of value, and the order of members
+    Json j = json_parse("{\"z\": 1, \"a\": [true, false, null, \"s\", 2.5, -3, 1e2], \"m\": {\"y\": {}, \"x\": []}}").unwrap();
+    print(j);
+    print(j.keys(), j.len(), j.get("a")!.len(), j.get("a")!.at(4), j.get("nope"), j.get("a")!.at(99));
+    print(j.get("z")!.as_int(), j.get("z")!.as_num(), j.get("z")!.as_str(), j.get("a")!.at(3)!.as_str());
+    print(j.get("a")!.at(0)!.as_bool(), j.get("a")!.at(2)!.is_null(), j.get("a")!.at(6)!.as_int(), j.get("a")!.at(4)!.as_int());
+    print(j.has("m"), j.has("q"), j.get("m")!.get("y")!.as_obj()!.len, j.get("a")!.as_arr()!.len);
+
+    // numbers: integers stay exact, the rest are doubles
+    show("[0, -0, 7, 9223372036854775807, -9223372036854775808, 9223372036854775808, 12345678901234567890]");
+    show("[0.0, 1.5, -2.5e3, 1E-2, 1e+2, 0.1e1, 123e-2]");
+    print(json_parse("9007199254740993").unwrap() == Json::Int(9007199254740993));
+    print(Json::Int(1) == Json::Num(1.0), Json::Int(1) == Json::Num(1.5), Json::Str("1") == Json::Int(1));
+
+    // strings: escapes, unicode, surrogate pairs
+    show("[\"a\\tb\\n\\\"q\\\" \\\\ \\/ \\b\\f\\r\", \"\\u00e9\\u4e2d\\ud83d\\ude00\", \"é中😀\"]");
+    print(json_parse("\"\\u00e9\"").unwrap() == json_parse("\"é\"").unwrap());
+
+    // members repeated: first position, last value
+    show("{\"a\": 1, \"b\": 2, \"a\": 3}");
+
+    // errors say where, in lines and columns counted in characters
+    show("");
+    show("[1, 2,");
+    show("[1,]");
+    show("{\"a\": 1,\n \"b\": tru}");
+    show("{\n  \"é\": [1, 2 3]\n}");
+    show("[1] x");
+    show("{\"a\" 1}");
+    show("\"line\nbreak\"");
+    show("[\"\\q\"]");
+    show("[\"\\u12G4\"]");
+    show("[\"\\ud800\"]");
+    show("[01]");
+    show("[1.]");
+    show("[1e+]");
+    show("[1e999]");
+    show("\"\\u0000\"");
+    show("\"\xff\"");
+    show("\"\xc3\"");
+
+    // nesting: 512 levels parse, 513 do not
+    string deep = "[".repeat(512) + "]".repeat(512);
+    print(json_parse(deep).is_ok(), json_parse("[" + deep + "]").is_err());
+
+    // emitting
+    Json doc = json_parse("{\"name\":\"ada\",\"tags\":[\"x\",{\"k\":[1,2]}],\"empty\":{},\"none\":[],\"ok\":true}").unwrap();
+    print(json_emit(doc));
+    print(json_pretty(doc));
+    print(json_pretty_with(doc, 4));
+    print(doc.emit() == json_emit(doc), doc.pretty() == json_pretty(doc), "\(doc)" == doc.emit());
+    print(json_emit(Json::Str("tab\there \"quoted\" back\\slash \x01 é")));
+    print(Json::Num(1.0 / 0.0), Json::Num(0.0 / 0.0), Json::Num(1e300), Json::Num(5e-324), Json::Num(-0.0), Json::Num(1.0));
+    print(json_parse(json_emit(doc)).unwrap() == doc, json_parse(json_pretty(doc)).unwrap() == doc);
+}

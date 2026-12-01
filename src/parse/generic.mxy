@@ -72,6 +72,14 @@ static int angle_close(int open) {
         case P_LBRACKET: case P_RBRACKET: case P_COLONCOLON: case P_LPAREN: case P_RPAREN: case P_ARROW:
         case P_COLON: case P_PLUS: case P_DOTDOT: case P_QUESTION:
             break;
+        case P_DOT: {
+            /* T.elem, T.key, T.value, f.type */
+            Token *w = &P.toks[i + 1];
+            if (w->kind != T_IDENT || (strcmp(w->text, "elem") != 0 && strcmp(w->text, "key") != 0 && strcmp(w->text, "value") != 0 &&
+                strcmp(w->text, "type") != 0))
+                return -1;
+            break;
+        }
         default:
             return -1;
         }

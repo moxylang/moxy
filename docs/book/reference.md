@@ -564,8 +564,13 @@ Nothing exists at run time: there are no type objects or field tables, only the 
 | `f.name`, `c.name` | the field's or variant's name, a string literal |
 | `f.index`, `c.index` | its position, an integer constant starting at 0 |
 | `f.type` | the field's type, usable anywhere a type goes |
+| `T.is_struct`, `T.is_enum`, `T.is_simple` | 0 or 1: a struct or `ref struct`, a Moxy enum, an enum with no payloads |
+| `T.is_list`, `T.is_map`, `T.is_optional` | 0 or 1: `U[]`, `map[K, V]`, `U?` |
+| `T.is_bool`, `T.is_int`, `T.is_unsigned`, `T.is_float` | 0 or 1: `bool`, an integer type (`char` and `bool` excluded; `i8` to `u64`, `isize`, `usize` included), an unsigned one, `float` or `double` |
+| `T.elem` | the element type of a list, slice or optional, usable as a type: `T.elem x = ...;` `json_of<T.elem>(...)` |
+| `T.key`, `T.value` | a map's key and value types, likewise |
 
-`T` is a type parameter or a named type (`Point.fields`, `Pair<int, string>.fields`). `.fields` on an enum, a union, a type with no visible definition or a builtin type is an error, as is `.variants` on anything but a Moxy enum. Asking for any other property (`Point.size`, `f.offset`) is an error that lists the ones that exist. A type keyword can't be written before the dot (`int.fields` doesn't parse); reach it through a type parameter instead.
+`T` is a type parameter or a named type (`Point.fields`, `Pair<int, string>.fields`). The `is_` properties are what lets one generic body choose a path per kind of type (`static if (T.is_list) { ... } else static if (T.is_struct) { ... }`), since `.fields` is an error on anything but a struct. `T.elem`, `T.key` and `T.value` need `T` to be a type parameter, and are errors on a type that has no such part. `.fields` on an enum, a union, a type with no visible definition or a builtin type is an error, as is `.variants` on anything but a Moxy enum. Asking for any other property (`Point.size`, `f.offset`) is an error that lists the ones that exist. A type keyword can't be written before the dot (`int.fields` doesn't parse); reach it through a type parameter instead.
 
 ### static for
 
@@ -1262,6 +1267,9 @@ Include with `#include "std/<module>.mxy"`.
 | `std/fs.mxy` | `namespace fs`: `metadata`, `exists`, `read_dir`, `walk`, `mkdir_all`, `remove_all`, `rename`, `copy`, `read_text`, `write_text`, `read_bytes`, `make_temp_dir`, `current_dir`, all returning `Result<T, IoError>` (see [std/fs](#stdfs)) |
 | `std/process.mxy` | `namespace process`: `Command`, `Child`, `Output`, `ExitStatus`, `Stdio`, `env_get`/`env_set`/`env_list` (see [std/process](#stdprocess)) |
 | `std/ioerror.mxy` | `IoError`, the error type of `std/fs` and `std/process` |
+| `std/json.mxy` | `Json`, `JsonError`, `json_parse`, `json_emit`, `json_pretty`, derive-style `to_json`, `from_json<T>`, `json_of`, `from_value<T>`, `ToJson`, `FromJson` (see [std/json](#stdjson)) |
+| `std/sync.mxy` | `Mutex<T>`, `RwLock<T>`, `Atomic<T>`, `Once`, `WaitGroup` (see [std/sync](#stdsync)) |
+| `std/set.mxy`, `std/deque.mxy`, `std/heap.mxy`, `std/orderedmap.mxy` | `Set<T>`, `Deque<T>`, `Heap<T>`, `OrderedMap<K, V>` (see [Collections](#collections-beyond-list-and-map)) |
 | `std/test.mxy` | `assert_eq_int`, `assert_eq_float`, `assert_eq_str`, `assert_true`, `assert_false` |
 | `std/debug.mxy` | `todo`, `unreachable` |
 
@@ -1490,3 +1498,106 @@ A `process::Command` is a value; each builder returns an adjusted copy: `arg`, `
 `ExitStatus` has `code`, `signal` (POSIX; 0 when the process exited), `success()` and `shell_code()` (128 plus the signal). It prints as `exit 3` or `signal 9`. A program that cannot be started gives `IoError::NotFound(program)` (or `Permission`). Ignoring `SIGPIPE` in the parent happens once a stdin pipe is created, so writing to a child that has exited returns an error instead of ending the program; the child still starts with the default. `cwd` needs `posix_spawn_file_actions_addchdir_np` (glibc 2.29, macOS 10.15, musl).
 
 Environment: `process::env_get(name)` (`string?`), `env_set`, `env_remove`, `env_list()` (a `map[string, string]`), and `process::exit(code)`.
+
+### Collections beyond list and map
+
+```c
+#include "std/set.mxy"        // Set<T: Hash + Eq>
+#include "std/deque.mxy"      // Deque<T>
+#include "std/heap.mxy"       // Heap<T>
+#include "std/orderedmap.mxy" // OrderedMap<K: Ord, V>, Entry<K, V>
+```
+
+All four are generic structs with methods, written in Moxy. Each is a value like a list: assigning one copies on the first write. Moxy has no user-defined iteration, so `for x in coll` does not work on them; every one has `each(fn)` and a method that returns a list (`to_list`, `keys`, `entries`, `into_sorted`). Each implements `Format` (when its element types do) and `Eq` (when they do).
+
+| Type | Core methods |
+|---|---|
+| `Set<T>` | `Set<T>::new()`, `from(list)`, `add(x)` (true if new), `has`, `remove` (true if present), `len`, `is_empty`, `clear`, `to_list`, `each`, `unite`, `intersect`, `minus`, `is_subset`, `is_disjoint`. Insertion order. Prints `{1, 2}`; equality ignores order. (`union` is a C keyword, so the union is `unite`.) |
+| `Deque<T>` | A ring buffer. `new()`, `from(list)`, `push_back`, `push_front`, `pop_back`, `pop_front` (each `T?`), `front`, `back`, `get(i)` (`T?`), `at(i)` (panics out of range), `set(i, x)`, `len`, `is_empty`, `clear`, `contains` (`T: Eq`), `to_list`, `each`. All O(1) amortized. Prints `[1, 2]` |
+| `Heap<T>` | A binary heap. `Heap<T>::min()`, `max()`, `from(list)` (these need `T: Ord`), `Heap<T>::by(fn(T, T) -> int)` (any `T`; the lowest comparison comes out first), `push`, `pop` and `peek` (`T?`), `len`, `is_empty`, `clear`, `to_list` (heap order), `into_sorted()`, `each` |
+| `OrderedMap<K, V>` | An AVL tree in index-linked lists, sorted by `K: Ord`. `new()`, `set(k, v)` (true if new), `get(k)` (`V?`), `get_or`, `has`, `remove` (true if present), `first`, `last`, `pop_first`, `pop_last`, `floor(k)`, `ceil(k)` (each an `Entry<K, V>?`), `range(lo, hi)` (`lo <= key < hi`), `from(lo)`, `keys`, `values`, `entries`, `each`, `each_range`, `len`, `is_empty`, `clear`, `valid()` (checks the invariants; for tests). Prints `{a: 1, b: 2}`. Lookups and updates are O(log n); `range` is O(log n + hits) |
+
+Lambdas passed to these take typed parameters (`(string k, int v) => ...`).
+
+### std/json
+
+```c
+#include "std/json.mxy"
+```
+
+`std/json.mxy` includes `jsonvalue` (the `Json` type), `jsonparse`, `jsonemit` and `jsonmap` (the derived mapping).
+
+```c
+enum Json { Null, Bool(bool b), Int(long long i), Num(double d), Str(string s),
+            Arr(Json[] items), Obj(map[string, Json] members) }
+```
+
+Numbers are two cases: `Int` for an integer literal that fits in 64 bits, so ids and counters survive; `Num` (a `double`) for everything else. An object is a `map[string, Json]`, so member order is the insertion order. `Int(1) == Num(1.0)` is true.
+
+| | |
+|---|---|
+| `json_parse(text)` | `Result<Json, JsonError>`. Strict RFC 8259: no comments, trailing commas, leading zeros, `NaN` or single quotes; the whole text must be one value; invalid UTF-8 and unpaired surrogate escapes are errors; at most 512 levels of nesting; a repeated key keeps its first position and last value. `"\u0000"` is an error, because Moxy strings end at a NUL byte |
+| `JsonError` | `message`, `line` and `col` (from 1, columns count characters), `offset` (bytes), and `path` (set by the mapping, like `$.items[2].qty`). Printed as `line 3, column 7: unexpected character 'x', expected a value` or `$.qty: expected number, found string` |
+| `json_emit(j)`, `json_pretty(j)`, `json_pretty_with(j, indent)` | compact and indented text (also `j.emit()`, `j.pretty()`, and `print(j)`). NaN and infinity are written as `null` |
+| `j.get(key)`, `j.at(i)`, `j.has(key)`, `j.keys()`, `j.len()` | `Json?`, `Json?`, `bool`, `string[]`, `long` |
+| `j.as_bool()`, `as_int()`, `as_num()`, `as_str()`, `as_arr()`, `as_obj()`, `is_null()` | `T?` of the matching kind (`as_int` also takes a whole `Num`) |
+| `json_of(v)`, `to_json(v)`, `to_json_pretty(v)` | any supported `T` to a `Json`, compact text, or pretty text |
+| `from_json<T>(text)`, `from_value<T>(j)` | `Result<T, JsonError>` |
+
+The mapping follows the type through compile-time reflection, so a struct needs no code:
+
+| Moxy type | JSON |
+|---|---|
+| `bool` | `true`, `false` |
+| any integer type | an integer; decoding checks the width and signedness (`u8` rejects 256 and -1). A `u64` above 2^63 - 1 is written as a floating-point number and comes back rounded (the largest `u64` survives) |
+| `float`, `double` | a number; decoding takes an `Int` or a `Num` |
+| `string` | a string |
+| `T[]` | an array |
+| `map[string, V]`, or an integer key type | an object; integer keys are written as strings |
+| `T?` | `null` or the value. An absent member of an optional field decodes to `null`; an optional field is always written |
+| struct, `ref struct` | an object with one member per field, in order. Decoding ignores members it has no field for, and reports a missing member unless the field is optional |
+| enum without payloads | the variant name as a string |
+| `Json` | itself |
+
+Anything else, an enum with payloads for example, is a compile error that names `ToJson` or `FromJson`: implement them to say how the type maps, and the mapping uses your code in place of the derived one, wherever the type appears:
+
+```c
+impl ToJson for Version { Json to_value() { return Json::Str("\(self.major).\(self.minor)"); } }
+impl FromJson for Version {
+    Result<void, JsonError> set_value(Json j) {      // `self` starts as the zero value
+        string s = from_value<string>(j)?;
+        ...
+        return Ok();
+    }
+}
+```
+
+Errors from decoding name their location: `$.outline[1].x: expected number, found string`.
+
+### std/sync
+
+```c
+#include "std/sync.mxy"
+```
+
+Shared state for futures and threads. Everything here is a `ref struct` (or a generic one), so passing it to several futures shares one object. The locks are pthreads on POSIX and SRW locks on Windows. Note that a `Future` that is dropped without being awaited is cancelled: keep the handles in a list, even when a `WaitGroup` is what you wait on.
+
+| Type | Methods |
+|---|---|
+| `Mutex<T>` | `Mutex<T>::new(v)`, `lock()`, `try_lock()`, `unlock()`, `with(fn(T *))`, `get()`, `set(v)`, the public field `value`, and `locked(m, fn(T *) -> R)` for a result |
+| `RwLock<T>` | `new(v)`, `read(fn(T *))` (many at once), `write(fn(T *))` (alone), `read_lock()`, `read_unlock()`, `write_lock()`, `write_unlock()`, `get()`, `set(v)`, `read_locked(l, f)`, `write_locked(l, f)` |
+| `Atomic<T>` | `T` an integer type or `bool`: `new(v)`, `load`, `store`, `swap`, `cas(expected, desired)` (bool), `compare_exchange` (returns the old value), `add`, `sub` (return the new value), `fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor` (return the old value). Sequentially consistent; arithmetic wraps |
+| `Once` | `Once::new()`, `run(fn())` (true for the call that ran it; the others wait for it), `done()` |
+| `WaitGroup` | `new()`, `add(n)`, `done()`, `wait()`, `pending()`. `done()` below zero panics. `wait()` blocks its thread: call it from main, and inside a pool task `await` the futures instead |
+
+```c
+Mutex<long> total = Mutex<long>::new(0);
+total.with((long *p) => { *p += 1; });
+long n = locked(total, (long *p) => *p);
+
+total.lock();
+defer total.unlock();
+total.value += 5;
+```
+
+Locks are not reentrant, and holding one across an `await`, a channel operation or another lock invites a deadlock. A `Mutex` is for several tasks that update one value in place; a `chan<T>` is for handing values from one task to another, and needs no lock at all. Methods cannot take type parameters yet, so a result comes back through the function `locked` instead of a method.

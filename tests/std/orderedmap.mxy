@@ -1,0 +1,79 @@
+// std/orderedmap: ordered lookups, ranges, floor and ceil, removal with rebalancing, against a model
+#include "std/orderedmap.mxy"
+#include "std/rand.mxy"
+
+void main() {
+    OrderedMap<string, int> m = OrderedMap<string, int>::new();
+    print(m, m.len(), m.first(), m.last(), m.get("a"), m.pop_first());
+    for k in ["pear", "apple", "fig", "kiwi", "banana"] { m.set(k, k.len); }
+    print(m, m.set("fig", 0), m.set("lime", 4), m.len());
+    print(m.get("fig"), m.get("nope"), m.get_or("nope", -1), m.has("kiwi"), m.has("nope"));
+    print(m.first(), m.last(), m.keys(), m.values());
+    print(m.range("b", "l"), m.from("l"), m.range("x", "z"));
+    print(m.floor("c"), m.ceil("c"), m.floor("a"), m.ceil("zebra"), m.floor("zebra"), m.ceil("a"));
+    m.each((string k, int v) => print("each", k, v));
+    m.each_range("fig", "lime", (string k, int v) => print("in range", k));
+    print(m.remove("fig"), m.remove("fig"), m.pop_first(), m.pop_last(), m);
+    print(m == m, m == OrderedMap<string, int>::new());
+    assert(m.valid());
+
+    // value semantics
+    OrderedMap<int, string> a = OrderedMap<int, string>::new();
+    a.set(1, "one");
+    OrderedMap<int, string> b = a;
+    b.set(2, "two");
+    print(a, b, a == b);
+
+    // ascending, descending and shuffled inserts stay balanced
+    OrderedMap<int, int> t = OrderedMap<int, int>::new();
+    for i in 0..1000 { t.set(i, i * i); }
+    assert(t.valid());
+    OrderedMap<int, int> u = OrderedMap<int, int>::new();
+    for i in 0..1000 { u.set(1000 - i, i); }
+    assert(u.valid());
+    assert(t.len() == 1000 && t.first()!.key == 0 && t.last()!.key == 999);
+    assert(t.checked(t.root_) <= 11);
+    for i in 0..1000 {
+        if (i % 3 != 0) { assert(t.remove(i)); }
+    }
+    assert(t.valid() && t.len() == 334);
+    Entry<int, int>? c1 = t.ceil(1);
+    assert(c1!.key == 3);
+
+    // against a sorted-list model, with the invariants checked as it goes
+    Rng r = Rng::seeded(9);
+    OrderedMap<int, int> om = OrderedMap<int, int>::new();
+    int model[300];
+    bool present[300];
+    for (int i = 0; i < 300; i++) { present[i] = false; model[i] = 0; }
+    for (int i = 0; i < 20000; i++) {
+        int k = (int)r.below(300);
+        if (r.below(2) == 0) {
+            bool had = present[k];
+            assert(om.set(k, i) == !had);
+            present[k] = true;
+            model[k] = i;
+        } else {
+            assert(om.remove(k) == present[k]);
+            present[k] = false;
+        }
+        if (i % 500 == 0) { assert(om.valid()); }
+    }
+    assert(om.valid());
+    int n = 0;
+    for (int i = 0; i < 300; i++) {
+        if (present[i]) {
+            n++;
+            assert(om.get(i)! == model[i]);
+        } else {
+            assert(om.get(i) == null);
+        }
+    }
+    assert(om.len() == n);
+    Entry<int, int>[] es = om.entries();
+    for i in 1..es.len { assert(es[i - 1].key < es[i].key); }
+    int lo = 100, hi = 200, want = 0;
+    for (int i = lo; i < hi; i++) { if (present[i]) want++; }
+    assert(om.range(lo, hi).len == want);
+    print("model ok");
+}

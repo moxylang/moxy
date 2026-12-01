@@ -96,9 +96,58 @@ static void list_kind_error(Node *e, Type *t, int variants) {
     free(ts);
 }
 
+/* T.is_struct, T.is_list ...: what kind of type T is, as 0 or 1. -1 when `name` is not one */
+static int type_kind_prop(Type *u, const char *name) {
+    TypeKind k = u->kind;
+    if (str_eq(name, "is_struct")) return k == TY_STRUCT && !u->is_union && u->decl && (u->decl->flags & F_BODY);
+    if (str_eq(name, "is_enum")) return k == TY_ENUM && u->decl != NULL;
+    if (str_eq(name, "is_simple")) return k == TY_ENUM && u->decl != NULL && u->simple;
+    if (str_eq(name, "is_list")) return k == TY_LIST;
+    if (str_eq(name, "is_map")) return k == TY_MAP;
+    if (str_eq(name, "is_optional")) return k == TY_OPT;
+    if (str_eq(name, "is_bool")) return k == TY_BOOL;
+    int fixed = k == TY_NAMED ? int_named_sign(u->cname) : -1; /* i8 ... u64, isize, usize */
+    if (str_eq(name, "is_int")) return (k >= TY_SCHAR && k <= TY_ULLONG) || fixed >= 0;
+    if (str_eq(name, "is_unsigned"))
+        return k == TY_UCHAR || k == TY_USHORT || k == TY_UINT || k == TY_ULONG || k == TY_ULLONG || fixed == 0;
+    if (str_eq(name, "is_float")) return k >= TY_FLOAT && k <= TY_LDOUBLE;
+    return -1;
+}
+
+/* T.elem (a list's or optional's element), T.key and T.value (a map's) */
+static int type_part_code(const char *name) {
+    if (str_eq(name, "elem")) return 1;
+    if (str_eq(name, "key")) return 2;
+    if (str_eq(name, "value")) return 3;
+    return 0;
+}
+
+static Rval type_part(Rval base, int code, Loc loc) {
+    static const char *names[] = {"", "elem", "key", "value"};
+    if (base.kind == RV_ERROR) return base;
+    if (base.open) {
+        Rval r = rv_new(RV_TYPE, 1);
+        r.type = ty_unknown;
+        return r;
+    }
+    Type *u = type_unqual(base.type);
+    if (code == 1 && (u->kind == TY_LIST || u->kind == TY_OPT || u->kind == TY_SLICE)) return rv_type(u->base);
+    if (code == 2 && u->kind == TY_MAP) return rv_type(u->key);
+    if (code == 3 && u->kind == TY_MAP) return rv_type(u->base);
+    char *ts = type_str(base.type);
+    diag_error(loc, "%s has no .%s", ts, names[code]);
+    diag_hint(".elem is for lists, slices and optionals; .key and .value for maps");
+    free(ts);
+    return rv_new(RV_ERROR, 0);
+}
+
 static Rval type_prop(Rval base, Node *e) {
+    int part = type_part_code(e->name);
+    if (part) return type_part(base, part, e->loc);
     Type *u = type_unqual(base.type);
     if (str_eq(e->name, "name")) return rv_str(base.open ? NULL : type_str(base.type), base.open);
+    int kind = type_kind_prop(base.open ? ty_int : u, e->name);
+    if (kind >= 0) return rv_int(base.open ? 0 : kind, base.open);
     int variants = str_eq(e->name, "variants");
     if (variants || str_eq(e->name, "fields")) {
         Rval r = rv_new(RV_ITEMS, base.open);
@@ -111,7 +160,7 @@ static Rval type_prop(Rval base, Node *e) {
         return rv_new(RV_ERROR, 0);
     }
     diag_error(e->loc, "a type has no compile-time property '%s'", e->name);
-    diag_hint("types have name, fields (structs and ref structs) and variants (enums)");
+    diag_hint("types have name, fields (structs and ref structs), variants (enums), and is_struct, is_enum, is_simple, is_list, is_map, is_optional, is_bool, is_int, is_unsigned and is_float");
     return rv_new(RV_ERROR, 0);
 }
 
@@ -222,6 +271,14 @@ int field_select(Node *n) {
 
 /* f.type */
 Type *reflect_type(TypeRef *tr) {
+    if (tr->tag) {
+        Node id = {0};
+        id.kind = N_IDENT;
+        id.name = tr->name;
+        id.loc = tr->loc;
+        Rval r = type_part(ident_value(&id), tr->tag, tr->loc);
+        return r.kind == RV_TYPE ? r.type : ty_unknown;
+    }
     ReflectBind *b = bind_of(lookup_quiet(tr->name));
     if (!b) {
         diag_error(tr->loc, "'%s.type' needs '%s' to be the variable of an enclosing static for", tr->name, tr->name);

@@ -1,0 +1,123 @@
+// std/heap.mxy — a binary heap: a priority queue
+//
+//     Heap<int> h = Heap<int>::min();      // smallest first; Heap<int>::max() for largest
+//     h.push(5); h.push(1); h.push(3);
+//     int? top = h.peek();                 // 1, left in place
+//     int? x = h.pop();                    // 1; null once empty
+//
+//     // any order, for types with no Ord of their own or a different rule
+//     Heap<Job> q = Heap<Job>::by((Job a, Job b) => a.due - b.due);
+//
+// `by` takes a function returning negative, zero or positive, like `cmp`: the
+// element that compares lowest comes out first. `min`, `max` and `from` need
+// T: Ord (every number and string has it); `by` takes any T. push and pop are
+// O(log n), peek O(1).
+// A Heap is a value, like a list. `to_list` gives the internal heap order;
+// `into_sorted` gives a sorted list. It prints as Heap[...] in heap order.
+// There is no for-in over user types: use `each`, `to_list` or `into_sorted`.
+
+struct Heap<T> {
+    T[] items;
+    bool desc;
+    fn?(T, T) -> int order;
+}
+
+impl<T: Ord> Heap<T> {
+    static Self min() { return Self{ .items = [], .desc = false }; }
+    static Self max() { return Self{ .items = [], .desc = true }; }
+
+    static Self from(T[] xs) {
+        Self h = Self{ .items = [], .desc = false };
+        for x in xs { h.push(x); }
+        return h;
+    }
+}
+
+impl<T> Heap<T> {
+    // any element type, ordered by `cmp`
+    static Self by(fn(T, T) -> int cmp) { return Self{ .items = [], .desc = false, .order = cmp }; }
+
+    long len() { return self.items.len; }
+    bool is_empty() { return self.items.len == 0; }
+    void clear() { self.items = []; }
+
+    // whether `a` belongs above `b`
+    bool before(T a, T b) {
+        if (self.order != null) return self.order!(a, b) < 0;
+        static if (T: Ord) {
+            if (self.desc) return a.cmp(b) > 0;
+            return a.cmp(b) < 0;
+        }
+        panic("Heap: no order; build it with Heap::by");
+        return false;
+    }
+
+    void push(T x) {
+        self.items.push(x);
+        long i = self.items.len - 1;
+        while (i > 0) {
+            long p = (i - 1) / 2;
+            if (!self.before(self.items[i], self.items[p])) break;
+            T t = self.items[i];
+            self.items[i] = self.items[p];
+            self.items[p] = t;
+            i = p;
+        }
+    }
+
+    T? peek() {
+        if (self.items.len == 0) return null;
+        return self.items[0];
+    }
+
+    T? pop() {
+        long n = self.items.len;
+        if (n == 0) return null;
+        T top = self.items[0];
+        T last = self.items.pop();
+        n -= 1;
+        if (n > 0) {
+            self.items[0] = last;
+            long i = 0;
+            while (true) {
+                long l = 2 * i + 1;
+                long r = l + 1;
+                long m = i;
+                if (l < n && self.before(self.items[l], self.items[m])) m = l;
+                if (r < n && self.before(self.items[r], self.items[m])) m = r;
+                if (m == i) break;
+                T t = self.items[i];
+                self.items[i] = self.items[m];
+                self.items[m] = t;
+                i = m;
+            }
+        }
+        return top;
+    }
+
+    // the elements in heap order (not sorted)
+    T[] to_list() { return self.items; }
+
+    // the elements in pop order; the heap is left as it was
+    T[] into_sorted() {
+        Self c = *self;
+        T[] out = [];
+        while (c.items.len > 0) { out.push(c.pop()!); }
+        return out;
+    }
+
+    void each(fn(T) f) {
+        for x in self.items { f(x); }
+    }
+}
+
+impl<T: Format> Format for Heap<T> {
+    void format(Buf *b) {
+        b.put("Heap[");
+        for i in 0..self.items.len {
+            if (i > 0) b.put(", ");
+            b.put("\(self.items[i])");
+        }
+        b.put("]");
+    }
+}

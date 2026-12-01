@@ -1,0 +1,66 @@
+{"z":1,"a":[true,false,null,"s",2.5,-3,100.0],"m":{"y":{},"x":[]}}
+["z", "a", "m"] 3 7 2.5 null null
+1 1.0 null s
+true true 100 null
+true false 0 7
+ok   [0,0,7,9223372036854775807,-9223372036854775808,9.223372036854776e+18,1.2345678901234567e+19]
+ok   [0.0,1.5,-2500.0,0.01,100.0,1.0,1.23]
+true
+true false false
+ok   ["a\tb\n\"q\" \\ / \b\f\r","é中😀","é中😀"]
+true
+ok   {"a":3,"b":2}
+err  line 1, column 1: unexpected end of input, expected a value
+err  line 1, column 7: unexpected end of input, expected a value
+err  line 1, column 4: unexpected character ']', expected a value
+err  line 2, column 7: unexpected character 't', expected a value
+err  line 2, column 14: unexpected character '3', expected ',' or ']'
+err  line 1, column 5: unexpected character 'x', expected the end of the text
+err  line 1, column 6: unexpected character '1', expected ':'
+err  line 1, column 6: control character in string
+err  line 1, column 3: invalid escape
+err  line 1, column 3: invalid \u escape
+err  line 1, column 3: unpaired surrogate escape
+err  line 1, column 3: leading zeros are not allowed
+err  line 1, column 4: unexpected character ']', expected a digit after '.'
+err  line 1, column 5: unexpected character ']', expected a digit in the exponent
+err  line 1, column 2: number out of range
+err  line 1, column 2: \u0000 is not supported: Moxy strings end at a NUL byte
+err  line 1, column 2: invalid UTF-8 in string
+err  line 1, column 2: invalid UTF-8 in string
+true true
+{"name":"ada","tags":["x",{"k":[1,2]}],"empty":{},"none":[],"ok":true}
+{
+  "name": "ada",
+  "tags": [
+    "x",
+    {
+      "k": [
+        1,
+        2
+      ]
+    }
+  ],
+  "empty": {},
+  "none": [],
+  "ok": true
+}
+{
+    "name": "ada",
+    "tags": [
+        "x",
+        {
+            "k": [
+                1,
+                2
+            ]
+        }
+    ],
+    "empty": {},
+    "none": [],
+    "ok": true
+}
+true true true
+"tab\there \"quoted\" back\\slash \u0001 é"
+null null 1e+300 5e-324 -0.0 1.0
+true true

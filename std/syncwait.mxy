@@ -1,0 +1,58 @@
+// std/syncwait.mxy — WaitGroup: wait for a number of tasks to finish
+//
+//     WaitGroup wg = WaitGroup::new();
+//     for i in 0..4 { wg.add(1); spawn(wg, i); }
+//     wg.wait();                              // returns when every add has been matched by a done
+//
+//     Future<void> spawn(WaitGroup wg, int i) {
+//         defer wg.done();
+//         ...
+//     }
+//
+// add(n) raises the count and done() lowers it by one; wait() blocks until it
+// is zero, and returns at once when it already is. done() below zero panics.
+// Call add before starting the task, not inside it. wait() blocks its thread,
+// so call it from main or a plain thread; inside a pool task prefer `await`
+// on the futures themselves, which lets the pool run other work meanwhile.
+// A WaitGroup is a `ref struct`: share it by passing it around.
+#include "std/syncraw.mxy"
+
+ref struct WaitGroup {
+    long count;
+    void *lock;
+    void *cond;
+}
+
+impl WaitGroup {
+    static Self new() { return Self{ .count = 0, .lock = mxysync_mutex_new(), .cond = mxysync_cond_new() }; }
+
+    void add(long n) {
+        mxysync_mutex_lock(self.lock);
+        self.count += n;
+        long left = self.count;
+        if (left == 0) mxysync_cond_broadcast(self.cond);
+        mxysync_mutex_unlock(self.lock);
+        if (left < 0) panic("WaitGroup: count went below zero");
+    }
+
+    void done() { self.add(-1); }
+
+    void wait() {
+        mxysync_mutex_lock(self.lock);
+        while (self.count > 0) mxysync_cond_wait(self.cond, self.lock);
+        mxysync_mutex_unlock(self.lock);
+    }
+
+    long pending() {
+        mxysync_mutex_lock(self.lock);
+        defer mxysync_mutex_unlock(self.lock);
+        return self.count;
+    }
+}
+
+impl Drop for WaitGroup {
+    void drop() {
+        mxysync_cond_free(self.cond);
+        mxysync_mutex_free(self.lock);
+    }
+}

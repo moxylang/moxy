@@ -232,6 +232,17 @@ Narrowing ends at an assignment, so `if (n != null) { n = find(); print(n.name);
 | `this function must return a value` | `return;` in a non-void function |
 | `a void function cannot return a value` | |
 
+## Compile-time reflection
+
+| Message | Cause |
+|---|---|
+| `static for runs over T.fields, T.variants or a variant's .fields` | `static for x in xs` with a run-time list; use a plain `for` |
+| `<type> is an enum; walk <type>.variants instead`, `<type> is a struct; walk <type>.fields instead`, `<type> has no fields; .fields needs a struct or ref struct` | `.fields` or `.variants` on the wrong kind of type; ask `T.is_struct` or `T.is_enum` first |
+| `<type> has no .elem`, `<type> has no .key`, `<type> has no .value` (+ help) | `T.elem` on something that is not a list, slice or optional, or `T.key`, `T.value` on a non-map |
+| `a type has no compile-time property '<name>'` (+ help listing the ones that exist) | `Point.size` |
+| `'<name>' is not the variable of an enclosing static for` | `v.[f]` or `f.type` with another name |
+| `'.<name>' is a type, not a value`, `'.<name>' is a compile-time list, not a value` | using `T.elem` or `T.fields` where a value goes |
+
 ## select
 
 | Message | Cause |

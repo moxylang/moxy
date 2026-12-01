@@ -1,0 +1,18 @@
+{} 0 null null null null
+{apple: 5, banana: 6, fig: 3, kiwi: 4, pear: 4} false true 6
+0 null -1 true false
+apple: 5 pear: 4 ["apple", "banana", "fig", "kiwi", "lime", "pear"] [5, 6, 0, 4, 4, 4]
+[banana: 6, fig: 0, kiwi: 4] [lime: 4, pear: 4] []
+banana: 6 fig: 0 null null pear: 4 apple: 5
+each apple 5
+each banana 6
+each fig 0
+each kiwi 4
+each lime 4
+each pear 4
+in range fig
+in range kiwi
+true false apple: 5 pear: 4 {banana: 6, kiwi: 4, lime: 4}
+true false
+{1: one} {1: one, 2: two} false
+model ok

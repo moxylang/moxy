@@ -19,6 +19,13 @@ static int angle_close_at(FTokVec *v, int open) {
     for (int i = open; i < v->len; i++) {
         FTok *t = &v->items[i];
         if (i > open && t->newlines) return -1;
+        if (strcmp(t->text, ".") == 0) {
+            /* T.elem, T.key, T.value, f.type */
+            const FTok *w = i + 1 < v->len ? &v->items[i + 1] : NULL;
+            if (!w || w->kind != F_WORD) return -1;
+            if (strcmp(w->text, "elem") && strcmp(w->text, "key") && strcmp(w->text, "value") && strcmp(w->text, "type")) return -1;
+            continue;
+        }
         if (!angle_token(t)) return -1;
         if (strcmp(t->text, "<") == 0) depth++;
         else if (strcmp(t->text, ">") == 0) depth--;
