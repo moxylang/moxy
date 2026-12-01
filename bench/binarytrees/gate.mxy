@@ -1,0 +1,43 @@
+// binary-trees with each short-lived tree built and walked inside a gate:
+// the same program as main.mxy, with `gate { }` around the per-tree work.
+ref struct Tree {
+    Tree? left;
+    Tree? right;
+}
+
+Tree make(int depth) {
+    Tree t = Tree{};
+    if (depth > 0) {
+        t.left = make(depth - 1);
+        t.right = make(depth - 1);
+    }
+    return t;
+}
+
+long check(Tree t) {
+    if (t.left == null) { return 1; }
+    return 1 + check(t.left!) + check(t.right!);
+}
+
+void main() {
+    int min_depth = 4;
+    int max_depth = 16;
+    int stretch = max_depth + 1;
+    gate {
+        print("stretch tree of depth \(stretch) check: \(check(make(stretch)))");
+    }
+
+    Tree long_lived = make(max_depth);
+
+    for (int d = min_depth; d <= max_depth; d += 4) {
+        int iters = 1 << (max_depth - d + min_depth);
+        long total = 0;
+        for (int i = 0; i < iters; i++) {
+            gate {
+                total += check(make(d));
+            }
+        }
+        print("\(iters) trees of depth \(d) check: \(total)");
+    }
+    print("long lived tree of depth \(max_depth) check: \(check(long_lived))");
+}

@@ -1,0 +1,145 @@
+// JSON round trip: build a document, serialize it, parse it back, serialize again, compare.
+// Minimal JSON: no whitespace, no string escapes, integer numbers only.
+// main.mxy with each round inside `gate { }`.
+ref struct Json {
+    int kind; // 0 null, 1 true, 2 false, 3 number, 4 string, 5 array, 6 object
+    long num;
+    string str;
+    Json[] items;
+    string[] keys; // object keys, parallel to items
+}
+
+Json leaf(int kind) { return Json{ .kind = kind }; }
+Json number(long n) { return Json{ .kind = 3, .num = n }; }
+Json text(string s) { return Json{ .kind = 4, .str = s }; }
+
+Json record(int i) {
+    Json tags = Json{ .kind = 5 };
+    for (int t = 0; t <= i % 5; t++) {
+        tags.items.push(text("tag\((i + t) % 17)"));
+    }
+    Json meta = Json{ .kind = 6 };
+    meta.keys.push("x");
+    meta.items.push(leaf(0));
+    meta.keys.push("y");
+    meta.items.push(number(i * 31 % 1000));
+
+    Json obj = Json{ .kind = 6 };
+    obj.keys.push("id"); obj.items.push(number(i));
+    obj.keys.push("name"); obj.items.push(text("item number \(i)"));
+    obj.keys.push("ok"); obj.items.push(leaf(i % 3 == 0 ? 1 : 2));
+    obj.keys.push("score"); obj.items.push(number(i * 7 - 1000));
+    obj.keys.push("tags"); obj.items.push(tags);
+    obj.keys.push("meta"); obj.items.push(meta);
+    return obj;
+}
+
+string[] out = [];
+
+void emit(Json j) {
+    if (j.kind == 0) { out.push("null"); }
+    else if (j.kind == 1) { out.push("true"); }
+    else if (j.kind == 2) { out.push("false"); }
+    else if (j.kind == 3) { out.push("\(j.num)"); }
+    else if (j.kind == 4) { out.push("\"" + j.str + "\""); }
+    else if (j.kind == 5) {
+        out.push("[");
+        for i, x in j.items {
+            if (i > 0) { out.push(","); }
+            emit(x);
+        }
+        out.push("]");
+    } else {
+        out.push("{");
+        for i, x in j.items {
+            if (i > 0) { out.push(","); }
+            out.push("\"" + j.keys[i] + "\":");
+            emit(x);
+        }
+        out.push("}");
+    }
+}
+
+string serialize(Json j) {
+    out = [];
+    emit(j);
+    return out.join("");
+}
+
+string src = "";
+long pos = 0;
+
+string quoted() {
+    pos++; // opening quote
+    long start = pos;
+    while (src[pos] != '"') { pos++; }
+    string s = src.slice(start, pos);
+    pos++; // closing quote
+    return s;
+}
+
+Json value() {
+    char c = src[pos];
+    if (c == 'n') { pos += 4; return leaf(0); }
+    if (c == 't') { pos += 4; return leaf(1); }
+    if (c == 'f') { pos += 5; return leaf(2); }
+    if (c == '"') { return text(quoted()); }
+    if (c == '[') {
+        Json a = Json{ .kind = 5 };
+        pos++;
+        if (src[pos] == ']') { pos++; return a; }
+        while (true) {
+            a.items.push(value());
+            char d = src[pos];
+            pos++;
+            if (d == ']') { break; }
+        }
+        return a;
+    }
+    if (c == '{') {
+        Json o = Json{ .kind = 6 };
+        pos++;
+        if (src[pos] == '}') { pos++; return o; }
+        while (true) {
+            o.keys.push(quoted());
+            pos++; // colon
+            o.items.push(value());
+            char d = src[pos];
+            pos++;
+            if (d == '}') { break; }
+        }
+        return o;
+    }
+    long sign = 1;
+    if (c == '-') { sign = -1; pos++; }
+    long n = 0;
+    while (src[pos] >= '0' && src[pos] <= '9') {
+        n = n * 10 + (src[pos] - '0');
+        pos++;
+    }
+    return number(sign * n);
+}
+
+Json parse(string s) {
+    src = s;
+    pos = 0;
+    return value();
+}
+
+void main() {
+    Json doc = Json{ .kind = 5 };
+    for (int i = 0; i < 2000; i++) { doc.items.push(record(i)); }
+
+    string first = serialize(doc);
+    long bytes = 0;
+    bool same = true;
+    for (int round = 0; round < 40; round++) {
+        gate {
+            Json back = parse(first);
+            string again = serialize(back);
+            bytes += again.len;
+            if (again != first) { same = false; }
+        }
+    }
+    print("bytes \(bytes) roundtrip \(same ? "ok" : "MISMATCH")");
+}
