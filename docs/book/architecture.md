@@ -128,7 +128,7 @@ A `match` becomes an `if`/`else if` chain over a copy of the value. A pattern tu
 - `reuse.mxy` turns `x = T{...}` and `xs = [...]` on a local into `mxy_obj_reuse` and `mxy_list_refill`.
 - `own_note` records each decision when `GenOptions.explain` is set; `moxy emit --explain-ownership` prints them, and test files with an `.own` file check them.
 
-**Integer arithmetic** (`arith.mxy`): signed `+ - *`, all integer `/ %`, compound assignments and `++`/`--` become `MXY_ADD(a, b, loc)`-style macros from `runtime/arith.h`, which check in unoptimized builds and are the plain operators otherwise. Constant expressions (static initializers, `case`, `sizeof`, `_Static_assert`) and bounded `for` steps stay plain.
+**Integer arithmetic** (`arith.mxy`): signed `+ - *`, all integer `/ %`, compound assignments and `++`/`--` become `MXY_ADD(a, b, loc)`-style macros from `runtime/arith.h`, which check in debug builds (`MXY_DEBUG`: on unless the C is optimized or `NDEBUG` is set, and forced on with `-DMXY_DEBUG=1`) and are the plain operators otherwise. Constant expressions (static initializers, `case`, `sizeof`, `_Static_assert`) and bounded `for` steps stay plain.
 
 **Optionals** (`opt.mxy`): a `T?` for a `ref struct`, closure or pointer is the pointer itself; any other `T?` is a `struct mxy_opt_T { bool some; T val; }`. `??`, `?.`, `?` and `!` on a tagged optional are lowered into the statement's prelude (a temporary, a test, then the value); `?` releases the statement's temporaries and every scope, running `defer`s, as `return` does. `x!` on a pointer optional is `mxy_unwrap(x, loc, name)`, which panics on `NULL`.
 

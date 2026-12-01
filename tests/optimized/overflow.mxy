@@ -1,0 +1,10 @@
+#include <limits.h>
+
+// with MXY_DEBUG given, signed overflow panics at -O2 too, like the leak
+// report and the other debug checks MXY_DEBUG keeps
+int bump(int x) { return x + 1; }
+
+void main() {
+    print(bump(41));
+    print(bump(INT_MAX));
+}
