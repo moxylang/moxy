@@ -1,6 +1,7 @@
 /* The benchmark through cJSON's C API: parse, print compact, delete.
    Built against the original cJSON.c, or against the Moxy port's C API (capi/).
-   usage: c <file.json> <rounds> */
+   usage: c <file.json> <rounds> [out.json]: out gets the compact and the
+   formatted print of the input, for comparing outputs */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,8 +32,8 @@ static char *slurp(const char *path) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3) {
-        fprintf(stderr, "usage: c <file.json> <rounds>\n");
+    if (argc != 3 && argc != 4) {
+        fprintf(stderr, "usage: c <file.json> <rounds> [out.json]\n");
         return 2;
     }
     char *text = slurp(argv[1]);
@@ -60,6 +61,18 @@ int main(int argc, char **argv) {
         parse += t1 - t0;
         print += t2 - t1;
         drop += t3 - t2;
+    }
+    if (argc == 4) {
+        FILE *f = fopen(argv[3], "wb");
+        cJSON *root = cJSON_Parse(text);
+        char *compact = cJSON_PrintUnformatted(root);
+        char *pretty = cJSON_Print(root);
+        if (!f || !compact || !pretty) return 1;
+        fprintf(f, "%s\n%s\n", compact, pretty);
+        fclose(f);
+        cJSON_free(compact);
+        cJSON_free(pretty);
+        cJSON_Delete(root);
     }
     printf("bytes %zu\n", bytes);
     fprintf(stderr, "parse %.1f ms  print %.1f ms  free %.1f ms\n", parse, print, drop);

@@ -87,13 +87,9 @@ void cJSON_Minify(char *json) {
 
 cJSON_bool cJSON_Compare(const cJSON *const a, const cJSON *const b, const cJSON_bool case_sensitive) {
     if (a == NULL || b == NULL || (a->type & 0xFF) != (b->type & 0xFF)) return false;
-    switch (a->type & 0xFF) {
-        case cJSON_False: case cJSON_True: case cJSON_NULL: case cJSON_Number: case cJSON_String: case cJSON_Raw:
-        case cJSON_Array: case cJSON_Object:
-        break;
-        default:
-        return false;
-    }
+    // one of the eight types: a single bit from cJSON_False to cJSON_Raw
+    int t = a->type & 0xFF;
+    if (t == 0 || (t & (t - 1)) != 0) return false;
     if (a == b) return true;
     Json? x = read_tree(a, 0, Reading::ForCompare);
     Json? y = read_tree(b, 0, Reading::ForCompare);

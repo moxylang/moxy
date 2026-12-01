@@ -1,0 +1,31 @@
+// parse errors carry the byte offset cJSON_GetErrorPtr reports for the same text
+#include "../../examples/cjson/json/index.mxy"
+
+void fails(string text) {
+    match Json::parse(text) {
+        Ok(v) => print("parsed \(v.print().len) bytes"),
+        Err(e) => print("\(e.at) \(e.reason)"),
+    }
+}
+
+// a nesting depth of n arrays
+string deep(int n) { return "[".repeat(n) + "]".repeat(n); }
+
+void main() {
+    fails("");
+    fails("   ");
+    fails("[1, 2");
+    fails("[1, 2,]");
+    fails("{\"a\" 1}");
+    fails("{\"a\": 1,}");
+    fails("{1: 2}");
+    fails("\"unterminated");
+    fails("\"bad \\x escape\"");
+    fails("\"\\ud800 lone high surrogate\"");
+    fails("[nul]");
+    fails("-");
+    fails("[1] trailing");
+    fails("01");
+    fails(deep(1000));
+    fails(deep(1001));
+}

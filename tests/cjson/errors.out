@@ -1,0 +1,16 @@
+0 expected a value
+3 expected a value
+5 expected ',' or ']'
+6 expected a value
+5 expected ':'
+9 expected a string
+2 expected a string
+1 unterminated string
+5 invalid escape
+1 invalid escape
+1 expected a value
+0 expected a number
+4 unexpected text after the value
+parsed 1 bytes
+parsed 2000 bytes
+1000 nested too deeply

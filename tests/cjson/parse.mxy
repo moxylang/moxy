@@ -1,0 +1,27 @@
+// the cJSON port's Moxy API: parse, print compact and formatted, read values
+#include "../../examples/cjson/json/index.mxy"
+
+void show(string text) {
+    match Json::parse(text) {
+        Ok(v) => {
+            print(v.print());
+            print(v.pretty());
+        }
+        Err(e) => print("error: \(e)"),
+    }
+}
+
+void main() {
+    show("{\"name\": \"moxy\", \"tags\": [\"c\", \"json\"], \"n\": 3, \"pi\": 3.14159, \"ok\": true, \"none\": null}");
+    show("[1, -0, 2.5, 1e20, 0.1, 123456789012, -2147483648, 2147483648]");
+    show("\"tab\\there \\u00e9 \\ud83d\\ude00 \\u0001\"");
+    show("  [ ]  ");
+    show("{\"empty\": {}, \"nested\": [[], [{}]]}");
+    show("{\"dup\": 1, \"dup\": 2}");
+
+    Json v = Json::parse("{\"a\": [10, 20, 30], \"b\": \"text\"}").unwrap();
+    print(v.len(), v.get("a")?.len() ?? -1, v.get("missing") == null);
+    Json a = v.get("a")!;
+    print(a.at(1)?.number() ?? 0, a.at(5) == null, v.get("b")?.text() ?? "");
+    print(Printed{ .value = a, .pretty = false });
+}

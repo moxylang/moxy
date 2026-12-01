@@ -349,6 +349,7 @@ static void reset(void) {
     impls_reset();
     dyn_reset();
     opt_reset();
+    suggest_reset();
     memset(&prog, 0, sizeof(prog));
     global_scope = NULL;
     cur_scope = NULL;

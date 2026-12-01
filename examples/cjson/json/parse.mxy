@@ -147,11 +147,8 @@ impl Parser {
                 case '"': out += "\""; break;
                 case '\\': out += "\\"; break;
                 case '/': out += "/"; break;
-                case 'u':
-                step = self.utf16(i, end, &out);
-                break;
-                default:
-                step = 0;
+                case 'u': step = self.utf16(i, end, &out); break;
+                default: step = 0;
             }
             if (step == 0) {
                 self.pos = i;
@@ -168,10 +165,17 @@ impl Parser {
     Result<Json, JsonError> number() {
         long n = 0;
         while (self.has(n) && number_char(self.peek(n))) n++;
-        string digits = self.src[self.pos..self.pos + n];
+        // strtod straight on the text gives cJSON's answer whenever it stops
+        // inside the run; past it ("0x1F", "-inf"), read a copy of the run
+        const char *at = (const char *)self.src + self.pos;
         char *after = NULL;
-        double d = strtod(digits, &after);
-        long used = after - (const char *)digits;
+        double d = strtod(at, &after);
+        long used = after - at;
+        if (used > n) {
+            string digits = self.src[self.pos..self.pos + n];
+            d = strtod(digits, &after);
+            used = after - (const char *)digits;
+        }
         if (used == 0) return Err(self.error("expected a number"));
         self.pos += used;
         return Ok(Json::Number(d));
@@ -235,19 +239,19 @@ impl Parser {
     }
 
     Result<Json, JsonError> value() {
-        if (self.word("null")) {
+        int c = self.has(0) ? self.peek(0) : -1;
+        if (c == 'n' && self.word("null")) {
             self.pos += 4;
             return Ok(Json::Null);
         }
-        if (self.word("false")) {
+        if (c == 'f' && self.word("false")) {
             self.pos += 5;
             return Ok(Json::Bool(false));
         }
-        if (self.word("true")) {
+        if (c == 't' && self.word("true")) {
             self.pos += 4;
             return Ok(Json::Bool(true));
         }
-        int c = self.has(0) ? self.peek(0) : -1;
         if (c == '"') return Ok(Json::String(self.text()?));
         if (c == '-' || (c >= '0' && c <= '9')) return self.number();
         if (c == '[') return self.array();

@@ -384,6 +384,7 @@ Serve `playground/dist` with any static file server.
 |---|---|
 | [Tutorial](docs/tutorial/start.md) | learn Moxy step by step |
 | [Adopting Moxy in a C project](docs/guide/adoption.md) | add Moxy to a Make or CMake build, one file at a time |
+| [Porting cJSON](docs/port.md) | a real C library moved to Moxy: what compiled unchanged, line counts, removed cleanup code, speed and memory, and where Moxy was worse |
 | [Language reference](docs/book/reference.md) | every feature in detail |
 | [Memory management](docs/book/memory.md) | the ownership model, and how it compares to Swift, Rust, Go and others |
 | [Architecture](docs/book/architecture.md) | how the compiler works |

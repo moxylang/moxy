@@ -1,0 +1,9 @@
+// cJSON_Minify, quirks included: comments and whitespace go, strings stay
+#include "../../examples/cjson/json/index.mxy"
+
+void main() {
+    print(Json::minify("{ \"a\" : [ 1 , 2 ] , // a comment\n \"b\" : /* another */ \"x y\" }"));
+    print(Json::minify("[\"keeps \\\" quotes\", \"and // inside\"]"));
+    print(Json::minify("1 / 2"));
+    print(Json::minify("[1] /* unterminated"));
+}

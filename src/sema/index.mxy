@@ -206,6 +206,7 @@ int in_body(void);
 void declare_tag(const char *name, Sym *sym);
 char *cname_for(const char *ns, const char *name);
 void suggest_name(const char *name, Loc loc);
+void suggest_reset(void);
 
 Type *resolve_type(TypeRef *tr);
 Type *define_struct(Node *decl, const char *typedef_name);
