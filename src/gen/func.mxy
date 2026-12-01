@@ -212,7 +212,7 @@ static void gen_lambda(Node *lam) {
             if (managed(s->type)) buf_fmt(&glue, "    %s;\n", release_expr(s->type, xfmt("e->%s", s->cname)));
         }
         buf_put(&glue, "}\n");
-        if (prog.threads) {
+        if (gen_shares()) {
             buf_fmt(&glue, "static void __mxy_envshare%d(mxy_fn *f) {\n    struct __mxy_env%d *e = (struct __mxy_env%d *)f;\n    (void)e;\n",
                     id, id, id);
             for (int i = 0; i < lam->captures.len; i++) {
@@ -226,7 +226,7 @@ static void gen_lambda(Node *lam) {
         buf_fmt(&glue, "static mxy_fn *__mxy_mk%d(%s) {\n", id, buf_str(&mkp));
         buf_fmt(&glue, "    struct __mxy_env%d *e = (struct __mxy_env%d *)mxy_alloc(sizeof *e);\n", id, id);
         buf_fmt(&glue, "    e->hdr.rc = 1;\n    e->hdr.fn = (void *)__mxy_lambda%d;\n    e->hdr.drop = __mxy_envdrop%d;\n", id, id);
-        if (prog.threads) buf_fmt(&glue, "    e->hdr.share = __mxy_envshare%d;\n", id);
+        if (gen_shares()) buf_fmt(&glue, "    e->hdr.share = __mxy_envshare%d;\n", id);
         else buf_put(&glue, "    e->hdr.share = NULL;\n");
         for (int i = 0; i < lam->captures.len; i++) {
             Sym *s = lam->captures.items[i];

@@ -308,3 +308,70 @@ void check_cycles(void) {
     free(g.comp);
     strmap_free(&g.warned);
 }
+
+/* --cycles: whether objects of ref struct type t can be part of a cycle, so the
+   collector must look at them (runtime/cycle.h). Unlike the warning this counts
+   every cycle the types allow, one-way recursion included, and a closure or dyn
+   value anywhere in the fields counts as reaching every type: what it captures
+   or boxes is out of sight. Followed exactly as the share helpers walk values;
+   channels and futures are not looked into, so they never close a cycle here.
+   Answering no only means the collector never frees such cycles. A NULL
+   target asks whether a value of type t can hold any ref struct at all. */
+static int may_reach(Type *t, Type *target, TypeList *seen) {
+    Type *u = type_unqual(t);
+    if (!u) return 0;
+    if (u == target && seen->len) return 1;
+    if (!target && u->kind == TY_STRUCT && u->is_ref) return 1;
+    for (int i = 0; i < seen->len; i++)
+        if (seen->items[i] == u) return 0;
+    switch (u->kind) {
+    case TY_CLOSURE:
+    case TY_DYN:
+        return 1;
+    case TY_STRUCT:
+        if (!u->decl || u->is_union) return 0;
+        vec_push(*seen, u);
+        for (int i = 0; i < u->decl->list.len; i++) {
+            Node *f = u->decl->list.items[i];
+            if (f->kind != N_FIELD || !f->type || (f->flags & (F_WEAK | F_UNOWNED))) continue;
+            if (may_reach(f->type, target, seen)) return 1;
+        }
+        return 0;
+    case TY_ENUM:
+        if (u->simple || !u->decl) return 0;
+        vec_push(*seen, u);
+        for (int i = 0; i < u->decl->list.len; i++) {
+            Node *v = u->decl->list.items[i];
+            for (int j = 0; j < v->params.len; j++)
+                if (v->params.items[j].type->resolved && may_reach(v->params.items[j].type->resolved, target, seen)) return 1;
+        }
+        return 0;
+    case TY_LIST:
+    case TY_SLICE:
+    case TY_ARRAY:
+    case TY_OPT:
+        return may_reach(u->base, target, seen);
+    case TY_MAP:
+        return may_reach(u->key, target, seen) || may_reach(u->base, target, seen);
+    case TY_RESULT:
+        return may_reach(u->base, target, seen) || may_reach(type_err(u), target, seen);
+    default:
+        return 0;
+    }
+}
+
+int type_holds_refs(Type *t) {
+    TypeList seen = {0};
+    int yes = may_reach(t, NULL, &seen);
+    vec_free(seen);
+    return yes;
+}
+
+int type_may_cycle(Type *t) {
+    Type *u = type_unqual(t);
+    if (u->kind != TY_STRUCT || !u->is_ref) return 0;
+    TypeList seen = {0};
+    int yes = may_reach(u, u, &seen);
+    vec_free(seen);
+    return yes;
+}

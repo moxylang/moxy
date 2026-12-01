@@ -97,7 +97,9 @@ static void user_drop(Type *u, Buf *b, const char *v) {
 
 /* programs that start threads mark values shared as they cross (runtime/core.h):
    __mxy_sh_T(v) marks what v holds, and the witness's share entry calls it */
-static int shares(Type *u) { return prog.threads && managed(u); }
+int gen_shares(void) { return prog.threads || gopts->cycles; }
+
+static int shares(Type *u) { return gen_shares() && managed(u); }
 
 static void share_head(Buf *b, const char *m, const char *T) {
     buf_fmt(&out.hproto, "static void __mxy_sh_%s(%s v);\nstatic void __mxy_vwshare_%s(const void *p);\n", m, T, m);

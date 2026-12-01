@@ -240,13 +240,18 @@ static void emit_moxy_enum_head(Node *decl) {
     close_cond(b, decl->cond);
 }
 
+/* --cycles: the types the collector looks at (runtime/cycle.h) */
+static int ref_cycles(Type *u) { return gopts->cycles && type_may_cycle(u); }
+
 /* the type descriptor closes a ref struct's helpers, which then join the rest */
 static void ref_descriptor(Type *u, Buf *own) {
     const char *T = u->cname;
-    char *share = prog.threads ? xfmt("__mxy_sharef_%s", T) : xstrdup("NULL");
-    buf_fmt(own, "static const mxy_type __mxy_type_%s = {__mxy_dropf_%s, __mxy_fmtf_%s, \"%s\", sizeof(%s), MXY_DEBUG, %s, %d};\n",
-            T, T, T, u->name, T, share, u->is_shared ? 1 : 0);
+    char *share = gen_shares() ? xfmt("__mxy_sharef_%s", T) : xstrdup("NULL");
+    char *cyc = ref_cycles(u) ? xfmt(", &__mxy_cyc_%s", T) : xstrdup("");
+    buf_fmt(own, "static const mxy_type __mxy_type_%s = {__mxy_dropf_%s, __mxy_fmtf_%s, \"%s\", sizeof(%s), MXY_DEBUG, %s, %d%s};\n",
+            T, T, T, u->name, T, share, u->is_shared ? 1 : 0, cyc);
     free(share);
+    free(cyc);
     buf_put(&out.helpers, buf_str(own));
     buf_free(own);
 }
@@ -261,7 +266,7 @@ static void ref_share(Type *u, Buf *b) {
         Node *f = u->decl->list.items[i];
         if (f->kind != N_FIELD || !f->name || !managed(f->type)) continue;
         char *e = xfmt("o->%s", f->name);
-        if (f->flags & (F_WEAK | F_UNOWNED)) raw_line(b, 1, "mxy_obj_share(%s);", e);
+        if (f->flags & (F_WEAK | F_UNOWNED)) raw_line(b, 1, gopts->cycles ? "mxy_obj_share_weak(%s);" : "mxy_obj_share(%s);", e);
         else share_into(b, 1, f->type, e);
         free(e);
     }
@@ -275,10 +280,25 @@ static void emit_ref_helpers(Type *u) {
     Buf own = {0};
     Buf *b = &own;
     buf_fmt(&out.hproto, "static void __mxy_dropf_%s(void *p);\nstatic void __mxy_fmtf_%s(mxy_buf *b, const void *p);\n", T, T);
-    buf_fmt(b, "static void __mxy_dropf_%s(void *p) {\n    %s *o = (%s *)p;\n    (void)o;\n", T, T, T);
-    if (u->std[STD_DROP]) {
-        need_proto(u->std[STD_DROP]);
-        buf_fmt(b, "    %s(o);\n", u->std[STD_DROP]->cname);
+    /* the collector runs every Drop in a garbage cycle before it releases any
+       field, so it needs the two apart: Drop, then __mxy_fieldsf releasing the fields */
+    int split = ref_cycles(u);
+    if (split) {
+        Sym *ud = u->std[STD_DROP];
+        if (ud) need_proto(ud);
+        buf_fmt(&out.hproto, "static void __mxy_fieldsf_%s(void *p);\n", T);
+        if (ud) buf_fmt(b, "static void __mxy_udropf_%s(void *p) { %s((%s *)p); }\n", T, ud->cname, T);
+        buf_fmt(b, "static void __mxy_dropf_%s(void *p) {\n", T);
+        if (ud) buf_fmt(b, "    %s((%s *)p);\n", ud->cname, T);
+        buf_fmt(b, "    __mxy_fieldsf_%s(p);\n}\n", T);
+        buf_fmt(b, "static const mxy_cyc __mxy_cyc_%s = {__mxy_fieldsf_%s, %s%s};\n", T, T, ud ? "__mxy_udropf_" : "NULL", ud ? T : "");
+        buf_fmt(b, "static void __mxy_fieldsf_%s(void *p) {\n    %s *o = (%s *)p;\n    (void)o;\n", T, T, T);
+    } else {
+        buf_fmt(b, "static void __mxy_dropf_%s(void *p) {\n    %s *o = (%s *)p;\n    (void)o;\n", T, T, T);
+        if (u->std[STD_DROP]) {
+            need_proto(u->std[STD_DROP]);
+            buf_fmt(b, "    %s(o);\n", u->std[STD_DROP]->cname);
+        }
     }
     for (int i = 0; i < decl->list.len; i++) {
         Node *f = decl->list.items[i];
@@ -291,7 +311,7 @@ static void emit_ref_helpers(Type *u) {
     }
     if (u->is_shared) raw_line(b, 1, "mxy_olock_free(o->__lock);");
     buf_put(b, "}\n");
-    if (prog.threads) ref_share(u, b);
+    if (gen_shares()) ref_share(u, b);
     buf_fmt(b, "static void __mxy_fmtf_%s(mxy_buf *b, const void *p) {\n    const %s *x = (const %s *)p;\n    (void)x;\n",
             T, T, T);
     if (u->std[STD_FORMAT]) {

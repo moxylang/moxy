@@ -79,7 +79,9 @@ char *codegen(const GenOptions *opts) {
     emit_directives(&all, 1);
     buf_put(&all, "#ifndef _GNU_SOURCE\n#define _GNU_SOURCE 1\n#endif\n");
     if (prog.threads) buf_put(&all, "#define MXY_THREADS 1\n");
+    if (opts->cycles) buf_put(&all, "#define MXY_CYCLES 1\n");
     buf_put(&all, embed_runtime());
+    if (opts->cycles) buf_put(&all, embed_runtime_cycles());
     gen_prefix = all.len;
     buf_put(&all, "\n/* directives */\n");
     emit_directives(&all, 0);

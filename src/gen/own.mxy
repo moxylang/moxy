@@ -71,12 +71,26 @@ char *release_expr(Type *t, const char *e) {
     return r;
 }
 
+static char *share_value(Type *u, const char *e);
+
 /* marks what a value holds as shared with other threads (runtime/core.h); NULL
    when nothing in it is counted per thread. Only programs that start threads
-   have the helpers this calls */
+   have the helpers this calls. Under --cycles the collector walks objects with
+   the same helpers (runtime/cycle.h), and a value that can't hold a ref struct
+   is nothing to it: skipped while it walks, and left out without threads */
 char *share_expr(Type *t, const char *e) {
     Type *u = repr(t);
     if (!managed(u)) return NULL;
+    if (!gopts->cycles || type_holds_refs(u)) return share_value(u, e);
+    if (!prog.threads) return NULL;
+    char *sh = share_value(u, e);
+    if (!sh) return NULL;
+    char *r = xfmt("(mxy_cyc_visit ? (void)0 : (void)%s)", sh);
+    free(sh);
+    return r;
+}
+
+static char *share_value(Type *u, const char *e) {
     switch (u->kind) {
     case TY_STRING: return xfmt("mxy_str_share(%s)", e);
     case TY_LIST: return xfmt("mxy_list_share(%s)", e);

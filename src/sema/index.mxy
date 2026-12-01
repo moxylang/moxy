@@ -221,6 +221,10 @@ void complete_struct(Node *decl);
 const char *refqual_name(int flags);
 /* cycle.mxy: warn about ref struct types that can hold themselves through strong fields */
 void check_cycles(void);
+/* cycle.mxy: --cycles, whether the collector must look at objects of ref struct type t */
+int type_may_cycle(Type *t);
+/* ... and whether a value of type t can hold a ref struct (or a closure or dyn value) */
+int type_holds_refs(Type *t);
 /* race.mxy: the data-race rule */
 Type *unsendable(Type *t);
 int check_crossing(Type *t, Loc loc, const char *how);

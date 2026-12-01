@@ -6,6 +6,7 @@ typedef struct {
     int line_directives; /* map C lines back to .mxy sources */
     const char *c_name;  /* name of the generated C file, for #line resync */
     int explain;         /* record ownership decisions for own_report() */
+    int cycles;          /* --cycles: the cycle collector (runtime/cycle.h) */
 } GenOptions;
 
 /* generate C for the program last checked by sema_check */
@@ -113,6 +114,9 @@ void release_into(Buf *b, int indent, Type *t, const char *e);
 char *release_expr(Type *t, const char *e);
 char *share_expr(Type *t, const char *e);
 void share_into(Buf *b, int indent, Type *t, const char *e);
+/* the share helpers exist: in programs that start threads, and under --cycles,
+   where the collector walks objects with them */
+int gen_shares(void);
 void global_written(Buf *b, int indent, Sym *g);
 char *vw_of(Type *t);
 char *cdecl(Type *t, const char *name);
