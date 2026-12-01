@@ -41,7 +41,7 @@ void main() {
     }
     Job got = c.recv()!;
     int[] ys = d.recv()!;
-    print(got.name, shared_job(got), shared_list(got.data), shared_list(ys));
+    lock (got) { print(got.name, shared_job(got), shared_list(got.data), shared_list(ys)); }
 
     Job local = Job{ .name = "local", .data = [5] };
     int[] zs = [6];
@@ -67,6 +67,7 @@ void main() {
         b.last = other;
     }
     lock (b) {
-        print(shared_list(b.items), shared_job(b.last!), shared_list(b.last!.data));
+        Job last = b.last!;
+        lock (last) { print(shared_list(b.items), shared_job(last), shared_list(last.data)); }
     }
 }

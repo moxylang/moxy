@@ -46,7 +46,7 @@ impl HttpServer {
         return HttpServer{ .listener = l, .routes = [], .max_head = 16384, .max_headers = 100, .max_body = 1048576, .idle_ms = 5000 };
     }
 
-    SockAddr local_addr() { return self.listener.local_addr(); }
+    SockAddr local_addr() { return std_http_listener(self).local_addr(); }
 
     void route(string method, string path, fn(HttpRequest) -> HttpResponse handler) {
         lock (self) { self.routes.push(StdHttpRoute{ .method = method, .parts = path.split("/"), .handler = handler }); }
@@ -74,8 +74,17 @@ impl HttpServer {
     // stops accepting and closes open connections; http_serve then returns
     void stop() {
         self.stopping = 1;
-        self.listener.close();
+        std_http_listener(self).close();
     }
+}
+
+// the fields that hold objects and lists are read under the server's lock
+TcpListener std_http_listener(HttpServer s) {
+    lock (s) { return s.listener; }
+}
+
+StdHttpRoute[] std_http_routes(HttpServer s) {
+    lock (s) { return s.routes; }
 }
 
 // the route's parts match the path's: ":name" matches any one part, a final "*" the rest
@@ -109,7 +118,7 @@ HttpResponse std_http_dispatch(HttpServer s, HttpRequest req) {
     string[] parts = req.path.split("/");
     string allowed = "";
     string method = req.method == "HEAD" ? "GET" : req.method;
-    for r in s.routes {
+    for r in std_http_routes(s) {
         if (!std_http_match(r.parts, parts)) { continue; }
         if (r.method == method) {
             req.params = std_http_params(r.parts, parts);
@@ -235,8 +244,9 @@ Future<int> http_serve(HttpServer s) {
     TcpStream[] conns = [];
     int served = 0;
     long prune_at = 64;
+    TcpListener listener = std_http_listener(s);
     while (!s.is_stopping()) {
-        Result<TcpStream, NetError> r = s.listener.accept();
+        Result<TcpStream, NetError> r = listener.accept();
         if (r.is_err()) {
             NetError e = r.error();
             if (s.is_stopping() || e == NetError::Closed || e == NetError::Cancelled) { break; }

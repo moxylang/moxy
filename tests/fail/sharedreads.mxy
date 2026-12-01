@@ -1,0 +1,92 @@
+// reading a counted field of a shared ref struct (a string, list, map, closure,
+// object, or a value holding one) needs `lock` on that object's variable
+shared ref struct Note {
+    string text;
+}
+
+struct Pair {
+    string left;
+    int right;
+}
+
+enum Shape {
+    Dot,
+    Named(string),
+}
+
+interface Shows {
+    string show();
+}
+
+shared ref struct Box {
+    string name;
+    string[] items;
+    map[string, int] counts;
+    fn() -> int make;
+    Note? head;
+    Pair pair;
+    weak Note? last;
+    unowned Note owner;
+    Result<int> outcome;
+    Future<int> job;
+    chan<int> inbox;
+    string? maybe;
+    Shape shape;
+    string tags[2];
+    dyn Shows view;
+    long n;
+    int raw[4];
+    void *handle;
+}
+
+shared ref struct Holder<T> {
+    T value;
+}
+
+impl<T> Holder<T> {
+    T peek() { return self.value; }
+}
+
+impl Box {
+    string title() { return self.name; }
+    string locked_title() {
+        lock (self) { return self.name; }
+    }
+}
+
+long total(string[] xs) { return xs.len; }
+
+void main() {
+    Box b = Box{ .name = "b", .items = [], .counts = {}, .make = () => 1 };
+    Box other = b;
+    string s = b.name;
+    print(b.items.len);
+    print(total(b.items));
+    for x in b.items { print(x); }
+    print(b.counts["k"]);
+    print(b.make());
+    print("\(b.name)");
+    print(b.head?.text);
+    Pair p = b.pair;
+    print(b.last);
+    print(b.owner);
+    print(b.outcome.is_ok());
+    Future<int> j = b.job;
+    chan<int> c = b.inbox;
+    print(b.maybe);
+    print(b.shape);
+    print(b.tags[0]);
+    print(b.view.show());
+    lock (other) {
+        print(b.name);
+    }
+    lock (b) {
+        Note h = b.head!;
+        print(b.head!.text);
+        print(h.text);
+        fn() -> string later = () => b.name;
+        print(later());
+    }
+    // plain scalars, fixed arrays of them and C pointers need no lock
+    print(b.n, b.raw[0], b.handle == NULL);
+}

@@ -1,3 +1,3 @@
-movethreads.mxy:18:16: moves 'j' (last use; its release is dropped)
-movethreads.mxy:29:18: moves 'mine' (last use; its release is dropped)
-movethreads.mxy:43:20: moves 'n' (last use; its release is dropped)
+movethreads.mxy:20:16: moves 'j' (last use; its release is dropped)
+movethreads.mxy:31:18: moves 'mine' (last use; its release is dropped)
+movethreads.mxy:47:20: moves 'n' (last use; its release is dropped)

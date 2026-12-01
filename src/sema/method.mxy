@@ -242,6 +242,7 @@ Type *check_member(Node **slot) {
         }
         n->flags |= f->flags & (F_WEAK | F_UNOWNED | F_ATOMIC);
         n->lvalue = 1;
+        check_locked_read(n, ft);
         /* the object behind a weak field may be gone */
         if (f->flags & F_WEAK) return type_opt(ft);
         return ft;
@@ -255,6 +256,7 @@ Type *check_member(Node **slot) {
 }
 
 static Type *field_call(Node *call, Node *callee, Type *ft) {
+    check_locked_read(callee, ft);
     Type *u = type_unqual(ft);
     if (u->kind == TY_CLOSURE) {
         call->builtin = B_CLOSURE_CALL;

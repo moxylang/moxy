@@ -300,6 +300,8 @@ static void emit_ref_helpers(Type *u) {
         ref_descriptor(u, b);
         return;
     }
+    /* another thread may be replacing the fields: read them under the object's lock */
+    if (u->is_shared) buf_fmt(b, "    mxy_obj_lock(&((%s *)p)->__lock);\n", T);
     buf_fmt(b, "    mxy_buf_puts(b, \"%s {\");\n", u->name);
     int first = 1;
     for (int i = 0; i < decl->list.len; i++) {
@@ -326,7 +328,9 @@ static void emit_ref_helpers(Type *u) {
             free(vw);
         }
     }
-    buf_fmt(b, "    mxy_buf_puts(b, \"%s}\");\n}\n", first ? "" : " ");
+    buf_fmt(b, "    mxy_buf_puts(b, \"%s}\");\n", first ? "" : " ");
+    if (u->is_shared) buf_fmt(b, "    mxy_obj_unlock((void *)p, &((%s *)p)->__lock);\n", T);
+    buf_put(b, "}\n");
     ref_descriptor(u, b);
 }
 

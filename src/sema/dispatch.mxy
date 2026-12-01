@@ -31,7 +31,7 @@ static void skip_args(Node *call) {
 static void receiver_by_address(Node *recv) {
     Node *target = recv;
     while (target->kind == N_CONV) target = target->a;
-    check_locked_write(target);
+    check_locked_access(target, "lent by address to a method");
     if (target->kind == N_IDENT && target->sym) target->sym->addr_taken = 1;
     if (target->kind == N_INDEX && type_unqual(target->a->type)->kind == TY_LIST) target->lvalue = 2;
     Sym *s = root_sym(target);

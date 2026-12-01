@@ -7,7 +7,9 @@ shared ref struct Job {
 
 Future<long> work(Job j, int[] extra) {
     long t = 0;
-    for x in j.data { t += x; }
+    lock (j) {
+        for x in j.data { t += x; }
+    }
     for x in extra { t += x; }
     return t;
 }
@@ -29,7 +31,8 @@ void main() {
         got.push(mine);
     }
     await p;
-    print(got.len, got[3].name);
+    Job last = got[3];
+    lock (last) { print(got.len, last.name); }
 
     int[] extra = [100];
     Job first = got[0];
@@ -39,7 +42,8 @@ void main() {
 
     string[] names = [];
     for j in got {
-        string n = j.name;
+        string n = "";
+        lock (j) { n = j.name; }
         names.push(n);
     }
     print(names.join(","));

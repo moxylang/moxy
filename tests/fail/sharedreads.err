@@ -1,0 +1,52 @@
+field 'value' of shared ref struct Holder<T> is read outside a lock
+sharedreads.mxy:47:28
+field 'name' of shared ref struct Box is read outside a lock
+sharedreads.mxy:62:18
+field 'items' of shared ref struct Box is read outside a lock
+sharedreads.mxy:63:13
+field 'items' of shared ref struct Box is read outside a lock
+sharedreads.mxy:64:19
+field 'items' of shared ref struct Box is read outside a lock
+sharedreads.mxy:65:16
+field 'counts' of shared ref struct Box is read outside a lock
+sharedreads.mxy:66:13
+field 'make' of shared ref struct Box is read outside a lock
+sharedreads.mxy:67:13
+field 'name' of shared ref struct Box is read outside a lock
+sharedreads.mxy:68:16
+field 'head' of shared ref struct Box is read outside a lock
+sharedreads.mxy:69:13
+field 'text' of shared ref struct Note is read outside a lock
+sharedreads.mxy:69:19
+field 'pair' of shared ref struct Box is read outside a lock
+sharedreads.mxy:70:16
+field 'last' of shared ref struct Box is read outside a lock
+sharedreads.mxy:71:13
+field 'owner' of shared ref struct Box is read outside a lock
+sharedreads.mxy:72:13
+field 'outcome' of shared ref struct Box is read outside a lock
+sharedreads.mxy:73:13
+field 'job' of shared ref struct Box is read outside a lock
+sharedreads.mxy:74:23
+field 'inbox' of shared ref struct Box is read outside a lock
+sharedreads.mxy:75:21
+field 'maybe' of shared ref struct Box is read outside a lock
+sharedreads.mxy:76:13
+field 'shape' of shared ref struct Box is read outside a lock
+sharedreads.mxy:77:13
+field 'tags' of shared ref struct Box is read outside a lock
+sharedreads.mxy:78:13
+field 'view' of shared ref struct Box is read outside a lock
+sharedreads.mxy:79:13
+field 'name' of shared ref struct Box is read outside a lock
+sharedreads.mxy:81:17
+field 'text' of shared ref struct Note is read outside a lock
+sharedreads.mxy:85:23
+field 'text' of shared ref struct Note is read outside a lock
+sharedreads.mxy:86:17
+field 'name' of shared ref struct Box is read outside a lock
+sharedreads.mxy:87:40
+field 'name' of shared ref struct Box is read outside a lock
+sharedreads.mxy:51:34
+= help: read it inside lock (b) { ... }: another thread may replace it meanwhile
+= help: store the object in a variable and read the field inside lock (variable) { ... }
