@@ -166,8 +166,6 @@ MXY_FN void *mxy_ctx_frame(char *top, mxy_ctx *c) {
 }
 #endif
 
-static MXY_TLS mxy_fibers *mxy_my_fibers;
-
 MXY_FN mxy_ctx *mxy_ctx_alloc(mxy_fibers *fb) {
     mxy_ctx *c = (mxy_ctx *)mxy_zalloc(sizeof(mxy_ctx));
     c->home = fb;
@@ -210,7 +208,6 @@ MXY_FN void mxy_fibers_init(mxy_fibers *fb, void (*loop)(void *), void *arg) {
     fb->cur = c;
     fb->loop = loop;
     fb->arg = arg;
-    mxy_my_fibers = fb;
     mxy_my_parker = &c->parker;
 }
 

@@ -294,7 +294,7 @@ MXY_FN int mxy_select(mxy_case *cs, int n, int has_default, int64_t timeout_ms, 
    running task was cancelled; the value is consumed either way */
 MXY_FN int mxy_chan_send(mxy_chan *c, void *elem, const char *loc) {
     if (!c) mxy_panic(loc, "send on a null channel");
-    mxy_case k = {c, 1, elem, c->vw, 0};
+    mxy_case k = {c, 1, elem, c->vw, 0, 0};
     return mxy_select(&k, 1, 0, -1, loc) == 0 ? k.ok : -1;
 }
 
@@ -305,7 +305,7 @@ MXY_FN bool mxy_chan_put(mxy_chan *c, void *elem, const char *loc) { return mxy_
    the running task was cancelled */
 MXY_FN int mxy_chan_recv(mxy_chan *c, void *elem, const char *loc) {
     if (!c) mxy_panic(loc, "receive from a null channel");
-    mxy_case k = {c, 0, elem, c->vw, 0};
+    mxy_case k = {c, 0, elem, c->vw, 0, 0};
     return mxy_select(&k, 1, 0, -1, loc) == 0 ? k.ok : -1;
 }
 
