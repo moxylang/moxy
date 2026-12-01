@@ -1,0 +1,28 @@
+// locals the compiler keeps in callee-saved registers, integer and floating
+// point, survive a task parking on a channel and resuming on another stack
+Future<void> echo(chan<double> in, chan<double> out) {
+    for v in in { out.send(v * 2.0); }
+    out.close();
+}
+
+double work(chan<double> in, chan<double> out, int n) {
+    double acc = 0.5;
+    long sum = 3;
+    double scale = 1.25;
+    for i in 0..n {
+        in.send((double)i * scale);
+        double got = out.recv()!;
+        acc += got * 0.5 + scale;
+        sum += (long)i * 7 + (long)got;
+    }
+    return acc + (double)sum;
+}
+
+void main() {
+    chan<double> in = chan<double>();
+    chan<double> out = chan<double>();
+    Future<void> e = echo(in, out);
+    print(work(in, out, 200));
+    in.close();
+    await e;
+}
