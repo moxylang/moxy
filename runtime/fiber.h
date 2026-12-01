@@ -455,11 +455,14 @@ MXY_FN void mxy_park(mxy_parker *p) {
     mxy_cond_wait(&p->cond, &p->lock);
 }
 
-/* mxy_park for at most about `ms` milliseconds */
-MXY_FN void mxy_park_ms(mxy_parker *p, int64_t ms) {
+/* mxy_park until about mxy_now_ms() reaches `at`. A fiber's timer is due at
+   `at` itself, so parks that end in the order their deadlines fall resume in
+   that order; a deadline rounded to whole milliseconds again on each park
+   could land a millisecond late and behind one set after it */
+MXY_FN void mxy_park_until(mxy_parker *p, double at) {
 #ifdef MXY_FIBERS
     if (p->ctx && !p->holds) {
-        mxy_timer t = {mxy_now_ms() + (double)ms, p, 0, NULL, NULL};
+        mxy_timer t = {at, p, 0, NULL, NULL};
         mxy_timers_start();
         p->asleep = 1;
         mxy_lock_give(&p->lock);
@@ -475,8 +478,12 @@ MXY_FN void mxy_park_ms(mxy_parker *p, int64_t ms) {
         return;
     }
 #endif
-    mxy_cond_wait_ms(&p->cond, &p->lock, ms);
+    double left = at - mxy_now_ms();
+    mxy_cond_wait_ms(&p->cond, &p->lock, left > 0 ? (int64_t)left + 1 : 0);
 }
+
+/* mxy_park for at most about `ms` milliseconds */
+MXY_FN void mxy_park_ms(mxy_parker *p, int64_t ms) { mxy_park_until(p, mxy_now_ms() + (double)ms); }
 
 /* with p->lock held: wake whoever sleeps on p */
 MXY_FN void mxy_park_wake(mxy_parker *p) {

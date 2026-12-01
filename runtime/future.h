@@ -207,9 +207,8 @@ MXY_FN int mxy_future_any(mxy_future **fs, int64_t n, double deadline, const cha
             mxy_park(p);
             continue;
         }
-        double left = deadline - mxy_now_ms();
-        if (left <= 0) break;
-        mxy_park_ms(p, (int64_t)left + 1);
+        if (deadline - mxy_now_ms() <= 0) break;
+        mxy_park_until(p, deadline);
     }
     mxy_lock_give(&p->lock);
     mxy_block_end();

@@ -112,6 +112,7 @@ typedef struct mxy_parker {
 
 MXY_FN void mxy_park(mxy_parker *p);
 MXY_FN void mxy_park_ms(mxy_parker *p, int64_t ms);
+MXY_FN void mxy_park_until(mxy_parker *p, double at);
 MXY_FN void mxy_park_wake(mxy_parker *p);
 
 static MXY_TLS mxy_parker *mxy_my_parker;

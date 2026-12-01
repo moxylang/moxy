@@ -31,9 +31,8 @@ MXY_FN int mxy_io_park(int *flag, int64_t ms) {
             mxy_park(p);
             continue;
         }
-        double left = deadline - mxy_now_ms();
-        if (left <= 0) break;
-        mxy_park_ms(p, (int64_t)left + 1);
+        if (deadline - mxy_now_ms() <= 0) break;
+        mxy_park_until(p, deadline);
     }
     mxy_lock_give(&p->lock);
     mxy_block_end();

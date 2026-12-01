@@ -1,0 +1,25 @@
+// async calls that sleep equally long, started one after another, resume in
+// the order they started: a parked call is due at its own deadline, not at a
+// deadline rounded up to the next millisecond, which could put it behind one
+// that started later
+#include "std/time.mxy"
+
+int[] order = [];
+
+async void nap(int id) {
+    sleep_ms(1);
+    order.push(id);
+}
+
+void main() {
+    int swapped = 0;
+    for (int i = 0; i < 300; i++) {
+        order = [];
+        Future<void> a = nap(1);
+        Future<void> b = nap(2);
+        await a;
+        await b;
+        if (order[0] != 1) swapped++;
+    }
+    print("swapped \(swapped)");
+}
