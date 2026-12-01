@@ -21,6 +21,13 @@
 - A failed `assert` prints the asserted expression and, for a comparison, both sides' values: `assertion failed: x + 1 == 4 (left: 3, right: 4)`. `assert(cond, msg)` adds a message line.
 - Floats print in shortest round-trip form without an exponent below 1e16 (`10.0`, not `1e+01`).
 
+- Slices: `T[..]` views of lists, C arrays and other slices (`xs[1..4]`, `xs[..]`), with copy-on-write writes through the view, `for`-in, and `len`, `to_list`, `contains`, `index_of` and in-place `sort`. String slices are strings.
+- Globals named `mxy_*` are a compile error (the prefix belongs to the runtime); before, they were silently dropped.
+
+### Standard library
+
+- `std/hash` (wyhash, SipHash-1-3, FNV-1a, a `Hasher`), `std/rand` (seedable PRNG, unbiased ranges, shuffle, choice, OS entropy), `std/fmt` (fixed and precision formatting, separators, hex/bin/oct, padding), and a fuller `std/time` (`Duration`, `Instant`, dates and times, ISO 8601, unix timestamps).
+
 ### Memory and runtime
 
 - The compiler warns about `ref struct` types that can form a strong reference cycle, naming the path and suggesting `weak`; `strong` on a field silences it.
@@ -34,6 +41,8 @@
 
 ### Tooling
 
+- The compiler compiles itself in about 60 ms again, and CI checks the budget.
+- docs/benchmarks.md: every benchmark in C, Moxy, Rust and Zig.
 - `moxy fix`: previews mechanical modernizations of C in `.mxy` files as a diff (goto cleanup to `defer`, realloc-grown arrays to `T[]`, `strcpy`/`sprintf` buffers to `string`, simple `printf` to `print`), applying them with `--write` only when the program provably behaves the same.
 - `--target <triple>` for `build`, `run` and `test`, and `build.target` in moxy.yaml, using `zig cc` when no compiler is configured. Windows support in the runtime (MinGW-w64 and zig cc); `make windows` cross-builds `moxy.exe`. Not yet run on Windows.
 - Faster debug builds: no shell, a cached precompiled runtime header, and tcc for `moxy run` when it's installed.

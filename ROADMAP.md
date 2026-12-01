@@ -21,7 +21,10 @@ Bugs that make a first impression worse than any missing feature. All of these w
 - [x] Append in place when a string is uniquely owned. `s = s + "x"` in a loop is quadratic: 100,000 appends take 175 ms.
 - [x] Document that `git submodule update --init libs/goose` is required before `make`, or fail with that command in the message (it already does; mention it in the README build steps).
 - [x] Failed `assert` messages show the asserted expression and its operand values (`assertion failed: x + 1 == 4 (left: 3, right: 4)`) with the location. Today it prints the whole source line.
-- [ ] Self-compile back under 100 ms. `moxy emit src/main.mxy` takes 124 ms after methods, interfaces and reflection landed (the source grew from 16.8k to about 21k lines); per-line speed is unchanged, so this needs real profiling.
+- [x] Self-compile back under 100 ms. `moxy emit src/main.mxy` takes 124 ms after methods, interfaces and reflection landed (the source grew from 16.8k to about 21k lines); per-line speed is unchanged, so this needs real profiling. Now 60 ms (lexer dispatch by first character, cached lookups, cheaper formatting); CI fails if it exceeds 2x the C lexer baseline.
+
+- [ ] `moxy fmt` breaks two patterns: a continuation line starting with a binary operator (`+tmv.tm_hour`) and a cast chain applied to `&x` (`(u64)(uintptr_t)&x` becomes `(uintptr_t) & x`). CI's formatting check fails until it is fixed.
+- [ ] Reserve the `mxy_` prefix for the runtime: user functions named `mxy_*` get no prototype today and can collide with runtime names. Make them a compile error like globals, and give the standard library its own private prefix.
 
 ## Phase 1: a language people can build libraries in
 
@@ -50,7 +53,7 @@ Generics and methods come first because the standard library, the memory work an
 
 ### Data
 
-- [ ] Slices: `a[1..3]` gives a view that doesn't own or copy. Works on lists, strings and C arrays.
+- [x] Slices: `a[1..3]` gives a view that doesn't own or copy. Works on lists, strings and C arrays. Slicing a `T[]` parameter copies the list once (declare `T[..]` to avoid it).
 - [x] Fixed-width integer names (`i8`…`i64`, `u8`…`u64`, `usize`) as aliases for `<stdint.h>` types.
 - [x] Checked integer overflow in debug builds, wrapping in release, with explicit `wrapping_add` etc. `checked_*` waits for optionals; it is a compile error with a hint until then.
 
@@ -95,7 +98,7 @@ Every M step keeps the self-compile budget (under 100 ms), checked in CI. After 
 ## Phase 3: prove the pitch
 
 - [ ] Port a well-known C program (or a module of one) to Moxy. Publish line counts, removed cleanup code, and speed before and after.
-- [ ] Benchmarks page: the same programs in C, Moxy, Rust and Zig, with sources and the machine they ran on.
+- [~] Benchmarks page: the same programs in C, Moxy, Rust and Zig, with sources and the machine they ran on. docs/benchmarks.md exists with Rust and Zig versions, but its numbers were taken on a heavily loaded machine and before the compile-speed fix; regenerate on a quiet machine.
 - [x] `moxy build --target <triple>` using `zig cc` as the C compiler when installed, for cross-compilation without a toolchain per target.
 - [~] Windows: MinGW and `zig cc` first, MSVC after. Add a Windows CI job. Everything compiles for x86_64-windows-gnu (mingw and zig cc) and `make windows` builds moxy.exe, but nothing has run on Windows yet; the windows-latest CI job will be the first run. MSVC is not supported.
 - [x] Incremental adoption guide: adding Moxy to an existing Make, CMake or Meson project, file by file. Make and CMake tested; Meson untested.
@@ -111,7 +114,7 @@ Built on generics, interfaces and slices. Each module has tests and runs under t
 - [ ] `std/net`: TCP, UDP, DNS.
 - [ ] `std/http`: a minimal client and server (grow from `examples/webserver`).
 - [ ] `std/json`: parse and emit, with derive-style struct mapping.
-- [ ] `std/hash`, `std/rand`, `std/time` (dates, durations, monotonic clocks), `std/fmt`.
+- [x] `std/hash`, `std/rand`, `std/time` (dates, durations, monotonic clocks), `std/fmt`. wyhash is not yet checked against upstream test vectors; Windows paths are compile-checked only.
 - [ ] `std/sync`: mutex, atomics, channels.
 - [ ] Collections beyond list and map: set, deque, heap, ordered map.
 
