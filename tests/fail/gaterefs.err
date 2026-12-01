@@ -7,3 +7,4 @@ gaterefs.mxy:31:11
 a ref struct Node made inside a gate can't leave it
 Wrap holds ref structs that may be made inside the gate
 move the allocation out of the gate: create it before `gate {` and fill it inside
+gaterefs.mxy:40:15

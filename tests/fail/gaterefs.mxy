@@ -35,4 +35,10 @@ void main() {
         all.push(b);
         all.push(w.n);
     }
+    gate {
+        // a call's result counts as made inside, even if it is an old object
+        outer = fresh();
+    }
 }
+
+Node fresh() { return Node{ .v = 4 }; }

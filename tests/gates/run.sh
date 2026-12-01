@@ -17,6 +17,16 @@ $moxy emit --explain-gates -o "$out/basic.c" tests/gates/basic.mxy 2> "$out/expl
 grep -q "basic.mxy:30:9: copies the Pair stored into 'p' out of the gate (deep)" "$out/explain" || { cat "$out/explain"; echo "gates: --explain-gates missed a decision" >&2; exit 1; }
 if grep -q "moves '" "$out/explain"; then echo "gates: --explain-gates printed ownership decisions" >&2; exit 1; fi
 
+# a program without gates gets none of their code: the runtime's gate parts
+# stay behind #ifdef MXY_GATES, and nothing after the runtime mentions them
+$moxy emit -o "$out/plain.c" tests/memory/lastuse.mxy
+if grep -q "define MXY_GATES" "$out/plain.c" || sed -n '/^\/\* directives \*\//,$p' "$out/plain.c" | grep -q "mxy_gate"; then
+  echo "gates: a program without gates got gate code" >&2
+  exit 1
+fi
+MOXY_GATE_STRESS=1 $moxy emit -o "$out/stress.c" tests/memory/lastuse.mxy
+grep -q "define MXY_GATE_STRESS" "$out/stress.c" || { echo "gates: MOXY_GATE_STRESS=1 made no gates" >&2; exit 1; }
+
 # sharedreuse prints whether a list became shared after it was handed to a
 # future; under stress the future is handed a copy, so it differs by design
 files=$(ls tests/memory/*.mxy tests/collections/*.mxy | grep -v sharedreuse)
