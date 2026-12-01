@@ -1,12 +1,12 @@
-warning: 'next' may be null, but Node is not optional
+warning[W0204]: 'next' may be null, but Node is not optional
 make it optional: Node? next
-warning: 'b' may be null, but Node is not optional
+warning[W0204]: 'b' may be null, but Node is not optional
 make it optional: Node? b
-warning: 'c' may be null, but Node is not optional
+warning[W0204]: 'c' may be null, but Node is not optional
 make it optional: Node? c
-warning: 'd' may be null, but Node is not optional
+warning[W0204]: 'd' may be null, but Node is not optional
 make it optional: Node? d
-warning: 'a' may be null, but Node is not optional
+warning[W0204]: 'a' may be null, but Node is not optional
 make it optional: Node? a
-warning: 'none' may be null, but Node is not optional
+warning[W0204]: 'none' may be null, but Node is not optional
 make it optional: Node? none

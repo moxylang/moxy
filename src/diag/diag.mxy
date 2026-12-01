@@ -82,24 +82,32 @@ static void show_source(Loc loc, const char *mark) {
     fputc('\n', stderr);
 }
 
-static void report(const char *kind, const char *code, Loc loc, const char *fmt, va_list ap) {
-    char *msg = xvfmt(fmt, ap);
-    fprintf(stderr, "%s%s%s%s: %s%s\n", paint(code), kind, paint("\033[0m"), paint("\033[1m"), msg,
-            paint("\033[0m"));
+static void report(const char *kind, const char *code, const char *paint_code, Loc loc, const char *msg) {
+    if (code)
+        fprintf(stderr, "%s%s[%s]%s%s: %s%s\n", paint(paint_code), kind, code, paint("\033[0m"), paint("\033[1m"), msg,
+                paint("\033[0m"));
+    else
+        fprintf(stderr, "%s%s%s%s: %s%s\n", paint(paint_code), kind, paint("\033[0m"), paint("\033[1m"), msg,
+                paint("\033[0m"));
     const SrcFile *f = diag_file(loc.file);
     if (f && loc.line > 0)
         fprintf(stderr, "  %s-->%s %s:%d:%d\n", paint("\033[1;34m"), paint("\033[0m"), f->display, loc.line,
                 loc.col);
-    show_source(loc, code);
+    show_source(loc, paint_code);
+}
+
+void diag_verror(Loc loc, const char *fmt, va_list ap) {
+    char *msg = xvfmt(fmt, ap);
+    report("error", diag_code_of(fmt), "\033[1;31m", loc, msg);
     free(msg);
+    nerrors++;
 }
 
 void diag_error(Loc loc, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    report("error", "\033[1;31m", loc, fmt, ap);
+    diag_verror(loc, fmt, ap);
     va_end(ap);
-    nerrors++;
 }
 
 void diag_warn(Loc loc, const char *fmt, ...) {
@@ -107,15 +115,19 @@ void diag_warn(Loc loc, const char *fmt, ...) {
     if (quiet_warnings) return;
     va_list ap;
     va_start(ap, fmt);
-    report("warning", "\033[1;33m", loc, fmt, ap);
+    char *msg = xvfmt(fmt, ap);
     va_end(ap);
+    report("warning", diag_code_of(fmt), "\033[1;33m", loc, msg);
+    free(msg);
 }
 
 void diag_note(Loc loc, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    report("note", "\033[1;36m", loc, fmt, ap);
+    char *msg = xvfmt(fmt, ap);
     va_end(ap);
+    report("note", NULL, "\033[1;36m", loc, msg);
+    free(msg);
 }
 
 void diag_hint(const char *fmt, ...) {
