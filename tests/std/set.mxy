@@ -1,0 +1,54 @@
+// std/set: add and remove, set algebra, Eq and Format, custom keys, value semantics
+#include "std/set.mxy"
+#include "std/rand.mxy"
+
+struct Point { int x; int y; }
+
+void main() {
+    Set<int> a = Set<int>::from([3, 1, 2, 3, 1]);
+    Set<int> b = Set<int>::from([3, 4]);
+    print(a, a.len(), b);
+    print(a.unite(b), a.intersect(b), a.minus(b), b.minus(a));
+    print(a.is_subset(a.unite(b)), a.is_subset(b), a.is_disjoint(b), a.is_disjoint(Set<int>::from([9])));
+    print(a == Set<int>::from([1, 2, 3]), a == b, a != b);
+
+    Set<string> s = Set<string>::new();
+    print(s.is_empty(), s.add("x"), s.add("x"), s.add("y"), s.has("x"), s.has("z"), s.len());
+    print(s.remove("x"), s.remove("x"), s.to_list(), s);
+    Set<int> big = Set<int>::from([10, 20, 30]);
+    big.each((int x) => print("each", x));
+    s.clear();
+    print(s, s.is_empty());
+
+    // struct keys hash structurally
+    Set<Point> ps = Set<Point>::new();
+    ps.add(Point{ .x = 1, .y = 2 });
+    print(ps.add(Point{ .x = 1, .y = 2 }), ps.add(Point{ .x = 2, .y = 1 }), ps.len(), ps);
+
+    // sets are values: a copy does not follow later writes
+    Set<int> c = a;
+    c.add(99);
+    print(a.has(99), c.has(99));
+
+    // against a plain model
+    Rng r = Rng::seeded(5);
+    Set<int> m = Set<int>::new();
+    bool model[200];
+    for (int i = 0; i < 200; i++) { model[i] = false; }
+    int count = 0;
+    for (int i = 0; i < 5000; i++) {
+        int k = (int)r.below(200);
+        if (r.below(3) == 0) {
+            bool had = model[k];
+            assert(m.remove(k) == had);
+            if (had) { model[k] = false; count--; }
+        } else {
+            bool had = model[k];
+            assert(m.add(k) == !had);
+            if (!had) { model[k] = true; count++; }
+        }
+    }
+    assert(m.len() == count);
+    for (int i = 0; i < 200; i++) { assert(m.has(i) == model[i]); }
+    print("model ok");
+}

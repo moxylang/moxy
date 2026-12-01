@@ -1,0 +1,97 @@
+// std/set.mxy — an unordered set of unique values
+//
+//     Set<string> s = Set<string>::new();
+//     s.add("a");                          // true: it was new
+//     s.has("a");                          // true
+//     Set<int> u = a.unite(b);             // new sets: unite, intersect, minus
+//     s.each((string x) => print(x));           // iteration order is insertion order
+//     for x in s.to_list() { ... }         // user types have no for-in: use to_list or each
+//
+// T needs Hash and Eq, which every number, string and plain struct has. A Set is
+// a value, like a list: assigning it copies on the first write. It prints as
+// {1, 2, 3} and compares by contents, ignoring order.
+
+struct Set<T: Hash + Eq> {
+    map[T, bool] m;
+}
+
+impl<T: Hash + Eq> Set<T> {
+    static Self new() { return Self{ .m = {} }; }
+
+    static Self from(T[] xs) {
+        Self s = Self{ .m = {} };
+        for x in xs { s.m[x] = true; }
+        return s;
+    }
+
+    long len() { return self.m.len; }
+    bool is_empty() { return self.m.len == 0; }
+    bool has(T x) { return self.m.has(x); }
+    void clear() { self.m.clear(); }
+
+    // true when `x` was not in the set yet
+    bool add(T x) {
+        if (self.m.has(x)) return false;
+        self.m[x] = true;
+        return true;
+    }
+
+    // true when `x` was in the set
+    bool remove(T x) { return self.m.remove(x); }
+
+    T[] to_list() { return self.m.keys(); }
+
+    void each(fn(T) f) {
+        for x in self.m.keys() { f(x); }
+    }
+
+    Self unite(Self o) {
+        Self r = *self;
+        for x in o.m.keys() { r.m[x] = true; }
+        return r;
+    }
+
+    Self intersect(Self o) {
+        Self r = Self{ .m = {} };
+        for x in self.m.keys() { if (o.m.has(x)) r.m[x] = true; }
+        return r;
+    }
+
+    // the elements of this set that are not in `o`
+    Self minus(Self o) {
+        Self r = Self{ .m = {} };
+        for x in self.m.keys() { if (!o.m.has(x)) r.m[x] = true; }
+        return r;
+    }
+
+    bool is_subset(Self o) {
+        for x in self.m.keys() { if (!o.m.has(x)) return false; }
+        return true;
+    }
+
+    bool is_disjoint(Self o) {
+        for x in self.m.keys() { if (o.m.has(x)) return false; }
+        return true;
+    }
+}
+
+impl<T: Hash + Eq> Eq for Set<T> {
+    bool eq(Set<T> o) {
+        if (self.m.len != o.m.len) return false;
+        for x in self.m.keys() { if (!o.m.has(x)) return false; }
+        return true;
+    }
+}
+
+impl<T: Hash + Eq + Format> Format for Set<T> {
+    void format(Buf *b) {
+        b.put("{");
+        bool first = true;
+        for x in self.m.keys() {
+            if (!first) b.put(", ");
+            first = false;
+            b.put("\(x)");
+        }
+        b.put("}");
+    }
+}

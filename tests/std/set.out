@@ -1,0 +1,13 @@
+{3, 1, 2} 3 {3, 4}
+{3, 1, 2, 4} {3} {1, 2} {4}
+true false false true
+true false true
+true true false true true false 2
+true false ["y"] {y}
+each 10
+each 20
+each 30
+{} true
+false true 2 {Point { x: 1, y: 2 }, Point { x: 2, y: 1 }}
+false true
+model ok

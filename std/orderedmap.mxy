@@ -1,0 +1,398 @@
+// std/orderedmap.mxy — a map kept sorted by key, on an AVL tree
+//
+//     OrderedMap<string, int> m = OrderedMap<string, int>::new();
+//     m.set("b", 2);  m.set("a", 1);       // set inserts or replaces
+//     int? v = m.get("a");                 // null when missing; m.get_or("z", 0)
+//     m.remove("b");                       // true when it was there
+//     m.first();                           // the lowest Entry<K, V>?, last() the highest
+//     m.range("a", "c");                   // entries with "a" <= key < "c", in order
+//     m.floor(k); m.ceil(k);               // greatest key <= k, least key >= k
+//     m.each((string k, int v) => print(k, v));   // in key order
+//
+// K needs Ord (every number and string has it). get, set, remove, floor and
+// ceil are O(log n); range is O(log n + hits). The tree is balanced as an AVL
+// tree, so the worst case is the same as the average. Nodes live in lists and
+// refer to each other by index, so an OrderedMap is a value like a list:
+// assigning it copies on the first write, and it holds no reference cycles.
+// It prints as {a: 1, b: 2} and compares by contents. There is no for-in over
+// user types: use `each`, `entries`, `keys` or `values`.
+
+struct Entry<K, V> {
+    K key;
+    V value;
+}
+
+struct OrderedMap<K: Ord, V> {
+    K[] keys_;
+    V[] vals_;
+    int[] left_;
+    int[] right_;
+    int[] height_;
+    int root_;
+    int added_;
+    int gone_;
+}
+
+impl<K: Ord, V> OrderedMap<K, V> {
+    static Self new() {
+        return Self{ .keys_ = [], .vals_ = [], .left_ = [], .right_ = [], .height_ = [], .root_ = -1 };
+    }
+
+    long len() { return self.keys_.len; }
+    bool is_empty() { return self.keys_.len == 0; }
+
+    void clear() {
+        self.keys_ = [];
+        self.vals_ = [];
+        self.left_ = [];
+        self.right_ = [];
+        self.height_ = [];
+        self.root_ = -1;
+    }
+
+    // ---- balancing ----
+
+    int h(int t) { return t < 0 ? 0 : self.height_[t]; }
+
+    void fix(int t) {
+        int a = self.h(self.left_[t]);
+        int b = self.h(self.right_[t]);
+        self.height_[t] = (a > b ? a : b) + 1;
+    }
+
+    int rotr(int t) {
+        int l = self.left_[t];
+        self.left_[t] = self.right_[l];
+        self.right_[l] = t;
+        self.fix(t);
+        self.fix(l);
+        return l;
+    }
+
+    int rotl(int t) {
+        int r = self.right_[t];
+        self.right_[t] = self.left_[r];
+        self.left_[r] = t;
+        self.fix(t);
+        self.fix(r);
+        return r;
+    }
+
+    int balance(int t) {
+        self.fix(t);
+        int bf = self.h(self.left_[t]) - self.h(self.right_[t]);
+        if (bf > 1) {
+            int l = self.left_[t];
+            if (self.h(self.left_[l]) < self.h(self.right_[l])) self.left_[t] = self.rotl(l);
+            return self.rotr(t);
+        }
+        if (bf < -1) {
+            int r = self.right_[t];
+            if (self.h(self.right_[r]) < self.h(self.left_[r])) self.right_[t] = self.rotr(r);
+            return self.rotl(t);
+        }
+        return t;
+    }
+
+    // ---- insert ----
+
+    int put_at(int t, K k, V v) {
+        if (t < 0) {
+            self.keys_.push(k);
+            self.vals_.push(v);
+            self.left_.push(-1);
+            self.right_.push(-1);
+            self.height_.push(1);
+            self.added_ = 1;
+            return (int)self.keys_.len - 1;
+        }
+        int c = k.cmp(self.keys_[t]);
+        if (c == 0) {
+            self.vals_[t] = v;
+            return t;
+        }
+        if (c < 0) self.left_[t] = self.put_at(self.left_[t], k, v);
+        else self.right_[t] = self.put_at(self.right_[t], k, v);
+        return self.balance(t);
+    }
+
+    // true when `k` was new; an existing key keeps its place and takes `v`
+    bool set(K k, V v) {
+        self.added_ = 0;
+        self.root_ = self.put_at(self.root_, k, v);
+        return self.added_ == 1;
+    }
+
+    // ---- lookup ----
+
+    int find(K k) {
+        int t = self.root_;
+        while (t >= 0) {
+            int c = k.cmp(self.keys_[t]);
+            if (c == 0) return t;
+            t = c < 0 ? self.left_[t] : self.right_[t];
+        }
+        return -1;
+    }
+
+    bool has(K k) { return self.find(k) >= 0; }
+
+    V? get(K k) {
+        int t = self.find(k);
+        if (t < 0) return null;
+        return self.vals_[t];
+    }
+
+    V get_or(K k, V dflt) {
+        int t = self.find(k);
+        if (t < 0) return dflt;
+        return self.vals_[t];
+    }
+
+    Entry<K, V> entry_at(int t) { return Entry<K, V>{ .key = self.keys_[t], .value = self.vals_[t] }; }
+
+    Entry<K, V>? first() {
+        if (self.root_ < 0) return null;
+        int t = self.root_;
+        while (self.left_[t] >= 0) t = self.left_[t];
+        return self.entry_at(t);
+    }
+
+    Entry<K, V>? last() {
+        if (self.root_ < 0) return null;
+        int t = self.root_;
+        while (self.right_[t] >= 0) t = self.right_[t];
+        return self.entry_at(t);
+    }
+
+    // the entry with the greatest key <= k
+    Entry<K, V>? floor(K k) {
+        int best = -1;
+        int t = self.root_;
+        while (t >= 0) {
+            int c = k.cmp(self.keys_[t]);
+            if (c == 0) return self.entry_at(t);
+            if (c < 0) { t = self.left_[t]; }
+            else { best = t; t = self.right_[t]; }
+        }
+        if (best < 0) return null;
+        return self.entry_at(best);
+    }
+
+    // the entry with the least key >= k
+    Entry<K, V>? ceil(K k) {
+        int best = -1;
+        int t = self.root_;
+        while (t >= 0) {
+            int c = k.cmp(self.keys_[t]);
+            if (c == 0) return self.entry_at(t);
+            if (c > 0) { t = self.right_[t]; }
+            else { best = t; t = self.left_[t]; }
+        }
+        if (best < 0) return null;
+        return self.entry_at(best);
+    }
+
+    // ---- remove ----
+
+    int drop_min(int t) {
+        if (self.left_[t] < 0) {
+            self.gone_ = t;
+            return self.right_[t];
+        }
+        self.left_[t] = self.drop_min(self.left_[t]);
+        return self.balance(t);
+    }
+
+    int drop_at(int t, K k) {
+        if (t < 0) return -1;
+        int c = k.cmp(self.keys_[t]);
+        if (c < 0) {
+            self.left_[t] = self.drop_at(self.left_[t], k);
+            return self.balance(t);
+        }
+        if (c > 0) {
+            self.right_[t] = self.drop_at(self.right_[t], k);
+            return self.balance(t);
+        }
+        if (self.left_[t] < 0) {
+            self.gone_ = t;
+            return self.right_[t];
+        }
+        if (self.right_[t] < 0) {
+            self.gone_ = t;
+            return self.left_[t];
+        }
+        // two children: take the successor's key and value, then unlink the successor
+        int s = self.right_[t];
+        while (self.left_[s] >= 0) s = self.left_[s];
+        self.keys_[t] = self.keys_[s];
+        self.vals_[t] = self.vals_[s];
+        self.right_[t] = self.drop_min(self.right_[t]);
+        return self.balance(t);
+    }
+
+    // true when `k` was there. The last node moves into the freed slot so the
+    // lists stay dense and the removed key and value are released.
+    bool remove(K k) {
+        if (self.find(k) < 0) return false;
+        self.gone_ = -1;
+        self.root_ = self.drop_at(self.root_, k);
+        int g = self.gone_;
+        int last = (int)self.keys_.len - 1;
+        if (g != last) {
+            K lk = self.keys_[last];
+            self.keys_[g] = lk;
+            self.vals_[g] = self.vals_[last];
+            self.left_[g] = self.left_[last];
+            self.right_[g] = self.right_[last];
+            self.height_[g] = self.height_[last];
+            if (self.root_ == last) {
+                self.root_ = g;
+            } else {
+                int p = self.root_;
+                while (true) {
+                    if (self.left_[p] == last) { self.left_[p] = g; break; }
+                    if (self.right_[p] == last) { self.right_[p] = g; break; }
+                    p = lk.cmp(self.keys_[p]) < 0 ? self.left_[p] : self.right_[p];
+                }
+            }
+        }
+        self.keys_.pop();
+        self.vals_.pop();
+        self.left_.pop();
+        self.right_.pop();
+        self.height_.pop();
+        return true;
+    }
+
+    Entry<K, V>? pop_first() {
+        Entry<K, V>? e = self.first();
+        if (e != null) self.remove(e.key);
+        return e;
+    }
+
+    Entry<K, V>? pop_last() {
+        Entry<K, V>? e = self.last();
+        if (e != null) self.remove(e.key);
+        return e;
+    }
+
+    // ---- checking ----
+
+    // the true height of the subtree at t, or -1 if it is out of balance or a height is stale
+    int checked(int t) {
+        if (t < 0) return 0;
+        int a = self.checked(self.left_[t]);
+        int b = self.checked(self.right_[t]);
+        if (a < 0 || b < 0 || a - b > 1 || b - a > 1) return -1;
+        int ht = (a > b ? a : b) + 1;
+        return ht == self.height_[t] ? ht : -1;
+    }
+
+    // whether the tree is a balanced search tree holding every node once: for tests
+    bool valid() {
+        if (self.checked(self.root_) < 0) return false;
+        int[] order = self.walk(null, null);
+        if (order.len != self.keys_.len) return false;
+        for i in 1..order.len {
+            if (self.keys_[order[i - 1]].cmp(self.keys_[order[i]]) >= 0) return false;
+        }
+        return true;
+    }
+
+    // ---- iteration ----
+
+    // node indexes in key order, for lo <= key < hi (a null bound is open)
+    int[] walk(K? lo, K? hi) {
+        int[] out = [];
+        int[] stack = [];
+        int t = self.root_;
+        while (true) {
+            while (t >= 0) {
+                if (lo != null && self.keys_[t].cmp(lo!) < 0) {
+                    t = self.right_[t];
+                } else {
+                    stack.push(t);
+                    t = self.left_[t];
+                }
+            }
+            if (stack.len == 0) break;
+            t = stack.pop();
+            if (hi != null && self.keys_[t].cmp(hi!) >= 0) break;
+            out.push(t);
+            t = self.right_[t];
+        }
+        return out;
+    }
+
+    Entry<K, V>[] entries() {
+        Entry<K, V>[] out = [];
+        for t in self.walk(null, null) { out.push(self.entry_at(t)); }
+        return out;
+    }
+
+    K[] keys() {
+        K[] out = [];
+        for t in self.walk(null, null) { out.push(self.keys_[t]); }
+        return out;
+    }
+
+    V[] values() {
+        V[] out = [];
+        for t in self.walk(null, null) { out.push(self.vals_[t]); }
+        return out;
+    }
+
+    // entries with lo <= key < hi, in key order
+    Entry<K, V>[] range(K lo, K hi) {
+        Entry<K, V>[] out = [];
+        for t in self.walk(lo, hi) { out.push(self.entry_at(t)); }
+        return out;
+    }
+
+    // entries with key >= lo
+    Entry<K, V>[] from(K lo) {
+        Entry<K, V>[] out = [];
+        for t in self.walk(lo, null) { out.push(self.entry_at(t)); }
+        return out;
+    }
+
+    void each(fn(K, V) f) {
+        for t in self.walk(null, null) { f(self.keys_[t], self.vals_[t]); }
+    }
+
+    void each_range(K lo, K hi, fn(K, V) f) {
+        for t in self.walk(lo, hi) { f(self.keys_[t], self.vals_[t]); }
+    }
+}
+
+impl<K: Ord, V: Eq> Eq for OrderedMap<K, V> {
+    bool eq(OrderedMap<K, V> o) {
+        if (self.keys_.len != o.keys_.len) return false;
+        int[] a = self.walk(null, null);
+        int[] b = o.walk(null, null);
+        for i in 0..a.len {
+            if (self.keys_[a[i]].cmp(o.keys_[b[i]]) != 0) return false;
+            if (self.vals_[a[i]] != o.vals_[b[i]]) return false;
+        }
+        return true;
+    }
+}
+
+impl<K: Ord + Format, V: Format> Format for OrderedMap<K, V> {
+    void format(Buf *b) {
+        b.put("{");
+        bool first = true;
+        for t in self.walk(null, null) {
+            if (!first) b.put(", ");
+            first = false;
+            b.put("\(self.keys_[t]): \(self.vals_[t])");
+        }
+        b.put("}");
+    }
+}
+
+impl<K: Format, V: Format> Format for Entry<K, V> {
+    void format(Buf *b) { b.put("\(self.key): \(self.value)"); }
+}

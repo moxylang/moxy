@@ -1,0 +1,11 @@
+[] 0 true null null null null
+[-1, 0, 1, 2] 4 -1 2 0 2 null null
+-1 2 [0, 1] true false
+[10, 1] true false
+each 10
+each 1
+[z, a, b, c] c true
+5 15
+true
+[1, 2, 3] [1, 2, 3, 4]
+model ok

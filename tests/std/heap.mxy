@@ -1,0 +1,53 @@
+// std/heap: min, max and custom order, peek and pop, sorting, against a sorted model
+#include "std/heap.mxy"
+#include "std/rand.mxy"
+
+struct Job { string name; int due; }
+
+void main() {
+    Heap<int> h = Heap<int>::min();
+    print(h.is_empty(), h.peek(), h.pop());
+    for x in [5, 1, 9, 3, 7, 1] { h.push(x); }
+    print(h.len(), h.peek(), h.into_sorted(), h.len());
+    print(h.pop(), h.pop(), h.pop(), h.len());
+
+    Heap<int> big = Heap<int>::max();
+    for x in [5, 1, 9, 3, 7] { big.push(x); }
+    print(big.into_sorted(), big.pop(), big.peek());
+
+    Heap<string> words = Heap<string>::from(["pear", "apple", "fig"]);
+    print(words.into_sorted(), words.pop());
+
+    // a custom order: soonest job first, and the latest first
+    Heap<Job> q = Heap<Job>::by((Job a, Job b) => a.due - b.due);
+    q.push(Job{ .name = "c", .due = 30 });
+    q.push(Job{ .name = "a", .due = 10 });
+    q.push(Job{ .name = "b", .due = 20 });
+    Heap<Job> late = Heap<Job>::by((Job a, Job b) => b.due - a.due);
+    for j in q.to_list() { late.push(j); }
+    print(q.pop()!.name, q.pop()!.name, q.pop()!.name, q.pop() == null);
+    print(late.pop()!.name, late.len());
+
+    h.clear();
+    h.push(2);
+    h.each((int x) => print("each", x));
+    print(h);
+
+    // against a sorted model
+    Rng r = Rng::seeded(3);
+    Heap<int> m = Heap<int>::min();
+    int[] model = [];
+    for (int i = 0; i < 5000; i++) {
+        if (r.below(3) == 0 && model.len > 0) {
+            model.sort();
+            assert(m.pop()! == model.remove(0));
+        } else {
+            int v = (int)r.below(1000);
+            m.push(v);
+            model.push(v);
+        }
+    }
+    model.sort();
+    assert(m.into_sorted() == model);
+    print("model ok");
+}

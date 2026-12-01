@@ -1,0 +1,10 @@
+true null null
+6 1 [1, 1, 3, 5, 7, 9] 6
+1 1 3 3
+[9, 7, 5, 3, 1] 9 7
+["apple", "fig", "pear"] apple
+a b c true
+c 2
+each 2
+Heap[2]
+model ok

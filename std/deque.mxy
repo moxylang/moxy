@@ -1,0 +1,141 @@
+// std/deque.mxy — a double-ended queue on a growable ring buffer
+//
+//     Deque<int> d = Deque<int>::new();
+//     d.push_back(1);  d.push_front(0);    // O(1) at both ends
+//     int? a = d.pop_front();              // null when empty
+//     int x = d.at(1);                     // panics out of range; d.get(i) gives int?
+//     d.each((int x) => print(x));           // front to back; d.to_list() copies out
+//
+// A Deque is a value, like a list: assigning it copies on the first write.
+// It prints as [0, 1], and compares by contents when T has Eq. There is no
+// for-in over user types: use `each` or `to_list`.
+
+struct Deque<T> {
+    T?[] buf;
+    long head;
+    long n;
+}
+
+impl<T> Deque<T> {
+    static Self new() { return Self{ .buf = [], .head = 0, .n = 0 }; }
+
+    static Self from(T[] xs) {
+        Self d = Self{ .buf = [], .head = 0, .n = 0 };
+        for x in xs { d.push_back(x); }
+        return d;
+    }
+
+    long len() { return self.n; }
+    bool is_empty() { return self.n == 0; }
+
+    void clear() {
+        self.buf = [];
+        self.head = 0;
+        self.n = 0;
+    }
+
+    // the slot `i` places after the front
+    long slot(long i) { return (self.head + i) % self.buf.len; }
+
+    void grow() {
+        long cap = self.buf.len == 0 ? 8 : self.buf.len * 2;
+        T?[] nb = [];
+        for i in 0..self.n { nb.push(self.buf[self.slot(i)]); }
+        while (nb.len < cap) { nb.push(null); }
+        self.buf = nb;
+        self.head = 0;
+    }
+
+    void push_back(T x) {
+        if (self.n == self.buf.len) self.grow();
+        self.buf[self.slot(self.n)] = x;
+        self.n += 1;
+    }
+
+    void push_front(T x) {
+        if (self.n == self.buf.len) self.grow();
+        self.head = (self.head + self.buf.len - 1) % self.buf.len;
+        self.buf[self.head] = x;
+        self.n += 1;
+    }
+
+    T? pop_front() {
+        if (self.n == 0) return null;
+        T? v = self.buf[self.head];
+        self.buf[self.head] = null;
+        self.head = (self.head + 1) % self.buf.len;
+        self.n -= 1;
+        return v;
+    }
+
+    T? pop_back() {
+        if (self.n == 0) return null;
+        long s = self.slot(self.n - 1);
+        T? v = self.buf[s];
+        self.buf[s] = null;
+        self.n -= 1;
+        return v;
+    }
+
+    T? front() {
+        if (self.n == 0) return null;
+        return self.buf[self.head];
+    }
+
+    T? back() {
+        if (self.n == 0) return null;
+        return self.buf[self.slot(self.n - 1)];
+    }
+
+    // the element `i` places from the front, or null
+    T? get(long i) {
+        if (i < 0 || i >= self.n) return null;
+        return self.buf[self.slot(i)];
+    }
+
+    T at(long i) {
+        if (i < 0 || i >= self.n) panic("Deque.at: index \(i) out of range for length \(self.n)");
+        return self.buf[self.slot(i)]!;
+    }
+
+    void set(long i, T x) {
+        if (i < 0 || i >= self.n) panic("Deque.set: index \(i) out of range for length \(self.n)");
+        self.buf[self.slot(i)] = x;
+    }
+
+    T[] to_list() {
+        T[] out = [];
+        for i in 0..self.n { out.push(self.buf[self.slot(i)]!); }
+        return out;
+    }
+
+    void each(fn(T) f) {
+        for i in 0..self.n { f(self.buf[self.slot(i)]!); }
+    }
+}
+
+impl<T: Eq> Deque<T> {
+    bool contains(T x) {
+        for i in 0..self.n { if (self.buf[self.slot(i)]! == x) return true; }
+        return false;
+    }
+}
+
+impl<T: Eq> Eq for Deque<T> {
+    bool eq(Deque<T> o) {
+        if (self.n != o.n) return false;
+        for i in 0..self.n { if (self.buf[self.slot(i)]! != o.buf[o.slot(i)]!) return false; }
+        return true;
+    }
+}
+
+impl<T: Format> Format for Deque<T> {
+    void format(Buf *b) {
+        b.put("[");
+        for i in 0..self.n {
+            if (i > 0) b.put(", ");
+            b.put("\(self.buf[self.slot(i)]!)");
+        }
+        b.put("]");
+    }
+}
