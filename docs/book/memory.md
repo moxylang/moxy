@@ -86,6 +86,7 @@ These types are reference counted:
 - `map[K, V]`
 - `fn(A) -> R` closures
 - `Future<T>`
+- `chan<T>`
 - `ref struct` objects
 
 These are value types whose *contents* are managed:
@@ -219,12 +220,14 @@ A lambda that refers to local variables captures them **by value** when it is cr
 
 A lambda that captures nothing compiles to a static, immortal object with no allocation. A lambda that captures nothing can also be passed where C expects a plain function pointer.
 
-### Futures
+### Futures and channels
 
-`Future<T>` functions run on their own thread. The arguments are retained for the thread. The future handle is reference counted:
+A `Future<T>` call becomes a task on the thread pool. The arguments are retained for the task and released when it finishes. The future handle is reference counted:
 
-- Awaiting returns a copy of the result.
-- Dropping a future without awaiting it detaches the thread, which cleans up after itself when it finishes.
+- Awaiting returns a copy of the result; the task keeps its own until the last handle goes.
+- Dropping the last handle cancels the task (see [Cancellation](reference.md#cancellation)). A task that never started releases its arguments without running.
+
+A channel is reference counted like a future handle. `send` moves its value into the channel, and `recv` moves it out to the receiver; a value that is never delivered (the channel was closed, or the task cancelled) is released by the send. Values still buffered when the last reference to the channel goes are released with it.
 
 ### `defer`
 

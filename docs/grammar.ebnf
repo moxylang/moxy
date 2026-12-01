@@ -35,8 +35,9 @@ keyword = "auto" | "break" | "case" | "char" | "const" | "continue"
    positions named by the rules below, so they remain usable as variable
    and function names:
      match in await defer namespace using ref weak unowned strong fn map
-     Result Future Ok Err impl interface dyn self Self, "type" after '@',
-     and "_" / "default" / "else" in patterns.
+     Result Future chan select Ok Err impl interface dyn self Self, "type"
+     after '@', "timeout" in a select arm, and "_" / "default" / "else" in
+     patterns.
    "static" before "for" or "if" starts compile-time reflection (6a). *)
 
 IDENT     = ( letter | "_" | "$" ) { letter | digit | "_" | "$" } ;
@@ -232,10 +233,13 @@ type_path  = IDENT { "::" IDENT } [ type_args ] ;   (* type_args: generic types 
 moxy_type  = "map" "[" type_name "," type_name "]"
            | "Result" "<" type_name ">"
            | "Future" "<" type_name ">"          (* ">>" closing two types is split *)
+           | "chan" "<" type_name ">"
            | "fn" "(" [ type_name { "," type_name } ] ")" [ "->" type_name ] ;
              (* closure type; without "->" it returns void.
                 These words are types only in these shapes and only when
-                no user type has the same name. *)
+                no user type has the same name. "chan" is also not a type
+                when the program declares a variable, field or function
+                named chan. *)
 
 tag_spec   = "struct" IDENT type_params struct_body       (* generic; also after "ref" *)
            | ( "struct" | "union" ) ( IDENT [ struct_body ] | struct_body )
@@ -299,6 +303,7 @@ statement = DIRECTIVE
           | static_for
           | static_if
           | match
+          | select
           | defer
           | local_decl
           | expr end ;
@@ -324,7 +329,8 @@ for_c     = "for" "(" ( local_decl | [ expr ] ";" ) [ expr ] ";" [ expr ] ")" st
 
 for_in    = "for" IDENT [ "," IDENT ] "in" iterable statement ;
             (* no parentheses. With two names the first is the index
-               (lists, arrays, strings) or the key (maps). *)
+               (lists, arrays, strings) or the key (maps). A channel takes
+               one name and receives until it is closed and empty. *)
 iterable  = expr [ ( ".." | "..=" ) expr ] ;
             (* a..b excludes b, a..=b includes it; ranges exist only here.
                Type{...} literals are not parsed in the head. *)
@@ -392,6 +398,21 @@ arm_body  = block [ "," ]
 arm_stmt  = (* a statement starting with return, break, continue, if,
                while, for, do, switch, goto or ";" *) ;
 arm_end   = "," | (* nothing, when the next token is "}" or starts a new line *) ;
+
+
+(* ---- 7a. select ---------------------------------------------------- *)
+
+select    = "select" "{" sel_arm { sel_arm } "}" ;
+            (* recognized when "select" is followed by "{", so a C call
+               select(n, ...) is unaffected *)
+
+sel_arm   = sel_case "=>" arm_body ;
+sel_case  = [ IDENT "=" ] postfix_expr "." "recv" "(" ")"   (* binds Result<T> *)
+          | postfix_expr "." "send" "(" assign_expr ")"
+          | "timeout" "(" assign_expr ")"                  (* milliseconds *)
+          | "default" | "_" ;
+            (* at most one default and one timeout, not both. Type{...}
+               literals are not parsed in a case. *)
 
 
 (* ---- 8. Expressions ------------------------------------------------ *)
@@ -462,6 +483,7 @@ primary     = INT | FLOAT | CHAR | STRING { STRING }
             | "true" | "false" | "null"
             | "string" "(" [ arg { "," arg } ] ")"   (* conversion; "(" required *)
             | ( "Ok" | "Err" ) "(" [ assign_expr ] ")"
+            | "chan" "<" type_name ">" "(" [ assign_expr ] ")"   (* capacity; none = unbuffered *)
             | list_lit
             | brace_init
             | lambda
