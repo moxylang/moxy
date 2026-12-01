@@ -52,6 +52,8 @@ C is fast, portable and everywhere, but daily work in it means hand-rolled dynam
 | `Result<int> parse(string s)` | out-parameters and error codes |
 | `(int x) => x + k` | a function plus a context struct |
 | `async` / `Future<T>` / `await` | callbacks, event loops, pthread boilerplate |
+| `actor Cache { ... }` | a mutex around every shared field |
+| `parallel for`, `xs.par_map(f)`, `spawn { }` | a thread pool, work splitting and joins |
 | `defer fclose(f);` | `goto cleanup` |
 
 The generated C is clean enough to read and debug, and `moxy emit file.mxy` shows it.
@@ -221,11 +223,19 @@ defer fclose(f);              // runs however the scope exits
 async string fetch(Page p) { ... }   // waits on this thread; shares p freely
 string[] pages = await all([fetch(home), fetch(about)]);
 
-Future<int> work(int n) { ... }      // parallel CPU work on the thread pool
-Future<int> a = work(1);
-Future<int> b = work(2);
-print(await a + await b);
+actor Counter {                      // state served one message at a time
+    long n;
+    void add(long k) { self.n += k; } // c.add(1) returns at once
+    long get() { return self.n; }     // await c.get()
+}
+
+parallel for i in 0..n { out[i] = work(i); }   // every core, results by index
+long[] squares = xs.par_map((long x) => x * x);
+Future<long> total = spawn { return sum(squares); };
+print(await total);
 ```
+
+A panic inside an actor's message fails that message (its caller's `await` gets it) and the actor keeps serving.
 
 ### Modules
 
