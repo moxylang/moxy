@@ -9,7 +9,7 @@ The short version:
 - The unchanged file compiles and passes cJSON's whole test suite, but only after four compiler fixes this port forced. Two of them were silent miscompilations of valid C.
 - `moxy fix` changed nothing. cJSON's cleanup code runs only on failure, which `defer` can't express.
 - The hand port removes every line of manual memory management and error cleanup from the parser and printer, and about half their lines. It passes all of cJSON's tests that use the public API, and matches cJSON byte for byte on 100,000 generated inputs.
-- It parses 1.28x slower than cJSON. Printing is level, because both spend their time in the same C calls. cJSON's C API on top of the port costs 1.25x overall and 1.5x the memory, and that layer is still C.
+- It parses about 1.3x slower than cJSON. Printing is level, because both spend their time in the same C calls. cJSON's C API on top of the port costs 1.25x or more overall and 1.5x the memory, and that layer is still C.
 
 ## Step 1: compile it unchanged
 
@@ -73,7 +73,7 @@ The core lost all 71 lines of memory management and cleanup jumps and 47% of its
 
 ### Speed and memory
 
-`examples/cjson/bench/run.ts`: a generated 6.2 MB formatted document of 20,000 records (nested objects, arrays of floats, strings with escapes and non-ASCII text), parsed and printed compact 10 times per run, median of 3 runs after a warm-up. All four programs print the same bytes. Apple M1 Max, macOS 27.2.1, Apple clang 21, cJSON at `cc -O2`, Moxy at `moxy build --release` (also `cc -O2`). The machine was shared with other builds (load average 8 to 10); differences under about 5% are noise.
+`examples/cjson/bench/run.ts`: a generated 6.2 MB formatted document of 20,000 records (nested objects, arrays of floats, strings with escapes and non-ASCII text), parsed and printed compact 10 times per run, median of 3 runs after a warm-up. All four programs print the same bytes. Apple M1 Max, macOS 27.2.1, Apple clang 21, cJSON at `cc -O2`, Moxy at `moxy build --release` (also `cc -O2`). The machine was shared with other builds (load average 8 to 10); differences under about 10% are noise.
 
 | | total | vs cJSON | parse | print | free | peak memory |
 |---|---:|---:|---:|---:|---:|---:|
@@ -82,11 +82,13 @@ The core lost all 71 lines of memory management and cleanup jumps and 47% of its
 | Moxy port, cJSON C API | 1592 ms | 1.25x | 409 ms | 1109 ms | 67 ms | 119.2 MB |
 | cJSON.c compiled by moxy (step 1) | 1268 ms | 1.00x | 211 ms | 982 ms | 67 ms | 79.8 MB |
 
+Two more runs of the script on the same loaded machine gave, against cJSON: Moxy API 1.03x and 1.04x (parse 1.31x and 1.33x), C API 1.25x and 1.63x, step 1 1.09x and 1.14x. Step 1 is cJSON's own code through `cc -O2`, so its spread is a fair measure of the noise: about 10%. Rerun on a quiet machine before quoting a figure.
+
 Build cost: `moxy emit` of the port takes under 10 ms, but the generated C carries Moxy's runtime, so `cc -O2` takes 0.36 s against 0.16 s for cJSON.c, and the object file is 71 KB against 28 KB. The benchmark binaries are 148 KB (Moxy API) and 94 KB (C API) against 73 KB.
 
 ## Where Moxy was worse
 
-- **Parsing is 1.28x slower.** Every value is a `Result` copied up through each level, every list append retains the value and the temporary is released (with atomic reference counts, which Phase 2 M2 targets), and lists grow by reallocation where cJSON links preallocated nodes. Bounds checks are not the cost: replacing the checked byte reads with raw pointer reads changed parse time by under 1%.
+- **Parsing is about 1.3x slower** (1.28x to 1.33x over three runs). Every value is a `Result` copied up through each level, every list append retains the value and the temporary is released (with atomic reference counts, which Phase 2 M2 targets), and lists grow by reallocation where cJSON links one allocated node per value. Bounds checks are not the cost: replacing the checked byte reads with raw pointer reads changed parse time by under 1%.
 - **The C API is a second copy of the work.** `cJSON_Parse` through the port parses into a `Json`, then builds cJSON nodes from it: 1.9x cJSON's parse time, and peak memory 1.5x, since both trees exist at once. Printing converts nodes back to a `Json` first (1.13x). A port that wanted cJSON's API at cJSON's speed would parse straight into nodes, which is C, not Moxy.
 - **The C API layer is C.** 655 lines, 42 of them allocating or freeing. Moxy can't manage memory that C callers own and free with `cJSON_Delete`; incremental adoption here means the Moxy part sits behind a C boundary that is as manual as before.
 - **Build size and time.** Each emitted file embeds the runtime: 2.5x the object size and 2.2x the C compile time of cJSON.c.

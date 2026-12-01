@@ -66,7 +66,7 @@ The core lost all 71 lines of memory management and error cleanup, and 47% of it
 
 **Differential check** (`differ/run.sh`): 100,000 generated inputs (valid, broken and random JSON) through cJSON and through the port's C API give byte-identical output: parse result, error offsets, compact and formatted prints, `cJSON_Compare` against a duplicate, and `cJSON_Minify`.
 
-**Speed and memory** (`bench/run.ts`): a 6.2 MB formatted document of 20,000 records, parsed and printed compact 10 times per run, median of 3 runs. All four programs print the same bytes. Apple M1 Max, macOS 27.2.1, Apple clang 21; the machine was shared with other builds (load average 8 to 10), so treat differences under about 5% as noise.
+**Speed and memory** (`bench/run.ts`): a 6.2 MB formatted document of 20,000 records, parsed and printed compact 10 times per run, median of 3 runs. All four programs print the same bytes. Apple M1 Max, macOS 27.2.1, Apple clang 21; the machine was shared with other builds (load average 8 to 10), so treat differences under about 10% as noise.
 
 | | total | vs cJSON | parse | print | free | peak memory |
 |---|---:|---:|---:|---:|---:|---:|
@@ -75,4 +75,6 @@ The core lost all 71 lines of memory management and error cleanup, and 47% of it
 | Moxy port, cJSON C API | 1592 ms | 1.25x | 409 ms | 1109 ms | 67 ms | 119.2 MB |
 | cJSON.c compiled by moxy (step 1) | 1268 ms | 1.00x | 211 ms | 982 ms | 67 ms | 79.8 MB |
 
-Printing is mostly `snprintf("%1.15g")` and the `strtod` round-trip check cJSON does for every float, the same C calls in both, so the totals are close; parsing is where the languages differ, and the Moxy port parses 1.28x slower. Through the C API it is slower still, because `cJSON_Parse` parses into a `Json` and then builds cJSON nodes from it, and printing reads the nodes back into a `Json` first.
+Two more runs of the script on the same loaded machine gave, against cJSON: Moxy API 1.03x and 1.04x (parse 1.31x and 1.33x), C API 1.25x and 1.63x, step 1 1.09x and 1.14x. Step 1 is cJSON's own code through `cc -O2`, so its spread is a fair measure of the noise: about 10%. Rerun on a quiet machine before quoting a figure.
+
+Printing is mostly `snprintf("%1.15g")` and the `strtod` round-trip check cJSON does for every float, the same C calls in both, so the totals are close; parsing is where the languages differ, and the Moxy port parses about 1.3x slower. Through the C API it is slower still, because `cJSON_Parse` parses into a `Json` and then builds cJSON nodes from it, and printing reads the nodes back into a `Json` first.
