@@ -28,14 +28,21 @@ LIB_PUBLIC(lib_item *) lib_last(lib_item *first) {
     return last;
 }
 
+// a ref object made in the body: the leak report at exit fails the test if
+// continue or break skips its release
+ref struct Tag {
+    int n;
+}
+
 int sum_skipping(lib_item *first, int skip, int stop) {
     lib_item *it = NULL;
     int total = 0;
     lib_each(it, first) {
         string label = "item \(it->value)";
-        if (it->value == skip) continue;
-        if (it->value == stop) break;
-        total += it->value;
+        Tag tag = Tag{ .n = it->value };
+        if (tag.n == skip) continue;
+        if (tag.n == stop) break;
+        total += tag.n;
         assert(label.len > 0);
     }
     return total;

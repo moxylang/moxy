@@ -54,13 +54,13 @@ cc -O2 -c cjson.c
 | | code | code without braces | allocates | frees | goto fail |
 |---|---:|---:|---:|---:|---:|
 | cJSON.c, core (parse, print, minify, compare) | 1239 | 807 | 25 | 11 | 35 |
-| json/ (Moxy) | 546 | 438 | 0 | 0 | 0 |
+| json/ (Moxy) | 540 | 430 | 0 | 0 | 0 |
 | cJSON.c, api (nodes, tree, create) | 1288 | 786 | 31 | 33 | 12 |
-| capi/ (Moxy, C-style) | 660 | 542 | 23 | 19 | 0 |
+| capi/ (Moxy, C-style) | 655 | 538 | 23 | 19 | 0 |
 | cJSON.c, total | 2527 | 1593 | 56 | 44 | 47 |
-| port, total | 1206 | 980 | 23 | 19 | 0 |
+| port, total | 1195 | 968 | 23 | 19 | 0 |
 
-The core lost all 71 lines of memory management and error cleanup, and 46% of its lines once braces are left out. The C API layer keeps 42 lines of it, because its callers own the nodes.
+The core lost all 71 lines of memory management and error cleanup, and 47% of its lines once braces are left out. The C API layer keeps 42 lines of it, because its callers own the nodes.
 
 **cJSON's tests against the port's C API** (`check.sh`): 108 of 108 run pass, in 10 of cJSON's 21 test files, including the three cJSON_Utils suites with the original `cJSON_Utils.c` linked against the port. The other 55 tests can't run against any other implementation: 51 in 11 files call cJSON.c's static functions (`parse_number`, `print_string_ptr`, ...) through `#include "../cJSON.c"`, and 4 in `misc_tests.c` do the same and are cut out of it. They all pass under AddressSanitizer and UndefinedBehaviorSanitizer too.
 

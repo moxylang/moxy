@@ -56,13 +56,13 @@ Counted by `examples/cjson/count.ts`. "Code" is lines left after removing commen
 | | code | code without braces | allocates | frees | goto fail |
 |---|---:|---:|---:|---:|---:|
 | cJSON.c, core (parse, print, minify, compare) | 1239 | 807 | 25 | 11 | 35 |
-| json/ (Moxy) | 546 | 438 | 0 | 0 | 0 |
+| json/ (Moxy) | 540 | 430 | 0 | 0 | 0 |
 | cJSON.c, api (nodes, tree, create) | 1288 | 786 | 31 | 33 | 12 |
-| capi/ (Moxy, C-style) | 660 | 542 | 23 | 19 | 0 |
+| capi/ (Moxy, C-style) | 655 | 538 | 23 | 19 | 0 |
 | cJSON.c, total | 2527 | 1593 | 56 | 44 | 47 |
-| port, total | 1206 | 980 | 23 | 19 | 0 |
+| port, total | 1195 | 968 | 23 | 19 | 0 |
 
-The core lost all 71 lines of memory management and cleanup jumps and 46% of its lines without braces. The C API kept 42 of its 76 such lines, because it really does manage memory for its callers. Its lower line count is mostly denser formatting, not Moxy.
+The core lost all 71 lines of memory management and cleanup jumps and 47% of its lines without braces. The C API kept 42 of its 76 such lines, because it really does manage memory for its callers. Its lower line count comes from denser formatting and shared helpers (one `array_of` taking a closure replaces cJSON's four copies of the array builders), not from managed memory.
 
 ### Correctness
 
@@ -88,7 +88,7 @@ Build cost: `moxy emit` of the port takes under 10 ms, but the generated C carri
 
 - **Parsing is 1.28x slower.** Every value is a `Result` copied up through each level, every list append retains the value and the temporary is released (with atomic reference counts, which Phase 2 M2 targets), and lists grow by reallocation where cJSON links preallocated nodes. Bounds checks are not the cost: replacing the checked byte reads with raw pointer reads changed parse time by under 1%.
 - **The C API is a second copy of the work.** `cJSON_Parse` through the port parses into a `Json`, then builds cJSON nodes from it: 1.9x cJSON's parse time, and peak memory 1.5x, since both trees exist at once. Printing converts nodes back to a `Json` first (1.13x). A port that wanted cJSON's API at cJSON's speed would parse straight into nodes, which is C, not Moxy.
-- **The C API layer is C.** 660 lines, 42 of them allocating or freeing. Moxy can't manage memory that C callers own and free with `cJSON_Delete`; incremental adoption here means the Moxy part sits behind a C boundary that is as manual as before.
+- **The C API layer is C.** 655 lines, 42 of them allocating or freeing. Moxy can't manage memory that C callers own and free with `cJSON_Delete`; incremental adoption here means the Moxy part sits behind a C boundary that is as manual as before.
 - **Build size and time.** Each emitted file embeds the runtime: 2.5x the object size and 2.2x the C compile time of cJSON.c.
 - **`moxy fix` had nothing to offer** for the most common cleanup pattern in C libraries (cleanup on failure only). An `errdefer`-style statement, or a `moxy fix` rule that recognizes "free the result, return NULL" blocks, would be needed.
 - **Rough edges hit while writing the port:**
