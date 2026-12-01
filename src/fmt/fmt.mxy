@@ -283,6 +283,8 @@ static int space_between(const FTok *p, const FTok *t, const FTok *n, LineState 
     if (is(t, ".") || is(t, "?.") || is(t, "->") || is(t, "::") || is(t, "..") || is(t, "..=") || is(t, "..."))
         return is(t, "...") && is(p, ",");
     if (t->postfix) return 0;
+    /* a match guard: Some(v) if v > 0 */
+    if (is(t, "if") && is(p, ")")) return 1;
     if (is(p, ".") || is(p, "?.") || is(p, "->") || is(p, "::") || is(p, "(") || is(p, "[") || is(p, "@") || is(p, "..") ||
         is(p, "..=") || (is(p, "!") && !p->postfix) || is(p, "~"))
         return 0;

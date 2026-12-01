@@ -25,6 +25,7 @@ vim.api.nvim_buf_set_lines(0, 0, -1, false, {
   'auto s = "x \\(f(1, 2) + 3) y %d";',
   "match c { Blue(v) => print(v) }",
   "// note",
+  "  Some(Point{ .x = 0 }) | None if ok => go(),",
 })
 vim.cmd("syntax sync fromstart")
 local function group(line, col)
@@ -38,6 +39,8 @@ check(group(3, 27) == "moxyString", "string continues after interpolation " .. g
 check(group(4, 1) == "moxyKeyword", "match keyword " .. group(4, 1))
 check(group(4, 19) == "moxyOperator", "arrow " .. group(4, 19))
 check(group(5, 4) == "moxyComment", "comment " .. group(5, 4))
+check(group(6, 32) == "moxyKeyword" or group(6, 32) == "moxyConditional", "guard keyword " .. group(6, 32))
+check(group(6, 38) == "moxyOperator", "arrow after a guard " .. group(6, 38))
 
 -- setup builds a server config
 local server = require("moxy").config({ compiler = "/opt/moxy" })

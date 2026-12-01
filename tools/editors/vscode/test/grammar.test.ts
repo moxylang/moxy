@@ -59,6 +59,7 @@ const src = [
   "/* block", // 11
   "   still comment if */ int after;", // 12
   "@type FILE;", // 13
+  "  Some(Point{ .x = 0 }) | None if ok => go(),", // 14
 ];
 
 has(src, 0, "include", "keyword.control.directive");
@@ -101,6 +102,9 @@ has(src, 12, "   still comment if ", "comment.block");
 not(src, 12, "int", "comment");
 has(src, 12, "int", "storage.type.builtin");
 has(src, 13, "type", "storage.type.annotation");
+has(src, 14, "if", "keyword.control");
+has(src, 14, "=>", "keyword.operator.arrow");
+not(src, 14, "Point", "comment");
 
 console.log(`${checks - failures}/${checks} grammar checks passed`);
 process.exit(failures ? 1 : 0);
