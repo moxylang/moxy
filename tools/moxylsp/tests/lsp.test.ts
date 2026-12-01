@@ -331,6 +331,9 @@ try {
   const sdoc = await open(join(dir, "semi.mxy"), semi);
   ok(sdoc.diags.length === 1 && sdoc.diags[0].severity === 1, "syntax error is one diagnostic", sdoc.diags);
   ok(/help: add ';'/.test(sdoc.diags[0].message), "the compiler's help line is kept in the message", sdoc.diags[0]);
+  eq(sdoc.diags[0].code, "E0224", "the diagnostic carries its code");
+  ok(/docs\/errors\.md#e0224$/.test(sdoc.diags[0].codeDescription?.href ?? ""), "the code links to its docs entry", sdoc.diags[0]);
+  ok(!/E0224/.test(sdoc.diags[0].message), "the code is not repeated in the message", sdoc.diags[0]);
   const acts = (await request("textDocument/codeAction", { textDocument: { uri: sdoc.uri }, range: sdoc.diags[0].range, context: { diagnostics: sdoc.diags } })).result;
   eq(acts.map((a: any) => a.title), ["Add ';'"], "code action for a missing semicolon");
   const fixed = applyEdits(semi, acts[0].edit.changes[sdoc.uri]);
