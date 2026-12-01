@@ -131,6 +131,7 @@ static struct {
     int active;          /* workers neither asleep in a blocking call nor parked as spares */
     int sleepers;        /* workers waiting for tasks */
     int spares, calls;   /* parked spares, and wakeups owed to them */
+    int64_t live;        /* tasks submitted and not yet through mxy_task_exec */
     mxy_lock lock;
     mxy_cond idle;
     mxy_cond spare;
@@ -234,6 +235,20 @@ MXY_FN void mxy_task_exec(mxy_future *f) {
     if (__atomic_compare_exchange_n(&f->state, &s, MXY_TASK_RUNNING, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         mxy_task_run(f);
     mxy_task_unref(f);
+    __atomic_fetch_sub(&mxy_pool.live, 1, __ATOMIC_ACQ_REL);
+}
+
+/* before the leak report: up to half a second for running tasks to end */
+MXY_FN void mxy_pool_settle(void) {
+    double until = mxy_now_ms() + 500;
+    mxy_lock l;
+    mxy_cond c;
+    mxy_lock_init(&l);
+    mxy_cond_init(&c);
+    mxy_lock_take(&l);
+    while (__atomic_load_n(&mxy_pool.live, __ATOMIC_ACQUIRE) > 0 && mxy_now_ms() < until) mxy_cond_wait_ms(&c, &l, 1);
+    mxy_lock_give(&l);
+    mxy_lock_free(&l);
 }
 
 MXY_FN void mxy_task_cancel(mxy_future *f) {
@@ -285,6 +300,7 @@ MXY_FN void mxy_pool_start(void) {
     __atomic_store_n(&mxy_pool.active, n, __ATOMIC_SEQ_CST);
     for (int i = 0; i < n; i++)
         if (mxy_worker_add() != 0) __atomic_fetch_sub(&mxy_pool.active, 1, __ATOMIC_SEQ_CST);
+    mxy_leaks_settle = mxy_pool_settle;
     __atomic_store_n(&mxy_pool.state, 2, __ATOMIC_RELEASE);
 }
 
@@ -409,6 +425,7 @@ MXY_INLINE void mxy_block_end(void) {
 }
 
 MXY_FN void mxy_pool_submit(mxy_future *f) {
+    __atomic_fetch_add(&mxy_pool.live, 1, __ATOMIC_ACQ_REL);
     mxy_worker *w = mxy_self_worker;
     if (w) mxy_deque_push(&w->dq, f);
     else mxy_queue_push(f);
