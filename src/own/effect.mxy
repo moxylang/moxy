@@ -1,0 +1,297 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* Which functions may change a value their callers can reach. Arguments are lent
+   to callees (+0); a callee that replaces the place an argument was read from (a
+   ref struct field, a global) would free it while still reading it. Callers retain
+   such arguments, but only for callees that may write (Sym.heapwrite):
+
+   FX_NONE   writes nothing outside its own locals
+   FX_PARAM  writes only through its own pointer parameters (`string *out`, a value
+             method's `self`): a caller passing `&local` changes only that local
+   FX_ANY    may write anything
+
+   One walk per function finds its direct writes and its calls; levels then spread
+   backwards along the calls until nothing changes. */
+
+enum { FX_NONE, FX_PARAM, FX_ANY, FX_UNSEEN };
+
+typedef struct {
+    Sym *fn;
+    int via; /* where the call's pointer arguments point: FX_NONE (our locals), FX_PARAM, FX_ANY */
+} FxCall;
+
+typedef struct {
+    FxCall *items;
+    int len;
+    int cap;
+} FxCalls;
+
+typedef struct {
+    Sym *fn;
+    FxCalls calls;
+} FxFunc;
+
+typedef struct {
+    FxFunc *items;
+    int len;
+    int cap;
+} FxFuncs;
+
+static int fx_std_writes; /* some eq, hash, cmp, format or drop writes: anything may */
+static Node *fx_fn;       /* the function being walked */
+
+static int fx_max(int a, int b) { return a > b ? a : b; }
+
+/* a pointer: one of the function's own pointer parameters, never reassigned */
+static int fx_ptr(Node *e) {
+    if (e && (e->kind == N_CONV || e->kind == N_CAST)) return fx_ptr(e->a);
+    if (!e || e->kind != N_IDENT || !e->sym || e->sym->mutated || !fx_fn) return FX_ANY;
+    for (int i = 0; i < fx_fn->params.len; i++)
+        if (fx_fn->params.items[i].sym == e->sym) return FX_PARAM;
+    return FX_ANY;
+}
+
+/* whose storage a place is: the function's own (a local, or a value field or element
+   of one), behind one of its pointer parameters, or anyone's */
+static int fx_place(Node *t) {
+    if (!t) return FX_ANY;
+    Type *u = t->kind == N_IDENT ? NULL : type_unqual(t->a ? t->a->type : NULL);
+    switch (t->kind) {
+    case N_IDENT:
+        return t->sym && t->sym->kind == S_VAR && !t->sym->global ? FX_NONE : FX_ANY;
+    case N_MEMBER:
+        if (!u) return FX_ANY;
+        if (t->op == P_ARROW || u->kind == TY_PTR) return fx_ptr(t->a);
+        if (u->kind == TY_STRUCT && u->is_ref) return FX_ANY;
+        return fx_place(t->a);
+    case N_INDEX:
+        if (!u) return FX_ANY;
+        if (u->kind == TY_LIST || u->kind == TY_MAP || u->kind == TY_ARRAY) return fx_place(t->a);
+        if (u->kind == TY_PTR) return fx_ptr(t->a);
+        return FX_ANY;
+    case N_UNARY:
+        return t->op == P_STAR ? fx_ptr(t->a) : FX_ANY;
+    case N_UNWRAP:
+        return t->op == 1 ? fx_place(t->a) : FX_ANY;
+    default:
+        return FX_ANY;
+    }
+}
+
+int own_local_place(Node *t) { return fx_place(t) == FX_NONE; }
+
+/* an element of a slice: it writes into a list that others may hold */
+static int fx_in_slice(Node *t) {
+    while (t && (t->kind == N_MEMBER || t->kind == N_INDEX || t->kind == N_UNWRAP)) {
+        if (t->kind == N_INDEX && type_unqual(t->a->type) && type_unqual(t->a->type)->kind == TY_SLICE) return 1;
+        if (t->kind == N_MEMBER && t->op == P_ARROW) return 0;
+        t = t->a;
+    }
+    return 0;
+}
+
+/* writing this place may release a managed value (what it holds is counted), or
+   change a list someone else is looping over (through a slice) */
+static int fx_write(Node *t) {
+    if (fx_in_slice(t)) return FX_ANY;
+    return type_is_managed(t->type) ? fx_place(t) : FX_NONE;
+}
+
+static int fx_mutator(int b) {
+    switch (b) {
+    case B_LIST_PUSH: case B_LIST_POP: case B_LIST_INSERT: case B_LIST_REMOVE: case B_LIST_CLEAR: case B_LIST_REVERSE:
+    case B_LIST_SORT: case B_MAP_SET: case B_MAP_REMOVE: case B_MAP_CLEAR:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* a C function handed a function or closure may call back into Moxy */
+int own_callback(Node *call) {
+    for (int i = 0; i < call->list.len; i++) {
+        Type *u = type_unqual(call->list.items[i]->type);
+        if (u && (u->kind == TY_FUNC || u->kind == TY_CLOSURE ||
+                  (u->kind == TY_PTR && type_unqual(u->base) && type_unqual(u->base)->kind == TY_FUNC)))
+            return 1;
+    }
+    return 0;
+}
+
+/* where a call's pointer arguments (and a receiver passed by address) point */
+static int fx_via(Node *call) {
+    int via = FX_NONE;
+    if (call->builtin == B_METHOD && call->op == 1) via = fx_place(call->a->a);
+    for (int i = 0; i < call->list.len; i++) {
+        Node *a = call->list.items[i];
+        Type *u = type_unqual(a->type);
+        if (!u || (u->kind != TY_PTR && u->kind != TY_ARRAY)) continue;
+        if (a->kind == N_UNARY && a->op == P_AMP) via = fx_max(via, fx_place(a->a));
+        else if (u->kind == TY_ARRAY) via = fx_max(via, fx_place(a));
+        else via = fx_max(via, fx_ptr(a));
+    }
+    return via;
+}
+
+static void fx_call(FxCalls *calls, Sym *fn, int via) {
+    FxCall c = {fn, via};
+    vec_push(*calls, c);
+}
+
+/* the direct writes in n, recording the functions it calls */
+static int fx_walk(Node *n, FxCalls *calls) {
+    if (!n || n->kind == N_LAMBDA) return FX_NONE;
+    int w = FX_NONE;
+    switch (n->kind) {
+    case N_ASSIGN:
+        w = fx_write(n->a);
+        break;
+    case N_UNARY:
+        /* an address of something not ours can be written through anywhere */
+        if (n->op == P_AMP && type_is_managed(n->a->type) && fx_place(n->a) != FX_NONE) w = FX_ANY;
+        if ((n->op == P_INC || n->op == P_DEC) && fx_in_slice(n->a)) w = FX_ANY;
+        break;
+    case N_POSTFIX:
+        if (fx_in_slice(n->a)) w = FX_ANY;
+        break;
+    case N_AWAIT:
+        return FX_ANY; /* runs a task's code in place */
+    case N_SLICE:
+        if (n->op == SL_PLACE) w = fx_place(n->a);
+        break;
+    case N_CALL:
+        switch (n->builtin) {
+        case B_FUNC: case B_METHOD:
+            if (!n->a->sym) return FX_ANY;
+            fx_call(calls, n->a->sym, fx_via(n));
+            break;
+        case B_ASYNC_CALL:
+            /* the task runs later, whenever: what it writes through pointers is anyone's */
+            if (!n->a->sym) return FX_ANY;
+            fx_call(calls, n->a->sym, FX_ANY);
+            break;
+        case B_OP_EQ: case B_OP_CMP:
+            if (n->sym) fx_call(calls, n->sym, FX_NONE);
+            break;
+        case B_CLOSURE_CALL: case B_FNPTR_CALL: case B_DYN_CALL:
+            return FX_ANY;
+        case B_UNKNOWN_CALL:
+            if (own_callback(n)) return FX_ANY;
+            break;
+        case B_SLICE_SORT:
+            return FX_ANY;
+        default:
+            if (fx_mutator(n->builtin) && n->a->kind == N_MEMBER) w = fx_place(n->a->a);
+            break;
+        }
+        break;
+    default:
+        break;
+    }
+    Node *kids[4] = {n->a, n->b, n->c, n->d};
+    for (int i = 0; i < 4 && w < FX_ANY; i++) w = fx_max(w, fx_walk(kids[i], calls));
+    for (int i = 0; i < n->list.len && w < FX_ANY; i++) w = fx_max(w, fx_walk(n->list.items[i], calls));
+    return w;
+}
+
+static int fx_std_name(const char *name) {
+    const char *names[] = {"eq", "hash", "cmp", "format", "drop"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (name && strcmp(name, names[i]) == 0) return 1;
+    return 0;
+}
+
+/* what a call adds to its caller: a callee writing through its pointer parameters
+   writes wherever the caller pointed them */
+static int fx_edge(FxCall *c) {
+    int h = c->fn->heapwrite;
+    if (h == FX_PARAM) return c->via;
+    return h == FX_NONE ? FX_NONE : FX_ANY;
+}
+
+void own_effects(void) {
+    FxFuncs fs = {0};
+    /* a function known only by its prototype is C, or defined elsewhere */
+    for (int i = 0; i < prog.funcs.len; i++) {
+        Node *fn = prog.funcs.items[i];
+        if (fn->sym) fn->sym->heapwrite = FX_UNSEEN;
+    }
+    for (int i = 0; i < prog.funcs.len; i++) {
+        Node *fn = prog.funcs.items[i];
+        if (fn->sym && fn->a) fn->sym->heapwrite = FX_NONE;
+    }
+    for (int i = 0; i < prog.funcs.len; i++) {
+        Node *fn = prog.funcs.items[i];
+        if (!fn->sym || !fn->a) continue;
+        FxFunc f = {fn->sym, {0}};
+        fx_fn = fn;
+        fn->sym->heapwrite = fx_max(fn->sym->heapwrite, fx_walk(fn->a, &f.calls));
+        vec_push(fs, f);
+    }
+    fx_fn = NULL;
+    for (int i = 0; i < prog.funcs.len; i++) {
+        Sym *s = prog.funcs.items[i]->sym;
+        if (s && s->heapwrite == FX_UNSEEN) s->heapwrite = FX_ANY;
+    }
+    for (int changed = 1; changed;) {
+        changed = 0;
+        for (int i = 0; i < fs.len; i++) {
+            FxFunc *f = &fs.items[i];
+            for (int j = 0; j < f->calls.len && f->fn->heapwrite < FX_ANY; j++) {
+                int e = fx_edge(&f->calls.items[j]);
+                if (e > f->fn->heapwrite) {
+                    f->fn->heapwrite = e;
+                    changed = 1;
+                }
+            }
+        }
+    }
+    fx_std_writes = 0;
+    for (int i = 0; i < prog.funcs.len; i++) {
+        Node *fn = prog.funcs.items[i];
+        if (fn->sym && (fn->flags & F_METHOD) && fx_std_name(fn->name) && fn->sym->heapwrite) fx_std_writes = 1;
+    }
+    for (int i = 0; i < fs.len; i++) vec_free(fs.items[i].calls);
+    vec_free(fs);
+}
+
+/* whether a call may change a value its caller lends it */
+int own_writes(Sym *fn) { return fx_std_writes || !fn || fn->heapwrite != FX_NONE; }
+
+/* every caller keeps what it lends alive for the call: Moxy callers retain what a
+   writing callee could free, and generated helpers only call eq, hash, cmp, format
+   and drop, which then write nothing */
+int own_params_stable(void) { return !fx_std_writes; }
+
+/* a borrowed value read from a place a writing call could change: a ref struct
+   field, a global, a local whose address is out, an element of a slice or C array,
+   anything through a pointer */
+int own_unstable(Node *a) {
+    if (!a) return 0;
+    Type *u = a->a ? type_unqual(a->a->type) : NULL;
+    switch (a->kind) {
+    case N_IDENT:
+        return a->sym && a->sym->kind == S_VAR && (a->sym->global || a->sym->addr_taken);
+    case N_MEMBER:
+        if (a->op == P_ARROW || !u || (u->kind == TY_STRUCT && u->is_ref) || u->kind == TY_PTR) return 1;
+        return own_unstable(a->a);
+    case N_INDEX:
+        if (!u || (u->kind != TY_LIST && u->kind != TY_MAP)) return 1;
+        return own_unstable(a->a);
+    case N_UNWRAP: case N_CONV: case N_CAST: case N_TRY:
+        return own_unstable(a->a);
+    case N_ASSIGN:
+        return 1;
+    case N_TERNARY:
+        return own_unstable(a->b) || own_unstable(a->c);
+    case N_UNARY:
+        return a->op == P_STAR;
+    case N_CALL:
+        /* builtins that hand back an element of their receiver */
+        return a->a && a->a->kind == N_MEMBER && own_unstable(a->a->a);
+    default:
+        return 0;
+    }
+}

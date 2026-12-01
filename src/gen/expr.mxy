@@ -121,13 +121,15 @@ CExpr gen_conv(Node *n, Ctx *c) {
     }
 }
 
-static CExpr gen_list_lit(NodeList *items, Type *lt, Ctx *c) {
+/* a list literal; with `slot`, the list that variable holds alone is refilled */
+CExpr gen_list_lit(NodeList *items, Type *lt, Ctx *c, const char *slot) {
     Type *elem = type_unqual(lt)->base;
     if (!items->len) return own(xstrdup("NULL"));
     Buf b = {0};
     char *at = ctype(type_array(elem, -1));
     char *vw = vw_of(elem);
-    buf_fmt(&b, "mxy_list_from(%s, %d, (%s){", vw, items->len, at);
+    if (slot) buf_fmt(&b, "mxy_list_refill(&%s, %s, %d, (%s){", slot, vw, items->len, at);
+    else buf_fmt(&b, "mxy_list_from(%s, %d, (%s){", vw, items->len, at);
     for (int i = 0; i < items->len; i++) {
         CExpr e = gen_init(items->items[i], elem, c);
         char *v = consume(c, e, elem);
@@ -208,6 +210,66 @@ static void array_items(Buf *b, Node *list, Type *t, Ctx *c) {
     buf_putc(b, '}');
 }
 
+/* a ref struct literal. With `slot` (a variable about to be overwritten) the fields
+   are computed first, then the variable's object is reused when it is unique */
+CExpr gen_ref_lit(Node *n, Type *u, Ctx *c, const char *slot) {
+    char *o = fresh("o");
+    char *site = site_lit(n->loc);
+    char *alloc = xfmt("(%s *)mxy_obj_new(&__mxy_type_%s, MXY_SITE(%s))", u->cname, u->cname, site);
+    if (!slot) raw_line(&c->pre, c->indent, "%s *%s = %s;", u->cname, o, alloc);
+    Buf sets = {0};
+    int pos = 0;
+    for (int i = 0; i < n->list.len; i++) {
+        Node *item = n->list.items[i];
+        Node *field = NULL;
+        Node *val = item;
+        if (item->kind == N_DESIG && item->name) {
+            field = type_field(u, item->name, NULL, NULL);
+            val = item->b;
+        } else {
+            int k = 0;
+            for (int j = 0; j < u->decl->list.len; j++) {
+                Node *f = u->decl->list.items[j];
+                if (f->kind != N_FIELD) continue;
+                if (k++ == pos) field = f;
+            }
+            pos++;
+        }
+        if (!field) continue;
+        char *line;
+        if (field->flags & (F_WEAK | F_UNOWNED)) {
+            char *v = borrow(c, gen_init(val, field->type, c), field->type);
+            char *r = xfmt("mxy_obj_%s_retain(%s)", (field->flags & F_WEAK) ? "weak" : "unowned", v);
+            /* counted before a reuse checks the counts: a weak reference to the old
+               object keeps it from being reused as the new one */
+            if (slot) r = hoist(c, r, field->type, 0);
+            line = xfmt("%s->%s = %s;", o, field->name, r);
+        } else {
+            char *v = consume(c, gen_init(val, field->type, c), field->type);
+            if (is_brace(v)) v = xfmt("(%s)%s", ctype(field->type), v);
+            if (slot) v = hoist(c, v, field->type, 0);
+            line = xfmt("%s->%s = %s;", o, field->name, v);
+        }
+        if (slot) buf_fmt(&sets, "%s\n", line);
+        else raw_line(&c->pre, c->indent, "%s", line);
+    }
+    if (slot) {
+        char *s = fresh("site");
+        raw_line(&c->pre, c->indent, "mxy_site *%s = MXY_SITE(%s);", s, site);
+        raw_line(&c->pre, c->indent, "%s *%s = (%s *)mxy_obj_reuse(&%s, &__mxy_type_%s, %s);", u->cname, o, u->cname, slot,
+                 u->cname, s);
+        raw_line(&c->pre, c->indent, "if (!%s) %s = (%s *)mxy_obj_new(&__mxy_type_%s, %s);", o, o, u->cname, u->cname, s);
+        const char *p = buf_str(&sets);
+        while (*p) {
+            const char *e = strchr(p, '\n');
+            raw_line(&c->pre, c->indent, "%.*s", (int)(e - p), p);
+            p = e + 1;
+        }
+        buf_free(&sets);
+    }
+    return own(o);
+}
+
 /* an initializer for a value of type t; brace lists come back as "{...}" */
 CExpr gen_init(Node *n, Type *t, Ctx *c) {
     if (!n) return bor(xstrdup("0"));
@@ -217,45 +279,12 @@ CExpr gen_init(Node *n, Type *t, Ctx *c) {
     Buf b = {0};
     switch (u->kind) {
     case TY_LIST:
-        return gen_list_lit(&n->list, u, c);
+        return gen_list_lit(&n->list, u, c, NULL);
     case TY_MAP:
         if (!n->list.len) return own(xstrdup("NULL"));
         return gen_map_lit(n, u, c);
     case TY_STRUCT:
-        if (u->is_ref) {
-            char *o = fresh("o");
-            raw_line(&c->pre, c->indent, "%s *%s = (%s *)mxy_obj_new(&__mxy_type_%s, MXY_SITE(%s));", u->cname, o, u->cname,
-                     u->cname, site_lit(n->loc));
-            int pos = 0;
-            for (int i = 0; i < n->list.len; i++) {
-                Node *item = n->list.items[i];
-                Node *field = NULL;
-                Node *val = item;
-                if (item->kind == N_DESIG && item->name) {
-                    field = type_field(u, item->name, NULL, NULL);
-                    val = item->b;
-                } else {
-                    int k = 0;
-                    for (int j = 0; j < u->decl->list.len; j++) {
-                        Node *f = u->decl->list.items[j];
-                        if (f->kind != N_FIELD) continue;
-                        if (k++ == pos) field = f;
-                    }
-                    pos++;
-                }
-                if (!field) continue;
-                if (field->flags & (F_WEAK | F_UNOWNED)) {
-                    char *v = borrow(c, gen_init(val, field->type, c), field->type);
-                    raw_line(&c->pre, c->indent, "%s->%s = mxy_obj_%s_retain(%s);", o, field->name,
-                             (field->flags & F_WEAK) ? "weak" : "unowned", v);
-                } else {
-                    char *v = consume(c, gen_init(val, field->type, c), field->type);
-                    if (is_brace(v)) v = xfmt("(%s)%s", ctype(field->type), v);
-                    raw_line(&c->pre, c->indent, "%s->%s = %s;", o, field->name, v);
-                }
-            }
-            return own(o);
-        }
+        if (u->is_ref) return gen_ref_lit(n, u, c, NULL);
         struct_items(&b, n, u, c);
         return (CExpr){buf_take(&b), managed(u)};
     case TY_ARRAY:
@@ -487,7 +516,11 @@ CExpr gen_expr(Node *n, Ctx *c) {
         return bor(xstrdup("NULL"));
     case N_IDENT:
         if (n->builtin == B_ENUM_CTOR) return gen_enum_ctor(n, c);
-        if (n->sym) return bor(sym_ref(n->sym));
+        if (n->sym) {
+            char *s = sym_ref(n->sym);
+            move_offer(n, s);
+            return bor(s);
+        }
         return bor(xstrdup(n->name));
     case N_UNARY: {
         if (n->op == P_AMP) return bor(xfmt("(&%s)", gen_lvalue(n->a, c)));
@@ -561,7 +594,7 @@ CExpr gen_expr(Node *n, Ctx *c) {
         return e;
     }
     case N_LIST:
-        return gen_list_lit(&n->list, n->type, c);
+        return gen_list_lit(&n->list, n->type, c, NULL);
     case N_OK: case N_ERR:
         return gen_result_ctor(n, c);
     case N_AWAIT:

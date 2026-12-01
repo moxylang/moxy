@@ -52,6 +52,8 @@ char *codegen(const GenOptions *opts) {
     dyn_gen_reset();
     gscopes.len = 0;
     cur_func = NULL;
+    own_report_reset();
+    own_effects();
     macros_init();
 
     MacroCursor mc = macros_begin();

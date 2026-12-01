@@ -41,7 +41,7 @@ static char *compile_inner(const char *path, const CompileOpts *o, int *uses_thr
     Node *root = parse_program(toks);
     sema_check(root, o->lint);
     diag_check();
-    GenOptions g = {o->line_directives, o->c_name ? o->c_name : "moxy.c"};
+    GenOptions g = {o->line_directives, o->c_name ? o->c_name : "moxy.c", o->explain};
     char *c = codegen(&g);
     if (uses_threads) *uses_threads = prog.threads;
     if (has_main) *has_main = prog.main != NULL;

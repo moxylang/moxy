@@ -1,0 +1,97 @@
+// moves next to early exits: every path releases exactly what it still owns
+// (the test fails if anything leaks or is freed twice)
+ref struct Node {
+    string name;
+}
+
+enum Item {
+    Named(string name),
+    Plain
+}
+
+Result<string> check(string s) {
+    if (s.len == 0) return Err("empty");
+    return Ok(s);
+}
+
+// ? leaves while out holds values; v moves into out; out moves into the result
+Result<string[]> gather(string[] names) {
+    string[] out = [];
+    for n in names {
+        string v = check(n)?;
+        out.push(v);
+    }
+    return Ok(out);
+}
+
+// a move inside a loop that breaks: the variable is cleared, not released twice
+Node? pick(int k) {
+    Node a = Node{ .name = "a" };
+    Node b = Node{ .name = "b" };
+    if (k == 0) {
+        return a;
+    }
+    Node? kept = null;
+    for (int i = 0; i < 3; i++) {
+        if (i == k) {
+            kept = b;
+            break;
+        }
+    }
+    return kept;
+}
+
+// moved in one arm, still owned in the others
+string[] arms(Item it) {
+    string[] out = [];
+    string extra = "extra";
+    match it {
+        Named(name) => {
+            out.push(name);
+            out.push(extra);
+        }
+        Plain => {
+            out.push("plain");
+        }
+    }
+    return out;
+}
+
+// moved on one path only; the other path keeps the variable to the end
+string[] maybe(bool take) {
+    string s = "kept";
+    string[] out = [];
+    if (take) {
+        out.push(s);
+    } else {
+        out.push("skipped");
+    }
+    return out;
+}
+
+// moved in a do-while that continues
+int rounds() {
+    int n = 0;
+    string[] seen = [];
+    do {
+        string s = "r\(n)";
+        n++;
+        if (n == 2) {
+            continue;
+        }
+        seen.push(s);
+    } while (n < 4);
+    return (int)seen.len;
+}
+
+void main() {
+    Result<string[]> ok = gather(["a", "b"]);
+    print(ok.unwrap().join(","));
+    Result<string[]> bad = gather(["a", "", "c"]);
+    print(bad.is_err());
+
+    print(pick(0)!.name, pick(1)!.name, pick(5) == null);
+    print(arms(Item::Named("n")).join(","), arms(Item::Plain).join(","));
+    print(maybe(true).join(","), maybe(false).join(","));
+    print(rounds());
+}

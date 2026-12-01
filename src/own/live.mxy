@@ -1,0 +1,217 @@
+#include "index.mxy"
+
+/* Backward liveness of one variable over structured statements. Each function
+   takes whether x is live after a statement and returns whether it is live before
+   it. Loops iterate to a fixed point (two rounds at most: the answer only grows),
+   and marks are made on one last round, with the loop's final answer.
+
+   `straight` says the statement runs whenever x's scope is entered: only blocks lie
+   between it and the block that declares x (`home`). `later` says x is mentioned
+   again after it in that block. */
+
+static Sym *lv_x;
+static Node *lv_home;
+static int lv_mark;  /* 1 on the round that records moves */
+static int lv_brk;   /* liveness where `break` goes */
+static int lv_cont;  /* and where `continue` goes */
+
+static int lv_stmt(Node *s, int out, int straight, int later);
+
+static int reads(Node *n) { return own_count(n, lv_x) > 0; }
+
+/* the read of x in `use` (part of statement s) is its last: mark it */
+static void consider(Node *s, Node *use, int dead, int straight, int later, int redefines) {
+    if (!lv_mark || !dead || own_count(use, lv_x) != 1 || own_has_try(s)) return;
+    Node *id = own_find(use, lv_x);
+    if (!id) return;
+    id->flags |= F_MOVE;
+    if (straight && !later && !redefines && own_uncond(use, lv_x)) id->flags |= F_MOVEFREE;
+}
+
+static int lv_block(Node *b, int out, int straight, int later) {
+    int st = straight || b == lv_home;
+    int after = b == lv_home ? 0 : later;
+    for (int i = b->list.len - 1; i >= 0; i--) {
+        Node *s = b->list.items[i];
+        out = lv_stmt(s, out, st, after);
+        if (!after && reads(s)) after = 1;
+    }
+    return out;
+}
+
+static int lv_decls(Node *s, int out, int straight, int later) {
+    int after = later;
+    for (int i = s->list.len - 1; i >= 0; i--) {
+        Node *v = s->list.items[i];
+        if (v->kind != N_VAR) continue;
+        if (v->sym == lv_x) {
+            out = 0;
+            continue;
+        }
+        if (!v->a) continue;
+        consider(v->a, v->a, !out, straight, after, 0);
+        if (reads(v->a)) {
+            out = 1;
+            after = 1;
+        }
+    }
+    return out;
+}
+
+static int lv_expr(Node *s, int out, int straight, int later) {
+    Node *e = s->a;
+    if (e->kind == N_ASSIGN && e->op == P_ASSIGN && e->a->kind == N_IDENT && e->a->sym == lv_x) {
+        /* x = f(x): the old value is dead once read, whatever comes after */
+        consider(s, e->b, 1, straight, later, 1);
+        return reads(e->b);
+    }
+    consider(s, e, !out, straight, later, 0);
+    return out || reads(e);
+}
+
+/* a loop body: it ends where `continue` goes, and `break` leaves to `out` */
+static int lv_body(Node *body, int cont, int out) {
+    int sb = lv_brk, sc = lv_cont;
+    lv_brk = out;
+    lv_cont = cont;
+    int in = lv_stmt(body, cont, 0, 0);
+    lv_brk = sb;
+    lv_cont = sc;
+    return in;
+}
+
+static int lv_while(Node *s, int out) {
+    int mark = lv_mark;
+    lv_mark = 0;
+    int head = 0;
+    for (int round = 0; round < 3; round++) {
+        int h = reads(s->a) || out || lv_body(s->b, head, out);
+        if (h == head) break;
+        head = h;
+    }
+    lv_mark = mark;
+    if (mark) lv_body(s->b, head, out);
+    return head;
+}
+
+static int lv_do(Node *s, int out) {
+    int mark = lv_mark;
+    lv_mark = 0;
+    int in = 0;
+    for (int round = 0; round < 3; round++) {
+        int cond = reads(s->b) || out || in;
+        int i = lv_body(s->a, cond, out);
+        if (i == in) break;
+        in = i;
+    }
+    lv_mark = mark;
+    if (mark) lv_body(s->a, reads(s->b) || out || in, out);
+    return in;
+}
+
+static int lv_for(Node *s, int out) {
+    int mark = lv_mark;
+    lv_mark = 0;
+    int head = 0;
+    for (int round = 0; round < 3; round++) {
+        int step = reads(s->c) || head;
+        int h = reads(s->b) || out || lv_body(s->d, step, out);
+        if (h == head) break;
+        head = h;
+    }
+    lv_mark = mark;
+    if (mark) lv_body(s->d, reads(s->c) || head, out);
+    if (!s->a) return head;
+    return lv_stmt(s->a, head, 0, 0);
+}
+
+static int lv_forin(Node *s, int out) {
+    Node *it = s->a;
+    int coll = it->kind == N_RANGE ? reads(it->a) || reads(it->b) : reads(it);
+    if (s->sym == lv_x || (s->captures.len && s->captures.items[0] == lv_x)) {
+        /* x is the loop variable: bound afresh each round, gone after the loop */
+        lv_body(s->d, 0, 0);
+        return coll;
+    }
+    /* a loop over x itself may read x's storage in place on every round */
+    int pinned = it->kind == N_IDENT && it->sym == lv_x;
+    int mark = lv_mark;
+    lv_mark = 0;
+    int head = 0;
+    for (int round = 0; round < 3; round++) {
+        int h = out || pinned || lv_body(s->d, head || pinned, out);
+        if (h == head) break;
+        head = h;
+    }
+    lv_mark = mark;
+    if (mark) lv_body(s->d, head || pinned, out);
+    return coll || head;
+}
+
+static int lv_match(Node *s, int out, int straight, int later) {
+    /* arms read the scrutinee's storage in place when it is x itself */
+    int pinned = s->a->kind == N_IDENT && s->a->sym == lv_x;
+    int arms = out;
+    for (int i = 0; i < s->list.len; i++) {
+        Node *arm = s->list.items[i];
+        if (lv_stmt(arm->a, pinned || out, 0, 0) || reads(arm->b)) arms = 1;
+    }
+    if (!pinned) consider(s, s->a, !arms, straight, later || own_count(s, lv_x) > own_count(s->a, lv_x), 0);
+    return reads(s->a) || arms;
+}
+
+static int lv_stmt(Node *s, int out, int straight, int later) {
+    if (!s) return out;
+    if (s == lv_home && s->kind != N_BLOCK) {
+        straight = 1;
+        later = 0;
+    }
+    switch (s->kind) {
+    case N_BLOCK:
+        return lv_block(s, out, straight, later);
+    case N_DECLS:
+        return lv_decls(s, out, straight, later);
+    case N_EXPR:
+        return lv_expr(s, out, straight, later);
+    case N_RETURN:
+        if (!s->a) return 0;
+        consider(s, s->a, 1, straight, later, 0);
+        return reads(s->a);
+    case N_IF: {
+        int t = lv_stmt(s->b, out, 0, 0);
+        int e = s->c ? lv_stmt(s->c, out, 0, 0) : out;
+        return reads(s->a) || t || e;
+    }
+    case N_WHILE:
+        return lv_while(s, out);
+    case N_DO:
+        return lv_do(s, out);
+    case N_FOR:
+        return lv_for(s, out);
+    case N_FORIN:
+        return lv_forin(s, out);
+    case N_MATCH:
+        return lv_match(s, out, straight, later);
+    case N_SWITCH: case N_SELECT:
+        /* case labels and select arms jump into the middle: no marks inside, and x is
+           live before when anything inside reads it or might jump on */
+        return reads(s) || out || lv_brk || lv_cont;
+    case N_BREAK:
+        return lv_brk;
+    case N_CONTINUE:
+        return lv_cont;
+    case N_DEFER:
+        return out;
+    default:
+        return out || reads(s);
+    }
+}
+
+void own_live(Sym *x, Node *body, Node *home) {
+    lv_x = x;
+    lv_home = home;
+    lv_mark = 1;
+    lv_brk = 0;
+    lv_cont = 0;
+    lv_stmt(body, 0, 0, 0);
+}

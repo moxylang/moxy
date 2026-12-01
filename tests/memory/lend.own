@@ -1,0 +1,5 @@
+lend.mxy:43:17: retains an argument for the call (the callee may change where it was read from)
+lend.mxy:46:17: retains an argument for the call (the callee may change where it was read from)
+lend.mxy:49:15: retains an argument for the call (the callee may change where it was read from)
+lend.mxy:56:20: retains an argument for the call (the callee may change where it was read from)
+!lend.mxy:55

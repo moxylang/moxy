@@ -14,6 +14,7 @@ typedef struct {
     int line_directives;
     int lint;
     const char *c_name;
+    int explain; /* record ownership decisions (own_report) */
 } CompileOpts;
 
 char *compile_to_c(const char *path, const CompileOpts *o, int *uses_threads, int *has_main);

@@ -25,6 +25,7 @@ struct Sym {
     int has_body;
     int resolving;
     int is_self;     /* the implicit receiver of a method */
+    int heapwrite;   /* S_FUNC: may change a value its callers can reach (own/effect.mxy) */
     Generic *origin; /* an instance of a generic function: the generic, and its arguments */
     TypeList oargs;
     FnCtx *owner;

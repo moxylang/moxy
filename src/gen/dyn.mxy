@@ -129,7 +129,7 @@ CExpr gen_dyn_call(Node *n, Ctx *c) {
     Type *ft = type_unqual(n->a->type);
     TypeList rest = {0};
     for (int k = 1; k < ft->params.len; k++) vec_push(rest, ft->params.items[k]);
-    char *args = arg_list(&n->list, &rest, 0, c);
+    char *args = arg_list(&n->list, &rest, 0, 1, c);
     char *call = xfmt("((const mxy_vt_%s *)mxy_dyn_check(%s, %s).vt)->%s(mxy_dyn_data(%s)%s%s)", i->cname, d,
                       loc_lit(n->loc), m->name, d, *args ? ", " : "", args);
     return (CExpr){call, managed(ft->base)};

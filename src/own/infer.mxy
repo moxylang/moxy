@@ -1,0 +1,137 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* a variable the analysis follows, and the block (or loop or arm body) it lives in */
+typedef struct {
+    Sym *sym;
+    Node *home;
+} OwnVar;
+
+typedef struct {
+    OwnVar *items;
+    int len;
+    int cap;
+} OwnVars;
+
+typedef struct {
+    Sym **items;
+    int len;
+    int cap;
+} OwnSyms;
+
+static int own_candidate(Sym *s) {
+    return s && s->kind == S_VAR && !s->global && !s->addr_taken && type_is_managed(s->type);
+}
+
+static void own_add(OwnVars *vs, Sym *s, Node *home) {
+    if (!own_candidate(s)) return;
+    OwnVar v = {s, home};
+    vec_push(*vs, v);
+}
+
+/* every identifier under a defer: the deferred code reads them at each exit */
+static void own_deferred(Node *n, OwnSyms *out) {
+    if (!n) return;
+    if (n->kind == N_IDENT && n->sym) vec_push(*out, n->sym);
+    if (n->kind == N_LAMBDA) {
+        for (int i = 0; i < n->captures.len; i++) vec_push(*out, n->captures.items[i]);
+        return;
+    }
+    own_deferred(n->a, out);
+    own_deferred(n->b, out);
+    own_deferred(n->c, out);
+    own_deferred(n->d, out);
+    for (int i = 0; i < n->list.len; i++) own_deferred(n->list.items[i], out);
+}
+
+static int own_jumps; /* the body has goto or labels, which the analysis does not follow */
+
+/* locals and bindings declared in n, a statement directly inside block `home` */
+static void own_collect(Node *n, Node *home, OwnVars *vs, OwnSyms *deferred) {
+    if (!n || n->kind == N_LAMBDA) return;
+    switch (n->kind) {
+    case N_GOTO: case N_LABEL:
+        own_jumps = 1;
+        return;
+    case N_BLOCK:
+        for (int i = 0; i < n->list.len; i++) own_collect(n->list.items[i], n, vs, deferred);
+        return;
+    case N_DECLS:
+        for (int i = 0; i < n->list.len; i++) {
+            Node *v = n->list.items[i];
+            if (v->kind == N_VAR && !(v->flags & F_STATIC)) own_add(vs, v->sym, home);
+        }
+        return;
+    case N_DEFER:
+        own_deferred(n->a, deferred);
+        return;
+    case N_FOR:
+        /* a variable declared in the header lives across rounds: no single home */
+        if (n->a && n->a->kind == N_DECLS)
+            for (int i = 0; i < n->a->list.len; i++) {
+                Node *v = n->a->list.items[i];
+                if (v->kind == N_VAR && !(v->flags & F_STATIC)) own_add(vs, v->sym, NULL);
+            }
+        own_collect(n->d, n->d, vs, deferred);
+        return;
+    case N_FORIN:
+        own_add(vs, n->sym, n->d);
+        if (n->captures.len) own_add(vs, n->captures.items[0], n->d);
+        own_collect(n->d, n->d, vs, deferred);
+        return;
+    case N_MATCH:
+        for (int i = 0; i < n->list.len; i++) {
+            Node *arm = n->list.items[i];
+            for (int j = 0; j < arm->list.len; j++) own_add(vs, arm->list.items[j]->sym, arm->a);
+            own_collect(arm->a, arm->a, vs, deferred);
+        }
+        return;
+    case N_IF:
+        own_collect(n->b, n->b, vs, deferred);
+        own_collect(n->c, n->c, vs, deferred);
+        return;
+    case N_WHILE:
+        own_collect(n->b, n->b, vs, deferred);
+        return;
+    case N_DO:
+        own_collect(n->a, n->a, vs, deferred);
+        return;
+    case N_SWITCH:
+        own_collect(n->b, n->b, vs, deferred);
+        return;
+    case N_SELECT:
+        for (int i = 0; i < n->list.len; i++) own_collect(n->list.items[i]->d, n->list.items[i]->d, vs, deferred);
+        return;
+    default:
+        return;
+    }
+}
+
+static int own_listed(OwnSyms *ss, Sym *s) {
+    for (int i = 0; i < ss->len; i++)
+        if (ss->items[i] == s) return 1;
+    return 0;
+}
+
+void own_infer(Node *fn) {
+    Node *body = fn->a;
+    if (!body) return;
+    Node ret;
+    if (fn->kind == N_LAMBDA && (fn->flags & F_EXPRBODY)) {
+        /* an expression body is one return statement */
+        memset(&ret, 0, sizeof(ret));
+        ret.kind = N_RETURN;
+        ret.a = body;
+        body = &ret;
+    }
+    OwnVars vs = {0};
+    OwnSyms deferred = {0};
+    own_jumps = 0;
+    for (int i = 0; i < fn->params.len; i++) own_add(&vs, fn->params.items[i].sym, body);
+    own_collect(body, body, &vs, &deferred);
+    for (int i = 0; i < vs.len && !own_jumps; i++)
+        if (!own_listed(&deferred, vs.items[i].sym)) own_live(vs.items[i].sym, body, vs.items[i].home);
+    vec_free(vs);
+    vec_free(deferred);
+}

@@ -1,0 +1,82 @@
+// a variable's last use hands its reference on instead of retaining a copy
+ref struct Node {
+    long value;
+    Node? next;
+}
+
+struct Pair {
+    string a;
+    string[] b;
+}
+
+Node? build(int n) {
+    Node? head = null;
+    for (int i = 0; i < n; i++) {
+        Node node = Node{ .value = i };
+        node.next = head;
+        head = node;
+    }
+    return head;
+}
+
+Node? reverse(Node? head) {
+    Node? prev = null;
+    Node? cur = head;
+    while (cur != null) {
+        Node? nxt = cur.next;
+        cur.next = prev;
+        prev = cur;
+        cur = nxt;
+    }
+    return prev;
+}
+
+string[] collect(int n) {
+    string[] out = [];
+    for (int i = 0; i < n; i++) {
+        string s = "item \(i)";
+        out.push(s);
+    }
+    return out;
+}
+
+Pair pair(string a) {
+    string[] b = ["x", "y"];
+    b.push(a);
+    return Pair{ .a = a, .b = b };
+}
+
+map[string, string[]] by_word(string[] words) {
+    map[string, string[]] m = {};
+    for w in words {
+        string[] one = [w, w.upper()];
+        m[w] = one;
+    }
+    return m;
+}
+
+void main() {
+    Node? list = reverse(build(5));
+    Node? cur = list;
+    string seen = "";
+    while (cur != null) {
+        seen += "\(cur.value)";
+        cur = cur.next;
+    }
+    print(seen);
+
+    string[] items = collect(3);
+    print(items.join(","));
+
+    Pair p = pair("z");
+    print(p.a, p.b.join(""));
+
+    map[string, string[]] m = by_word(["a", "b"]);
+    print(m["a"].join("/"), m["b"].join("/"));
+
+    // a moved list is unique, so changing the new owner copies nothing
+    int[] xs = [1, 2, 3];
+    int[] ys = xs;
+    ys.push(4);
+    print(ys.len);
+}

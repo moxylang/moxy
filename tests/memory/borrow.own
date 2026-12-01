@@ -1,0 +1,7 @@
+borrow.mxy:15:14: borrows 'xs' for the loop (never changed in this function)
+borrow.mxy:20:11: borrows 's' for the match (never changed in this function)
+borrow.mxy:44:14: borrows 'xs' for the loop (never changed in this function)
+borrow.mxy:56:11: borrows 'sh' for the match (never changed in this function)
+!borrows 'ys'
+!borrows 'names'
+!borrows 'vals'

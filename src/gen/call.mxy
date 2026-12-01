@@ -10,20 +10,30 @@ static int simple_name(const char *s) {
     return 1;
 }
 
+/* a borrowed argument read from a place the callee may change (a ref struct field,
+   a global) is retained for the call, so the callee can't free it while it reads it */
+char *lend(Node *a, CExpr e, Type *t, int writes, Ctx *c) {
+    char *v = borrow(c, e, t);
+    if (!writes || e.owned || !managed(t) || !own_unstable(a)) return v;
+    own_note(a->loc, "retains an argument for the call (the callee may change where it was read from)");
+    return hoist(c, retain_of(t, v), t, 1);
+}
+
 /* an argument value: borrowed for managed types, compound literal for braces */
-static char *arg_value(Node *a, Type *pt, Ctx *c) {
+static char *arg_value(Node *a, Type *pt, int writes, Ctx *c) {
     CExpr e = gen_init(a, pt ? pt : a->type, c);
     Type *t = pt ? pt : a->type;
     if (e.s[0] == '{' && t && !type_is_unknownish(t)) e.s = xfmt("(%s)%s", ctype(t), e.s);
-    return borrow(c, e, t);
+    return lend(a, e, t, writes, c);
 }
 
-static char *arg_list(NodeList *args, TypeList *params, int first, Ctx *c) {
+/* `writes`: the callee may change values reachable from outside it (own/effect.mxy) */
+char *arg_list(NodeList *args, TypeList *params, int first, int writes, Ctx *c) {
     Buf b = {0};
     for (int i = first; i < args->len; i++) {
         Type *pt = params && i - first < params->len ? params->items[i - first] : NULL;
         if (b.len) buf_put(&b, ", ");
-        buf_put(&b, arg_value(args->items[i], pt, c));
+        buf_put(&b, arg_value(args->items[i], pt, writes, c));
     }
     return buf_take(&b);
 }
@@ -50,7 +60,7 @@ CExpr gen_closure_call(const char *fexpr, Type *ft, NodeList *args, int first, C
     char **vals = xcalloc((size_t)n + 1, sizeof(char *));
     for (int i = 0; i < n; i++) {
         Type *pt = i < u->params.len ? u->params.items[i] : NULL;
-        vals[i] = arg_value(args->items[first + i], pt, c);
+        vals[i] = arg_value(args->items[first + i], pt, 1, c);
     }
     char *call = closure_invoke(fexpr, ft, vals, n, loc, c);
     return (CExpr){call, managed(u->base)};
@@ -78,6 +88,7 @@ static CExpr gen_panic(Node *n, Ctx *c) {
 /* a temporary holding a value whose address is passed to the runtime */
 static char *addr_of_value(Node *a, Type *t, Ctx *c, int *move) {
     CExpr e = gen_init(a, t, c);
+    own_take(c, &e, t);
     if (e.s[0] == '{') e.s = xfmt("(%s)%s", ctype(t), e.s);
     *move = e.owned && managed(t);
     return hoist(c, e.s, t, 0);
@@ -275,7 +286,9 @@ static CExpr gen_map_method(Node *n, Node *recv, Ctx *c) {
 
 static CExpr gen_res_method(Node *n, Node *recv, Ctx *c) {
     Type *rt = type_unqual(recv->type);
-    char *r = hoist(c, gen_borrow(recv, c), rt, 0);
+    CExpr re = gen_expr(recv, c);
+    int held = re.owned && managed(rt);
+    char *r = hoist(c, re.s, rt, held);
     switch (n->builtin) {
     case B_RES_IS_OK: return bor(xfmt("(%s.ok)", r));
     case B_RES_IS_ERR: return bor(xfmt("(!%s.ok)", r));
@@ -293,6 +306,8 @@ static CExpr gen_res_method(Node *n, Node *recv, Ctx *c) {
             raw_line(&c->pre, c->indent, "}");
         }
         if (type_unqual(rt->base)->kind == TY_VOID) return bor(xstrdup("((void)0)"));
+        /* an owned result that unwrapped holds only its value: hand it on */
+        if (held && managed(rt->base) && own_steal(c, r, NULL)) return own(xfmt("%s.val", r));
         return bor(xfmt("%s.val", r));
     case B_RES_UNWRAP_OR: {
         char *val = xfmt("%s.val", r);
@@ -326,7 +341,9 @@ CExpr gen_call(Node *n, Ctx *c) {
     case B_FUNC: case B_ASYNC_CALL: {
         Sym *s = callee->sym;
         Type *ft = type_unqual(s->type);
-        char *args = arg_list(&n->list, &ft->params, 0, c);
+        /* an async call's launcher retains its arguments before anything else runs */
+        int writes = n->builtin == B_FUNC && own_writes(s);
+        char *args = arg_list(&n->list, &ft->params, 0, writes, c);
         Type *ret = n->type;
         return (CExpr){xfmt("%s(%s)", s->cname, args), managed(ret)};
     }
@@ -338,12 +355,12 @@ CExpr gen_call(Node *n, Ctx *c) {
         char *f = gen_value(callee, c);
         Type *ct = type_unqual(callee->type);
         Type *fn = ct->kind == TY_FUNC ? ct : type_unqual(ct->base);
-        char *args = arg_list(&n->list, &fn->params, 0, c);
+        char *args = arg_list(&n->list, &fn->params, 0, 1, c);
         return (CExpr){xfmt("(%s)(%s)", f, args), managed(n->type)};
     }
     case B_UNKNOWN_CALL: {
         char *f = callee->kind == N_IDENT && !callee->sym ? xstrdup(callee->name) : gen_value(callee, c);
-        char *args = arg_list(&n->list, NULL, 0, c);
+        char *args = arg_list(&n->list, NULL, 0, own_callback(n), c);
         return bor(xfmt("%s(%s)", f, args));
     }
     default:
@@ -363,7 +380,7 @@ CExpr gen_call(Node *n, Ctx *c) {
         }
     }
     char *f = gen_value(callee, c);
-    char *args = arg_list(&n->list, NULL, 0, c);
+    char *args = arg_list(&n->list, NULL, 0, 1, c);
     return bor(xfmt("%s(%s)", f, args));
 }
 
@@ -399,5 +416,6 @@ CExpr gen_member(Node *n, Ctx *c) {
         Type *ft = held(n->type);
         return bor(xfmt("((%s *)mxy_obj_unowned_get(%s, %s))", ft->cname, access, loc_lit(n->loc)));
     }
+    if (n == own_field_take) move_offer_field(n, access);
     return bor(access);
 }

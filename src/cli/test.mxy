@@ -99,6 +99,23 @@ static char *missing_line(const char *want, const char *got) {
     return NULL;
 }
 
+/* a .own file lists ownership decisions (moxy emit --explain-ownership): each line
+   must appear in the report, and a line starting with ! must not */
+static char *own_mismatch(const char *want, const char *got) {
+    char *copy = xstrdup(want ? want : "");
+    char *line = copy;
+    char *bad = NULL;
+    while (line && *line && !bad) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = '\0';
+        if (line[0] == '!' && line[1] && strstr(got, line + 1)) bad = xfmt("unexpected ownership decision: %s", line + 1);
+        else if (*line && line[0] != '!' && !strstr(got, line)) bad = xfmt("missing ownership decision: %s", line);
+        line = nl ? nl + 1 : NULL;
+    }
+    free(copy);
+    return bad;
+}
+
 /* the debug-build leak report (runtime/leak.h) */
 static int reports_leak(const char *err) {
     return err && (str_starts(err, "leak: ") || strstr(err, "\nleak: "));
@@ -127,7 +144,7 @@ static char *compile_captured(const char *path, CompileOpts *co, int *threads, i
 
 /* a test with a .err file must fail to compile with each listed message */
 static int expect_failure(const char *path, const char *errfile, const char *log, char **why) {
-    CompileOpts co = {0, 0, "x.c"};
+    CompileOpts co = {0, 0, "x.c", 0};
     char *c = compile_captured(path, &co, NULL, NULL, log);
     char *got = file_read(log);
     char *want = file_read(errfile);
@@ -181,8 +198,10 @@ static Outcome run_one(const char *path, int sanitize, int release, const char *
     StrList inputs = {0};
     char *warnfile = warnings_path(path);
     int want_warn = file_exists(warnfile);
+    char *ownfile = xfmt("%.*s.own", (int)(strlen(path) - 4), path);
+    int want_own = file_exists(ownfile);
     char *missing = NULL;
-    if (test_cache && !want_warn) {
+    if (test_cache && !want_warn && !want_own) {
         char *tag = cache_hash_text(path);
         cpath = xfmt("%s/%s.c", test_cache, tag);
         bin = xfmt("%s/%s%s", test_cache, tag, target_is_windows(target) ? ".exe" : "");
@@ -204,7 +223,7 @@ static Outcome run_one(const char *path, int sanitize, int release, const char *
     Outcome result = T_PASS;
     char *c = NULL;
     if (!fresh) {
-        CompileOpts co = {1, 0, cpath};
+        CompileOpts co = {1, 0, cpath, want_own};
         if (want_warn) {
             /* a test with a .warn file must compile with each listed warning */
             char *log = xfmt("%s/warnings", tmp);
@@ -218,9 +237,14 @@ static Outcome run_one(const char *path, int sanitize, int release, const char *
         } else {
             c = compile_to_c(path, &co, &threads, &has_main);
         }
+        char *own_bad = c && want_own ? own_mismatch(file_read(ownfile), own_report()) : NULL;
         if (!c) {
             *why = xstrdup("compile error");
             result = T_FAIL;
+        } else if (own_bad) {
+            *why = own_bad;
+            result = T_FAIL;
+            fputs(own_report(), stderr);
         } else if (missing) {
             *why = *missing ? xfmt("missing warning: %s", missing) : xstrdup("compiled with warnings, none expected");
             result = T_FAIL;

@@ -1,0 +1,41 @@
+#include "sema/index.mxy"
+
+/* Ownership inference (Perceus-style), run on each function body just before its
+   code is generated. It finds reads that are a variable's last use, so code
+   generation can hand the variable's reference on instead of retaining a copy:
+
+   F_MOVE      nothing reads the value afterwards on any path. A store that takes
+               ownership moves it and clears the variable (mxy_take), so the
+               variable's release at the end of its scope does nothing.
+   F_MOVEFREE  also: the read runs whenever the variable's scope is entered, on
+               no condition, and nothing in the scope mentions the variable again.
+               The move then drops the variable's release altogether.
+
+   Everything is decided per variable and per statement, and a variable is left
+   alone when its address is taken, a defer reads it, or the function uses goto. */
+
+/* infer.mxy: marks the reads in fn (an N_FUNC, or an N_LAMBDA) */
+void own_infer(Node *fn);
+
+/* occur.mxy */
+int own_count(Node *n, Sym *x);
+int own_has_try(Node *n);
+int own_tries(Node *n);
+Node *own_find(Node *n, Sym *x);
+int own_uncond(Node *n, Sym *x);
+
+/* live.mxy: one variable's liveness through a body, marking its last uses */
+void own_live(Sym *x, Node *body, Node *home);
+
+/* effect.mxy: which functions may change values their callers lend them */
+void own_effects(void);
+int own_writes(Sym *fn);
+int own_unstable(Node *a);
+int own_local_place(Node *t);
+int own_params_stable(void);
+int own_callback(Node *call);
+
+#include "effect.mxy"
+#include "infer.mxy"
+#include "live.mxy"
+#include "occur.mxy"

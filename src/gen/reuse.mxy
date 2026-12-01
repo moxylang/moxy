@@ -1,0 +1,47 @@
+#include "index.mxy"
+
+/* Reuse in place (Perceus "reuse"). `x = T{...}` releases x's old object right after
+   allocating one of the same type and size; when x holds the old one alone, its
+   memory can take the new one instead (mxy_obj_reuse), and `xs = [...]` can refill
+   the buffer of a list xs holds alone (mxy_list_refill). Both check uniqueness when
+   they run and fall back to allocating, so only what's known at compile time is
+   that it is safe to try:
+
+   - x is a local the function owns (not a global, a capture or an address taken),
+   - the literal has no `?` (an early exit before the new value is stored). It may
+     read x: the new fields are computed, and weak ones counted, before the check,
+   - a ref struct has no drop() of its own, whose observable order would change. */
+
+static int reuse_local(Node *t) {
+    Sym *s = t->kind == N_IDENT ? t->sym : NULL;
+    return s && s->kind == S_VAR && !s->global && !s->addr_taken && !capture_ref(s);
+}
+
+/* the literal under conversions sema inserted for the target's type */
+static Node *reuse_literal(Node *v) {
+    while (v && v->kind == N_CONV && v->op == CV_OPT) v = v->a;
+    return v;
+}
+
+int reuse_assign(Node *target, Node *value, CExpr *out, Ctx *c) {
+    if (!reuse_local(target)) return 0;
+    Node *lit = reuse_literal(value);
+    if (!lit || own_has_try(lit)) return 0;
+    Type *tt = own_repr(target->sym->type);
+    Type *lt = own_repr(lit->type);
+    if (!lt || !type_eq(tt, lt)) return 0;
+    if (tt->kind == TY_STRUCT && tt->is_ref && !tt->std[STD_DROP] && tt->decl &&
+        (lit->kind == N_STRUCTLIT || lit->kind == N_COMPOUND)) {
+        Node *items = lit->b;
+        if (!items || items->kind != N_INITLIST) return 0;
+        own_note(lit->loc, "reuses the %s '%s' holds when it is unique", tt->cname, target->sym->name);
+        *out = gen_ref_lit(items, tt, c, target->sym->cname);
+        return 1;
+    }
+    if (tt->kind == TY_LIST && (lit->kind == N_LIST || lit->kind == N_INITLIST) && lit->list.len) {
+        own_note(lit->loc, "refills the list '%s' holds when it is unique", target->sym->name);
+        *out = gen_list_lit(&lit->list, tt, c, target->sym->cname);
+        return 1;
+    }
+    return 0;
+}

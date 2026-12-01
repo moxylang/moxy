@@ -1,0 +1,3 @@
+fieldtake.mxy:14:25: moves field 'next' out (it is overwritten next)
+fieldtake.mxy:43:20: moves field 'label' out (it is overwritten next)
+!fieldtake.mxy:39

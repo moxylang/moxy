@@ -1,0 +1,24 @@
+// a list handed on at its last use while a slice still views it is copied, as a
+// retain would copy it: later writes through the slice don't reach the new owner
+struct Bag {
+    int[] items;
+}
+
+void main() {
+    int[] xs = [1, 2, 3];
+    int[..] mid = xs[0..2];
+    int[] ys = xs;
+    mid[0] = 9;
+    print(ys[0], mid[0]);
+
+    Bag b = Bag{ .items = [1, 2] };
+    int[..] v = b.items[0..1];
+    Bag c = b;
+    v[0] = 7;
+    print(c.items[0], v[0]);
+
+    int[] zs = [4, 5];
+    int[] ws = zs;
+    ws.push(6);
+    print(ws.len);
+}

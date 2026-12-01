@@ -176,7 +176,13 @@ static void gen_forin(Node *n, Buf *b, int indent) {
     ctx_init(&c, in);
     char *coll;
     char *snap = fresh("it");
-    if (managed(ct)) {
+    if (managed(ct) && own_borrowable(it)) {
+        /* nothing changes the variable while the loop runs: iterate it in place */
+        coll = gen_value(it, &c);
+        put_pre(&c, b, n->loc);
+        snap = coll;
+        own_note(it->loc, "borrows '%s' for the loop (never changed in this function)", it->sym->name);
+    } else if (managed(ct)) {
         coll = gen_consume(it, &c);
         put_pre(&c, b, n->loc);
         line_at(b, in, n->loc, "%s = %s;", cdecl(ct, snap), coll);

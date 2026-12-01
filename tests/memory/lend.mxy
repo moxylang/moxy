@@ -1,0 +1,58 @@
+// arguments are lent to calls; one read from a place the callee can change (a ref
+// struct field, a global, a local whose address the callee has) is retained for the
+// call, so the callee can't free it while it still reads it
+ref struct Box {
+    string[] items;
+    string name;
+}
+
+string[] shared = ["g1", "g2"];
+
+void replace(string[] xs, Box b) {
+    b.items = ["z"];
+    print(xs.len, xs[0]);
+}
+
+void reset(string s) {
+    shared = ["fresh"];
+    print(s);
+}
+
+void overwrite(string s, string *out) {
+    *out = "new";
+    print(s, *out);
+}
+
+// writes only through its pointer: lending it a local's address changes that local
+void fill(string *out, string add) {
+    *out = *out + add;
+}
+
+// reads only, so nothing is retained for it
+int count(string[] xs, Box b) { return (int)xs.len + (int)b.items.len; }
+
+impl Box {
+    void rename(string s) {
+        self.name = "renamed";
+        print(s);
+    }
+}
+
+void main() {
+    Box box = Box{ .items = ["a", "b"], .name = "box" };
+    replace(box.items, box);
+    print(box.items[0]);
+
+    reset(shared[1]);
+
+    string local = "old";
+    overwrite(local, &local);
+
+    string acc = "x";
+    fill(&acc, "y");
+    print(acc);
+
+    print(count(box.items, box));
+    box.rename(box.name);
+    print(box.name);
+}

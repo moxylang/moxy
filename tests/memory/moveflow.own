@@ -1,0 +1,9 @@
+moveflow.mxy:21:28: hands the value of ? on (no retain, no release)
+moveflow.mxy:22:18: moves 'v' (last use; its release is dropped)
+moveflow.mxy:24:15: moves 'out' (last use; its release is dropped)
+moveflow.mxy:32:16: moves 'a' (last use; the variable is cleared)
+moveflow.mxy:37:20: moves 'b' (last use; the variable is cleared)
+moveflow.mxy:51:22: moves 'extra' (last use; the variable is cleared)
+moveflow.mxy:65:18: moves 's' (last use; the variable is cleared)
+moveflow.mxy:82:19: moves 's' (last use; its release is dropped)
+!moves 'name'

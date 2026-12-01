@@ -1,0 +1,63 @@
+#include "index.mxy"
+
+/* A field read right before the same field is overwritten:
+
+       Node? nxt = cur.next;
+       cur.next = prev;
+
+   The read's reference would be retained only for the store to release the field's
+   old value a moment later. The read takes the field instead (mxy_take, leaving it
+   NULL for the store). Nothing may run in between that could read the field: the
+   store's value must be a plain variable or constant, and the first statement must
+   not change anything the field's place is reached through. */
+
+Node *own_field_take;
+
+/* reached without running code: variables and fields */
+static int take_place(Node *n) {
+    if (n->kind == N_IDENT) return n->sym && n->sym->kind == S_VAR;
+    if (n->kind == N_UNWRAP) return n->op == 1 && take_place(n->a);
+    if (n->kind == N_MEMBER) return !(n->flags & (F_WEAK | F_UNOWNED)) && take_place(n->a);
+    return 0;
+}
+
+static int take_same(Node *a, Node *b) {
+    if (a->kind != b->kind) return 0;
+    if (a->kind == N_IDENT) return a->sym == b->sym;
+    if (a->kind == N_UNWRAP) return take_same(a->a, b->a);
+    return a->op == b->op && str_eq(a->name, b->name) && take_same(a->a, b->a);
+}
+
+/* a value computed without running code */
+static int take_plain(Node *n) {
+    switch (n->kind) {
+    case N_IDENT: case N_NULL: case N_INT: case N_FLOAT: case N_CHAR: case N_BOOL:
+        return 1;
+    case N_STR:
+        return n->op != 1;
+    case N_CONV: case N_CAST:
+        return take_plain(n->a);
+    case N_UNWRAP:
+        return n->op == 1 && take_plain(n->a);
+    default:
+        return 0;
+    }
+}
+
+/* the field s reads that the statement after it overwrites, or NULL */
+Node *field_overwritten(Node *s, Node *next) {
+    Node *src = NULL;
+    Sym *set = NULL;
+    if (s->kind == N_DECLS && s->list.len == 1 && s->list.items[0]->kind == N_VAR) {
+        src = s->list.items[0]->a;
+        set = s->list.items[0]->sym;
+    } else if (s->kind == N_EXPR && s->a->kind == N_ASSIGN && s->a->op == P_ASSIGN && s->a->a->kind == N_IDENT) {
+        src = s->a->b;
+        set = s->a->a->sym;
+    }
+    if (!src || src->kind != N_MEMBER || !take_place(src) || !set || own_count(src, set)) return NULL;
+    if (next->kind != N_EXPR || next->a->kind != N_ASSIGN || next->a->op != P_ASSIGN) return NULL;
+    Node *target = next->a->a;
+    if (target->kind != N_MEMBER || !take_same(target, src) || !take_plain(next->a->b)) return NULL;
+    return managed(src->type) ? src : NULL;
+}

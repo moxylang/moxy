@@ -110,6 +110,15 @@ Functions are generated first and type definitions last, so every type a functio
 - `return` releases all scopes, moving out a returned local;
 - `break` and `continue` release only the scopes they leave.
 
+**Ownership inference** (`src/own`, `move.mxy`, `reuse.mxy`; see [memory.md](memory.md#what-the-compiler-removes)):
+
+- `own/effect.mxy` runs once per program, before any function is generated: one walk per function records what it writes outside its own locals (nothing, only through its pointer parameters, or anything) and whom it calls, and the levels spread backwards along calls to a fixed point (`Sym.heapwrite`). A call to a writing callee retains arguments read from places it could change (`lend` in `call.mxy`).
+- `own/infer.mxy` runs per function (`gen_function`, `gen_lambda`): it collects the owned candidates (locals, parameters, loop and arm bindings; not ones whose address is taken or that a `defer` reads; nothing in a function with `goto`), and `own/live.mxy` runs a backward liveness pass over the statements for each one, marking reads after which the value is dead (`F_MOVE`) and, of those, the ones that run whenever the variable's scope is entered with nothing after them mentioning it (`F_MOVEFREE`). `own/occur.mxy` counts reads and checks positions.
+- `move.mxy` carries the marks into code: reading an `F_MOVE` identifier offers its variable; `consume`, a push or a map or list set claims the offer by its C text and either drops the variable's release (`Cleanup.moved`) or reads it through `mxy_take`. A read that's only borrowed is never claimed. `own_take` also treats string literals as owned and hands a statement's temporaries to their consumer (`own_steal`) when no `?` can leave first. `own_borrowable` lets `for`-in and `match` read a variable in place.
+- `take.mxy` spots a field read whose next statement overwrites the field, and the read takes the field instead.
+- `reuse.mxy` turns `x = T{...}` and `xs = [...]` on a local into `mxy_obj_reuse` and `mxy_list_refill`.
+- `own_note` records each decision when `GenOptions.explain` is set; `moxy emit --explain-ownership` prints them, and test files with an `.own` file check them.
+
 **Integer arithmetic** (`arith.mxy`): signed `+ - *`, all integer `/ %`, compound assignments and `++`/`--` become `MXY_ADD(a, b, loc)`-style macros from `runtime/arith.h`, which check in unoptimized builds and are the plain operators otherwise. Constant expressions (static initializers, `case`, `sizeof`, `_Static_assert`) and bounded `for` steps stay plain.
 
 **Optionals** (`opt.mxy`): a `T?` for a `ref struct`, closure or pointer is the pointer itself; any other `T?` is a `struct mxy_opt_T { bool some; T val; }`. `??`, `?.`, `?` and `!` on a tagged optional are lowered into the statement's prelude (a temporary, a test, then the value); `?` releases the statement's temporaries and every scope, running `defer`s, as `return` does. `x!` on a pointer optional is `mxy_unwrap(x, loc, name)`, which panics on `NULL`.
@@ -138,16 +147,16 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 
 | File | Contents |
 |---|---|
-| `core.h` | atomic reference counts, panics, the release worklist (`mxy_drop_deep`), `MXY_DEBUG` and the current statement for fault reports (`MXY_HERE`), `mxy_buf`, value witnesses |
+| `core.h` | atomic reference counts, panics, the release worklist (`mxy_drop_deep`), `MXY_DEBUG` and the current statement for fault reports (`MXY_HERE`), `mxy_buf`, value witnesses, `mxy_take` (a move that leaves `NULL`) |
 | `win.h` | Windows only: declarations of the few Win32 functions the runtime calls, matching the SDK's so `<windows.h>` can still be included, without its macros |
 | `arith.h` | checked integer arithmetic (`MXY_ADD`, `MXY_SET`, ...), plain operators when optimized; `wrapping_` and `saturating_` methods |
 | `str.h` | strings: header `{rc, len}` before the bytes; literals have rc −1 (immortal) |
 | `fmt.h` | printing and value witnesses for builtin types; `MXY_FMT_ANY` uses `_Generic` for C values of unknown type |
-| `list.h` | copy-on-write lists, bounds checks, sort, `slice()` copies; a count of the slices viewing each list, so copying a viewed list copies its storage. Generated code uses the per-element-type operations above for the hot paths; these type-erased versions serve the rest and C callers |
+| `list.h` | copy-on-write lists, bounds checks, sort, `slice()` copies; a count of the slices viewing each list, so copying (or moving, `mxy_list_moved`) a viewed list copies its storage; `mxy_list_refill` for reuse in place. Generated code uses the per-element-type operations above for the hot paths; these type-erased versions serve the rest and C callers |
 | `slice.h` | `T[..]` views (data pointer, length, element witness, retained owner list or NULL), range checks, string ranges |
 | `map.h` | insertion-ordered hash maps (an entry array plus an open-addressing index); `mxy_map_add` and `mxy_map_missing` are shared with the specialized operations |
 | `leak.h` | the debug-build leak report: live counts per allocation site (`MXY_SITE`), printed by `mxy_leaks` when `main` returns |
-| `obj.h` | ref objects: a 16-byte header (count word, pointer to a static `mxy_type` descriptor); `weak` and `unowned` fields |
+| `obj.h` | ref objects: a 16-byte header (count word, pointer to a static `mxy_type` descriptor); `weak` and `unowned` fields; `mxy_obj_reuse` |
 | `fn.h` | closures |
 | `dyn.h` | `dyn` values: a reference-counted box holding a copy of the value, and the vtable head (drop, format, name, size) every vtable starts with |
 | `thread.h` | threads, locks, condition variables and per-thread parkers: pthreads, or Win32 threads, SRW locks and condition variables |
@@ -169,7 +178,7 @@ The runtime is C, embedded into every generated program (`scripts/genembed.sh` t
 | `doc/` | `moxy doc`: `docs.mxy` finds `///` and `/** */` blocks in the source text (the lexer drops comments), `collect.mxy` walks the parsed top-level declarations and attaches the block that ends on the line above each one, `spell.mxy` prints type syntax, `md.mxy` and `html.mxy` render |
 | `cache/` | incremental builds: `hash.mxy` (FNV-1a), `manifest.mxy` (key plus per-file hashes, one text file per step), `deps.mxy` (parses `cc -MMD` rules), `step.mxy` (`cc_cached`); `project.mxy` and `test.mxy` consult them |
 | `compile.mxy` (also) | `source_files` lists the `.mxy` files of the last compile for the cache; `source_dirs` lists the directory of every loaded `.mxy` file; builds pass them as `-I` so C headers next to sources resolve |
-| `test.mxy` | finds tests, compiles each in-process, runs it, and compares against `.out`, `.code`, `.stderr`, `.err` or `.warn` files; a program that reports leaked objects fails |
+| `test.mxy` | finds tests, compiles each in-process, runs it, and compares against `.out`, `.code`, `.stderr`, `.err`, `.warn` or `.own` (ownership decisions) files; a program that reports leaked objects fails |
 | `compile.mxy` | the pipeline in one call; errors jump back with `longjmp` instead of exiting, so one bad file doesn't stop a test run |
 | `fix/` | `moxy fix`: each pass parses and checks the file, rules turn proven-equivalent patterns into text edits (statements carry their token range, `Node.start`/`stop`), and passes repeat until nothing changes; `diff.mxy` prints the unified diff. A test `x.mxy` with `x.fix` checks the diff, then runs the fixed program against the same `.out` |
 | `fast.mxy` | debug builds on POSIX hosts: the compiler runs without a shell (`spawn.mxy`, over `sys_spawnp`), the macOS `xcrun` shims are resolved once (`xcrun.mxy`), and the runtime prefix of the generated C is compiled into a precompiled header kept under `cache_root()` (`pch.mxy`, `cache/root.mxy`). Release builds, `--target` and Windows compilers keep `cc.mxy`'s shell command |

@@ -1,0 +1,69 @@
+// loops and matches over a value nothing can change read it in place, without
+// holding a reference of their own
+enum Shape {
+    Circle(double r),
+    Label(string text)
+}
+
+ref struct Log {
+    string[] lines;
+}
+
+// a parameter of a function that writes nothing outside itself
+long total(int[] xs) {
+    long t = 0;
+    for x in xs { t += x; }
+    return t;
+}
+
+string describe(Shape s) {
+    match s {
+        Circle(r) => return "circle \(r)",
+        Label(text) => return "label \(text)",
+    }
+}
+
+// writes through a ref struct: the loop holds a reference to its parameter
+void record(string[] names, Log log) {
+    for x in names { log.lines.push(x); }
+}
+
+// writes through a slice that may view the list it loops over: the loop reads a copy
+void bump(int[] vals, int[..] view) {
+    int seen = 0;
+    for x in vals {
+        view[2] = 100;
+        seen += x;
+    }
+    print(seen);
+}
+
+void main() {
+    int[] xs = [1, 2, 3];
+    long t = 0;
+    for x in xs { t += x; }
+    print(t, total(xs));
+
+    // changed inside the loop: the loop reads the list as it was
+    int[] ys = [4, 5];
+    for y in ys {
+        if (y == 4) ys.push(6);
+    }
+    print(ys.len);
+
+    print(describe(Shape::Label("hi")));
+    Shape sh = Shape::Circle(2.0);
+    match sh {
+        Circle(r) => print("r \(r)"),
+        _ => {},
+    }
+
+    Log log = Log{};
+    record(["a", "b"], log);
+    print(log.lines.join(","));
+
+    int[] zs = [1, 2, 3];
+    int[..] v = zs[0..3];
+    bump(zs, v);
+    print(zs[2]);
+}
