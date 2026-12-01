@@ -55,7 +55,7 @@ GOOSE_OBJS  = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/obj/goose/%.o) $(YAML_SRC:$(GOOS
 HGOOSE_LIB  = $(BUILD)/host/libgoose.a
 HGOOSE_OBJS = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o) $(YAML_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o)
 
-.PHONY: all clean install uninstall test check-goose sanitize verify seed bench playground playground-test windows
+.PHONY: all clean install uninstall test check-goose sanitize verify seed bench playground playground-test windows fuzz
 
 all: check-goose $(BIN)
 
@@ -135,6 +135,26 @@ test: all
 	  grep -qE "(void|int) main" $$f || continue; \
 	  ./$(BIN) run $$f > /dev/null || exit 1; \
 	done; echo "  examples ok"
+
+# fuzzing (tools/fuzz): the pipeline in process under libFuzzer with ASan and UBSan,
+# then mutated programs through build/moxy with the generated C checked by $(CC).
+# `make fuzz` is the short run CI does; FUZZTIME sets the seconds per part.
+# Long runs: docs/book/architecture.md#fuzzing
+FUZZCC   ?= $(firstword $(wildcard /opt/homebrew/opt/llvm/bin/clang /usr/local/opt/llvm/bin/clang) clang)
+FUZZTIME ?= 60
+FZ       = $(BUILD)/fuzz
+
+$(FZ)/fuzz.c: $(BIN) $(SRC) tools/fuzz/main.mxy
+	@mkdir -p $(dir $@)
+	./$(BIN) emit -Isrc tools/fuzz/main.mxy > $@.tmp && mv $@.tmp $@
+
+$(FZ)/moxyfuzz: $(FZ)/fuzz.c
+	$(FUZZCC) -O1 -g -std=c11 -w -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined $< -lm -o $@
+
+fuzz: $(FZ)/moxyfuzz
+	sh tools/fuzz/run.sh parse $(FUZZTIME)
+	sh tools/fuzz/run.sh emit $(FUZZTIME)
+	bun tools/fuzz/oracle.ts --time $(FUZZTIME) --out $(FZ)/findings
 
 # moxy.exe for Windows, cross-built with MinGW from the same generated C as
 # build/moxy. goose builds unchanged with compat/win force-included.

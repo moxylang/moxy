@@ -25,6 +25,8 @@ make sanitize && ./build/asan/moxy test --sanitize tests   # if you touched runt
 ./build/moxy fmt --check tests examples std tools
 ```
 
+If you touched the lexer, parser, checker or code generation, a few minutes of fuzzing is worth it (`make fuzz`; it needs bun and a clang with libFuzzer). [Fuzzing](docs/book/architecture.md#fuzzing) covers longer runs and turning a finding into a test.
+
 [Compiler internals](docs/api/index.md) maps the source tree, and [Architecture](docs/book/architecture.md) explains the pipeline.
 
 ## Two rules about the compiler's own source
