@@ -207,6 +207,11 @@ static void parse_top_one(NodeList *out, const char *ns) {
         add_decl(out, u, ns, start);
         return;
     }
+    if (test_ahead(ns)) {
+        Node *fn = parse_test();
+        if (fn) add_decl(out, fn, ns, start);
+        return;
+    }
     if (t->kind == K_STATIC_ASSERT) {
         add_decl(out, parse_stmt(), ns, start);
         return;
@@ -259,6 +264,8 @@ Node *parse_program(TokenVec toks) {
     P.toks = toks.items;
     P.len = toks.len;
     conds.len = 0;
+    ast_tests.len = 0;
+    strmap_free(&ast_test_refs);
     types_reset();
     types_prescan();
     decor_prescan();

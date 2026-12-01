@@ -66,7 +66,7 @@ static int prepare_binary(const FileArgs *a, const char *out, const char *cpath,
     stage_time(NULL);
     char *dir = path_dir(a->file);
     load_add_include_dir(dir);
-    CompileOpts co = {a->lines, 0, cpath, 0, cycles_for(dir)};
+    CompileOpts co = {a->lines, 0, cpath, 0, cycles_for(dir), 0};
     int threads = 0, has_main = 0;
     char *c = compile_to_c(a->file, &co, &threads, &has_main);
     if (!c) return 1;
@@ -102,7 +102,7 @@ int cmd_emit(int argc, char **argv) {
         return 1;
     }
     load_add_include_dir(path_dir(a.file));
-    CompileOpts co = {a.lines, 0, a.output ? a.output : "moxy.c", a.explain, cycles_for(path_dir(a.file))};
+    CompileOpts co = {a.lines, 0, a.output ? a.output : "moxy.c", a.explain, cycles_for(path_dir(a.file)), 0};
     char *c = compile_to_c(a.file, &co, NULL, NULL);
     if (!c) return 1;
     if (a.explain) fputs(own_report(), stderr);

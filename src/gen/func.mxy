@@ -35,6 +35,9 @@ static const char *storage(Node *fn) {
     int nr = (fn->flags & F_NORETURN) != 0;
     if (fn == prog.main) return "static ";
     if (fn->flags & F_INLINE) return nr ? "static inline _Noreturn " : "static inline ";
+    /* only test blocks call it, and they are not in this build */
+    if ((fn->flags & F_STATIC) && fn->name && strmap_get(&ast_test_refs, fn->name))
+        return nr ? "__attribute__((unused)) static _Noreturn " : "__attribute__((unused)) static ";
     if (fn->flags & F_STATIC) return nr ? "static _Noreturn " : "static ";
     return nr ? "_Noreturn " : "";
 }
@@ -405,14 +408,37 @@ static const char *gen_drop_globals(Buf *b) {
     return "__mxy_drop_globals";
 }
 
+/* `prog --moxy-test N` runs test block N and the leak report, nothing else; without
+   those arguments the program's own main runs as usual. Keep 77 in step with
+   test/blocks.mxy */
+static void gen_test_runner(Buf *b, const char *drop) {
+    if (!ast_tests.len) return;
+    buf_put(b, "    if (argc == 3 && strcmp(argv[1], \"--moxy-test\") == 0) {\n        mxy_argc = 1;\n");
+    buf_put(b, "        switch (atoi(argv[2])) {\n");
+    for (int i = 0; i < ast_tests.len; i++) {
+        Node *fn = ast_tests.items[i].fn;
+        if (fn->cond) buf_fmt(b, "#if %s\n", fn->cond);
+        buf_fmt(b, "        case %d: %s(); break;\n", i, fn->sym->cname);
+        /* a block under a false #if: exit status 77 tells moxy test it was left out */
+        if (fn->cond) buf_fmt(b, "#else\n        case %d: return 77;\n#endif\n", i);
+    }
+    buf_put(b, "        default: return 2;\n        }\n");
+    buf_fmt(b, "        mxy_leaks(%s);\n        return 0;\n    }\n", drop ? drop : "NULL");
+}
+
 void gen_main_wrapper(void) {
     Node *m = prog.main;
-    if (!m) return;
-    Type *ft = type_unqual(m->sym->type);
-    int returns_int = type_unqual(ft->base)->kind != TY_VOID;
+    if (!m && !ast_tests.len) return;
     Buf *b = &glue;
     const char *drop = gen_drop_globals(b);
     buf_put(b, "int main(int argc, char **argv) {\n    mxy_catch_faults();\n    mxy_argc = argc;\n    mxy_argv = argv;\n");
+    gen_test_runner(b, drop);
+    if (!m) {
+        buf_put(b, "    return 0;\n}\n");
+        return;
+    }
+    Type *ft = type_unqual(m->sym->type);
+    int returns_int = type_unqual(ft->base)->kind != TY_VOID;
     const char *code = returns_int ? "int code = " : "";
     if (ft->params.len == 2) {
         buf_fmt(b, "    %s__mxy_main(argc, argv);\n", code);

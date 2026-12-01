@@ -1,0 +1,6 @@
+// a test block's name is a plain string
+int n = 1;
+
+test "case \(n)" {
+    assert(n == 1);
+}

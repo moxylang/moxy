@@ -2,6 +2,10 @@
 
 #include <string.h>
 
+TestBlockList ast_tests;
+int ast_tests_file = -1;
+StrMap ast_test_refs;
+
 Node *node_new(NodeKind kind, Loc loc) {
     Node *n = xcalloc(1, sizeof(Node));
     n->kind = kind;

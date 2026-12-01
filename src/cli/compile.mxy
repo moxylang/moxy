@@ -42,6 +42,7 @@ static char *compile_inner(const char *path, const CompileOpts *o, int *uses_thr
     first_file = diag_file_count();
     diag_reset();
     load_reset();
+    ast_tests_file = o->tests ? first_file : -1;
     TokenVec toks = load_program(path);
     diag_check();
     Node *root = parse_program(toks);
@@ -54,9 +55,12 @@ static char *compile_inner(const char *path, const CompileOpts *o, int *uses_thr
     return c;
 }
 
+/* test blocks are checked too, so editors see their errors */
 static int check_file_inner(const char *path, int lint) {
+    int first = diag_file_count();
     diag_reset();
     load_reset();
+    ast_tests_file = first;
     TokenVec toks = load_program(path);
     if (diag_errors()) return diag_errors();
     Node *root = parse_program(toks);

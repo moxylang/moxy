@@ -36,3 +36,9 @@ void locked(Account a) {
 void lock() {
     take(mu);
 }
+
+test "adds" {
+    assert(add(1, 2) == 3);
+}
+
+int test(int test) { return test * 2; }

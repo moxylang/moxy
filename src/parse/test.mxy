@@ -1,0 +1,35 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* `test` is a keyword only at file scope, before a string literal and a block, so C
+   code with a function or variable named test still parses */
+int test_ahead(const char *ns) {
+    return !*ns && at_word("test") && !types_has("test") && peek_at(1)->kind == T_STR && peek_at(2)->kind == P_LBRACE;
+}
+
+/* test "name" { ... } becomes `static void __mxy_testN(void)` when its file's tests are
+   kept, and nothing otherwise; the block is parsed either way so syntax errors show */
+Node *parse_test(void) {
+    Token *kw = next();
+    Token *name = next();
+    for (const char *p = name->text; *p; p++) {
+        if (p[0] == '\\' && p[1] == '(') fail(name->loc, "a test name is a plain string, without interpolation");
+        if (p[0] == '\\' && p[1]) p++;
+    }
+    int from = P.pos;
+    Node *body = parse_block();
+    if (ast_tests_file < 0 || kw->loc.file != ast_tests_file) {
+        for (int i = from; i < P.pos; i++)
+            if (P.toks[i].kind == T_IDENT) strmap_put(&ast_test_refs, P.toks[i].text, (void *)1);
+        return NULL;
+    }
+    Node *fn = mk(N_FUNC, kw->loc);
+    fn->name = xfmt("__mxy_test%d", ast_tests.len);
+    fn->tref = name_ref("void", kw->loc);
+    fn->flags = F_STATIC;
+    fn->a = body;
+    TestBlock tb = {fn, xstrdup(name->text)};
+    vec_push(ast_tests, tb);
+    return fn;
+}

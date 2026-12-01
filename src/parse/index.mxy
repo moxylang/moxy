@@ -132,6 +132,10 @@ TypeParamList generic_fn_take(void);
 void generics_prescan(void);
 int targs_close(int open);
 
+/* test.mxy */
+int test_ahead(const char *ns);
+Node *parse_test(void);
+
 /* impl.mxy */
 int is_iface_name(const char *name);
 void ifaces_prescan(void);
@@ -156,3 +160,4 @@ Node *parse_interface(void);
 #include "chan.mxy"
 #include "decor.mxy"
 #include "select.mxy"
+#include "test.mxy"

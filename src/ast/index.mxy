@@ -254,5 +254,24 @@ Node *node_clone(Node *n);
 Node *node_copy(Node *n);
 TypeRef *tref_copy(TypeRef *t);
 
+/* `test "name" { ... }`: the parser keeps the blocks of one file (moxy test and moxy
+   check set ast_tests_file to the root file) as static void functions and drops every
+   other one, so builds never see them */
+typedef struct {
+    Node *fn;
+    char *name; /* the literal's text, escapes kept */
+} TestBlock;
+
+typedef struct {
+    TestBlock *items;
+    int len;
+    int cap;
+} TestBlockList;
+
+extern TestBlockList ast_tests;
+extern int ast_tests_file; /* -1: drop them all */
+/* the names dropped blocks mention: a static function only tests call is not unused */
+extern StrMap ast_test_refs;
+
 #include "ast.mxy"
 #include "copy.mxy"

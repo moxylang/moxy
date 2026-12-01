@@ -16,6 +16,7 @@ typedef struct {
     const char *c_name;
     int explain; /* record ownership decisions (own_report) */
     int cycles;  /* the cycle collector (runtime/cycle.h) */
+    int tests;   /* keep the root file's test blocks (ast_tests) and generate their runner */
 } CompileOpts;
 
 /* --cycles was given (main strips it from the arguments) */
