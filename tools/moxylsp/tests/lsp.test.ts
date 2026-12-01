@@ -378,7 +378,10 @@ try {
   // ---- shutdown ----
   const sd = await request("shutdown", null);
   eq(sd.result, null, "shutdown");
-  notify("exit", null);
+  // the server may already have closed its end after shutdown; a closed pipe here is fine
+  try {
+    notify("exit", null);
+  } catch {}
 } finally {
   proc.kill();
   rmSync(dir, { recursive: true, force: true });
