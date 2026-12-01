@@ -1,0 +1,126 @@
+// std/netdns.mxy — looking up host names (part of std/net; include std/net.mxy)
+//
+//     IpAddr[] ips = net_resolve("example.com")?;
+//     SockAddr[] to = net_resolve_addr("example.com:80")?;
+//
+// Numeric addresses come back as they are, and "localhost" is 127.0.0.1 and
+// ::1 without asking anyone. Other names go to getaddrinfo, which blocks: a
+// task on the pool runs it on a short-lived thread of its own and parks
+// meanwhile, so the worker isn't held.
+
+// a getaddrinfo call handed to another thread; whichever side finishes last frees it
+struct StdDnsJob {
+    int refs;
+    int done;
+    int status;
+    int count;
+    void *waker;
+    char *host;
+    unsigned char *addrs; // count entries of 17 bytes: 1 if IPv6, then the address
+}
+
+void std_dns_query(StdDnsJob *j) {
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *res = null;
+    j->status = getaddrinfo(j->host, null, &hints, &res);
+    if (j->status != 0) { return; }
+    int n = 0;
+    for (struct addrinfo *p = res; p != null; p = p->ai_next) { n++; }
+    j->addrs = (unsigned char *)malloc((size_t)(n > 0 ? n : 1) * 17);
+    int k = 0;
+    for (struct addrinfo *q = res; q != null; q = q->ai_next) {
+        if (q->ai_family != AF_INET && q->ai_family != AF_INET6) { continue; }
+        SockAddr a = std_sa_read(q->ai_addr);
+        unsigned char *slot = j->addrs + k * 17;
+        slot[0] = a.ip.v6 ? 1 : 0;
+        std_ip_bytes(a.ip, slot + 1);
+        k++;
+    }
+    j->count = k;
+    freeaddrinfo(res);
+}
+
+void std_dns_free(StdDnsJob *j) {
+    if (__atomic_sub_fetch(&j->refs, 1, __ATOMIC_ACQ_REL) != 0) { return; }
+    free(j->host);
+    free(j->addrs);
+    free(j);
+}
+
+#ifdef MXY_THREADS
+void std_dns_run(void *arg) {
+    StdDnsJob *j = (StdDnsJob *)arg;
+    std_dns_query(j);
+    mxy_io_fire(j->waker, &j->done);
+    std_dns_free(j);
+}
+#endif
+
+NetError std_dns_error(int status, string host) {
+    if (status == EAI_NONAME || status == EAI_AGAIN) { return NetError::NotFound(host); }
+#ifdef _WIN32
+    return NetError::Os(status, "getaddrinfo failed");
+#else
+    return NetError::Os(status, string(gai_strerror(status)));
+#endif
+}
+
+Result<IpAddr[], NetError> std_dns_lookup(string host) {
+    std_net_init();
+    StdDnsJob *j = (StdDnsJob *)calloc(1, sizeof(StdDnsJob));
+    j->refs = 1;
+    j->host = (char *)malloc((size_t)host.len + 1);
+    memcpy(j->host, (const char *)host, (size_t)host.len + 1);
+    defer std_dns_free(j);
+    bool queried = false;
+#ifdef MXY_THREADS
+    if (mxy_io_parks()) {
+        j->waker = mxy_io_waker();
+        j->refs = 2;
+        if (mxy_io_thread(std_dns_run, j)) {
+            if (mxy_io_park(&j->done, -1) < 0) { return Err(NetError::Cancelled); }
+            queried = true;
+        } else {
+            j->refs = 1;
+        }
+    }
+    if (!queried) {
+        mxy_io_block(true);
+        std_dns_query(j);
+        mxy_io_block(false);
+        queried = true;
+    }
+#endif
+    if (!queried) { std_dns_query(j); }
+    if (j->status != 0) { return Err(std_dns_error(j->status, host)); }
+    IpAddr[] out = [];
+    for (int i = 0; i < j->count; i++) {
+        unsigned char *slot = j->addrs + i * 17;
+        IpAddr ip = std_ip_from(slot[0] != 0, slot + 1);
+        if (!out.contains(ip)) { out.push(ip); }
+    }
+    if (out.len == 0) { return Err(NetError::NotFound(host)); }
+    return Ok(out);
+}
+
+// the addresses of a host name or a numeric address
+Result<IpAddr[], NetError> net_resolve(string host) {
+    if (host.len == 0) { return Err(NetError::Invalid("empty host name")); }
+    if (host == "localhost") { return Ok([IpAddr::localhost(), IpAddr::v6_localhost()]); }
+    Result<IpAddr, NetError> numeric = IpAddr::parse(host);
+    if (numeric.is_ok()) { return Ok([numeric.unwrap()]); }
+    return std_dns_lookup(host);
+}
+
+// the socket addresses of "host:port" (or "[v6]:port")
+Result<SockAddr[], NetError> net_resolve_addr(string hostport) {
+    int port = std_net_port(hostport);
+    if (port < 0) { return Err(NetError::Invalid("no valid port in \(hostport)")); }
+    IpAddr[] ips = net_resolve(std_net_host(hostport))?;
+    SockAddr[] out = [];
+    for ip in ips { out.push(SockAddr{ .ip = ip, .port = port }); }
+    return Ok(out);
+}

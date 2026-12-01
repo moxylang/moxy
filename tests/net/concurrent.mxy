@@ -1,0 +1,79 @@
+// std/net inside futures: a server task and 100 client tasks at once on a
+// pool of 4 workers. Waiting on sockets parks the tasks, so the process
+// keeps about as many threads as the pool has (no stand-in per blocked task)
+#include "std/net.mxy"
+#include <stdlib.h>
+#include <string.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
+
+// the process's OS threads, or -1 where this test can't count them
+int os_threads() {
+#ifdef __APPLE__
+    thread_act_array_t list;
+    mach_msg_type_number_t n = 0;
+    if (task_threads(mach_task_self(), &list, &n) != KERN_SUCCESS) { return -1; }
+    vm_deallocate(mach_task_self(), (vm_address_t)list, n * sizeof(thread_act_t));
+    return (int)n;
+#elif defined(__linux__)
+    FILE *f = fopen("/proc/self/status", "r");
+    if (!f) { return -1; }
+    char line[256];
+    int n = -1;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "Threads:", 8) == 0) { n = atoi(line + 8); }
+    }
+    fclose(f);
+    return n;
+#else
+    return -1;
+#endif
+}
+
+Future<int> handle(TcpStream c) {
+    Result<string, NetError> got = c.read(100);
+    if (got.is_err()) { return 0; }
+    if (c.write_all("echo:" + got.unwrap()).is_err()) { return 0; }
+    c.close();
+    return 1;
+}
+
+Future<int> serve(TcpListener l, int n) {
+    Future<int>[] handlers = [];
+    for i in 0..n {
+        Result<TcpStream, NetError> c = l.accept();
+        if (c.is_err()) { return -1; }
+        handlers.push(handle(c.unwrap()));
+    }
+    int served = 0;
+    for h in handlers { served += await h; }
+    return served;
+}
+
+Future<string> client(int port, int i) {
+    TcpStream s = TcpStream::connect("127.0.0.1:\(port)").unwrap();
+    s.write_all("\(i)").unwrap();
+    return s.read_all().unwrap();
+}
+
+void main() {
+#ifndef _WIN32
+    setenv("MOXY_THREADS", "4", 1);
+#endif
+    TcpListener l = TcpListener::bind("127.0.0.1:0").unwrap();
+    int port = l.local_addr().port;
+    Future<int> server = serve(l, 100);
+    Future<string>[] clients = [];
+    for i in 0..100 { clients.push(client(port, i)); }
+    int ok = 0;
+    for i in 0..100 {
+        if (await clients[i] == "echo:\(i)") { ok++; }
+    }
+    print("replies", ok);
+    print("served", await server);
+    int threads = os_threads();
+    // 4 workers, main, the poller and the timer thread
+    print("threads near the pool size", threads < 0 || threads <= 8);
+    if (threads > 8) { print("threads:", threads); }
+}

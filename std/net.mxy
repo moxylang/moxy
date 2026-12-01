@@ -1,0 +1,23 @@
+// std/net.mxy — TCP, UDP and name lookup
+//
+// This file is the front door: it includes the parts, so one #include gives
+// all of them.
+//
+//   std/netsys.mxy    the platform's sockets (Winsock on Windows)
+//   std/neterror.mxy  NetError
+//   std/netaddr.mxy   IpAddr, SockAddr
+//   std/netpoll.mxy   waiting: tasks park on kqueue, epoll or WSAPoll instead of blocking a worker
+//   std/netdns.mxy    net_resolve, net_resolve_addr
+//   std/nettcp.mxy    TcpListener, TcpStream
+//   std/netudp.mxy    UdpSocket, Datagram
+//
+// Every operation returns Result<T, NetError>. Inside a Future, waiting on a
+// socket parks the task and frees its worker; dropping the future cancels
+// the wait (NetError::Cancelled).
+#include "std/netsys.mxy"
+#include "std/neterror.mxy"
+#include "std/netaddr.mxy"
+#include "std/netpoll.mxy"
+#include "std/netdns.mxy"
+#include "std/nettcp.mxy"
+#include "std/netudp.mxy"

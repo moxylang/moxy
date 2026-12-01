@@ -1,0 +1,33 @@
+// std/net: dropping a future cancels a task parked on a socket, and a
+// timeout ends a parked read
+#include "std/net.mxy"
+
+ref struct Seen { string what; }
+
+Future<void> wait_accept(TcpListener l, Seen seen) {
+    Result<TcpStream, NetError> r = l.accept();
+    seen.what = string(r);
+}
+
+Future<string> slow_read(TcpStream s) {
+    s.set_timeout(30, 0);
+    return string(s.read(10));
+}
+
+void main() {
+    TcpListener l = TcpListener::bind("127.0.0.1:0").unwrap();
+    Seen seen = Seen{ .what = "" };
+    Future<void> f = wait_accept(l, seen);
+    sleep_ms(30);
+    double t0 = monotonic_ms();
+    f = null; // cancels the task waiting in accept
+    while (seen.what == "" && monotonic_ms() - t0 < 5000) { sleep_ms(1); }
+    print(seen.what);
+    print("woke promptly", monotonic_ms() - t0 < 1000);
+
+    TcpStream c = TcpStream::connect("127.0.0.1:\(l.local_addr().port)").unwrap();
+    TcpStream s = l.accept().unwrap();
+    print(await slow_read(s));
+    c.write_all("late").unwrap();
+    print(s.read(10).unwrap());
+}

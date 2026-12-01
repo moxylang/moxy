@@ -1,0 +1,35 @@
+// std/net: refused connections, timeouts, closing, bad addresses
+#include "std/net.mxy"
+
+Future<string> reader(TcpStream s) { return string(s.read(10)); }
+
+void main() {
+    // a port that was just free: nothing listens there
+    TcpListener gone = TcpListener::bind("127.0.0.1:0").unwrap();
+    int port = gone.local_addr().port;
+    gone.close();
+    print(TcpStream::connect("127.0.0.1:\(port)"));
+
+    TcpListener l = TcpListener::bind("127.0.0.1:0").unwrap();
+    print(TcpListener::bind("127.0.0.1:\(l.local_addr().port)"));
+    print(l.accept_timeout(20));
+
+    TcpStream c = TcpStream::connect("127.0.0.1:\(l.local_addr().port)").unwrap();
+    TcpStream s = l.accept().unwrap();
+    s.set_timeout(20, 0);
+    print(s.read(10));
+
+    // closing a stream wakes a task parked on it
+    s.set_timeout(0, 0);
+    Future<string> r = reader(s);
+    sleep_ms(30);
+    s.close();
+    print(await r);
+    print(s.write("x"));
+    // the peer sees the end of the stream
+    print(c.read(10));
+
+    print(TcpStream::connect("127.0.0.1"));
+    print(TcpStream::connect("not an address:80").is_err());
+    print(TcpListener::bind("127.0.0.1:http"));
+}

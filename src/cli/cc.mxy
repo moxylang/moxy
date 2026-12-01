@@ -61,6 +61,8 @@ int cc_run(const CcOpts *o) {
            goes through libwinpthread, so link it in rather than ship its DLL */
         if (o->threads && !windows) buf_put(&cmd, " -lpthread");
         if (o->threads && windows && !zig) buf_put(&cmd, " -static");
+        /* std/net's Winsock; an import library adds nothing to programs that don't call it */
+        if (windows) buf_put(&cmd, " -lws2_32");
         buf_put(&cmd, " -lm");
     }
     if (getenv("MOXY_VERBOSE")) fprintf(stderr, "%s\n", buf_str(&cmd));

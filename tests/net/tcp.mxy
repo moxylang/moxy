@@ -1,0 +1,21 @@
+// std/net: a TCP echo over loopback, from main without futures
+#include "std/net.mxy"
+
+void main() {
+    TcpListener l = TcpListener::bind("127.0.0.1:0").unwrap();
+    SockAddr at = l.local_addr();
+    print(at.ip, at.port > 0);
+    TcpStream c = TcpStream::connect("127.0.0.1:\(at.port)").unwrap();
+    TcpStream s = l.accept().unwrap();
+    print(s.peer_addr().ip);
+    c.write_all("hello").unwrap();
+    print(s.read_exact(5).unwrap());
+    s.write_all("world\n").unwrap();
+    c.shutdown_write();
+    print(c.read(100).unwrap().trim());
+    print(s.read(100).unwrap().len);
+    c.close();
+    print(c.read(10));
+    l.close();
+    print(l.accept());
+}
