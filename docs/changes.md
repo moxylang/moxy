@@ -24,6 +24,18 @@
 - Slices: `T[..]` views of lists, C arrays and other slices (`xs[1..4]`, `xs[..]`), with copy-on-write writes through the view, `for`-in, and `len`, `to_list`, `contains`, `index_of` and in-place `sort`. String slices are strings.
 - Globals named `mxy_*` are a compile error (the prefix belongs to the runtime); before, they were silently dropped.
 
+- Optionals: `T?` for any type, flow-sensitive narrowing (`if (x != null)`, early returns, `&&`), `Some`/`None` in `match`, `?.`, `??` and `!` (which panics with a location). Reading a `weak` field gives `T?`.
+- A non-optional `ref struct` that may be null is a warning with a fix-it; it becomes an error in 0.5.
+- `Result<T, E>` with typed errors; `Result<T>` means `Result<T, string>`. Postfix `?` returns an `Err` (or `null`) early, converting the error through `Into` or `Format`, and runs `defer`s like `return`.
+- `checked_add`, `checked_sub` and `checked_mul` return `T?`. A built-in `Num` interface allows arithmetic on type parameters (`<T: Num>`).
+- Names starting with `mxy_` are reserved for the runtime: defining a function or global with one is a compile error.
+
+### Concurrency
+
+- Futures run on a work-stealing pool sized to the CPU count (`MOXY_THREADS` overrides) instead of one OS thread each.
+- `chan<T>` (buffered or unbuffered) with `send`, `recv` (returns `T?`), `close` and `for v in c`; `select` with send, receive, `timeout(ms)` and `default` arms.
+- Dropping the last handle to a `Future` cancels it; `cancelled()`, `await`, channel operations and `select` observe it. **Behavior change:** a future that is never awaited no longer keeps running after its handle goes away.
+
 ### Standard library
 
 - `std/hash` (wyhash, SipHash-1-3, FNV-1a, a `Hasher`), `std/rand` (seedable PRNG, unbiased ranges, shuffle, choice, OS entropy), `std/fmt` (fixed and precision formatting, separators, hex/bin/oct, padding), and a fuller `std/time` (`Duration`, `Instant`, dates and times, ISO 8601, unix timestamps).
@@ -41,6 +53,8 @@
 
 ### Tooling
 
+- `moxy fmt` handles continuation lines that start with an operator, cast chains on `&x`, `return []` and `for x in [..]`; the whole tree is formatted and CI checks it.
+- The debugger formatters show optionals as `Some(v)`/`None`.
 - The compiler compiles itself in about 60 ms again, and CI checks the budget.
 - docs/benchmarks.md: every benchmark in C, Moxy, Rust and Zig.
 - `moxy fix`: previews mechanical modernizations of C in `.mxy` files as a diff (goto cleanup to `defer`, realloc-grown arrays to `T[]`, `strcpy`/`sprintf` buffers to `string`, simple `printf` to `print`), applying them with `--write` only when the program provably behaves the same.

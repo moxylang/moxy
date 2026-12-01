@@ -23,8 +23,8 @@ Bugs that make a first impression worse than any missing feature. All of these w
 - [x] Failed `assert` messages show the asserted expression and its operand values (`assertion failed: x + 1 == 4 (left: 3, right: 4)`) with the location. Today it prints the whole source line.
 - [x] Self-compile back under 100 ms. `moxy emit src/main.mxy` takes 124 ms after methods, interfaces and reflection landed (the source grew from 16.8k to about 21k lines); per-line speed is unchanged, so this needs real profiling. Now 60 ms (lexer dispatch by first character, cached lookups, cheaper formatting); CI fails if it exceeds 2x the C lexer baseline.
 
-- [ ] `moxy fmt` breaks two patterns: a continuation line starting with a binary operator (`+tmv.tm_hour`) and a cast chain applied to `&x` (`(u64)(uintptr_t)&x` becomes `(uintptr_t) & x`). CI's formatting check fails until it is fixed.
-- [ ] Reserve the `mxy_` prefix for the runtime: user functions named `mxy_*` get no prototype today and can collide with runtime names. Make them a compile error like globals, and give the standard library its own private prefix.
+- [x] `moxy fmt` breaks two patterns: a continuation line starting with a binary operator (`+tmv.tm_hour`) and a cast chain applied to `&x` (`(u64)(uintptr_t)&x` becomes `(uintptr_t) & x`). CI's formatting check fails until it is fixed.
+- [x] Reserve the `mxy_` prefix for the runtime: user functions named `mxy_*` get no prototype today and can collide with runtime names. Make them a compile error like globals, and give the standard library its own private prefix.
 
 ## Phase 1: a language people can build libraries in
 
@@ -46,10 +46,10 @@ Generics and methods come first because the standard library, the memory work an
 
 ### Null and errors
 
-- [ ] Optionals: `T?` for `ref struct`, `weak` reads and pointers returned from C. The compiler requires a check (`if let`, `match`, `??`) before use.
-- [ ] Non-optional `ref struct` references by default once optionals land, with a migration warning period.
-- [ ] `Result<T, E>` with typed errors; `Result<T>` stays as `Result<T, string>`.
-- [ ] `?` to return an `Err` early, converting error types through an interface.
+- [x] Optionals: `T?` for `ref struct`, `weak` reads and pointers returned from C. The compiler requires a check (`if let`, `match`, `??`) before use. C pointers stay unchecked C, as the design decided; the optional `--strict-pointers` lint is not built.
+- [x] Non-optional `ref struct` references by default once optionals land, with a migration warning period. A warning with a fix-it (compiler and language server) in 0.4; it becomes an error in 0.5.
+- [x] `Result<T, E>` with typed errors; `Result<T>` stays as `Result<T, string>`.
+- [x] `?` to return an `Err` early, converting error types through an interface.
 
 ### Data
 
@@ -120,9 +120,9 @@ Built on generics, interfaces and slices. Each module has tests and runs under t
 
 ## Phase 5: concurrency
 
-- [ ] A work-stealing thread pool behind `Future`, replacing one OS thread per call.
-- [ ] Channels and `select`.
-- [ ] Structured cancellation: dropping a future cancels its work at the next await or check point.
+- [x] A work-stealing thread pool behind `Future`, replacing one OS thread per call. 100,000 trivial futures: about 40 s with one OS thread each, 0.13 s on the pool.
+- [x] Channels and `select`. `recv()` returns `T?`; a closed channel gives `null`.
+- [x] Structured cancellation: dropping a future cancels its work at the next await or check point. Behavior change: a future that is dropped without being awaited is now cancelled instead of running in the background; a bare `f();` call to a Future function warns.
 - [ ] Non-blocking I/O integrated with the pool (kqueue, epoll, IOCP).
 - [ ] A data-race rule: only values the compiler has marked thread-shared (M2) cross threads; `ref struct` needs an explicit `shared` or a lock.
 
