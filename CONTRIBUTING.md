@@ -35,9 +35,12 @@ If you touched the lexer, parser, checker or code generation, a few minutes of f
 sh scripts/matrix.sh                                   # every compiler found, -O0 and -O2, none/address/undefined/thread
 sh scripts/matrix.sh --cc gcc --opt O2 --san thread    # one cell
 sh scripts/matrix.sh --cc mine=/opt/cc/bin/clang       # a compiler by path
+sh scripts/matrix.sh --cc "x64=x86_64-linux-gnu-gcc -static" --san none,undefined   # another architecture, under qemu-user
 ```
 
 The compilers it looks for are Apple clang, Homebrew LLVM clang and zig cc on macOS, and gcc, clang and zig cc elsewhere. Every cell must meet the same `.out`, `.code` and `.stderr` expectations; an example must print what the first compiler's plain `-O0` build printed. Cells are debug builds (`-DMXY_DEBUG=1`, so `-O2` keeps the overflow checks and the leak report). A sanitizer report fails its test with exit status 86. A sanitizer a compiler doesn't support shows as `n/a`. `-j` sets how many cells run at once (4 by default); a whole run takes a while, so pick cells with `--cc`, `--opt` and `--san` while working on one failure. Logs stay in the directory printed at the end (`--out` to choose it).
+
+A test whose output differs between cells is usually relying on something C leaves open, such as the order a call's arguments are evaluated in; make the output independent of it rather than accepting one order. Under qemu-user, ASan and TSan don't start, UBSan's runtime can fail its own checks, and a missing program passed to `posix_spawn` looks like a successful spawn, so those failures there aren't the program's.
 
 Suppressions live in `scripts/matrix/`, one file per sanitizer, and each entry says why the report isn't a bug. Add one only for that reason; fix the code otherwise. CI runs the matrix on Linux x86_64 and arm64 (gcc and clang), macOS (Apple clang), zig cc, and Windows (MinGW gcc, `-O2`, no sanitizers).
 
