@@ -161,9 +161,12 @@ MXY_FN void mxy_par_raise(char *msg, const char *what, const char *loc) {
     mxy_repanic(text, what, loc);
 }
 
-/* parallel for: f is fn(i64, i64), the loop body over [lo, hi) */
+/* parallel for: f is the loop body over [lo, hi), a lambda of (long long,
+   long long) (sema/par.mxy). Called through exactly that type: int64_t is
+   long on LP64 Linux, and a call through a pointer to a different function
+   type is undefined even when the two are the same size */
 MXY_FN void mxy_par_for_body(mxy_par *p, int64_t lo, int64_t hi) {
-    ((void (*)(mxy_fn *, int64_t, int64_t))p->fn->fn)(p->fn, lo, hi);
+    ((void (*)(mxy_fn *, long long, long long))p->fn->fn)(p->fn, (long long)lo, (long long)hi);
 }
 
 MXY_FN void mxy_par_for(int64_t lo, int64_t hi, mxy_fn *f, const char *loc) {

@@ -16,3 +16,8 @@ leak:deadlock.mxy
 leak:cleanup.mxy
 # The actors example shows a failed message being caught; the same rule.
 leak:examples/actors.mxy
+
+# A panic ends the program without releasing what the frames below it hold.
+# At -O2 the only reference can be in a register the optimizer has dropped by
+# then, so LeakSanitizer sees the object lost at exit.
+leak:tests/interfaces/dynempty.mxy
