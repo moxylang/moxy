@@ -22,7 +22,7 @@ impl Account {
 void main() {
     Account a = await Account::open("ada");
     Future<long> d1 = a.deposit(10, 1);
-    Future<long> d2 = a.deposit(20, 300);   // well after d1, so the order holds under load
+    Future<long> d2 = a.deposit(20, 300); // well after d1, so the order holds under load
     print(await d1, await d2, a.balance);
     fn(long) -> Future<long> add = async (long n) => {
         sleep_ms(1);
