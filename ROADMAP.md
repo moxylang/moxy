@@ -180,3 +180,12 @@ Nothing new to learn; everything gets more solid, faster and lighter.
 - [ ] Performance passes on what real programs do: startup, string and collection heavy code, I/O, the pool.
 - [ ] A 1.0 release checklist, run on a release candidate.
 
+## Phase 9: all Moxy (0.5)
+
+Decided 2026-12-02: the repository is written in Moxy wherever a host doesn't force another language. Moxy still compiles to C, and C compatibility and the C comparisons stay; what changes is that Moxy's own code is Moxy. 0.4.0 ships first from the frozen feature set; this phase is 0.5.0.
+
+- [ ] MoxyScript: `.mxys` files run as scripts, as Elixir runs `.exs` next to `.ex`. Top-level statements run in order with no `main`; a `#!/usr/bin/env moxy` line is allowed; `moxy file.mxys args` or the file itself runs it; compiled transparently and cached by content (bounded cache), with tcc when present for instant starts. A script can include `.mxy` files and std. Test files may be `.mxys`.
+- [ ] The runtime (`runtime/*.h`, about 6,200 lines of C) rewritten as `.mxy`, compiled to the same C headers when the compiler is built, with no loss in speed, memory or self-compile time. The fiber switch's inline assembly stays inline assembly inside Moxy.
+- [ ] Tooling in Moxy: the site generator, bench runner, budget check, fuzz oracle, test scripts and `scripts/*.sh` become `.mxys` or Moxy programs; the language server becomes a Moxy program.
+- [ ] What stays in another language, because the host requires it: the VS Code extension (JavaScript), the Neovim plugin (Lua), the browser glue that loads the WebAssembly playground, and the generated C bootstrap seed.
+
