@@ -1,0 +1,6 @@
+# ubsan suppressions for scripts/matrix.sh. Each entry says why it is not a bug.
+# These tests read through a null pointer on purpose: they check that the
+# fault handler (runtime/fault.h) reports the fault as a panic with exit 101.
+# UBSan would stop at the read before the fault happens.
+null:tests/memory/nullfield.mxy
+null:tests/actors/fault.mxy

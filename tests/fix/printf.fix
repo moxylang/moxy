@@ -1,6 +1,6 @@
 --- a/printf.mxy
 +++ b/printf.mxy
-@@ -19,27 +19,27 @@
+@@ -19,29 +19,29 @@
      enum Level level = HIGH;
  
      /* formats that map exactly */
@@ -33,7 +33,9 @@
 -    printf("\n");
 +    print("");
      printf("%d\n", c);
-     printf("%d %d\n", next(), next());
+     /* two calls with effects stay a printf; what they print doesn't depend on
+        which one C evaluates first, which differs between targets */
+     printf("%d %d\n", next() > 0, next() > 0);
      fprintf(stderr, "to stderr %d\n", n);
      int written = printf("counted\n");
 -    printf("%d\n", written);

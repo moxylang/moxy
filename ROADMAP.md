@@ -171,12 +171,12 @@ Simpler concurrency (decided 2026-12-01, after reviewing JS/Swift async, Elixir 
 Nothing new to learn; everything gets more solid, faster and lighter.
 
 - [x] Fuzz the lexer, parser, type checker and code generator (crashes, hangs, invalid C) and run it in CI; every crash becomes a test. `tools/fuzz`: libFuzzer on the pipeline in process under ASan and UBSan, structural mutations of the test programs with an invalid C oracle, and a reducer; `make fuzz` runs both briefly and the CI `fuzz` job runs it. Fixes and their tests are in `tests/fuzz/`. Invalid C at a line of the program is listed, not failed, since unknown names are C (see docs/book/architecture.md#fuzzing).
-- [ ] Differential testing: generated C compiled with clang, gcc and zig cc, at -O0 and -O2, under ASan, UBSan and TSan, must agree. Linux x86_64 and arm64, macOS, Windows in CI.
+- [~] Differential testing: generated C compiled with clang, gcc and zig cc, at -O0 and -O2, under ASan, UBSan and TSan, must agree. Linux x86_64 and arm64, macOS, Windows in CI. `scripts/matrix.sh` runs every cell and CI has the jobs; every cell passes locally on Linux arm64 and macOS arm64, and the plain and UBSan cells on x86_64 under qemu-user. Open until the CI jobs have run green, x86_64 has been run on real hardware, and Windows (cross-built only so far) has run its cell.
 - [ ] Soak tests: long-running server, actor and channel workloads for hours, with flat memory, file descriptors and threads.
 - [ ] Resource budgets checked in CI: compiler memory, self-compile time, binary size, runtime header size, idle memory and threads of a hello-world and an async server, cache size on disk.
 - [ ] Benchmarks published with every release from a quiet machine, with a regression gate.
 - [ ] Every compiler error has a test, a stable code and a docs entry; no internal errors reach users. Codes, docs and tests are done: 317 codes, each with a docs/errors.md entry (`moxy explain`) and a test, checked by `make test`; a crash in the compiler is an internal compiler error with a location instead of a signal. Open until fuzzing stops finding crashes.
-- [ ] Panics, leaks and races in the standard library: run std's tests under every sanitizer on every platform.
+- [~] Panics, leaks and races in the standard library: run std's tests under every sanitizer on every platform. The matrix runs std's tests in every cell; Linux arm64 and macOS are clean under ASan with LeakSanitizer, UBSan and TSan. Open for the same platforms as differential testing.
 - [ ] Performance passes on what real programs do: startup, string and collection heavy code, I/O, the pool.
 - [ ] A 1.0 release checklist, run on a release candidate.
 

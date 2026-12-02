@@ -1,0 +1,8 @@
+project:
+  name: "optimized"
+  version: "0.1.0"
+
+# every test here is a debug build compiled with optimization: MXY_DEBUG keeps
+# the debug checks that -O2 alone would leave out
+build:
+  cflags: "-O2 -DMXY_DEBUG=1"

@@ -114,6 +114,10 @@ jobs:
       - name: Test
         run: make test CC=gcc HOSTCC=gcc AR=ar HOSTAR=ar SEED=winseed/moxy.c
 
+      # MinGW has no sanitizer runtimes; the suite again, optimized
+      - name: Matrix
+        run: MOXY=./build/moxy.exe sh scripts/matrix.sh -j 2 --cc gcc --opt O2 --san none --out matrix
+
   # --target through zig cc: musl programs run on this host, Windows ones are
   # only built (there is nothing to run them on)
   cross:
@@ -137,6 +141,87 @@ jobs:
         run: |
           ./build/moxy test --target x86_64-windows-gnu tests
           ./build/moxy test --target aarch64-linux-gnu tests
+
+  # the differential matrix (scripts/matrix.sh): tests/, std's test blocks and
+  # the examples built by each compiler at -O0 and -O2, plain and under each
+  # sanitizer, must all meet the same expectations
+  matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        cc: [gcc, clang]
+        san: [none, address, undefined, thread]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build
+        run: make -j4
+
+      # ThreadSanitizer can't place its shadow memory with the 32 bits of
+      # mmap randomness newer kernels default to
+      - name: Narrow mmap randomness for ThreadSanitizer
+        if: matrix.san == 'thread'
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Matrix
+        run: sh scripts/matrix.sh -j 2 --cc ${{ matrix.cc }} --san ${{ matrix.san }} --out matrix
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: matrix-${{ matrix.os }}-${{ matrix.cc }}-${{ matrix.san }}
+          path: matrix
+
+  matrixmac:
+    strategy:
+      fail-fast: false
+      matrix:
+        san: [none, address, undefined, thread]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build
+        run: make -j4
+
+      - name: Matrix
+        run: sh scripts/matrix.sh -j 2 --cc appleclang --san ${{ matrix.san }} --out matrix
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: matrix-macos-${{ matrix.san }}
+          path: matrix
+
+  # zig cc has UBSan but no ASan or TSan runtime for these targets
+  matrixzig:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: mlugg/setup-zig@v1
+        with:
+          version: 0.14.0
+
+      - name: Build
+        run: make -j4
+
+      - name: Matrix
+        run: sh scripts/matrix.sh -j 2 --cc zig --san none,undefined --out matrix
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: matrix-zig
+          path: matrix
 
   sanitize:
     runs-on: ubuntu-latest

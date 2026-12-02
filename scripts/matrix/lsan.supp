@@ -1,0 +1,25 @@
+# lsan suppressions for scripts/matrix.sh. Each entry says why it is not a bug.
+# macOS: dyld allocates each thread's _Thread_local block on first use
+# (_tlv_get_addr), where LeakSanitizer doesn't look for pointers, so
+# everything reached only through a thread-local looks lost.
+leak:_tlv_get_addr
+
+# A panic caught at an actor message's boundary abandons the frames it
+# unwinds, and what they held leaks; the reference documents this (Crash
+# isolation), and these tests set MOXY_LEAKS=0 or count on it.
+leak:crash.mxy
+leak:crashchain.mxy
+leak:crashgate.mxy
+leak:deadlock.mxy
+
+# C code that leaks on purpose: moxy fix must leave this early return alone.
+leak:cleanup.mxy
+# The actors example shows a failed message being caught; the same rule.
+leak:WordStore_strict
+
+# A panic ends the program without releasing what the frames below it hold.
+# At -O2 the only reference can be in a register the optimizer has dropped by
+# then, so LeakSanitizer sees the object lost at exit. These are the tests
+# where gcc (dynempty) or clang (slices/index) does that.
+leak:tests/interfaces/dynempty.mxy
+leak:tests/slices/index.mxy

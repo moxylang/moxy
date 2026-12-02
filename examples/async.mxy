@@ -47,7 +47,7 @@ void main() {
     Future<long> sum = checksum(2000000);
 
     // each fetch runs until it first waits; all() waits for every one
-    int[] sizes = await all([fetch(c, "/", 30), fetch(c, "/docs", 10), fetch(c, "/blog", 20)]);
+    int[] sizes = await all([fetch(c, "/", 150), fetch(c, "/docs", 50), fetch(c, "/blog", 100)]);
     print(sizes);
     for line in c.log { print(line); }
 

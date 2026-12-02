@@ -75,6 +75,7 @@ typedef struct mxy_loop {
     void *notify_arg;
     int fds[2];    /* a pipe for a host run loop to poll, or -1 */
     int signalled; /* a byte is in the pipe */
+    mxy_parker *before; /* the thread's parker until now: a task it runs may still name it as its runner */
 } mxy_loop;
 
 static MXY_TLS mxy_loop *mxy_my_loop;
@@ -135,6 +136,7 @@ MXY_FN mxy_fibers *mxy_loop_here(void) {
     mxy_cond_init(&l->cond);
     l->fds[0] = l->fds[1] = -1;
     l->fb.wake = mxy_loop_wake;
+    l->before = mxy_my_parker;
     mxy_fibers_init(&l->fb, mxy_loop_main, l);
     mxy_my_loop = l;
     mxy_leaks_settle = mxy_settle;

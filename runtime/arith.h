@@ -1,7 +1,8 @@
 /* moxy runtime: integer arithmetic. Generated code writes signed + - * / % on
-   integers as MXY_ADD(a, b, "file.mxy:line:col") and so on. Unoptimized builds
-   panic on signed overflow and on division by zero; optimized builds (and
-   compilers without __builtin_add_overflow) get the plain C operator back.
+   integers as MXY_ADD(a, b, "file.mxy:line:col") and so on. Debug builds
+   (MXY_DEBUG, core.h) panic on signed overflow and on division by zero;
+   release builds (and compilers without __builtin_add_overflow) get the
+   plain C operator back.
    Unsigned results wrap, as in C, in every build. */
 #if defined(__has_builtin)
 #if __has_builtin(__builtin_add_overflow)
@@ -50,7 +51,7 @@ MXY_INLINE int mxy_sat_high_add(int sig, int an, int bn) { (void)an; return !sig
 MXY_INLINE int mxy_sat_high_sub(int sig, int an, int bn) { (void)an; return sig && bn; }
 MXY_INLINE int mxy_sat_high_mul(int sig, int an, int bn) { return !sig || an == bn; }
 
-#if defined(__OPTIMIZE__) || defined(NDEBUG) || !defined(MXY_HAS_OVERFLOW)
+#if !MXY_DEBUG || !defined(MXY_HAS_OVERFLOW)
 #define MXY_ADD(a, b, loc) ((a) + (b))
 #define MXY_SUB(a, b, loc) ((a) - (b))
 #define MXY_MUL(a, b, loc) ((a) * (b))

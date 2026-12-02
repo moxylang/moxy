@@ -112,6 +112,9 @@ Run-time behavior:
 - `atomic` fields in a `shared ref struct` (`atomic long hits;`): integers, `bool` and C pointers read and written without a lock, each access one `__atomic` builtin.
 - `print` and `string()` of a `shared ref struct` take its lock.
 - Inside `lock (x)`, a field read through `x` is lent to calls without a retain unless the callee may write it.
+- Fixed: a timed wait (`sleep_ms`, a `select` timeout, `f.timeout(ms)`) on a fiber could run a millisecond long, so of two async calls sleeping equally long the first could wake second. Fibers now park until the deadline itself.
+- Fixed: a parallel `for` called its body through a function type that differed from the body's own (`int64_t` against `long long`, distinct types on 64-bit Linux), which is undefined behaviour; clang's UBSan stopped every parallel loop.
+- Fixed: a thread that waited on a task or actor and then made its first async call lost its earlier parker (a small leak per thread, reported by LeakSanitizer).
 
 ### Standard library
 
@@ -119,6 +122,7 @@ Run-time behavior:
 - `std/sync`: `Mutex<T>` is the object's own lock, the one `lock (m)` takes, and reentrant; `Atomic<T>`, `Once` and the `std/net` sockets use `atomic` fields. **Behavior change:** `try_lock()` in the task that holds a `Mutex` now succeeds.
 - `std/fs`, `std/path` and `std/process` with a typed `IoError`; `std/json` with reflection-derived mapping; `std/sync` (`Mutex<T>`, `RwLock<T>`, `Atomic<T>`, `Once`, `WaitGroup`); `Set`, `Deque`, `Heap` and `OrderedMap`.
 - `std/hash` (wyhash, SipHash-1-3, FNV-1a, a `Hasher`), `std/rand` (seedable PRNG, unbiased ranges, shuffle, choice, OS entropy), `std/fmt` (fixed and precision formatting, separators, hex/bin/oct, padding), and a fuller `std/time` (`Duration`, `Instant`, dates and times, ISO 8601, unix timestamps).
+- Fixed: `fs::read_text` leaked the whole file on every call: the runtime's string was copied and the original never released.
 
 ### Memory and runtime
 
@@ -149,6 +153,7 @@ Run-time behavior:
 - Reading through a `weak` field whose object is gone panics with its location instead of crashing.
 - `s = s + x` and `s += x` append in place when the string isn't shared: 100,000 single-character appends take about 1 ms instead of 225 ms.
 - `ref struct` objects use a 16-byte header instead of 40 (binary-trees peak memory: 35.5 MB to 18.7 MB).
+- Fixed: `-DMXY_DEBUG=1` on an optimized build kept the leak report and the other debug checks but dropped the integer overflow and division checks; they now follow `MXY_DEBUG` too.
 
 ### Tooling
 
@@ -181,6 +186,7 @@ Run-time behavior:
 - Soak workloads (`make soak`, `bench/soak/`): an std/http server under mixed load, actor traffic with churn and caught panics, and channel pipelines with cancellation and timer bursts, sampled for memory, descriptors, threads and task stacks, failing on growth.
 - Browser playground (`make playground`): the compiler built to WebAssembly, showing the generated C and diagnostics as you type.
 - Fewer C compiler warnings in generated C under `-Wall -Wextra`: static closure objects and, with `--cycles`, type descriptors give every field; an unused type descriptor is marked unused; `assert` compares against a literal, `sizeof` or a C enum constant as written instead of through an `int` temporary; a lambda parameter, or a method's `self`, that the body ignores is marked `(void)`. `tests/cwarn` checks the C for those cases and a spread of the suite with `-Werror` in CI.
+- `scripts/matrix.sh` runs the suite with every C compiler found (gcc, clang, Apple clang, zig cc), at `-O0` and `-O2`, plain and under ASan with LeakSanitizer, UBSan and TSan, and CI runs it on Linux x86_64 and arm64, macOS and Windows. See [CONTRIBUTING.md](../CONTRIBUTING.md#the-compiler-and-sanitizer-matrix).
 
 ### Documentation
 
