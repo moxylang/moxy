@@ -161,7 +161,8 @@ cells=$out/cells
 : > "$cells"
 names=""
 ref=""
-for n in $(echo "$ccs" | tr , ' '); do
+# one name per line: a command given as name=command may hold spaces
+while IFS= read -r n; do
   [ -n "$n" ] || continue
   cmd=$(command_for "$n")
   name=${n%%=*}
@@ -188,14 +189,16 @@ for n in $(echo "$ccs" | tr , ' '); do
       fi
     done
   done
-done
+done << EOF
+$(echo "$ccs" | tr , '\n')
+EOF
 
 echo "matrix: $(wc -l < "$cells" | tr -d ' ') more cells, $jobs at a time, logs in $out" >&2
 script=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 # NUL-separated fields so a command with spaces ("zig cc -target ...") stays one argument
 while IFS="$(printf '\t')" read -r name cmd o s d; do
   printf '%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$name" "$cmd" "$o" "$s" "$d" "$suites" "$ref"
-done < "$cells" | xargs -0 -n 7 -P "$jobs" sh "$script" --cell
+done < "$cells" | { [ -s "$cells" ] && xargs -0 -n 7 -P "$jobs" sh "$script" --cell; }
 
 # the table: one row per compiler and level, one column per sanitizer
 bad=0
