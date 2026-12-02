@@ -112,6 +112,7 @@ Run-time behavior:
 - `print` and `string()` of a `shared ref struct` take its lock.
 - Inside `lock (x)`, a field read through `x` is lent to calls without a retain unless the callee may write it.
 - Fixed: a timed wait (`sleep_ms`, a `select` timeout, `f.timeout(ms)`) on a fiber could run a millisecond long, so of two async calls sleeping equally long the first could wake second. Fibers now park until the deadline itself.
+- Fixed: a parallel `for` called its body through a function type that differed from the body's own (`int64_t` against `long long`, distinct types on 64-bit Linux), which is undefined behaviour; clang's UBSan stopped every parallel loop.
 - Fixed: a thread that waited on a task or actor and then made its first async call lost its earlier parker (a small leak per thread, reported by LeakSanitizer).
 
 ### Standard library
