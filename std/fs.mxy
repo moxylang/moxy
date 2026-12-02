@@ -15,6 +15,10 @@
 #include "std/path.mxy"
 #include "std/fssys.mxy"
 
+// the runtime's reader returns a Moxy string it allocated; declared as one, the
+// call takes it over instead of copying it as a C string and losing the original
+extern string mxy_read_file(string path, int *ok);
+
 namespace fs {
     enum FileKind { File, Dir, Symlink, Other }
 

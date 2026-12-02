@@ -1,0 +1,35 @@
+// fs::read_text hands back the string the runtime read, without copying it:
+// reading a 1 MB file 300 times keeps memory flat. It used to copy the
+// runtime's string as a C string and lose the original, 1 MB per read.
+#include "std/fs.mxy"
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
+
+// peak resident memory in bytes, or -1 where this test can't tell
+long long peak() {
+#ifdef _WIN32
+    return -1;
+#else
+    struct rusage ru;
+    getrusage(RUSAGE_SELF, &ru);
+#ifdef __APPLE__
+    return (long long)ru.ru_maxrss;
+#else
+    return (long long)ru.ru_maxrss * 1024;
+#endif
+#endif
+}
+
+void main() {
+    string dir = fs::make_temp_dir("readtext").unwrap();
+    string path = path_join(dir, "big.txt");
+    fs::write_text(path, "x".repeat(1 << 20)).unwrap();
+    long total = 0;
+    long long before = peak();
+    for i in 0..300 { total += fs::read_text(path).unwrap().len; }
+    long long grew = peak() - before;
+    print(total);
+    print("flat", before < 0 || grew < 100LL * 1048576);
+    fs::remove_all(dir).unwrap();
+}
