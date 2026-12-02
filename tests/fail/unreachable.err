@@ -1,2 +1,1 @@
-error[E0802]: unreachable match arm: the arms above already match every value it does
 error[E0803]: this alternative never matches: earlier patterns cover it

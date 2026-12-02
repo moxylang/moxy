@@ -298,7 +298,7 @@ static const DiagCode diag_codes[] = {
     {"E0724", "static if needs a condition known at compile time"},
     /* E08xx: match, patterns and control flow */
     {"E0801", "%s has no variant '%s'"},
-    {"E0802", "unreachable match arm: the arms above already match every value it does"},
+    {"E0802", NULL}, /* unreachable match arm: a warning again before 0.4 shipped, W0208 */
     {"E0803", "this alternative never matches: earlier patterns cover it"},
     {"E0804", "match on %s needs a '_ =>' arm"},
     {"E0805", "match is not exhaustive; missing %s"},
@@ -395,6 +395,7 @@ static const DiagCode diag_codes[] = {
     {"W0205", "a value that may be null is used as a non-optional %s"},
     {"W0206", "'%s' is not declared in Moxy code; assuming it comes from C"},
     {"W0207", "weak field '%s' may be null; reading '%s' through it panics if its object is gone (an error from 0.5)"},
+    {"W0208", "unreachable match arm: the arms above already match every value it does"},
 };
 
 #define DIAG_NCODES ((int)(sizeof(diag_codes) / sizeof(diag_codes[0])))

@@ -5908,36 +5908,6 @@ void main() {
 }
 ```
 
-### E0802
-
-`unreachable match arm: the arms above already match every value it does`
-
-An arm can never run because earlier arms already match everything it would. Typical causes are an arm after `_`, a repeated variant, or a specific case after a broader unguarded one.
-
-```c
-void main() {
-    int n = 2;
-    match n {
-        1 => print("one"),
-        _ => print("other"),
-        2 => print("two"),
-    }
-}
-```
-
-Remove the arm, or move it above the arm that covers it:
-
-```c
-void main() {
-    int n = 2;
-    match n {
-        1 => print("one"),
-        2 => print("two"),
-        _ => print("other"),
-    }
-}
-```
-
 ### E0803
 
 `this alternative never matches: earlier patterns cover it`
@@ -8458,6 +8428,36 @@ void main() {
     Window w = Window{ .app = app };
     App? a = w.app;
     if (a != null && !a.stopping) print("running");
+}
+```
+
+### W0208
+
+`unreachable match arm: the arms above already match every value it does`
+
+An arm can never run because earlier arms already match everything it would. Typical causes are an arm after `_`, a repeated variant, or a specific case after a broader unguarded one. The arm is left out of the program. (Before 0.4 shipped this was briefly error E0802.)
+
+```c
+void main() {
+    int n = 2;
+    match n {
+        1 => print("one"),
+        _ => print("other"),
+        2 => print("two"),
+    }
+}
+```
+
+Remove the arm, or move it above the arm that covers it:
+
+```c
+void main() {
+    int n = 2;
+    match n {
+        1 => print("one"),
+        2 => print("two"),
+        _ => print("other"),
+    }
 }
 ```
 

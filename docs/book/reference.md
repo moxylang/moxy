@@ -811,7 +811,7 @@ match n {
 
 Matching an enum, `Result`, optional, `bool` or struct must cover every value, or include `_ =>`; anything else (numbers, chars, strings) must include `_ =>`. A missing case is a compile error that names it (`missing Some(Err(_))`). A guarded arm never counts as covering its pattern, since its guard may fail.
 
-An arm that can never run, because earlier unguarded arms already match everything it would, is a compile error, as is an alternative that earlier patterns already cover.
+An arm that can never run, because earlier unguarded arms already match everything it would, is a warning (W0208), and no code is generated for it. An alternative that earlier patterns already cover is a compile error.
 
 ## Optionals
 
