@@ -132,6 +132,7 @@ test: all
 	sh tests/cache/run.sh
 	sh tests/packages/run.sh $(BIN)
 	MOXY=./$(BIN) sh tests/diag/run.sh
+	MOXY=./$(BIN) sh tests/cwarn/run.sh
 	@for f in examples/*.mxy; do \
 	  grep -qE "(void|int) main" $$f || continue; \
 	  ./$(BIN) run $$f > /dev/null || exit 1; \

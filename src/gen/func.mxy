@@ -179,7 +179,7 @@ char *fn_closure(Sym *fn) {
         }
         char *sig = cdecl(ft->base, xfmt("__mxy_thunk_%s(%s)", N, buf_str(&params)));
         buf_fmt(&out.protos, "static %s;\n", sig);
-        buf_fmt(&out.protos, "static mxy_fn __mxy_fnobj_%s = {-1, (void *)__mxy_thunk_%s, NULL, NULL};\n", N, N);
+        buf_fmt(&out.protos, "static mxy_fn __mxy_fnobj_%s = {-1, (void *)__mxy_thunk_%s, NULL, NULL, NULL};\n", N, N);
         const char *ret = type_unqual(ft->base)->kind == TY_VOID ? "" : "return ";
         buf_fmt(&glue, "static %s {\n    (void)self;\n    %s%s(%s);\n}\n", sig, ret, N, buf_str(&args));
     }
@@ -314,7 +314,7 @@ static void gen_lambda(Node *lam) {
         }
         buf_put(&glue, "    return &e->hdr;\n}\n");
     } else if (!as_fnptr) {
-        buf_fmt(&out.protos, "static mxy_fn __mxy_fnobj%d = {-1, (void *)__mxy_lambda%d, NULL, NULL};\n", id, id);
+        buf_fmt(&out.protos, "static mxy_fn __mxy_fnobj%d = {-1, (void *)__mxy_lambda%d, NULL, NULL, NULL};\n", id, id);
     }
     Node *saved = cur_func;
     Type *saved_ret = cur_ret;

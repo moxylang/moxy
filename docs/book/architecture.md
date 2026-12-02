@@ -254,6 +254,7 @@ The bootstrap stages always build for the host, so `CC`, `CFLAGS` and `LDFLAGS` 
 ```sh
 make test                                          # build, then run tests/ and examples
 sh tests/diag/run.sh                               # every diagnostic has a code, a docs entry and a test
+sh tests/cwarn/run.sh                              # generated C compiles clean under -Wall -Wextra -Werror
 make verify                                        # build/moxy reproduces its own C
 make sanitize && ./build/asan/moxy test --sanitize tests
 bun bench/budget.ts                                # self-compile within 2x a C lexer pass over src/
