@@ -49,16 +49,19 @@ char *arg_list(NodeList *args, TypeList *params, int first, int writes, Ctx *c) 
 char *closure_invoke(const char *f, Type *ft, char **args, int nargs, Loc loc, Ctx *c) {
     Type *u = type_unqual(ft);
     char *fv = simple_name(f) ? xstrdup(f) : hoist(c, f, ft, 0);
-    Buf sig = {0};
-    char *ret = ctype(u->base);
-    buf_fmt(&sig, "%s (*)(mxy_fn *", ret);
-    for (int i = 0; i < u->params.len; i++) buf_fmt(&sig, ", %s", ctype(u->params.items[i]));
-    buf_put(&sig, ")");
+    /* the cast's declarator goes inside the return type's, which may itself be a
+       function pointer */
+    Buf decl = {0};
+    buf_put(&decl, "(*)(mxy_fn *");
+    for (int i = 0; i < u->params.len; i++) buf_fmt(&decl, ", %s", ctype(u->params.items[i]));
+    buf_put(&decl, ")");
+    char *sig = cdecl(u->base, buf_str(&decl));
     Buf call = {0};
-    buf_fmt(&call, "((%s)mxy_fn_check(%s, %s)->fn)(%s", buf_str(&sig), fv, loc_lit(loc), fv);
+    buf_fmt(&call, "((%s)mxy_fn_check(%s, %s)->fn)(%s", sig, fv, loc_lit(loc), fv);
     for (int i = 0; i < nargs; i++) buf_fmt(&call, ", %s", args[i]);
     buf_put(&call, ")");
-    buf_free(&sig);
+    buf_free(&decl);
+    free(sig);
     return buf_take(&call);
 }
 
