@@ -54,8 +54,14 @@ Names listed under `informational` in `baseline.json` are reported when they pas
 
 Update the baseline, with `--update` and a high `--runs`, only when a change makes Moxy faster, or when a slowdown is accepted on purpose. Commit the new `baseline.json` in the same change and say why.
 
-## The self-compile budget
+## Resource budgets
 
-`bun bench/budget.ts` (also in CI) fails when `./build/moxy emit src/main.mxy` takes more than twice the C lexer pass of the `selfcompile` benchmark, measured again with three times the runs before it fails. It is the roadmap's "compiling the compiler stays under 100 ms" rule as a ratio: on an Apple silicon Mac the lexer pass takes about 45 ms, so 2x is about 90 ms. Unlike `--check`, it doesn't move when the baseline is updated. `--runs` and `--limit` change the run count and the ratio.
+`make budget` (`bun bench/budget.ts`, also in CI) measures the self-compile, binary and runtime sizes, idle memory and threads of a hello world and of an std/http server (`budget/hello.mxy`, `budget/server.mxy`), and the per-user cache on disk, and fails when one is over its limit in `budget.json`. The table and what each number means are in [Architecture](../docs/book/architecture.md#resource-budgets).
+
+The self-compile is checked as a ratio: `./build/moxy emit src/main.mxy` must take at most twice the C lexer pass of the `selfcompile` benchmark, measured again with three times the runs before it fails. It is the roadmap's "compiling the compiler stays under 100 ms" rule: on an Apple silicon Mac the lexer pass takes about 45 ms, so 2x is about 90 ms. Unlike `--check`, it doesn't move when the baseline is updated. `--runs` and `--limit` change the run count and the ratio; `--update` records this machine's values, with headroom, as its platform's limits.
+
+## Soak runs
+
+`make soak` (`bun bench/soak.ts`) runs the workloads in `soak/` while sampling memory, descriptors, threads and task stacks, and fails when one keeps growing. Two minutes by default, which is a smoke test; `make soak SOAKMIN=240` for hours. See [Architecture](../docs/book/architecture.md#soak-tests).
 
 To find where the time goes, build `build/moxy.c` with `-O2 -g` and profile it (`sample` on macOS, `perf` on Linux). A speedup must not change any output: `sh scripts/emitsame.sh old-moxy build/moxy` compares the emitted C, warnings and exit codes of every `.mxy` file in the repository.

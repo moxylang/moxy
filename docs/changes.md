@@ -125,6 +125,8 @@
 - VS Code extension and Neovim plugin in `tools/editors/`.
 - LLDB formatters and GDB pretty-printers in `tools/debug` for strings, lists, maps, `Result`, enums and `ref struct` objects.
 - `bench/`: benchmarks with C baselines, `make bench`, and a regression check in CI.
+- Resource budgets, checked in CI (`make budget`, `bench/budget.json`): the compiler's peak memory and time compiling itself, stripped release binaries of a hello world and an std/http server, the C a hello world emits, idle memory and threads of both, and the per-user cache after the tests.
+- Soak workloads (`make soak`, `bench/soak/`): an std/http server under mixed load, actor traffic with churn and caught panics, and channel pipelines with cancellation and timer bursts, sampled for memory, descriptors, threads and task stacks, failing on growth.
 - Browser playground (`make playground`): the compiler built to WebAssembly, showing the generated C and diagnostics as you type.
 
 ### Documentation

@@ -22,8 +22,11 @@ CI also runs these. Run them yourself before you send a change:
 
 ```sh
 make sanitize && ./build/asan/moxy test --sanitize tests   # if you touched runtime/ or code generation
-./build/moxy fmt --check tests examples std tools
+./build/moxy fmt --check tests examples std tools bench
+make budget                                                # after make test: sizes, memory, threads, cache (needs bun)
 ```
+
+A change that makes a budget in `bench/budget.json` worse on purpose updates it (`bun bench/budget.ts --update`) in the same commit and says why. If you touched the runtime's tasks, fibers, channels, actors or std/net, also run the soak workloads for a while: `make soak SOAKMIN=30` (bun again) should end with every series flat. How the soak judges, and how to run one for hours, is in [Architecture](docs/book/architecture.md#soak-tests).
 
 [Compiler internals](docs/api/index.md) maps the source tree, and [Architecture](docs/book/architecture.md) explains the pipeline.
 

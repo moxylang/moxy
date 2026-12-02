@@ -226,6 +226,60 @@ Rules for new caches: an entry is a directory whose modification time is its las
 
 `ice.mxy` turns a crash of the compiler into an internal compiler error. While a compile runs (`diag_busy`), the parser, checker and generator record each statement and expression they enter (`diag_at`), and a fault, an abort or a runtime panic is reported at that location as a bug in Moxy (exit 70). A stack overflow there is the user's code nesting too deeply, reported as E0003. Paths that can only be reached through a compiler bug call `diag_ice`.
 
+## Resource budgets
+
+`make budget` (`bench/budget.ts`) measures what building and running Moxy programs costs and fails when a limit in `bench/budget.json` is exceeded. CI runs it on Linux and macOS after the tests. Limits are per platform and were set from measured values with headroom; `bun bench/budget.ts --update` records this machine's values as its platform's limits, which a change that legitimately costs more should do in the same commit, saying why.
+
+Recorded 2026-12-01 (macOS: Apple M1 Max, Apple clang; Linux: arm64 Debian 13 under a VM, gcc 14, 4 CPUs):
+
+| Budget | macOS now | macOS limit | Linux now | Linux limit |
+|---|---:|---:|---:|---:|
+| self-compile, `moxy emit src/main.mxy` / C lexer pass | 1.56x | 2x | — | 2x |
+| compiler peak memory, self-compile | 100 MB | 126 MB | 110 MB | 137 MB |
+| hello world, stripped release binary | 50 KB | 57 KB | 66 KB | 83 KB |
+| std/http server, stripped release binary | 169 KB | 195 KB | 198 KB | 248 KB |
+| C emitted for hello world (the runtime) | 249 KB | 274 KB | 249 KB | 274 KB |
+| hello world idle: resident, threads | 1.7 MB, 1 | 2.6 MB, 1 | 1.1 MB, 1 | 1.7 MB, 1 |
+| std/http server idle: resident, threads beyond CPUs | 2.1 MB, 2 | 3.1 MB, 3 | 1.6 MB, 1 | 2.4 MB, 3 |
+| per-user cache after `make test` | 21 MB | 48 MB | — | 48 MB |
+
+The Linux binaries have 25% headroom rather than 15%, since CI builds them on x86_64 Ubuntu. The server's threads beyond its CPUs are main, the socket poller, and the timer thread once anything waits with a timeout.
+
+Times depend on the machine, so of them only the self-compile ratio is checked: `moxy emit src/main.mxy` against a C lexer-only pass over `src/` (the selfcompile benchmark), at most 2x. The roadmap's target is under 100 ms for the self-compile; wall and CPU milliseconds are printed for reference. Threads are counted beyond the CPU count, since the pool starts one worker per CPU (`MOXY_THREADS` sets another number). Binaries are release builds (`-O2 -DNDEBUG`) stripped; the C emitted for a hello world is nearly all runtime. The cache is the per-user one (`MOXY_CACHE`, else `~/.cache/moxy`), measured after `make test`: every entry in it has a cap (Disk budget, above).
+
+## Soak tests
+
+`bench/soak/` holds long-running workloads, and `bench/soak.ts` runs them while sampling the process from outside: resident memory, open descriptors, threads (`ps` and `lsof` on macOS, `/proc` on Linux), plus the task stacks the runtime has mapped, which each workload prints. After a warm-up (the first fifth, at least a minute) a series is flat when the rise of its least-squares line across the run, and the change between its first and last quarters, are both within 2 MB or 5% (memory), 2 (descriptors, threads), or 16 or 10% (stacks), or twice the series' own noise when that is larger.
+
+| Workload | What it does each round |
+|---|---|
+| `http.mxy` | an std/http server and its clients in one process: 16 kept-alive connections of 20 requests each, 16 clients making a fresh connection for one request and another for a missing route (404), and every fourth round a client that sends garbage (400), oversized headers (431) and times out on a slow route; meanwhile 4 clients keep connecting and saying nothing until the server's idle timeout closes them. Handlers build replies inside a gate. Rounds are paced to about 250 new connections a second: each one a client closes holds an ephemeral port in TIME_WAIT, and macOS has about 16,000 of them for 30 s |
+| `actors.mxy` | 16 tasks casting and calling 32 standing actors and a relay actor that calls another, 200 short-lived actors made, called and dropped, and 200 calls to an actor of which some panic and are caught |
+| `chans.mxy` | 8 producer, stage and consumer pipelines over buffered and unbuffered channels; 8 more dropped half way, so their tasks are cancelled in `send`, `recv` and `select`; `race`, `timeout`, and every tenth round 2,000 async calls sleeping on timers at once |
+
+```sh
+make soak                                   # every workload at once for 2 minutes: a smoke test
+make soak SOAKMIN=240                       # four hours
+bun bench/soak.ts --minutes 60 --only http --every 30
+```
+
+Each run writes `build/soak/<name>.csv` (seconds, rss, fds, threads, stacks) and prints start, end, slope and verdict per series. On a Linux machine without bun, `sh bench/soak/sample.sh build/soak/http 14400 build/soak/http.csv` samples from `/proc` after `moxy build --release bench/soak/http.mxy -o build/soak/http`; judge the file anywhere with `bun bench/soak.ts --judge build/soak/http.csv`. For a multi-hour run, use a machine that is otherwise idle, start it under `nohup` (or `tmux`), and keep the CSVs: a slow leak is a straight line in them. The workloads bind to 127.0.0.1 on a port the system picks and stop on their own when the time is up.
+
+Runs so far (2026-12-01 and 02), each 35 minutes on macOS (Apple M1 Max, the machine shared with other builds) and 33 on Linux (arm64 VM, 4 CPUs, heavily loaded), judged after warm-up. Memory is resident MB, start → end of the judged part:
+
+| Run | Workload | Memory | Descriptors | Threads | Stacks | Verdict |
+|---|---|---|---|---|---|---|
+| macOS, 10 workers | http | 16.5 → 17.7 (rise 1.2) | 8 → 8 | 13 | 162 | flat |
+| | actors | 5.7 → 5.9 | 3 | 11 | 162 | flat |
+| | chans | 6.1 → 6.3 (bursts to 36.5) | 3 | 12 | 145 → 154 | flat |
+| macOS, `MOXY_THREADS=4` | actors | 3.9 → 4.2 | 3 | 5 | 66 | flat |
+| | chans | 4.8 → 4.9 (bursts to 35.8) | 3 | 6 | 73 → 76 | flat |
+| | http, paced | 10.2 → 12.8 (rise 3.1) | 13 → 13 | 7 | 73 → 70 | growing |
+| Linux, `MOXY_THREADS=2` | http | 14.0 → 7.9 | 91 → 17 (noise) | 5 | 44 → 43 | flat |
+| | chans | 16.5 → 6.6 | 3 | 4 | 41 → 43 | flat |
+
+The macOS http server's resident memory creeps (1 to 3 MB in half an hour, in steps, slowing) while its heap doesn't: counting live `malloc` bytes over a 5-minute run gave 170 to 200 KB throughout, and `vmmap` showed the default malloc zone 7.5 MB dirty of which 97% was free. That is the system allocator keeping freed small-region pages (64 KB bodies and read buffers churn through them), not something the program holds, but only a run of several hours on an idle machine will show whether it levels off. Descriptors and threads never grew in any run, and no request failed once the http workload was paced (unpaced, it ran macOS out of ephemeral ports).
+
 ## Formatter and linter
 
 - `src/fmt` is token-based: it keeps your line breaks and comments, and normalizes spacing and indentation. It is idempotent.
@@ -256,7 +310,8 @@ make test                                          # build, then run tests/ and 
 sh tests/diag/run.sh                               # every diagnostic has a code, a docs entry and a test
 make verify                                        # build/moxy reproduces its own C
 make sanitize && ./build/asan/moxy test --sanitize tests
-bun bench/budget.ts                                # self-compile within 2x a C lexer pass over src/
+make budget                                        # resource budgets (bench/budget.json)
+make soak                                          # soak workloads, 2 minutes; SOAKMIN=240 for hours
 sh scripts/emitsame.sh old-moxy build/moxy         # a speedup changed no emitted C or warning
 ```
 
