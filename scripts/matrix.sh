@@ -43,6 +43,11 @@ if [ "${1:-}" = "--cell" ]; then
     undefined) sflags="-fsanitize=undefined -fno-sanitize-recover=all -fsanitize-recover=null" ;;
     thread) sflags="-fsanitize=thread" ;;
   esac
+  # zig cc turns UBSan on by itself at -O0, with its own runtime, which reads
+  # no suppressions file: null checks are left out there so the fault
+  # handler's tests reach their fault (a real null read still faults, and
+  # runtime/fault.h reports it as a panic)
+  [ "$name" = zig ] && sflags="$sflags -fno-sanitize=null"
   export CC="$cmd" CFLAGS="-$opt -g -DMXY_DEBUG=1 $sflags" LDFLAGS="$sflags"
   export MOXY_CACHE="$dir/cache" TMPDIR="$dir/tmp"
   # leak detection where LeakSanitizer exists (not Apple clang's ASan)
