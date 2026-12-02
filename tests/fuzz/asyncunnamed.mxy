@@ -1,0 +1,10 @@
+// an unnamed parameter of an async function or a Future function crashed the
+// launcher that copies the arguments
+async void ignore(int) {}
+
+Future<int> second(int, int b) { return b; }
+
+void main() {
+    await ignore(1);
+    print(await second(1, 2));
+}

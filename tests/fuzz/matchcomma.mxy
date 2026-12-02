@@ -1,0 +1,13 @@
+// a sub-pattern that is a C expression with no literal key, such as a comma
+// expression, crashed the exhaustiveness check
+enum Token {
+    Pair(int key, int value),
+}
+
+int key(Token t) {
+    match t {
+        Token::Pair((k, v)) => return 1,
+    }
+}
+
+void main() {}

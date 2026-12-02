@@ -95,7 +95,7 @@ static void gen_async_glue(Node *fn) {
     const char *N = s->cname;
     Buf *b = &glue;
     buf_fmt(&out.protos, "struct __mxy_args_%s {", N);
-    for (int i = 0; i < fn->params.len; i++) buf_fmt(&out.protos, " %s;", cdecl(ft->params.items[i], xfmt("p%d", i)));
+    for (int i = 0; i < fn->params.len; i++) buf_fmt(&out.protos, " %s;", cdecl(type_unqual(ft->params.items[i]), xfmt("p%d", i)));
     buf_put(&out.protos, " char __pad; };\n");
     buf_fmt(b, "static void __mxy_run_%s(void *a, void *out) {\n    struct __mxy_args_%s *x = (struct __mxy_args_%s *)a;\n    (void)x;\n", N, N, N);
     Buf args = {0};
@@ -116,7 +116,8 @@ static void gen_async_glue(Node *fn) {
     buf_fmt(b, "    struct __mxy_args_%s *__args = (struct __mxy_args_%s *)mxy_zalloc(sizeof *__args);\n", N, N);
     for (int i = 0; i < fn->params.len; i++) {
         Param *p = &fn->params.items[i];
-        char *pn = p->sym ? p->sym->cname : p->name;
+        /* the names params_decl gave the launcher's parameters */
+        char *pn = p->sym ? p->sym->cname : p->name ? p->name : xfmt("__arg%d", i);
         char *r = retain_of(ft->params.items[i], pn);
         /* in a gate, what crosses to another thread is copied to the heap first */
         char *k = prog.gates ? keep_expr(ft->params.items[i], r, "NULL", loc_lit(fn->loc)) : NULL;
@@ -204,7 +205,7 @@ static void gen_async_lambda(Node *lam, Type *ct, Type *ret, int as_fnptr) {
     int id = lam->id;
     Buf *b = &glue;
     buf_fmt(&out.protos, "struct __mxy_largs%d { mxy_fn *self;", id);
-    for (int i = 0; i < ct->params.len; i++) buf_fmt(&out.protos, " %s;", cdecl(ct->params.items[i], xfmt("p%d", i)));
+    for (int i = 0; i < ct->params.len; i++) buf_fmt(&out.protos, " %s;", cdecl(type_unqual(ct->params.items[i]), xfmt("p%d", i)));
     buf_put(&out.protos, " };\n");
     Buf args = {0};
     buf_put(&args, as_fnptr ? "" : "x->self");

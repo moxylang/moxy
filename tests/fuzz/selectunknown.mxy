@@ -1,0 +1,7 @@
+// a select arm on a C value of unknown type passed the checker, and code
+// generation crashed looking for the channel's element type
+void main() {
+    select {
+        v = undeclared.recv() => { print(v); },
+    }
+}

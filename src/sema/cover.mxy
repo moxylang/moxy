@@ -86,11 +86,12 @@ static int cv_head(Node *p) {
     return -2;
 }
 
-/* two literals are the same constructor when their keys match (sema sets text) */
+/* two literals are the same constructor when their keys match (sema sets text); a
+   literal with no key, such as a C expression, is only ever the same as itself */
 static int cv_same(Node *p, int c, Node *lit) {
     int h = cv_head(p);
     if (h != c) return 0;
-    if (c != -2) return 1;
+    if (c != -2 || p == lit) return 1;
     return p->text && lit->text && strcmp(p->text, lit->text) == 0;
 }
 
