@@ -1,0 +1,12 @@
+map[string, int] count(string text) {
+    map[string, int] seen = {};
+    for word in text.split(" ") {
+        seen[word] = seen.get_or(word, 0) + 1;
+    }
+    return seen;
+}
+
+int main() {
+    print(count("the cat and the hat"));
+    return 0;
+}

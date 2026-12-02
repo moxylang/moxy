@@ -55,7 +55,7 @@ GOOSE_OBJS  = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/obj/goose/%.o) $(YAML_SRC:$(GOOS
 HGOOSE_LIB  = $(BUILD)/host/libgoose.a
 HGOOSE_OBJS = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o) $(YAML_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o)
 
-.PHONY: all clean install uninstall test check-goose sanitize verify seed bench playground playground-test windows
+.PHONY: all clean install uninstall test check-goose sanitize verify seed bench playground playground-test site windows
 
 all: check-goose $(BIN)
 
@@ -186,6 +186,11 @@ playground: $(PG)/moxy.wasm
 # the wasm build must emit exactly what build/moxy emits
 playground-test: $(PG)/moxy.wasm
 	cd playground && bun test tests
+
+# the website (moxy.codes): site/dist, static files ready to serve from a directory.
+# The home page's C comes from build/moxy and the playground embeds the wasm build.
+site: $(BIN) $(PG)/moxy.wasm
+	cd site && bun install --frozen-lockfile && REQUIRE_WASM=1 bun run build.ts
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin

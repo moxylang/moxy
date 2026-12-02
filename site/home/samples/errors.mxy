@@ -1,0 +1,12 @@
+Result<int> port(string s) {
+    long n = s.to_int()?;
+    if (n < 1 || n > 65535) {
+        return Err("port out of range: \(n)");
+    }
+    return Ok((int)n);
+}
+
+int main() {
+    print(port("8080"), port("99999"), port("http"));
+    return 0;
+}
