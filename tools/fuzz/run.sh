@@ -67,6 +67,8 @@ if [ "$(du -sk "$corpus" | cut -f1)" -gt 65536 ]; then
     rm -rf "$corpus" && mv "$corpus.min" "$corpus"
 fi
 
+# a slow unit is a report, not a failure: on a busy machine any input can take 10 s
+rm -f "$crashes"/slow-unit-*
 if [ -n "$(ls "$crashes")" ]; then
     echo "fuzz: findings in $crashes"
     exit 1

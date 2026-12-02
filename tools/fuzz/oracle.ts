@@ -4,6 +4,7 @@
 //   bun tools/fuzz/oracle.ts                         60 s with build/moxy
 //   bun tools/fuzz/oracle.ts --time 1800 --jobs 6 --moxy build/asan/moxy
 //   bun tools/fuzz/oracle.ts --replay dir            check the .mxy files in dir instead
+//   bun tools/fuzz/oracle.ts --strict                invalid C fails the run too
 //
 // Each case is a seed from tests/, examples/ and std/ changed by a few structural
 // mutations: whole declarations and balanced blocks spliced between files, token
@@ -14,7 +15,8 @@
 //
 // A case is a finding when `moxy emit` crashes (any exit but 0 or 1, or a sanitizer
 // report), runs past --timeout, or accepts the program and prints C that the C
-// compiler rejects. Findings are written to --out, one per signature.
+// compiler rejects. Findings are written to --out, one per signature. Crashes and
+// hangs fail the run; invalid C is listed, and fails it only with --strict.
 
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +38,7 @@ const cc = value("--cc", process.env.CC ?? "cc");
 const limit = Number(value("--timeout", "10"));
 const out = value("--out", "build/fuzz/findings");
 const replay = value("--replay", "");
+const strict = args.includes("--strict");
 let seed = Number(value("--seed", String(Date.now() % 2147483647)));
 
 // a small deterministic generator, so `--seed n` repeats a run
@@ -284,7 +287,9 @@ const main = async () => {
   }
   rmSync(work, { recursive: true, force: true });
   report();
-  const bad = counts.crash + counts.hang + counts.invalidc;
+  // invalid C fails the run only with --strict: unknown names are C, so a mutated
+  // program can be C the C compiler is right to reject, and each needs a person to judge
+  const bad = counts.crash + counts.hang + (strict ? counts.invalidc : 0);
   if (bad) console.log(`findings in ${relative(root, out) || out}`);
   return bad ? 1 : 0;
 };
