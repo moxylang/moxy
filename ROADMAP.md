@@ -170,7 +170,7 @@ Simpler concurrency (decided 2026-12-01, after reviewing JS/Swift async, Elixir 
 
 Nothing new to learn; everything gets more solid, faster and lighter.
 
-- [ ] Fuzz the lexer, parser, type checker and code generator (crashes, hangs, invalid C) and run it in CI; every crash becomes a test.
+- [x] Fuzz the lexer, parser, type checker and code generator (crashes, hangs, invalid C) and run it in CI; every crash becomes a test. `tools/fuzz`: libFuzzer on the pipeline in process under ASan and UBSan, structural mutations of the test programs with an invalid C oracle, and a reducer; `make fuzz` runs both briefly and the CI `fuzz` job runs it. Fixes and their tests are in `tests/fuzz/`. Invalid C at a line of the program is listed, not failed, since unknown names are C (see docs/book/architecture.md#fuzzing).
 - [ ] Differential testing: generated C compiled with clang, gcc and zig cc, at -O0 and -O2, under ASan, UBSan and TSan, must agree. Linux x86_64 and arm64, macOS, Windows in CI.
 - [ ] Soak tests: long-running server, actor and channel workloads for hours, with flat memory, file descriptors and threads.
 - [ ] Resource budgets checked in CI: compiler memory, self-compile time, binary size, runtime header size, idle memory and threads of a hello-world and an async server, cache size on disk.
