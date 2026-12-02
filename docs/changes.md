@@ -83,6 +83,7 @@ Run-time behavior:
 - `None` and `Some(v)` are values where an optional is expected (`p = None;`, `return Some(x);`, `x == None`), as they are patterns in `match`. Before, `None` passed the checker and reached the C compiler undeclared.
 - A bare variant of an enum without payloads (`Low` for `Power::Low`), which 0.3 compiled as a C constant, is warning W0209 and still means the variant; it becomes an error in 0.5.
 - A `defer` body keeps the null-check narrowing in effect where the `defer` is written, for variables nothing after it in the block assigns; it used to drop all narrowing. When a later assignment is the reason a variable isn't narrowed there, the error says so.
+- `m.get_or(k, null)` where a `V?` is expected gives a `V?`, one lookup that is null when `k` is missing. It used to check the `null` against the map's non-optional `V` and warn (W0205).
 - `(void)x` discards a value of any type, as in C. It rejected optionals and managed values (E0430).
 - A Moxy enum followed by a declaration that starts with a name (`namespace`, `ref struct`, `impl`, a function returning a struct) is no longer read as a C enum with a declarator, which made `Color::Blue` an unknown name.
 

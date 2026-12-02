@@ -1046,7 +1046,7 @@ The `at` line names the statement that was running. Debug builds record it as ea
 | `m.len`, `m.is_empty()` | `long`, `bool` |
 | `m.set(k, v)`, `m[k] = v` | insert or replace |
 | `m.get(k)`, `m[k]` | value (panics if missing) |
-| `m.get_or(k, default)` | value or default |
+| `m.get_or(k, default)` | value or default; where a `V?` is expected, a `null` (or `V?`) default makes it a `V?`: `Node? n = m.get_or(k, null);` |
 | `m.has(k)` | `bool` |
 | `m.remove(k)` | `bool`: whether it was there |
 | `m.keys()`, `m.values()` | lists, in insertion order |

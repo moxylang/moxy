@@ -136,14 +136,34 @@ static Type *list_method(Node *call, Node *recv, const Method *m, Type *lt) {
     }
 }
 
-static Type *map_method(Node *call, const Method *m, Type *mt) {
+/* m.get_or(k, d) where a V? is expected and d is null or a V?: the result is a V? */
+static Type *get_or_opt(Node *call, Type *base, Type *expected) {
+    Type *ex = type_unqual(expected);
+    Node *d = call->list.items[1];
+    if (!ex || ex->kind != TY_OPT || type_unqual(base)->kind == TY_OPT || !type_eq(type_unqual(ex->base), type_unqual(base)))
+        return NULL;
+    if (d->kind == N_INITLIST || d->kind == N_LIST || d->kind == N_LAMBDA) return NULL;
+    Type *ot = type_opt(base);
+    Type *du = type_unqual(check_init(&call->list.items[1], ot));
+    if (!du || (du->kind != TY_NULL && du->kind != TY_OPT)) return NULL;
+    coerce(&call->list.items[1], ot, "default value");
+    return ot;
+}
+
+static Type *map_method(Node *call, const Method *m, Type *mt, Type *expected) {
     Type *u = type_unqual(mt);
     switch (m->builtin) {
     case B_MAP_LEN: return ty_long;
     case B_MAP_IS_EMPTY: return ty_bool;
     case B_MAP_SET: arg(call, 0, u->key, "map key"); arg(call, 1, u->base, "map value"); return ty_void;
     case B_MAP_GET: arg(call, 0, u->key, "map key"); return u->base;
-    case B_MAP_GET_OR: arg(call, 0, u->key, "map key"); arg(call, 1, u->base, "default value"); return u->base;
+    case B_MAP_GET_OR: {
+        arg(call, 0, u->key, "map key");
+        Type *opt = get_or_opt(call, u->base, expected);
+        if (opt) return opt;
+        arg(call, 1, u->base, "default value");
+        return u->base;
+    }
     case B_MAP_HAS: arg(call, 0, u->key, "map key"); return ty_bool;
     case B_MAP_REMOVE: arg(call, 0, u->key, "map key"); return ty_bool;
     case B_MAP_KEYS: return type_list(u->key);
@@ -424,7 +444,7 @@ Type *check_method(Node **slot, Type *expected) {
         switch (u->kind) {
         case TY_STRING: r = str_method(call, m); break;
         case TY_LIST: r = list_method(call, callee->a, m, t); break;
-        case TY_MAP: r = map_method(call, m, t); break;
+        case TY_MAP: r = map_method(call, m, t, expected); break;
         default: r = res_method(call, m, t); break;
         }
         /* what push, insert and set store goes where the receiver lives */

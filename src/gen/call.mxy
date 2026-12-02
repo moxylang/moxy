@@ -317,10 +317,12 @@ static CExpr gen_map_method(Node *n, Node *recv, Ctx *c) {
         raw_line(&c->pre, c->indent, "%s = %s(%s, &%s);", cdecl(type_ptr(mt->base), p), map_op(mt->key, mt->base, MO_LOOKUP),
                  m, k);
         char *found = xfmt("(*%s)", p);
-        if (managed(mt->base)) {
-            char *d = gen_consume(a->items[1], c);
-            return own(xfmt("(%s ? %s : %s)", p, retain_of(mt->base, found), d));
-        }
+        if (managed(mt->base)) found = retain_of(mt->base, found);
+        /* with a null default the result is a V? (sema get_or_opt) */
+        Type *rt = n->type;
+        if (type_unqual(rt)->kind == TY_OPT && type_unqual(mt->base)->kind != TY_OPT && !type_opt_ptr(rt))
+            found = xfmt("((%s){ .some = 1, .val = %s })", ctype(rt), found);
+        if (managed(mt->base)) return own(xfmt("(%s ? %s : %s)", p, found, gen_consume(a->items[1], c)));
         return bor(xfmt("(%s ? %s : %s)", p, found, gen_value(a->items[1], c)));
     }
     case B_MAP_HAS: {

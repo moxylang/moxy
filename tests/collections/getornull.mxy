@@ -1,0 +1,26 @@
+// m.get_or(k, null) where a V? is expected gives a V?: null when k is missing, and no
+// warning about the null default
+ref struct Node { int v; }
+struct Box { string name; int n; }
+string? pick(map[string, string] m, string k) { return m.get_or(k, null); }
+void main() {
+    map[int, Node] m = {};
+    m[1] = Node{ .v = 1 };
+    Node? a = m.get_or(2, null);
+    Node? a1 = m.get_or(1, null);
+    map[string, int] counts = { "x": 3 };
+    int? c = counts.get_or("x", null);
+    int? d = counts.get_or("y", null);
+    int? e = counts.get_or("y", c);
+    int f = counts.get_or("y", 9);
+    map[string, string] names = { "a": "ann" };
+    string? g = names.get_or("a", null);
+    string? h = names.get_or("b", null);
+    map[int, Box] boxes = {};
+    boxes[1] = Box{ .name = "one" + "!", .n = 1 };
+    Box? bx = boxes.get_or(1, null);
+    Box? by = boxes.get_or(2, null);
+    print(a == null, a1 != null, a1!.v, c ?? -1, d ?? -1, e ?? -1, f);
+    print(g ?? "none", h ?? "none", pick(names, "a") ?? "-", pick(names, "q") ?? "-");
+    print(bx!.name, by == null);
+}
