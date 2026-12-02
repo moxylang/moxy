@@ -849,7 +849,16 @@ A local variable or parameter of type `T?` reads as a `T` wherever the compiler 
 - after storing a value that can't be null: `Node? n = make();`, `x = 5;`;
 - at the end of an `if`, a variable stays narrowed when every path that reaches the end narrowed it: `if (x == null) { x = fallback(); }` leaves `x` non-null.
 
-Narrowing ends at any assignment to the variable, except `x += ...`, `x++` and the other compound forms on a narrowed `x`, which update its value in place and leave it narrowed (on an unchecked `int?` they are errors). Code that can run more than once or out of order (a loop body, a `switch` case, a `match` or `select` arm, the right side of `&&` and `||`, a `defer` body, a label) starts without narrowing for every variable it assigns, so a second pass never relies on a stale check. Globals, fields and variables whose address is taken (`&x`) are never narrowed; copy a field into a local to check it.
+Narrowing ends at any assignment to the variable, except `x += ...`, `x++` and the other compound forms on a narrowed `x`, which update its value in place and leave it narrowed (on an unchecked `int?` they are errors). Code that can run more than once or out of order (a loop body, a `switch` case, a `match` or `select` arm, the right side of `&&` and `||`, a label) starts without narrowing for every variable it assigns, so a second pass never relies on a stale check. A `defer` body runs when its block ends, after the statements that follow it, so it keeps the narrowing in effect where the `defer` is written only for variables that none of those statements assigns (and none at all in a block with a `goto` or a label):
+
+```c
+Node? n = find(id);
+if (n == null) return false;
+defer n.busy = false;    // fine: nothing below assigns n
+n.busy = true;
+```
+
+If `n` were assigned after the `defer`, the body could see that value instead, so `n.busy` there is an error; check `n` inside the `defer`, or copy it to a non-optional local (`Node live = n;`) before it. Globals, fields and variables whose address is taken (`&x`) are never narrowed; copy a field into a local to check it.
 
 ### `?.`, `??` and `!`
 
