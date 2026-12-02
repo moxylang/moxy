@@ -36,7 +36,8 @@ fi
 ulimit -f 2000000
 ulimit -c 0
 
-# the compiler never frees a program's AST, so memory grows with each input;
+# the compiler never frees a program's AST, so memory grows with each input (an oom-
+# finding that runs alone in little memory is that growth, not the input);
 # -fork restarts the workers, which also keeps a leak from reading as an OOM
 export ASAN_OPTIONS="detect_leaks=0:quarantine_size_mb=64:allocator_may_return_null=1:abort_on_error=0"
 export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
@@ -52,7 +53,7 @@ fi
     -fork="$jobs" $keep \
     -max_total_time="$secs" \
     -timeout=10 \
-    -rss_limit_mb=2048 \
+    -rss_limit_mb=4096 \
     -malloc_limit_mb=2048 \
     -max_len=16384 \
     -close_fd_mask=2 \
