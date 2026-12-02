@@ -1,0 +1,1 @@
+error[E0330]: 'aborted' takes 0 parameters here but 1 in another #if branch

@@ -1,0 +1,168 @@
+#include "index.mxy"
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Internal compiler errors. The compiler is a Moxy program, so a crash in it would
+   otherwise print the runtime's `panic:` with a location in the compiler's own
+   source, which reads like a bug in the user's program. While a compile is under
+   way (diag_busy), a crash or a panic says it is a bug in moxy and points at the
+   construct the compiler was working on (the last diag_at). A stack overflow is
+   the one crash the user's code causes directly, by nesting too deeply, so it is
+   a coded error instead. */
+
+Loc diag_here = { -1, 0, 0, 0 };
+static int ice_busy;
+static int ice_armed;
+
+void diag_busy(int on) {
+    ice_busy = on;
+    diag_here = (Loc) { -1, 0, 0, 0 };
+}
+
+static void ice_where(void) {
+    const SrcFile *f = ice_busy ? diag_file(diag_here.file) : NULL;
+    if (f && diag_here.line > 0) fprintf(stderr, "  --> %s:%d:%d\n", f->display, diag_here.line, diag_here.col);
+}
+
+static void ice_report(const char *what) {
+    fflush(stdout);
+    fprintf(stderr, "error: internal compiler error: %s\n", what);
+    ice_where();
+    fprintf(stderr, "  = note: this is a bug in moxy, not in your program\n");
+    fprintf(stderr, "  = help: please report it at https://github.com/wess/moxy/issues with the code that "
+        "triggers it and the output of `moxy --version`\n");
+}
+
+/* too deep for the compiler's stack: report it like any other error, at the
+   construct that went too deep */
+static void ice_too_deep(void) {
+    fflush(stdout);
+    fprintf(stderr, "error[%s]: this code is nested too deeply to compile\n",
+        diag_code_of("this code is nested too deeply to compile"));
+    ice_where();
+    fprintf(stderr, "  = help: split the expression or block into smaller pieces, such as local variables "
+        "or functions\n");
+}
+
+_Noreturn void diag_ice(const char *what) {
+    ice_report(what);
+    ice_busy = 0;
+    exit(70);
+}
+
+/* the runtime's panic ends the process with exit(): when that happens in the
+   middle of a compile, the panic was the compiler's */
+static void ice_at_exit(void) {
+    if (!ice_busy) return;
+    ice_busy = 0;
+    ice_report("the compiler panicked");
+}
+
+#ifdef _WIN32
+typedef struct {
+    unsigned long code;
+    unsigned long flags;
+    void *next;
+    void *address;
+    unsigned long nparams;
+    uintptr_t info[15];
+} IceWinRecord;
+
+typedef struct {
+    IceWinRecord *record;
+    void *context;
+} IceWinPtrs;
+
+static long ice_on_fault(struct _EXCEPTION_POINTERS *ptrs) {
+    unsigned long code = ((IceWinPtrs *)ptrs)->record->code;
+    if (code == 0xc00000fdUL && ice_busy) {
+        ice_too_deep();
+        _exit(1);
+    }
+    if (code != 0xc0000005UL && code != 0xc0000006UL && code != 0xc00000fdUL) return 0;
+    ice_report(code == 0xc00000fdUL ? "the compiler ran out of stack" : "the compiler crashed (invalid memory access)");
+    _exit(70);
+}
+
+void diag_ice_arm(void) {
+    if (ice_armed) return;
+    ice_armed = 1;
+    atexit(ice_at_exit);
+    unsigned long guarantee = 1u << 15;
+    SetThreadStackGuarantee(&guarantee);
+    SetUnhandledExceptionFilter(ice_on_fault);
+}
+#elif defined(__wasi__)
+/* the playground's wasm build: no signals, and a trap ends the instance, which
+   the page reports itself */
+void diag_ice_arm(void) {
+    if (ice_armed) return;
+    ice_armed = 1;
+    atexit(ice_at_exit);
+}
+#else
+#include <signal.h>
+#include <sys/resource.h>
+#include <unistd.h>
+
+static uintptr_t ice_stack_top;
+static size_t ice_stack_size;
+
+/* the main thread's stack grows down from ice_stack_top; a fault just past its
+   limit is an overflow, not a bad pointer */
+static int ice_in_stack_guard(uintptr_t addr) {
+    if (!ice_stack_top || !ice_stack_size) return 0;
+    uintptr_t slack = (uintptr_t)1 << 20;
+    return addr < ice_stack_top && ice_stack_top - addr <= ice_stack_size + slack &&
+    ice_stack_top - addr + slack >= ice_stack_size;
+}
+
+static void ice_on_signal(int sig, siginfo_t *info, void *uctx) {
+    (void)uctx;
+    uintptr_t addr = (uintptr_t)info->si_addr;
+    if ((sig == SIGSEGV || sig == SIGBUS) && ice_in_stack_guard(addr)) {
+        if (ice_busy) {
+            ice_too_deep();
+            _exit(1);
+        }
+        ice_report("the compiler ran out of stack");
+        _exit(70);
+    }
+    const char *what = "the compiler crashed";
+    if (sig == SIGSEGV || sig == SIGBUS) what = "the compiler crashed (invalid memory access)";
+    else if (sig == SIGFPE) what = "the compiler crashed (arithmetic fault)";
+    else if (sig == SIGILL) what = "the compiler crashed (illegal instruction)";
+    else if (sig == SIGABRT) what = "the compiler aborted";
+    ice_report(what);
+    _exit(70);
+}
+
+void diag_ice_arm(void) {
+    if (ice_armed) return;
+    ice_armed = 1;
+    atexit(ice_at_exit);
+    static char altstack[1 << 16];
+    char here;
+    ice_stack_top = (uintptr_t)&here;
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) ice_stack_size = (size_t)rl.rlim_cur;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = ice_on_signal;
+    sa.sa_flags = SA_SIGINFO;
+    stack_t ss;
+    memset(&ss, 0, sizeof(ss));
+    ss.ss_sp = altstack;
+    ss.ss_size = sizeof(altstack);
+    if (sigaltstack(&ss, NULL) == 0) sa.sa_flags |= SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    sigaction(SIGFPE, &sa, NULL);
+    sigaction(SIGILL, &sa, NULL);
+    sigaction(SIGABRT, &sa, NULL);
+}
+#endif

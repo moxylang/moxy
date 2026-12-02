@@ -1,4 +1,4 @@
-'widht' is not declared in Moxy code; assuming it comes from C
+warning[W0206]: 'widht' is not declared in Moxy code; assuming it comes from C
 did you mean 'widhts'?
-'lenght' is not declared in Moxy code; assuming it comes from C
+warning[W0206]: 'lenght' is not declared in Moxy code; assuming it comes from C
 did you mean 'length'?

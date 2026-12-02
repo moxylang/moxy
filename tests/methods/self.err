@@ -1,10 +1,10 @@
-'self' is implicit in methods; remove this parameter
-a static method has no self
-cannot assign to 'self'
-int already implements Eq; built-in types can't replace it
-Drop is only for ref struct: value types are copied, so drop() would run once per copy; use a ref struct for resources that must be released once
-'make' is a static method; call it as P::make()
-drop() runs by itself when the last reference goes; it can't be called
-P has no field or method 'nothing'
-P has no method 'nothing'
-'get' takes self; call it on a value, as in x.get()
+error[E0620]: 'self' is implicit in methods; remove this parameter
+error[E0410]: a static method has no self
+error[E0425]: cannot assign to 'self'
+error[E0633]: int already implements Eq; built-in types can't replace it
+error[E0631]: Drop is only for ref struct: value types are copied, so drop() would run once per copy; use a ref struct for resources that must be released once
+error[E0518]: 'make' is a static method; call it as P::make()
+error[E0519]: drop() runs by itself when the last reference goes; it can't be called
+error[E0513]: P has no field or method 'nothing'
+error[E0513]: P has no method 'nothing'
+error[E0522]: 'get' takes self; call it on a value, as in x.get()

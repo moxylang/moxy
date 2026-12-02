@@ -1,0 +1,5 @@
+union Number { int i; float f; }
+
+void main() {
+    static for f in Number.fields { print(f.name); }
+}

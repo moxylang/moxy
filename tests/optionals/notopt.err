@@ -1,4 +1,4 @@
-'!' needs an optional value; this is int, which is never null
-'??' needs an optional on its left; int is never null
-'?.' needs an optional on its left; Point is never null
-match is not exhaustive; missing None
+error[E0448]: '!' needs an optional value; this is int, which is never null
+error[E0449]: '??' needs an optional on its left; int is never null
+error[E0450]: '?.' needs an optional on its left; Point is never null
+error[E0805]: match is not exhaustive; missing None

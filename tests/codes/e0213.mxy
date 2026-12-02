@@ -1,0 +1,1 @@
+struct Pair<T, T> { T a; T b; }

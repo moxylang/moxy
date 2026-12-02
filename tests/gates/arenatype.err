@@ -1,1 +1,1 @@
-gate (...) needs an Arena, found int
+error[E0906]: gate (...) needs an Arena, found int

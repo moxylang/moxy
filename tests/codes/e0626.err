@@ -1,0 +1,1 @@
+error[E0626]: dyn Num has no methods to call; Num only allows arithmetic in generic code

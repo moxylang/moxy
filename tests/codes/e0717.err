@@ -1,0 +1,1 @@
+error[E0717]: 'c' is a variant; variants have no type

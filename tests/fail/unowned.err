@@ -1,5 +1,5 @@
-unowned fields are only allowed in ref structs
-unowned fields must hold a ref struct
-strong fields must hold a ref struct
-'unowned' is only allowed on struct fields
-'strong' is only allowed on struct fields
+error[E0309]: unowned fields are only allowed in ref structs
+error[E0308]: unowned fields must hold a ref struct
+error[E0308]: strong fields must hold a ref struct
+error[E0301]: 'unowned' is only allowed on struct fields
+error[E0301]: 'strong' is only allowed on struct fields

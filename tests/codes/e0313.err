@@ -1,0 +1,1 @@
+error[E0313]: main must return void or int

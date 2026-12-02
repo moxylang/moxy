@@ -1,0 +1,4 @@
+error[E0327]: field 'kind' is declared twice
+error[E0649]: variant 'File' is declared twice
+error[E0329]: a function cannot return a function
+error[E0329]: a function cannot return a C array

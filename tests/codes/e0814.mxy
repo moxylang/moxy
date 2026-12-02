@@ -1,0 +1,14 @@
+Result<int> parse() {
+    return Ok(1);
+}
+
+void main() {
+    match parse() {
+        Ok(a, b) => print(a),
+        Err(e, f) => print(e),
+    }
+    match parse() {
+        Some(v) => print(v),
+        _ => print("other"),
+    }
+}

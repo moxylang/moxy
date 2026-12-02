@@ -25,13 +25,26 @@ static int param_index(Infer *in, Type *p) {
     return -1;
 }
 
+/* a C value of unknown type somewhere in t, which no instance can be named after */
+static int unknown_inside(Type *t) {
+    t = type_unqual(t);
+    if (!t) return 0;
+    switch (t->kind) {
+    case TY_UNKNOWN: return 1;
+    case TY_PTR: case TY_ARRAY: case TY_LIST: case TY_SLICE: case TY_OPT: case TY_FUTURE: case TY_CHAN:
+        return unknown_inside(t->base);
+    case TY_MAP: return unknown_inside(t->key) || unknown_inside(t->base);
+    default: return 0;
+    }
+}
+
 static void infer_unify(Infer *in, Type *pat, Type *act, Loc loc) {
     pat = type_unqual(pat);
     act = type_unqual(act);
     if (!pat || !act || in->failed) return;
     if (pat->kind == TY_PARAM) {
         int i = param_index(in, pat);
-        if (i < 0 || act->kind == TY_NULL || act->kind == TY_UNKNOWN || act->kind == TY_VOID) return;
+        if (i < 0 || act->kind == TY_NULL || act->kind == TY_VOID || unknown_inside(act)) return;
         Type *cur = in->binds[i];
         if (!cur) {
             in->binds[i] = act;
@@ -360,7 +373,7 @@ static Node *field_at(Type *s, int idx, int *slot) {
 /* Pair{ .first = 1, .second = "a" }: the arguments come from the field values */
 Type *generic_structlit(Node *n, Type *expected) {
     if (n->tref->targs.len) return NULL;
-    Sym *s = lookup_quiet(n->tref->name);
+    Sym *s = lookup_at(n->tref->name, n->tref->loc);
     if (!s || s->kind != S_TYPE || !s->generic) return NULL;
     Generic *g = s->generic;
     s->used = 1;

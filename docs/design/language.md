@@ -230,7 +230,7 @@ async User load(Session s, int id) {          // s is a plain ref struct: fine
 actor Cache {
     map[string, User] users;
     void put(string k, User u) { self.users[k] = u; }      // c.put(...) returns at once
-    User? get(string k) { return self.users.get(k); }      // await c.get(k)
+    User? get(string k) { return self.users.get_or(k, null); }   // await c.get(k)
 }
 
 parallel for i in 0..n { out[i] = work(i); }

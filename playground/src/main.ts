@@ -22,13 +22,18 @@ let generated = ""
 
 const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`)
 
+// the page can name a fingerprinted copy (<html data-wasm="...">); next to the page otherwise
+const wasm = document.documentElement.dataset.wasm ?? "moxy.wasm"
+
 const load = async (): Promise<WebAssembly.Module> => {
-  const res = fetch("moxy.wasm")
+  const res = fetch(wasm)
   try {
     return await WebAssembly.compileStreaming(res)
   } catch {
     // servers that don't send application/wasm
-    return WebAssembly.compile(await (await fetch("moxy.wasm")).arrayBuffer())
+    const again = await fetch(wasm)
+    if (!again.ok) throw new Error(`${wasm}: HTTP ${again.status}`)
+    return WebAssembly.compile(await again.arrayBuffer())
   }
 }
 
@@ -98,10 +103,11 @@ const start = (module: WebAssembly.Module) => {
     soon()
   })
 
+  const label = copy.textContent
   copy.addEventListener("click", async () => {
     await navigator.clipboard.writeText(generated)
     copy.textContent = "copied"
-    setTimeout(() => (copy.textContent = "copy C"), 1200)
+    setTimeout(() => (copy.textContent = label), 1200)
   })
 
   editor.disabled = false

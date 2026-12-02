@@ -50,7 +50,7 @@ Generics and methods come first because the standard library, the memory work an
 ### Null and errors
 
 - [x] Optionals: `T?` for `ref struct`, `weak` reads and pointers returned from C. The compiler requires a check (`if let`, `match`, `??`) before use. C pointers stay unchecked C, as the design decided; the optional `--strict-pointers` lint is not built.
-- [x] Non-optional `ref struct` references by default once optionals land, with a migration warning period. A warning with a fix-it (compiler and language server) in 0.4; it becomes an error in 0.5.
+- [x] Non-optional `ref struct` references by default once optionals land, with a migration warning period. A warning with a fix-it (compiler and language server) in 0.4; it becomes an error in 0.5. The same holds for reaching through a `weak T` field without a check (W0207, compiled as `!` in 0.4) and for naming a variant of an enum without payloads bare (W0209), both of which 0.3 accepted.
 - [x] `Result<T, E>` with typed errors; `Result<T>` stays as `Result<T, string>`.
 - [x] `?` to return an `Err` early, converting error types through an interface.
 
@@ -64,7 +64,7 @@ Generics and methods come first because the standard library, the memory work an
 
 - [x] Guards: `n if n > 0 =>`. The guard reads the bindings in place; one that needs temporaries runs into a flag first. Guarded arms never count toward exhaustiveness.
 - [x] Several patterns in one arm: `1 | 2 =>`, `Circle(_) | Square(_) =>`. Alternatives bind the same names at the same types; `(A | B)` is still a bitwise-or value.
-- [x] Nested and struct patterns: `Some(Point{ .x = 0, .y = y }) =>`, enum payloads inside enums, literals inside payloads. Coverage uses the usefulness algorithm, so unreachable arms are errors and missing cases are spelled out (`missing Some(Err(_))`).
+- [x] Nested and struct patterns: `Some(Point{ .x = 0, .y = y }) =>`, enum payloads inside enums, literals inside payloads. Coverage uses the usefulness algorithm, so unreachable arms are found (a warning, W0208; the arm is left out) and missing cases are spelled out (`missing Some(Err(_))`).
 
 ## Phase 2: memory model
 
@@ -170,13 +170,22 @@ Simpler concurrency (decided 2026-12-01, after reviewing JS/Swift async, Elixir 
 
 Nothing new to learn; everything gets more solid, faster and lighter.
 
-- [ ] Fuzz the lexer, parser, type checker and code generator (crashes, hangs, invalid C) and run it in CI; every crash becomes a test.
+- [x] Fuzz the lexer, parser, type checker and code generator (crashes, hangs, invalid C) and run it in CI; every crash becomes a test. `tools/fuzz`: libFuzzer on the pipeline in process under ASan and UBSan, structural mutations of the test programs with an invalid C oracle, and a reducer; `make fuzz` runs both briefly and the CI `fuzz` job runs it. Fixes and their tests are in `tests/fuzz/`. Invalid C at a line of the program is listed, not failed, since unknown names are C (see docs/book/architecture.md#fuzzing).
 - [ ] Differential testing: generated C compiled with clang, gcc and zig cc, at -O0 and -O2, under ASan, UBSan and TSan, must agree. Linux x86_64 and arm64, macOS, Windows in CI.
 - [ ] Soak tests: long-running server, actor and channel workloads for hours, with flat memory, file descriptors and threads.
 - [ ] Resource budgets checked in CI: compiler memory, self-compile time, binary size, runtime header size, idle memory and threads of a hello-world and an async server, cache size on disk.
 - [ ] Benchmarks published with every release from a quiet machine, with a regression gate.
-- [ ] Every compiler error has a test, a stable code and a docs entry; no internal errors reach users.
+- [ ] Every compiler error has a test, a stable code and a docs entry; no internal errors reach users. Codes, docs and tests are done: 317 codes, each with a docs/errors.md entry (`moxy explain`) and a test, checked by `make test`; a crash in the compiler is an internal compiler error with a location instead of a signal. Open until fuzzing stops finding crashes.
 - [ ] Panics, leaks and races in the standard library: run std's tests under every sanitizer on every platform.
 - [ ] Performance passes on what real programs do: startup, string and collection heavy code, I/O, the pool.
 - [ ] A 1.0 release checklist, run on a release candidate.
+
+## Phase 9: all Moxy (0.5)
+
+Decided 2026-12-02: the repository is written in Moxy wherever a host doesn't force another language. Moxy still compiles to C, and C compatibility and the C comparisons stay; what changes is that Moxy's own code is Moxy. 0.4.0 ships first from the frozen feature set; this phase is 0.5.0.
+
+- [ ] MoxyScript: `.mxys` files run as scripts, as Elixir runs `.exs` next to `.ex`. Top-level statements run in order with no `main`; a `#!/usr/bin/env moxy` line is allowed; `moxy file.mxys args` or the file itself runs it; compiled transparently and cached by content (bounded cache), with tcc when present for instant starts. A script can include `.mxy` files and std. Test files may be `.mxys`.
+- [ ] The runtime (`runtime/*.h`, about 6,200 lines of C) rewritten as `.mxy`, compiled to the same C headers when the compiler is built, with no loss in speed, memory or self-compile time. The fiber switch's inline assembly stays inline assembly inside Moxy.
+- [ ] Tooling in Moxy: the site generator, bench runner, budget check, fuzz oracle, test scripts and `scripts/*.sh` become `.mxys` or Moxy programs; the language server becomes a Moxy program.
+- [ ] What stays in another language, because the host requires it: the VS Code extension (JavaScript), the Neovim plugin (Lua), the browser glue that loads the WebAssembly playground, and the generated C bootstrap seed.
 

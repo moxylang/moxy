@@ -199,7 +199,7 @@ Type *check_static_path(Node *n, Type *expected, int *handled) {
     if (id->tref && id->tref->targs.len) {
         t = resolve_type(id->tref);
     } else {
-        Sym *e = lookup_quiet(prefix);
+        Sym *e = lookup_at(prefix, id->loc);
         if (!e || e->kind != S_TYPE) {
             free(prefix);
             return NULL;

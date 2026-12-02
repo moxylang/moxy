@@ -371,6 +371,7 @@ static Node *stmt_inner(void) {
 
 /* records each statement's token range, so tools like `moxy fix` can rewrite source text */
 Node *parse_stmt(void) {
+    diag_at(peek()->loc);
     int start = P.pos;
     Node *n = stmt_inner();
     n->start = start;

@@ -76,7 +76,8 @@ Type *try_typed(Node *n, Type *t) {
         return t;
     }
     Type *val = u->base;
-    if (!cur_fn) {
+    /* a global's initializer runs in a context with no function */
+    if (!cur_fn || !cur_fn->node) {
         diag_error(n->loc, "'?' returns from a function; it can only be used inside one");
         return val;
     }

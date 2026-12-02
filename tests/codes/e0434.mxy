@@ -1,0 +1,8 @@
+Result<int> parse(string s) {
+    if (s == "") return Err();
+    return Ok((int)s.len);
+}
+
+void main() {
+    print(parse("12").is_ok());
+}

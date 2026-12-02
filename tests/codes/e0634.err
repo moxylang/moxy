@@ -1,0 +1,1 @@
+error[E0634]: a static method has no self; remove 'static' to take one

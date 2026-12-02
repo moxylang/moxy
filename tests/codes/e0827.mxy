@@ -1,0 +1,8 @@
+void main() {
+    int twice(int x);
+    print(twice(2));
+}
+
+int twice(int x) {
+    return x * 2;
+}

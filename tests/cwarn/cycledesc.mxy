@@ -1,0 +1,12 @@
+// with the cycle collector on, a ref struct that can't be in a cycle still gives its
+// descriptor's cyc field, as NULL
+#include "std/cycles.mxy"
+
+ref struct Leaf { int v; }
+ref struct Tree { Tree? left; Leaf leaf; }
+
+void main() {
+    Tree t = Tree{ .leaf = Leaf{ .v = 1 } };
+    t.left = Tree{ .leaf = Leaf{ .v = 2 } };
+    print(t.leaf.v, t.left!.leaf.v);
+}

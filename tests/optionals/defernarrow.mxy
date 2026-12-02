@@ -1,0 +1,39 @@
+// a defer body keeps the narrowing in effect where the defer is written, for a
+// variable nothing after the defer in its block assigns
+ref struct Node { bool busy; int v; }
+
+Node? find(bool hit) { return hit ? Node{ .v = 7 } : null; }
+
+bool run(bool hit) {
+    Node? n = find(hit);
+    if (n == null) return false;
+    n.busy = true;
+    defer n.busy = false;
+    return n.busy;
+}
+
+int nested(bool hit) {
+    Node? n = find(hit);
+    int total = 0;
+    if (n != null) {
+        defer print("left", n.v);
+        n.v += 1;
+        total = n.v;
+    }
+    return total;
+}
+
+int others(bool hit) {
+    Node? n = find(hit);
+    Node? m = find(true);
+    if (n == null || m == null) return 0;
+    defer print("n", n.v);
+    m = find(false);
+    return m == null ? 1 : 2;
+}
+
+void main() {
+    print(run(true), run(false));
+    print(nested(true), nested(false));
+    print(others(true));
+}

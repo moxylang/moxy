@@ -1,1 +1,1 @@
-int has no .elem
+error[E0706]: int has no .elem

@@ -1,0 +1,4 @@
+void main() {
+    bool ok = true;
+    auto v = ok ? 1 : "one";
+}

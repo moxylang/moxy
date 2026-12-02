@@ -82,7 +82,7 @@ static Node *pat_variant(Node *p, Type *t) {
     const char *vname = pat_segment(p->name);
     if (vname != p->name) {
         char *prefix = xstrndup(p->name, strlen(p->name) - strlen(vname) - 2);
-        Sym *es = lookup_quiet(prefix);
+        Sym *es = lookup_at(prefix, p->loc);
         int same = es && es->generic ? es->generic == u->generic : es && es->type && type_eq(es->type, t);
         free(prefix);
         if (!same) {
@@ -157,7 +157,7 @@ static void pat_struct(Node *p, Type *t, PatBinds *bs) {
         pat_type_error(p->loc, "a struct pattern cannot match a value of type %s", t);
         return;
     }
-    Sym *s = lookup_quiet(p->name);
+    Sym *s = lookup_at(p->name, p->loc);
     if (!s) s = lookup_tag(p->name);
     int same = s && s->generic ? s->generic == u->generic : s && s->type && type_eq(type_unqual(s->type), u);
     if (!same) {

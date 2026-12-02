@@ -1,0 +1,1 @@
+error[E0528]: par_map needs a function that returns a value

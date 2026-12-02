@@ -1,0 +1,1 @@
+error[E0505]: assert takes a condition and an optional message

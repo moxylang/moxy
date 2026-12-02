@@ -1,0 +1,11 @@
+shared ref struct Account { long balance; }
+
+void show(Account? a) {
+    lock (a) {
+        print(1);
+    }
+}
+
+void main() {
+    show(Account{ .balance = 1 });
+}

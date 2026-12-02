@@ -4,6 +4,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "check.h"
 #include "edit.h"
 #include "proc.h"
 #include "scan.h"
@@ -47,10 +48,15 @@ JsonNode *edit_format(const char *uri, const char *content, const char *moxy) {
     /* the formatter rewrites whatever it is given, so refuse source that does not parse */
     sprintf(cmd, "NO_COLOR=1 %s check %s 2>&1", qm, qt);
     char *report = proc_run(cmd, NULL);
-    char *first = strstr(report, "error: ");
-    static const char *syntax[] = {"expected ", "unexpected ", "unclosed", "unterminated", "functions cannot", NULL};
-    for (int i = 0; first && syntax[i]; i++) {
-        if (strncmp(first + 7, syntax[i], strlen(syntax[i])) != 0) continue;
+    /* lexing and syntax errors are E01xx and E02xx */
+    int broken = 0;
+    for (char *line = report; line && *line && !broken;) {
+        char code[8] = "";
+        if (header(line, code) == 1) broken = strncmp(code, "E01", 3) == 0 || strncmp(code, "E02", 3) == 0;
+        line = strchr(line, '\n');
+        if (line) line++;
+    }
+    if (broken) {
         snprintf(errbuf, sizeof errbuf, "not formatting: the file has a syntax error");
         unlink(tmp);
         free(report);
@@ -217,6 +223,10 @@ JsonNode *edit_actions(const char *uri, const char *content, JsonNode *diagnosti
             while (start < a && (s->text[start] == ' ' || s->text[start] == '\t')) start++;
             json_array_push(out, action(uri, "Make the field weak", d, text_edit(s, start, start, "weak ")));
             json_array_push(out, action(uri, "Keep the field strong", d, text_edit(s, start, start, "strong ")));
+        } else if (strncmp(help, "or unwrap it with '!' to keep this check: ", 42) == 0) {
+            /* a member reached through a weak field: `!` before the '.' that reaches it */
+            if (a == 0 || s->text[a - 1] != '.') continue;
+            json_array_push(out, action(uri, "Unwrap with '!'", d, text_edit(s, a - 1, a - 1, "!")));
         } else if (strncmp(help, "make it optional: ", 18) == 0) {
             /* a non-optional ref struct that may be null: `?` after the declared type,
                which ends where the blanks before the name begin */

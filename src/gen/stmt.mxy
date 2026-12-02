@@ -165,7 +165,7 @@ static void gen_expr_stmt(Node *n, Buf *b, int indent) {
                  strncmp(e.s, "MXY_SET(", 8) != 0)
             line = xfmt("(void)%s;", e.s);
         else if ((n->a->kind == N_CALL && strchr(e.s, '(')) || n->a->kind == N_ASSIGN || n->a->kind == N_UNARY ||
-                 n->a->kind == N_POSTFIX)
+                 n->a->kind == N_POSTFIX || (n->a->kind == N_CAST && type_unqual(n->a->type)->kind == TY_VOID))
             line = xfmt("%s;", e.s);
         else line = xfmt("(void)%s;", e.s);
     }
@@ -248,7 +248,8 @@ static int innermost(int kind1, int kind2) {
 static void gen_return(Node *n, Buf *b, int indent) {
     if (!n->a) {
         emit_cleanups_to(b, indent, 0, NULL);
-        line_at(b, indent, n->loc, "return;");
+        /* sema allows a bare return only in a void function or in main, where it means 0 */
+        line_at(b, indent, n->loc, !cur_ret || type_unqual(cur_ret)->kind == TY_VOID ? "return;" : "return 0;");
         return;
     }
     Ctx c;
@@ -342,6 +343,7 @@ static void share_written(Node *n, Buf *b, int indent) {
 static void gen_stmt_in(Node *n, Buf *b, int indent);
 
 void gen_stmt(Node *n, Buf *b, int indent) {
+    diag_at(n->loc);
     move_reset();
     Node *outer = own_stmt_enter(n);
     gen_stmt_in(n, b, indent);

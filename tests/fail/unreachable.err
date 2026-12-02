@@ -1,2 +1,1 @@
-unreachable match arm: the arms above already match every value it does
-this alternative never matches: earlier patterns cover it
+error[E0803]: this alternative never matches: earlier patterns cover it

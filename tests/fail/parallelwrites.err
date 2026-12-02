@@ -1,8 +1,8 @@
-return can't leave a parallel for: its iterations run at once, on several threads
-cannot modify 'sum' inside a parallel for; its body runs on several threads at once
-cannot modify 'counter' inside a parallel for; its body runs on several threads at once
-'out' is written by index in this parallel for, so its body can't otherwise use it
-break can't stop a parallel for: its iterations run at once, on several threads
-cannot modify 'out' inside a parallel for; its body runs on several threads at once
-cannot modify 'sum' inside a spawn block; it runs on another thread, with a copy
-parallel for runs over a range of integers: parallel for i in 0..n { ... }
+error[E0833]: return can't leave a parallel for: its iterations run at once, on several threads
+error[E1019]: cannot modify 'sum' inside a parallel for; its body runs on several threads at once
+error[E1019]: cannot modify 'counter' inside a parallel for; its body runs on several threads at once
+error[E1016]: 'out' is written by index in this parallel for, so its body can't otherwise use it
+error[E0833]: break can't stop a parallel for: its iterations run at once, on several threads
+error[E1019]: cannot modify 'out' inside a parallel for; its body runs on several threads at once
+error[E1018]: cannot modify 'sum' inside a spawn block; it runs on another thread, with a copy
+error[E1017]: parallel for runs over a range of integers: parallel for i in 0..n { ... }

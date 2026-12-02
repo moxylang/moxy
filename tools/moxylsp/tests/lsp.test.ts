@@ -331,6 +331,9 @@ try {
   const sdoc = await open(join(dir, "semi.mxy"), semi);
   ok(sdoc.diags.length === 1 && sdoc.diags[0].severity === 1, "syntax error is one diagnostic", sdoc.diags);
   ok(/help: add ';'/.test(sdoc.diags[0].message), "the compiler's help line is kept in the message", sdoc.diags[0]);
+  eq(sdoc.diags[0].code, "E0224", "the diagnostic carries its code");
+  ok(/docs\/errors\.md#e0224$/.test(sdoc.diags[0].codeDescription?.href ?? ""), "the code links to its docs entry", sdoc.diags[0]);
+  ok(!/E0224/.test(sdoc.diags[0].message), "the code is not repeated in the message", sdoc.diags[0]);
   const acts = (await request("textDocument/codeAction", { textDocument: { uri: sdoc.uri }, range: sdoc.diags[0].range, context: { diagnostics: sdoc.diags } })).result;
   eq(acts.map((a: any) => a.title), ["Add ';'"], "code action for a missing semicolon");
   const fixed = applyEdits(semi, acts[0].edit.changes[sdoc.uri]);
@@ -390,6 +393,16 @@ try {
     const nacts = (await request("textDocument/codeAction", { textDocument: { uri: ndoc.uri }, range: maybe.range, context: { diagnostics: [maybe] } })).result;
     eq(nacts.map((a: any) => a.title), ["Make it optional"], "code action for a ref struct that may be null");
     eq(applyEdits(nul, nacts[0].edit.changes[ndoc.uri]).split("\n")[2], "    Node? n = null;", "the declaration becomes optional");
+  }
+
+  const weak = "ref struct App { bool stopping; }\nref struct Win { weak App app; }\nvoid show(Win w) {\n    print(w.app.stopping);\n}\nvoid main() {}\n";
+  const wdoc = await open(join(dir, "weak.mxy"), weak);
+  const through = wdoc.diags.find((d: any) => /weak field 'app' may be null/.test(d.message));
+  ok(!!through && through.severity === 2, "a warning for reaching through a weak field", wdoc.diags);
+  if (through) {
+    const wacts = (await request("textDocument/codeAction", { textDocument: { uri: wdoc.uri }, range: through.range, context: { diagnostics: [through] } })).result;
+    eq(wacts.map((a: any) => a.title), ["Unwrap with '!'"], "code action for a read through a weak field");
+    eq(applyEdits(weak, wacts[0].edit.changes[wdoc.uri]).split("\n")[3], "    print(w.app!.stopping);", "the weak read is unwrapped");
   }
 
   const none = (await request("textDocument/codeAction", { textDocument: { uri: clean.uri }, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, context: { diagnostics: [] } })).result;

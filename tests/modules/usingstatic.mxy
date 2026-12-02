@@ -1,0 +1,12 @@
+// a static function is its file's own: with `using shapes;`, this file's measure
+// isn't ambiguous with the static one in lib/shapes.mxy
+#include "lib/shapes.mxy"
+
+using shapes;
+
+static int measure() { return 7; }
+
+void main() {
+    assert(measure() == 7);
+    assert(area(2, 3) == 6);
+}

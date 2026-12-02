@@ -220,6 +220,12 @@ Moxy should stay small on disk: no cache grows with the number of builds, and on
 
 Rules for new caches: an entry is a directory whose modification time is its last use; eviction runs only when something new is written, never on a fully fresh build; removal renames the entry to `.gone<pid>.<name>` before deleting it; and entries used in the last minute are never evicted, which also keeps one large test run from thrashing a small cap. A cache that cannot follow these needs its own line in this table and in `moxy clean`.
 
+## Diagnostics (`src/diag`)
+
+`diag.mxy` prints errors, warnings, notes and `help:` lines with the source line and a caret. A diagnostic's code is not passed at the call site: `codes.mxy` maps each message template (the format string given to `diag_error`, `diag_warn` or the parser's `fail`) to its code, so a message keeps its code wherever it is reported, and several templates can share one. A template that goes away keeps its row with a `NULL` template, so its code is never handed out again; a new message takes the next free number in its phase's range. `scripts/diagcheck.mxy` (run by `tests/diag/run.sh` in `make test`) fails when a call site's template isn't registered, a code has no entry in docs/errors.md (whose two examples it compiles, expecting the code and then none), or no test expects it. `moxy explain` prints the entries, which `scripts/genembed.sh` embeds from docs/errors.md.
+
+`ice.mxy` turns a crash of the compiler into an internal compiler error. While a compile runs (`diag_busy`), the parser, checker and generator record each statement and expression they enter (`diag_at`), and a fault, an abort or a runtime panic is reported at that location as a bug in Moxy (exit 70). A stack overflow there is the user's code nesting too deeply, reported as E0003. Paths that can only be reached through a compiler bug call `diag_ice`.
+
 ## Formatter and linter
 
 - `src/fmt` is token-based: it keeps your line breaks and comments, and normalizes spacing and indentation. It is idempotent.
@@ -247,6 +253,8 @@ The bootstrap stages always build for the host, so `CC`, `CFLAGS` and `LDFLAGS` 
 
 ```sh
 make test                                          # build, then run tests/ and examples
+sh tests/diag/run.sh                               # every diagnostic has a code, a docs entry and a test
+sh tests/cwarn/run.sh                              # generated C compiles clean under -Wall -Wextra -Werror
 make verify                                        # build/moxy reproduces its own C
 make sanitize && ./build/asan/moxy test --sanitize tests
 bun bench/budget.ts                                # self-compile within 2x a C lexer pass over src/
@@ -254,3 +262,23 @@ sh scripts/emitsame.sh old-moxy build/moxy         # a speedup changed no emitte
 ```
 
 CI runs the suite on Linux and macOS, plus an ASan/UBSan build of the compiler running every test with sanitizers (and LeakSanitizer) enabled for the generated programs. A Windows job builds and tests under MSYS2 (UCRT64 gcc), starting from C that a Linux job generates, and a cross job compiles every test for `x86_64-linux-musl` (run), `x86_64-windows-gnu` and `aarch64-linux-gnu` (built only) with `zig cc`.
+
+## Fuzzing
+
+`tools/fuzz` holds two fuzzers. `make fuzz` runs both briefly (`FUZZTIME` seconds each, 60 by default), and CI runs it on every push.
+
+- **libFuzzer, in process.** `tools/fuzz/main.mxy` is the compiler's pipeline with `LLVMFuzzerTestOneInput` in place of `main`, built to `build/fuzz/moxyfuzz` with `-fsanitize=fuzzer,address,undefined` (`FUZZCC`, by default Homebrew's LLVM clang when present, since Apple's clang has no libFuzzer). Each input is a source file; errors jump back through `diag_set_recover` as they do in `moxy test`, so only crashes, sanitizer reports, hangs and runaway memory are findings. `MOXY_FUZZ_STAGE` stops after `lex`, `parse` or `check`, or goes through `emit` (the default). `tools/fuzz/run.sh <stage> <seconds> <jobs>` runs it with `-fork`, because the compiler never frees a program's AST and memory grows with each input; the corpus is kept in `build/fuzz/corpus/<stage>` and merged down when it passes 64 MB, and findings land in `build/fuzz/crashes/`. Run one again with `build/fuzz/moxyfuzz <file>`.
+- **Structural mutations, out of process.** `bun tools/fuzz/oracle.ts` mutates the programs in `tests/`, `examples/` and `std/` a few edits at a time (whole declarations and balanced blocks spliced between files, token ranges dropped or repeated, names, literals and operators swapped, groups nested deeply), so most cases still parse and reach the checker and code generator. A case is a finding when `moxy emit` exits with anything but 0 or 1, prints a sanitizer report or runs past `--timeout`, or when it accepts the program and the C it prints fails `cc -std=c11 -fsyntax-only`. That last check is the invalid C oracle. An error at a line of the program can be C that the program wrote, which the C compiler is there to report (unknown names are C; see [Working with C](reference.md#working-with-c)), so those are listed as `line` findings for a person to judge; an error anywhere else is in C the compiler made up. Findings go to `build/fuzz/findings/`, one per signature. Crashes and hangs fail the run; invalid C fails it only with `--strict`.
+
+`bun tools/fuzz/reduce.ts finding.mxy -I dir` shrinks a finding to a small program that fails the same way; it becomes a test in `tests/fuzz/` (a compile error gets an `.err` file), next to the fix.
+
+Long runs, with the corpus carried over between them:
+
+```sh
+make build/fuzz/moxyfuzz
+FUZZ_KEEPGOING=1 sh tools/fuzz/run.sh emit 3600 4     # an hour, four workers, past the first finding
+FUZZ_KEEPGOING=1 sh tools/fuzz/run.sh parse 1800 2
+make sanitize && bun tools/fuzz/oracle.ts --time 3600 --jobs 6 --moxy build/asan/moxy
+```
+
+`run.sh` limits each input to 10 s and a single allocation to 2 GB, each worker to 4 GB (the compiler keeps every input's tree, so an `oom-` finding that runs alone in little memory is that growth, not the input), and output files to 2 GB. The oracle limits each `moxy emit` to `--timeout` seconds and, where the kernel supports it (not macOS), 4 GB of address space.

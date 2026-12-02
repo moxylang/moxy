@@ -86,11 +86,12 @@ static int cv_head(Node *p) {
     return -2;
 }
 
-/* two literals are the same constructor when their keys match (sema sets text) */
+/* two literals are the same constructor when their keys match (sema sets text); a
+   literal with no key, such as a C expression, is only ever the same as itself */
 static int cv_same(Node *p, int c, Node *lit) {
     int h = cv_head(p);
     if (h != c) return 0;
-    if (c != -2) return 1;
+    if (c != -2 || p == lit) return 1;
     return p->text && lit->text && strcmp(p->text, lit->text) == 0;
 }
 
@@ -307,18 +308,24 @@ static NodeList cv_row(Node *p) {
     return row;
 }
 
-/* The arms of a match, checked in order: errors for arms (and alternatives) that can
-   never run, and for values no arm matches. A guarded arm never covers anything. */
+/* The arms of a match, checked in order: a warning for an arm that can never run, an
+   error for an alternative that can't, and errors for values no arm matches. A guarded
+   arm never covers anything. */
 void match_cover(Node *n, Type *t) {
     CvRows P = {0};
+    NodeList dead = {0};
     int guards = 0;
     for (int i = 0; i < n->list.len; i++) {
         Node *arm = n->list.items[i];
         Node *p = arm->c;
         NodeList q = cv_row(p);
         if (!cv_useful(&P, &t, 1, &q)) {
-            diag_error(arm->loc, "unreachable match arm: the arms above already match every value it does");
+            /* a warning, not an error: the arm is never taken, so it is dropped here
+               and no C is generated for it (a repeated case label would not compile) */
+            diag_warn(arm->loc, "unreachable match arm: the arms above already match every value it does");
             diag_hint("remove it, or move it above the arm that covers it");
+            vec_push(dead, arm);
+            continue;
         } else if (p->op == PK_OR) {
             CvRows seen = {0};
             for (int r = 0; r < P.len; r++) vec_push(seen, P.items[r]);
@@ -332,6 +339,16 @@ void match_cover(Node *n, Type *t) {
         }
         if (arm->b) guards = 1;
         else vec_push(P, q);
+    }
+    if (dead.len) {
+        int k = 0;
+        for (int i = 0; i < n->list.len; i++) {
+            Node *arm = n->list.items[i];
+            int gone = 0;
+            for (int j = 0; j < dead.len && !gone; j++) gone = dead.items[j] == arm;
+            if (!gone) n->list.items[k++] = arm;
+        }
+        n->list.len = k;
     }
     CvStrs missing = {0};
     int nc = pat_ctors(t);

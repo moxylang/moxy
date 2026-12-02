@@ -1,0 +1,12 @@
+// a C value of unknown type became a list's element type or a type argument,
+// which the generated C cannot name
+void describe<T>(string label, T value) {}
+
+int sum<T>(T[] xs) { return 0; }
+
+void main() {
+    auto xs = [undeclared];
+    auto ys = [null];
+    describe("p", &undeclared);
+    sum([undeclared]);
+}

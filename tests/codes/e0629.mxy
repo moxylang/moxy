@@ -1,0 +1,5 @@
+struct P { int x; }
+impl<T> P {
+    int get() { return self.x; }
+}
+void main() {}

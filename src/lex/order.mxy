@@ -1,0 +1,58 @@
+#include "index.mxy"
+
+/* Where a location falls in the spliced token stream. An #include splices a file
+   into the middle of another, so the stream is a run of segments, each a stretch of
+   one file in source order; two locations compare by segment, then by line and
+   column. Name lookup uses this to tell whether a `using` comes before a use. */
+
+typedef struct {
+    int file;
+    Loc first;
+    Loc last;
+} Segment;
+
+typedef struct {
+    Segment *items;
+    int len;
+    int cap;
+} SegmentVec;
+
+static SegmentVec segments;
+
+static int loc_cmp(Loc a, Loc b) {
+    if (a.line != b.line) return a.line < b.line ? -1 : 1;
+    if (a.col != b.col) return a.col < b.col ? -1 : 1;
+    return 0;
+}
+
+void order_note(TokenVec toks) {
+    segments.len = 0;
+    for (int i = 0; i < toks.len; i++) {
+        Loc l = toks.items[i].loc;
+        if (l.line <= 0) continue;
+        Segment *last = segments.len ? &segments.items[segments.len - 1] : NULL;
+        if (last && last->file == l.file && loc_cmp(last->last, l) <= 0) {
+            last->last = l;
+            continue;
+        }
+        Segment s = {l.file, l, l};
+        vec_push(segments, s);
+    }
+}
+
+static int segment_of(Loc l) {
+    for (int i = 0; i < segments.len; i++) {
+        Segment *s = &segments.items[i];
+        if (s->file == l.file && loc_cmp(s->first, l) <= 0 && loc_cmp(l, s->last) <= 0) return i;
+    }
+    return -1;
+}
+
+/* whether a comes after b in the stream; a location the stream doesn't hold counts
+   as after */
+int loc_after(Loc a, Loc b) {
+    int sa = segment_of(a), sb = segment_of(b);
+    if (sa < 0 || sb < 0) return 1;
+    if (sa != sb) return sa > sb;
+    return loc_cmp(a, b) > 0;
+}

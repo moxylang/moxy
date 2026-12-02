@@ -1,0 +1,1 @@
+error[E0812]: pattern 'Color::Red' does not belong to Shape

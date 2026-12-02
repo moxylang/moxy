@@ -268,7 +268,7 @@ build:
   includes:
     - "src"
   sources:
-    - "src/native.c"          # extra C files to compile in
+    - "src/native.c"          # extra native sources (.c, or .m with an Objective-C compiler)
 
 dependencies:
   geom:
@@ -339,11 +339,12 @@ test "below the range" {
 | `moxy check [--types] [paths]` | type-check only; `--types` also prints the inferred type of each `auto` local, for editors |
 | `moxy emit file.mxy [-o out.c]` | the generated C |
 | `moxy doc [paths] [-o dir] [--format html\|md]` | API docs from `///` comments |
+| `moxy explain <code> \| --list` | what an error code means, with an example and the fix |
 
 Errors look like this, and C compiler errors in generated code point back to your `.mxy` lines:
 
 ```
-error: match is not exhaustive; missing Color::Blue
+error[E0805]: match is not exhaustive; missing Color::Blue
   --> src/main.mxy:4:5
    |
  4 |     match c {
@@ -355,7 +356,7 @@ error: match is not exhaustive; missing Color::Blue
 
 **Language server.** `tools/moxylsp` speaks LSP over stdio and uses the compiler for everything that needs types. It provides:
 
-- diagnostics (errors, warnings, notes as related information, and the compiler's `help:` line)
+- diagnostics (errors and warnings with their codes, notes as related information, and the compiler's `help:` line)
 - hover, completion and document symbols
 - go to definition, find references and rename (scope-aware for locals, parameters and match bindings; across `#include`d `.mxy` files and open documents)
 - format document, using `moxy fmt`

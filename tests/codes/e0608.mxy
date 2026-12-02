@@ -1,0 +1,6 @@
+#ifdef WIDE
+struct Box<T> { T value; long pad; }
+#else
+struct Box<T> { T value; }
+#endif
+void main() {}

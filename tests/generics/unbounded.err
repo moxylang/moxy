@@ -1,4 +1,4 @@
-'+' is not defined between T and T
-'==' is not defined between T and T
-a value of type parameter T cannot be used as a condition
-return value: expected int, found T
+error[E0417]: '+' is not defined between T and T
+error[E0417]: '==' is not defined between T and T
+error[E0405]: a value of type parameter T cannot be used as a condition
+error[E0403]: return value: expected int, found T

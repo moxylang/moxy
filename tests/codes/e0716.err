@@ -1,0 +1,1 @@
+error[E0716]: 'f.type' needs 'f' to be the variable of an enclosing static for

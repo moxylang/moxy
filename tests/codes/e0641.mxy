@@ -1,0 +1,4 @@
+enum Option<T> { Some(T value), None }
+void main() {
+    auto o = Option{ 1 };
+}

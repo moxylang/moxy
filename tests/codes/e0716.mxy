@@ -1,0 +1,8 @@
+struct Point { int x; int y; }
+
+void main() {
+    static for f in Point.fields {
+        int f = 0;
+        f.type copy = 1;
+    }
+}

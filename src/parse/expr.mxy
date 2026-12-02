@@ -111,6 +111,7 @@ Node *parse_assign(void) {
 }
 
 Node *parse_expr(void) {
+    diag_at(peek()->loc);
     Node *left = parse_assign();
     while (at(P_COMMA)) {
         Token *c = next();
@@ -213,7 +214,8 @@ static Node *parse_interp(Node *str) {
                 if (s[j] == ')') depth--;
                 if (depth > 0) j++;
             }
-            if (depth != 0) fail(str->loc, "unterminated '\\(' in string interpolation");
+            /* the lexer ends a string only after its interpolations close */
+            if (depth != 0) diag_ice("an unterminated interpolation got past the lexer");
             if (piece.len) {
                 Node *p = mk(N_STR, str->loc);
                 p->text = buf_take(&piece);

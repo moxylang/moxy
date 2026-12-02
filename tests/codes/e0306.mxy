@@ -1,0 +1,6 @@
+int limit = 10;
+int limit = 20;
+
+void main() {
+    print(limit);
+}

@@ -1,0 +1,6 @@
+void main() {
+    string s = "a";
+    switch (s) {
+        case 1: print("one"); break;
+    }
+}

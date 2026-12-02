@@ -1,0 +1,5 @@
+enum Shape { Circle(float r), Rect(int w, int h) }
+
+void main() {
+    static for c in Shape.variants { c.type x; }
+}

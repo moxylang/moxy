@@ -1,0 +1,6 @@
+interface Shape { double area(); }
+struct Sq { double s; }
+impl Shape for Sq {
+    static double area() { return 1.0; }
+}
+void main() {}

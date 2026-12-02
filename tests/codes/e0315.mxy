@@ -1,0 +1,5 @@
+auto nothing = null;
+
+void main() {
+    auto name = null;
+}

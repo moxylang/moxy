@@ -1,0 +1,27 @@
+// assert compares an unsigned value with a literal as written, not through an int
+// temporary (-Wsign-compare), and lambdas that ignore a parameter don't leave it
+// unused in C (-Wunused-parameter)
+#include <stdint.h>
+
+enum Look { Plain, Vibrant };
+typedef enum Look Look;
+
+static uint32_t color() { return 0x2266aaff; }
+static Look look() { return Vibrant; }
+static size_t width() { return 4; }
+
+int main() {
+    assert(color() == 0x2266aaff);
+    assert(sizeof(int) == 4);
+    assert(width() == sizeof(int));
+    assert(color() != 0);
+    assert(look() == Vibrant);
+    fn(int) -> int ignore = (int x) => 7;
+    assert(ignore(1) == 7);
+    int base = 2;
+    fn(int, string) -> int second = (int x, string s) => { return base + s.len; };
+    assert(second(1, "abc") == 5);
+    fn(int) noop = (int x) => {};
+    noop(3);
+    return 0;
+}

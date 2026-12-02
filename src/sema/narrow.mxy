@@ -15,9 +15,10 @@
    when the value can't be null). Branches are checked from a mark and the stack is
    rewound after them; what holds after an `if` is what holds at the end of every
    path that gets there. Code that can run again or out of order (loop bodies,
-   switch cases, match arms, the right side of && and ||, defer bodies, labels)
-   first loses the facts for every variable it assigns, so a second pass through it
-   never sees a stale fact. Globals and variables whose address was taken are never
+   switch cases, match arms, the right side of && and ||, labels) first loses the
+   facts for every variable it assigns, so a second pass through it never sees a stale
+   fact. A defer body keeps the facts for variables nothing after it in its block
+   assigns (stmt.mxy, narrow_for_defer). Globals and variables whose address was taken are never
    narrowed. */
 
 typedef struct {
@@ -133,6 +134,10 @@ static int assigns_name(Node *n, const char *name) {
         if (assigns_name(n->list.items[i], name)) return 1;
     return 0;
 }
+
+int stmt_assigns(Node *n, const char *name) { return assigns_name(n, name); }
+
+SymList defer_dropped;
 
 /* before code that may run again, or only sometimes: forget what it assigns */
 void narrow_kill_assigned(Node *n) {

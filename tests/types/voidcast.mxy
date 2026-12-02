@@ -1,0 +1,30 @@
+// (void)x discards a value of any type: optionals, managed values, structs holding
+// them, closures and type parameters, and fresh values are still released
+ref struct Node { int v; }
+struct Pair { int a; string b; }
+
+Node fresh() { return Node{ .v = 3 }; }
+int[] nums() { return [1, 2, 3]; }
+int? maybe(bool hit) { return hit ? 4 : null; }
+
+void use(Node? n, int? i, string s, int[] xs, Pair p, fn(int) -> int f) {
+    (void)n;
+    (void)i;
+    (void)s;
+    (void)xs;
+    (void)p;
+    (void)f;
+}
+
+void ignore<T>(T x) { (void)x; }
+
+void main() {
+    use(null, null, "s", [1], Pair{ .a = 1, .b = "x" }, (int x) => x);
+    (void)fresh();
+    (void)nums();
+    (void)maybe(true);
+    (void)Pair{ .a = 2, .b = "y" + "z" };
+    ignore("t");
+    ignore(fresh());
+    print("ok");
+}

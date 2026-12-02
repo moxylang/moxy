@@ -1,3 +1,3 @@
-impl Shape for Square is missing method 'name'
-method 'area' doesn't match interface Shape: expected double area(), found int area()
-'extra' is not a method of interface Shape
+error[E0602]: impl Shape for Square is missing method 'name'
+error[E0601]: method 'area' doesn't match interface Shape: expected double area(), found int area()
+error[E0604]: 'extra' is not a method of interface Shape

@@ -1,1 +1,1 @@
-match is not exhaustive; missing Color::Blue
+error[E0805]: match is not exhaustive; missing Color::Blue

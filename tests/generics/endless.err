@@ -1,1 +1,1 @@
-never ends
+error[E0610]: instantiating grow<int[][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][][]> never ends: each instance needs a larger one

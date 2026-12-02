@@ -1,0 +1,11 @@
+string first_word(string text) {
+    gate {
+        string[] words = text.split(" ");  // every piece comes from the gate's arena
+        return words[0];                   // copied out; the rest is freed at the brace
+    }
+}
+
+int main() {
+    print(first_word("gates free in one step"));
+    return 0;
+}

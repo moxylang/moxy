@@ -1,0 +1,1 @@
+error[E0827]: function declarations inside functions are not supported

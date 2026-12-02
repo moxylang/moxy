@@ -1,0 +1,9 @@
+// definitions of one function in #if branches share its type; with different
+// numbers of parameters, code generation read past the shorter list
+#ifdef MOXY_NEVER_DEFINED
+bool aborted(int e) { return e == 1; }
+#else
+bool aborted() { return false; }
+#endif
+
+void main() {}

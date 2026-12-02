@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+### Upgrading from 0.3
+
+Every change since 0.3.1 that can stop a 0.3 program from compiling, or make it behave differently, and what to do about it. Warnings marked "an error from 0.5" are a migration period: fix them now and 0.5 changes nothing for you.
+
+Diagnostics:
+
+- Every diagnostic has a code: `error[E0805]: message` and `warning[W0101]: message`, where 0.3 printed `error: message`. Scripts and tests that match compiler output should match the text after `]: `, or the code itself, which never changes meaning. `moxy explain <code>` describes any of them.
+
+Patterns in `match`:
+
+- `|` separates alternatives. `1 | 2 =>` used to match the value 3 (C's bitwise or); now it matches 1 or 2. Parenthesize to keep the bitwise or: `(A | B) =>`. An alternative that earlier patterns already cover is error E0803.
+- A lowercase name that isn't a variant binds the value: `limit =>` used to compare against a variable `limit`, and now matches anything (so the arms after it become unreachable, W0208). Compare with a guard: `x if x == limit =>`. Names that start with an uppercase letter (`Red`, `MAX`) still compare.
+- An unreachable arm is warning W0208 and is left out of the program; 0.3 warned only after `_`. Nothing to change unless you want the warning gone.
+
+Optionals and `ref struct`:
+
+- Reading a `weak` field gives `T?`. Reaching through it without a check (`w.app.stopping`, `w.app.stop()`) is warning W0207, an error from 0.5; it compiles to a checked read that panics with its location when the object is gone, where 0.3 crashed. A null check on the field doesn't silence it (fields aren't narrowed: `w.app != null && w.app.stopping` reads the field twice). Fix: `App? app = w.app; if (app != null) ...`, or `w.app?.stopping`, or `w.app!.stopping` to keep the panic.
+- A `ref struct` variable, parameter or field that is left null or given a value that may be null (`Node n;`, `f(null)` for a `Node` parameter, `Node n = w.parent;`) is warning W0204 or W0205, an error from 0.5. Fix: declare it optional (`Node? n`) and check it, or pass a real object.
+
+Enums:
+
+- The variants of a Moxy enum (no `=` values and no trailing `;`) are reached through the enum: `Power::Low`. 0.3 also let the variants of an enum without payloads be named bare, as C constants (`Low`); in 0.4 that is warning W0209, an error from 0.5, and still means the variant when exactly one enum has it (with two, the name is left to C and fails there, as it did in 0.3). Fix: qualify the name, or make it a C enum with a trailing `;` (`enum Power { Low, High };`), whose constants are global.
+
+Threads, futures and locks:
+
+- A plain `ref struct` can't cross threads (E1021): passed to or returned from a `Future` function, sent on a channel, captured by `spawn` or a parallel loop. 0.3 allowed it. Fix: declare it `shared ref struct`, and write its fields inside `lock (x) { ... }`.
+- A field of a `shared ref struct` that holds a counted value (string, list, map, closure, object, or a struct holding one) is read only inside `lock` on the variable it is reached through (E1022, E1023). Fix: `lock (x) { ... }` around the read; scalars and `atomic` fields need no lock.
+- Dropping the last handle to a `Future` cancels it. A future started for its effect and never awaited used to run to its end; now it is cancelled when its handle goes away (W0201 when the call is a statement). Fix: keep the handle and `await` it, or run the work with `spawn { ... }`.
+- A method that returns `Future<T>` called on a `ref struct` gives the `Future<T>`; 0.3 typed the call as the bare `T`. Fix: `await obj.method()`.
+
+Names:
+
+- Functions and globals named `mxy_*` are error E0304; that prefix belongs to the runtime. 0.3 dropped such globals without a word. Rename them.
+- A name that a `using` brings in and that is also declared where the `using` is, or brought in by a second `using`, is error E0331 in code after the `using`, listing the candidates. 0.3 silently took the global one: with `std/fmt.mxy` included (directly or through `std/time.mxy`) and `using ui;`, `Align::Center` meant fmt's `Align`, and storing it into a `ui::Align` changed its value. Fix: name the one you mean with its namespace (`ui::Align::Center`). `std/fmt.mxy`'s `Align` stays global in 0.4, since `Align::Right` is its documented spelling.
+- C code that reaches into the runtime's object header (`((mxy_obj *)p)->...`) breaks: the header is 16 bytes with different fields. It was never API; use `Drop` for cleanup.
+
+Run-time behavior:
+
+- Debug builds panic (exit 101, with a location) on signed integer overflow and integer division by zero; release builds keep C behavior. Use `wrapping_*`, `saturating_*` or `checked_*` where overflow is intended.
+- A null or invalid memory access exits with code 101 and `panic: null or invalid memory access` instead of dying on a signal (SIGSEGV, shown as 139 by most shells); a stack overflow prints `panic: stack overflow`.
+- Debug builds print a report of `ref struct` objects still alive at exit, and `moxy test` fails a test that leaks. Break the cycle with a `weak` field, or set `MOXY_LEAKS=0`.
+- Floats print in shortest round-trip form without an exponent below 1e16: `10.0` where 0.3 printed `1e+01`.
+- Integer literals above `INT_MAX` without a suffix are `long long`, so they keep their value where `long` is 32 bits.
+- A failed `assert` prints the asserted expression and, for a comparison, both values; `assert(cond, msg)` prints the expression too, with the message on a `message:` line after it, where 0.3 printed the message in its place. Update `.stderr` expectations that matched the old text.
+- A test that exits with status 77 fails; 0.3 reported it as left out by `#if`.
+
 ### Language
 
 - Generics: structs, `ref struct`s, Moxy enums and functions take type parameters (`struct Pair<A, B>`, `enum Option<T>`, `T first<T>(T[] xs)`).
@@ -24,17 +70,21 @@
 - Slices: `T[..]` views of lists, C arrays and other slices (`xs[1..4]`, `xs[..]`), with copy-on-write writes through the view, `for`-in, and `len`, `to_list`, `contains`, `index_of` and in-place `sort`. String slices are strings.
 - Globals named `mxy_*` are a compile error (the prefix belongs to the runtime); before, they were silently dropped.
 
-- Optionals: `T?` for any type, flow-sensitive narrowing (`if (x != null)`, early returns, `&&`), `Some`/`None` in `match`, `?.`, `??` and `!` (which panics with a location). Reading a `weak` field gives `T?`.
+- Optionals: `T?` for any type, flow-sensitive narrowing (`if (x != null)`, early returns, `&&`), `Some`/`None` in `match`, `?.`, `??` and `!` (which panics with a location). Reading a `weak` field gives `T?`; reaching through one declared without `?` (`w.app.x`), which 0.3 allowed, is warning W0207 until 0.5 and panics with a location when the object is gone.
 - A non-optional `ref struct` that may be null is a warning with a fix-it; it becomes an error in 0.5.
 - `Result<T, E>` with typed errors; `Result<T>` means `Result<T, string>`. Postfix `?` returns an `Err` (or `null`) early, converting the error through `Into` or `Format`, and runs `defer`s like `return`.
 - `checked_add`, `checked_sub` and `checked_mul` return `T?`. A built-in `Num` interface allows arithmetic on type parameters (`<T: Num>`).
 - Names starting with `mxy_` are reserved for the runtime: defining a function or global with one is a compile error.
 
 - Richer `match` patterns. Guards (`n if n > 0 =>`, seeing the pattern's bindings), alternatives (`1 | 2 =>`, `Circle(x) | Square(x) =>`, each binding the same names at the same types), nested patterns in payloads (`Some(Ok(v))`, `Shape::Rect(0, h)`), and struct patterns on structs and `ref struct`s (`Point{ .x = 0, .y = y }`, unlisted fields match anything). Structs can be matched.
-- Exhaustiveness looks through nested patterns and names what is missing (`missing Some(Err(_))`); a guarded arm never counts as covering its pattern. **Behavior change:** an unreachable arm (after `_`, a repeated variant, or anything earlier arms cover) is now a compile error instead of a warning, and so is an alternative earlier patterns cover.
+- Exhaustiveness looks through nested patterns and names what is missing (`missing Some(Err(_))`); a guarded arm never counts as covering its pattern. An unreachable arm (after `_`, a repeated variant, or anything earlier arms cover) is warning W0208 and is left out of the generated code; an alternative earlier patterns cover is error E0803.
 - **Behavior change:** in a pattern, `|` separates alternatives; `1 | 2 =>` used to match the value 3. Parenthesize for C's bitwise or: `(A | B) =>`. A lowercase name that isn't a variant now binds the value (`x if x > 0 =>`) instead of comparing against a variable of that name.
 
 - `None` and `Some(v)` are values where an optional is expected (`p = None;`, `return Some(x);`, `x == None`), as they are patterns in `match`. Before, `None` passed the checker and reached the C compiler undeclared.
+- A bare variant of an enum without payloads (`Low` for `Power::Low`), which 0.3 compiled as a C constant, is warning W0209 and still means the variant; it becomes an error in 0.5.
+- A `defer` body keeps the null-check narrowing in effect where the `defer` is written, for variables nothing after it in the block assigns; it used to drop all narrowing. When a later assignment is the reason a variable isn't narrowed there, the error says so.
+- `m.get_or(k, null)` where a `V?` is expected gives a `V?`, one lookup that is null when `k` is missing. It used to check the `null` against the map's non-optional `V` and warn (W0205).
+- `(void)x` discards a value of any type, as in C. It rejected optionals and managed values (E0430).
 - A Moxy enum followed by a declaration that starts with a name (`namespace`, `ref struct`, `impl`, a function returning a struct) is no longer read as a C enum with a declarator, which made `Color::Blue` an unknown name.
 
 ### Concurrency
@@ -85,6 +135,8 @@
 - Fixed: `xs[i] = f()` stored into freed memory when `f()` grew `xs`.
 - Fixed: arm64 Linux crashed switching fibers (gcc ignores `naked` there).
 - Fixed: a `ref struct` literal with a C array field generated invalid C.
+- Fixed: a program with a `const string` global crashed at exit in debug builds: the release of globals before the leak report cleared it, in read-only memory.
+- Fixed: lists, maps and slices of C enums (`enum Mode { A, B };`, `Mode[]`) generated invalid C: the per-element helpers were named from `enum Mode`.
 - Fixed: the debug leak report sometimes counted objects a finishing task was about to release.
 - List, slice and map operations are generated per element type, with direct element copy, release, equality and hashing (n-body went from 3.9x C to about 1.4x).
 - The compiler warns about `ref struct` types that can form a strong reference cycle, naming the path and suggesting `weak`; `strong` on a field silences it.
@@ -99,6 +151,9 @@
 
 ### Tooling
 
+- Every diagnostic has a stable code, printed as `error[E0805]: ...` or `warning[W0101]: ...`, grouped by phase and never reused. `moxy explain <code>` prints its entry from docs/errors.md (what it means, a program that gets it, the fix); `moxy explain --list` lists them all. Every code has a docs entry whose examples are compiled by `make test`, and at least one test; `scripts/diagcheck.mxy` fails the build when a diagnostic is added without a code, a docs entry or a test. The language server reports the code and links to its entry.
+- A crash inside the compiler is an internal compiler error (exit 70) naming the location being compiled and asking for a bug report, instead of a `panic:` that pointed into the compiler's own source. Code nested too deeply for the compiler's stack is error E0003 instead of a crash.
+- Fixed: `?` in a global's initializer crashed the compiler; it is error E0644. An error found while generating C (gates nested more than 64 deep, E0901) was printed but the build still succeeded.
 - A test block that exits with status 77 fails like any other non-zero exit; it used to be reported as left out by `#if`. The runner now asks the test binary which blocks a false `#if` left out (`--moxy-test-left-out`) before running any.
 - `moxy test` on a directory treats a file another file in the run includes as a part of it: it is built through its includer instead of on its own, so `moxy test std` passes (the net and http parts don't compile alone) and `make test` runs it without `--filter "(doc)"`.
 - Tests in source: `test "name" { ... }` blocks at file scope, run by `moxy test` one process per block (a failed assert, panic, crash or leak fails only that block, reported by name with its message and location), and left out of `build`, `run` and `emit`. `test` stays an ordinary identifier everywhere else.
@@ -122,11 +177,12 @@
 - LLDB formatters and GDB pretty-printers in `tools/debug` for strings, lists, maps, `Result`, enums and `ref struct` objects.
 - `bench/`: benchmarks with C baselines, `make bench`, and a regression check in CI.
 - Browser playground (`make playground`): the compiler built to WebAssembly, showing the generated C and diagnostics as you type.
+- Fewer C compiler warnings in generated C under `-Wall -Wextra`: static closure objects and, with `--cycles`, type descriptors give every field; an unused type descriptor is marked unused; `assert` compares against a literal, `sizeof` or a C enum constant as written instead of through an `int` temporary; a lambda parameter, or a method's `self`, that the body ignores is marked `(void)`. `tests/cwarn` checks the C for those cases and a spread of the suite with `-Werror` in CI.
 
 ### Documentation
 
 - [docs/port.md](port.md): cJSON ported to Moxy, with line counts and benchmarks. Compiling cJSON.c unchanged forced four compiler fixes, two of them silent miscompilations of valid C.
-- Adopting Moxy in an existing C project (docs/guide/adoption.md), CONTRIBUTING.md, a language change process (docs/proposals/), a stability policy (docs/stability.md), starter tasks (docs/starter.md), and a static docs site generator (site/) with a GitHub Pages workflow.
+- Adopting Moxy in an existing C project (docs/guide/adoption.md), CONTRIBUTING.md, a language change process (docs/proposals/), a stability policy (docs/stability.md), starter tasks (docs/starter.md), and the site generator (site/) for moxy.codes: the docs, a home page whose C is generated by the compiler at build time, benchmarks, changelog, search and the playground.
 
 ## 0.3.1
 

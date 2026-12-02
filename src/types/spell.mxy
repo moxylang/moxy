@@ -114,8 +114,13 @@ char *type_mangle(Type *t) {
         free(a);
         return buf_take(&buf);
     }
-    case TY_STRUCT: case TY_ENUM: case TY_CENUM: case TY_NAMED: case TY_DYN:
-        return xstrdup(t->cname ? t->cname : "anon");
+    case TY_STRUCT: case TY_ENUM: case TY_CENUM: case TY_NAMED: case TY_DYN: {
+        /* a C tag type's cname is "enum Mode": names built from it need one word */
+        char *r = xstrdup(t->cname ? t->cname : "anon");
+        for (char *p = r; *p; p++)
+            if (*p == ' ') *p = '_';
+        return r;
+    }
     case TY_NULL: return xstrdup("null");
     default: return xstrdup("unknown");
     }

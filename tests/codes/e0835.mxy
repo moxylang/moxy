@@ -1,0 +1,8 @@
+void log(string s) {
+    print(s);
+    return 1;
+}
+
+void main() {
+    log("hi");
+}

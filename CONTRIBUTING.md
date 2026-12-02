@@ -25,6 +25,8 @@ make sanitize && ./build/asan/moxy test --sanitize tests   # if you touched runt
 ./build/moxy fmt --check tests examples std tools
 ```
 
+If you touched the lexer, parser, checker or code generation, a few minutes of fuzzing is worth it (`make fuzz`; it needs bun and a clang with libFuzzer). [Fuzzing](docs/book/architecture.md#fuzzing) covers longer runs and turning a finding into a test.
+
 ### The compiler and sanitizer matrix
 
 `scripts/matrix.sh` runs the suite (`tests/`, the test blocks in `std/` and `examples/*.mxy`) once per C compiler, optimization level and sanitizer, and prints a table of passes per cell:

@@ -1,0 +1,8 @@
+string make() {
+    return "hi";
+}
+
+void main() {
+    static string s = make();
+    print(s);
+}

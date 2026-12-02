@@ -1,0 +1,14 @@
+// a lambda returning a C function was given a function return type, and a call
+// of a closure returning a function pointer was cast with a broken declarator
+void show(int x) { print(x); }
+
+void main() {
+    auto f = (int x) => show;
+    f(1)(5);
+    auto g = (int x) => &show;
+    g(1)(6);
+    auto h = (int x) => {
+        return show;
+    };
+    h(2)(7);
+}

@@ -42,7 +42,7 @@ S1    = $(BUILD)/stage1/moxy$(EXE)
 S1C   = $(BUILD)/stage1/moxy.c
 
 EMBED    = src/embed/data.mxy
-EMBED_IN = VERSION $(wildcard runtime/*.h) $(wildcard std/*.mxy) scripts/genembed.sh
+EMBED_IN = VERSION $(wildcard runtime/*.h) $(wildcard std/*.mxy) docs/errors.md scripts/genembed.sh
 SRC      = $(filter-out $(EMBED), $(shell find src -name '*.mxy')) $(EMBED)
 
 GOOSE_SRC = $(filter-out $(GOOSE)/src/main.c, $(wildcard $(GOOSE)/src/*.c)) \
@@ -55,7 +55,7 @@ GOOSE_OBJS  = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/obj/goose/%.o) $(YAML_SRC:$(GOOS
 HGOOSE_LIB  = $(BUILD)/host/libgoose.a
 HGOOSE_OBJS = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o) $(YAML_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o)
 
-.PHONY: all clean install uninstall test check-goose sanitize verify seed bench playground playground-test windows
+.PHONY: all clean install uninstall test check-goose sanitize verify seed bench playground playground-test site windows fuzz
 
 all: check-goose $(BIN)
 
@@ -131,10 +131,32 @@ test: all
 	sh tests/incremental/run.sh
 	sh tests/cache/run.sh
 	sh tests/packages/run.sh $(BIN)
+	MOXY=./$(BIN) sh tests/diag/run.sh
+	MOXY=./$(BIN) sh tests/cwarn/run.sh
 	@for f in examples/*.mxy; do \
 	  grep -qE "(void|int) main" $$f || continue; \
 	  ./$(BIN) run $$f > /dev/null || exit 1; \
 	done; echo "  examples ok"
+
+# fuzzing (tools/fuzz): the pipeline in process under libFuzzer with ASan and UBSan,
+# then mutated programs through build/moxy with the generated C checked by $(CC).
+# `make fuzz` is the short run CI does; FUZZTIME sets the seconds per part.
+# Long runs: docs/book/architecture.md#fuzzing
+FUZZCC   ?= $(firstword $(wildcard /opt/homebrew/opt/llvm/bin/clang /usr/local/opt/llvm/bin/clang) clang)
+FUZZTIME ?= 60
+FZ       = $(BUILD)/fuzz
+
+$(FZ)/fuzz.c: $(BIN) $(SRC) tools/fuzz/main.mxy
+	@mkdir -p $(dir $@)
+	./$(BIN) emit -Isrc tools/fuzz/main.mxy > $@.tmp && mv $@.tmp $@
+
+$(FZ)/moxyfuzz: $(FZ)/fuzz.c
+	$(FUZZCC) -O1 -g -std=c11 -w -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined $< -lm -pthread -o $@
+
+fuzz: $(FZ)/moxyfuzz
+	sh tools/fuzz/run.sh parse $(FUZZTIME)
+	sh tools/fuzz/run.sh emit $(FUZZTIME)
+	bun tools/fuzz/oracle.ts --time $(FUZZTIME) --out $(FZ)/findings
 
 # moxy.exe for Windows, cross-built with MinGW from the same generated C as
 # build/moxy. goose builds unchanged with compat/win force-included.
@@ -185,6 +207,11 @@ playground: $(PG)/moxy.wasm
 # the wasm build must emit exactly what build/moxy emits
 playground-test: $(PG)/moxy.wasm
 	cd playground && bun test tests
+
+# the website (moxy.codes): site/dist, static files ready to serve from a directory.
+# The home page's C comes from build/moxy and the playground embeds the wasm build.
+site: $(BIN) $(PG)/moxy.wasm
+	cd site && bun install --frozen-lockfile && REQUIRE_WASM=1 bun run build.ts
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin

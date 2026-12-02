@@ -1,0 +1,4 @@
+struct Point { int x; int y; };
+struct Point { double x; double y; };
+
+void main() {}

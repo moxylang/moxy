@@ -84,7 +84,7 @@ static Type *check_ident(Node *n, Type *expected) {
         const char *last = n->name;
         for (const char *p = n->name; (p = strstr(p, "::")); p += 2) last = p;
         char *prefix = xstrndup(n->name, (size_t)(last - n->name));
-        Sym *e = lookup_quiet(prefix);
+        Sym *e = lookup_at(prefix, n->loc);
         free(prefix);
         if (e && e->kind == S_TYPE && e->type && type_unqual(e->type)->kind == TY_ENUM)
             return variant_ctor(n, e, last + 2, expected);
@@ -92,11 +92,17 @@ static Type *check_ident(Node *n, Type *expected) {
         return ty_unknown;
     }
     if (strcmp(n->name, "NULL") == 0) return ty_null;
+    Type *bare = bare_variant(n, expected);
+    if (bare) return bare;
     suggest_name(n->name, n->loc);
     return ty_unknown;
 }
 
 static Type *check_unary(Node *n) {
+    if (n->op == P_BANG) {
+        check_cond(&n->a);
+        return ty_bool;
+    }
     Type *t = n->op == P_AMP ? check_raw(&n->a, NULL) : check_expr(&n->a, NULL);
     Type *u = type_unqual(t);
     if (u->kind == TY_OPT && n->op != P_AMP && n->op != P_BANG) {
@@ -118,9 +124,6 @@ static Type *check_unary(Node *n) {
     case P_TILDE:
         if (!type_is_integer(u) && !type_is_unknownish(u)) diag_error(n->loc, "'~' needs an integer");
         return type_is_integer(u) && type_rank(u) < 4 ? ty_int : t;
-    case P_BANG:
-        check_cond(&n->a);
-        return ty_bool;
     case P_STAR:
         if (u->kind == TY_PTR || u->kind == TY_ARRAY) return u->base;
         if (type_is_unknownish(u)) return ty_unknown;
@@ -496,8 +499,14 @@ static Type *check_index(Node *n) {
 
 static Type *check_cast(Node *n) {
     Type *to = resolve_type(n->tref);
+    Type *ut = type_unqual(to);
+    /* (void)x discards a value of any type, the C way to mark it unused */
+    if (ut->kind == TY_VOID) {
+        check_expr(&n->a, NULL);
+        return to;
+    }
     Type *from = check_expr(&n->a, to);
-    Type *ut = type_unqual(to), *uf = type_unqual(from);
+    Type *uf = type_unqual(from);
     if (ut->kind == TY_PARAM || uf->kind == TY_PARAM) {
         if (type_eq(ut, uf)) return to;
         /* between numbers and a Num parameter, a cast means what it means in C for every instance */
@@ -557,7 +566,13 @@ static Type *check_list_lit(Node *n, Type *expected) {
             return type_list(ty_unknown);
         }
         elem = check_expr(&n->list.items[0], NULL);
-        if (type_unqual(elem)->kind == TY_NULL) elem = ty_unknown;
+        int kind = type_unqual(elem)->kind;
+        if (kind == TY_NULL || kind == TY_UNKNOWN) {
+            diag_error(n->loc, "cannot infer the element type of a list from %s",
+                       kind == TY_NULL ? "null" : "a C value of unknown type");
+            diag_hint("give the list a type, e.g. int[] xs = [...];");
+            return type_list(ty_unknown);
+        }
     }
     for (int i = 0; i < n->list.len; i++) {
         check_init(&n->list.items[i], elem);
@@ -569,7 +584,8 @@ static Type *check_list_lit(Node *n, Type *expected) {
 static Type *check_result_ctor(Node *n, Type *expected) {
     Type *ex = type_unqual(expected);
     if (!ex || ex->kind != TY_RESULT) {
-        if (ex && type_is_unknownish(ex)) return ty_unknown;
+        /* a C value of unknown type is not a Result either: code generation has no
+           Result type to build */
         diag_error(n->loc, "%s(...) needs a Result<T> context", n->kind == N_OK ? "Ok" : "Err");
         diag_hint("return it from a function returning Result<T>, or assign it to a Result<T> variable");
         if (n->a) check_expr(&n->a, NULL);
@@ -777,11 +793,10 @@ static Type *check_inner(Node **slot, Type *expected) {
         Type *t = check_expr(&n->a, NULL);
         Type *u = type_unqual(t);
         if (u->kind != TY_FUTURE) {
-            if (!type_is_unknownish(u)) {
-                char *s = type_str(t);
-                diag_error(n->loc, "await needs a Future, found %s", s);
-                free(s);
-            }
+            /* a C value of unknown type is not a Future either: there is nothing to wait on */
+            char *s = type_is_unknownish(u) ? xstrdup("a C value of unknown type") : type_str(t);
+            diag_error(n->loc, "await needs a Future, found %s", s);
+            free(s);
             return ty_unknown;
         }
         prog.threads = 1;
@@ -791,8 +806,8 @@ static Type *check_inner(Node **slot, Type *expected) {
     case N_SPAWN: return check_spawn(n, expected);
     case N_LAMBDA: return check_lambda(n, expected);
     case N_RANGE:
-        diag_error(n->loc, "ranges are only valid in for-in loops");
-        return ty_unknown;
+        /* the parser makes a range only in a for-in head, which checks it itself */
+        diag_ice("a range outside a for-in loop reached the type checker");
     case N_CONV: return n->type;
     case N_TRY: return check_try(n);
     case N_UNWRAP: return check_unwrap(n);
@@ -808,6 +823,7 @@ static Type *check_inner(Node **slot, Type *expected) {
 }
 
 Type *check_expr(Node **slot, Type *expected) {
+    diag_at((*slot)->loc);
     Type *t = check_inner(slot, expected);
     if (!t) t = ty_unknown;
     if ((*slot)->kind != N_CONV || !(*slot)->type) (*slot)->type = t;

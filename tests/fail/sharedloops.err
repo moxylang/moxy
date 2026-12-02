@@ -1,6 +1,6 @@
-field 'text' of shared ref struct Doc is read outside a lock
+error[E1022]: field 'text' of shared ref struct Doc is read outside a lock
 sharedloops.mxy:10:16
-field 'counts' of shared ref struct Doc is written outside a lock
+error[E1023]: field 'counts' of shared ref struct Doc is written outside a lock
 sharedloops.mxy:12:7
-field 'counts' of shared ref struct Doc is read outside a lock
+error[E1022]: field 'counts' of shared ref struct Doc is read outside a lock
 sharedloops.mxy:12:21

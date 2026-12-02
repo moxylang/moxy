@@ -1,2 +1,2 @@
-Pair takes 2 type arguments, got 1
-first takes 1 type argument, got 2
+error[E0612]: Pair takes 2 type arguments, got 1
+error[E0612]: first takes 1 type argument, got 2

@@ -1,0 +1,10 @@
+// a lambda without captures and a named function passed as a closure become
+// static mxy_fn objects: their initializers give every field
+int triple(int x) { return x * 3; }
+
+int call(fn(int) -> int f) { return f(2); }
+
+void main() {
+    assert(call((int x) => x * 3) == 6);
+    assert(call(triple) == 6);
+}

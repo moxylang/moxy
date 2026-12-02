@@ -1,1 +1,1 @@
-'async' marks a function: async T name(...) { ... }
+error[E0232]: 'async' marks a function: async T name(...) { ... }

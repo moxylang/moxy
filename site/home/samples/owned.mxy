@@ -1,0 +1,24 @@
+ref struct Cell {
+    int value;
+    Cell? next;
+}
+
+Cell? reverse(Cell? head) {
+    Cell? prev = null;
+    Cell? cur = head;
+    while (cur != null) {
+        Cell? next = cur.next;
+        cur.next = prev;
+        prev = cur;
+        cur = next;
+    }
+    return prev;
+}
+
+int main() {
+    Cell? list = null;
+    for i in 1..=3 { list = Cell{ .value = i, .next = list }; }
+    list = reverse(list);
+    print(list!.value);
+    return 0;
+}

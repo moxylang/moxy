@@ -144,7 +144,7 @@ Strings are immutable. Operations that "change" a string return a new one. The o
 - Assigning or storing a `T` retains it. Releasing the last strong reference releases its fields and then frees the memory, unless weak references remain.
 - Releasing never recurses deeply: a million-node linked list is freed without growing the stack, and so are deeply nested lists and maps.
 - A `weak T` field adds to the weak count only. Reading it yields a `T?`: a strong reference if the object is still alive, or `null` if it's gone. Memory is reclaimed once both counts reach zero.
-- Reading *through* a weak field (`n.parent.name`) is a compile error, since the field may be null. Check a local copy (`Node? p = n.parent; if (p != null) ...`), or use `n.parent?.name`, or `n.parent!.name`, which panics with the location when the object is gone. See [Optionals](reference.md#optionals).
+- Reading *through* a weak field (`n.parent.name`) may meet null. Check a local copy (`Node? p = n.parent; if (p != null) ...`), or use `n.parent?.name`, or `n.parent!.name`, which panics with the location when the object is gone. Writing `n.parent.name` on a `weak Node` field is a warning in 0.4 (W0207, an error from 0.5) and checked like `!`. See [Weak fields](reference.md#weak-fields).
 - `==` on ref objects compares identity.
 
 ### Cycles
@@ -162,7 +162,7 @@ A type that can reach itself is not enough to warn: linked lists, binary trees a
 - **One type that only points at itself one way: no warning.** `Node next`, `Tree left, right`, `Tree[] kids`, `map[int, Table] next`.
 
 ```
-warning: strong reference cycle: Track.album -> Album.tracks -> Track
+warning[W0202]: strong reference cycle: Track.album -> Album.tracks -> Track
   --> src/main.mxy:6:40
    |
  6 | ref struct Track { string title; Album album; }
@@ -331,7 +331,7 @@ main.mxy:41:7: stores into a field of 't', made here (no check)
 **`ref struct` objects** have identity, so they can't be copied out. Returning one made inside the gate, or storing it somewhere outside, is a compile error that names the line:
 
 ```
-error: a ref struct Node made inside a gate can't leave it: ref structs have identity and can't be copied out
+error[E0908]: a ref struct Node made inside a gate can't leave it: ref structs have identity and can't be copied out
   --> main.mxy:16:9
   = help: move the allocation out of the gate: create it before `gate {` and fill it inside
 ```

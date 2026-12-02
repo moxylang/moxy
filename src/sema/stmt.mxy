@@ -270,8 +270,54 @@ static void check_return(Node *n) {
 /* the narrowing mark of the switch whose body is being checked, or -1 */
 static int switch_mark = -1;
 
+/* the block whose statements are being checked, and which one: a defer looks at the
+   statements after it */
+static NodeList *block_now;
+static int block_at;
+
 void check_block_list(NodeList *list) {
-    for (int i = 0; i < list->len; i++) check_stmt(list->items[i]);
+    NodeList *saved = block_now;
+    int saved_at = block_at;
+    block_now = list;
+    for (int i = 0; i < list->len; i++) {
+        block_at = i;
+        check_stmt(list->items[i]);
+    }
+    block_now = saved;
+    block_at = saved_at;
+}
+
+static int has_jump(Node *n) {
+    if (!n) return 0;
+    if (n->kind == N_GOTO || n->kind == N_LABEL) return 1;
+    if (n->kind == N_LAMBDA) return 0;
+    if (has_jump(n->a) || has_jump(n->b) || has_jump(n->c) || has_jump(n->d)) return 1;
+    for (int i = 0; i < n->list.len; i++)
+        if (has_jump(n->list.items[i])) return 1;
+    return 0;
+}
+
+/* A defer body runs when its block ends, after the statements that follow the defer.
+   What is narrowed where the defer is written still holds then for a variable none of
+   those statements assigns; the others lose their narrowing, and are kept in
+   defer_dropped to explain the error that follows. A goto or label in the block can
+   re-run code before the defer, so it keeps nothing. */
+static void narrow_for_defer(Node *n) {
+    SymList now = {0};
+    narrow_snapshot(&now);
+    int direct = block_now && block_at < block_now->len && block_now->items[block_at] == n;
+    for (int i = 0; direct && i < block_now->len; i++)
+        if (has_jump(block_now->items[i])) direct = 0;
+    for (int i = 0; i < now.len; i++) {
+        Sym *s = now.items[i];
+        int assigned = !direct;
+        for (int j = block_at + 1; direct && j < block_now->len && !assigned; j++)
+            if (stmt_assigns(block_now->items[j], s->name)) assigned = 1;
+        if (!assigned) continue;
+        narrow_kill(s);
+        vec_push(defer_dropped, s);
+    }
+    vec_free(now);
 }
 
 /* the statement being checked: the managed globals (and static locals) it writes are recorded
@@ -299,6 +345,7 @@ Node *stmt_swap(Node *n) {
 static void check_stmt_in(Node *n);
 
 void check_stmt(Node *n) {
+    diag_at(n->loc);
     Node *saved = stmt_now;
     stmt_now = n->kind == N_LAMBDA ? NULL : n;
     int reads = unlocked_reads_mark();
@@ -474,11 +521,13 @@ static void check_stmt_in(Node *n) {
     case N_DEFER: {
         /* it runs at the end of the scope, after whatever happens in between */
         int mark = narrow_mark();
-        narrow_kill_all();
+        int dropped = defer_dropped.len;
+        narrow_for_defer(n);
         cur_fn->in_defer++;
         cur_fn->has_cleanup = 1;
         check_stmt(n->a);
         cur_fn->in_defer--;
+        defer_dropped.len = dropped;
         narrow_reset(mark);
         break;
     }

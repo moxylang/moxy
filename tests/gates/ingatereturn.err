@@ -1,1 +1,1 @@
-'words' is `in gate`: its result is made in its caller's gate, so it can't be returned from inside a gate of its own
+error[E0902]: 'words' is `in gate`: its result is made in its caller's gate, so it can't be returned from inside a gate of its own
