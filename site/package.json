@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun run build.ts"
+    "build": "bun run build.ts",
+    "serve": "bun run check/serve.ts",
+    "check": "bun run check/links.ts"
   },
   "dependencies": {
     "marked": "15.0.12"

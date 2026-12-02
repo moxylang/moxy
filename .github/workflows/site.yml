@@ -1,0 +1,55 @@
+name: Site
+
+# Builds moxy.codes (site/dist) and checks its links. It doesn't deploy: the
+# site is served from gohan, and site/README.md describes how it gets there.
+# The pages link from the domain root, so they no longer work as a GitHub
+# Pages project site.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "site/**"
+      - "playground/**"
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - "ROADMAP.md"
+      - ".github/workflows/site.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "site/**"
+      - "playground/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: mlugg/setup-zig@v1
+        with:
+          version: 0.14.0
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Build the compiler, its wasm build and the site
+        run: make -j4 site
+
+      - name: Check links
+        working-directory: site
+        run: bun run check
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: site/dist
