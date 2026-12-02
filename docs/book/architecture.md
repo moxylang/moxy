@@ -280,4 +280,4 @@ FUZZ_KEEPGOING=1 sh tools/fuzz/run.sh parse 1800 2
 make sanitize && bun tools/fuzz/oracle.ts --time 3600 --jobs 6 --moxy build/asan/moxy
 ```
 
-`run.sh` limits each input to 10 s and 2 GB, and output files to 2 GB. The oracle limits each `moxy emit` to `--timeout` seconds and, where the kernel supports it (not macOS), 4 GB of address space.
+`run.sh` limits each input to 10 s and a single allocation to 2 GB, each worker to 4 GB (the compiler keeps every input's tree, so an `oom-` finding that runs alone in little memory is that growth, not the input), and output files to 2 GB. The oracle limits each `moxy emit` to `--timeout` seconds and, where the kernel supports it (not macOS), 4 GB of address space.

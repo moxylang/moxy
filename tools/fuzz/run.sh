@@ -9,9 +9,9 @@
 #   jobs     parallel fuzzing processes (default 2)
 #
 # The corpus lives in build/fuzz/corpus/<stage>, seeded from tests/, examples/ and
-# std/, and is kept between runs. A crash, sanitizer report, hang (10 s) or input
-# that needs over 2 GB stops the run and leaves the input in build/fuzz/crashes/;
-# reproduce one with `build/fuzz/moxyfuzz <file>`.
+# std/, and is kept between runs. A crash, sanitizer report, hang (10 s), single
+# allocation of 2 GB or worker past 4 GB stops the run and leaves the input in
+# build/fuzz/crashes/; reproduce one with `build/fuzz/moxyfuzz <file>`.
 
 set -e
 stage=${1:-emit}
@@ -36,9 +36,9 @@ fi
 ulimit -f 2000000
 ulimit -c 0
 
-# the compiler never frees a program's AST, so memory grows with each input (an oom-
-# finding that runs alone in little memory is that growth, not the input);
-# -fork restarts the workers, which also keeps a leak from reading as an OOM
+# the compiler never frees a program's AST, so memory grows with each input;
+# -fork restarts the workers, which keeps most of that growth from reading as an
+# OOM (an oom- finding that runs alone in little memory is that growth)
 export ASAN_OPTIONS="detect_leaks=0:quarantine_size_mb=64:allocator_may_return_null=1:abort_on_error=0"
 export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
 export MOXY_FUZZ_STAGE=$stage
