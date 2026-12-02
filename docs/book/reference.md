@@ -262,6 +262,8 @@ Shape s = Shape::Rect(2.0, 3.0);
 
 An enum with an `=` value or a trailing `;` is a plain C enum, and its constants are global: `enum Mode { READ = 1, WRITE = 2 };`.
 
+A Moxy enum's variants are named through the enum (`Color::Red`). Naming one bare (`Red`), which 0.3 allowed for enums without payloads, is warning W0209 in 0.4 and an error from 0.5.
+
 ### Type inference with `auto`
 
 `auto x = expression;` gives `x` the expression's type, as in C23: `auto names = ["a", "b"];` declares a `string[]`.

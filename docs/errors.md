@@ -8461,6 +8461,34 @@ void main() {
 }
 ```
 
+### W0209
+
+`'<name>' is a variant of <enum>; name it <enum>::<name> (an error from 0.5)`
+
+A variant of an enum without payloads is named bare. Up to 0.3 those variants were global C constants, so this compiled; in 0.4 a variant is reached through its enum. The bare name still means the variant when exactly one such enum has it, with this warning, and becomes an error in 0.5. (When two enums have a variant of that name, the name is left to C, as any unknown name is.)
+
+```c
+enum Power { Low, High }
+
+void main() {
+    Power p = Low;
+    print(p == Power::Low);
+}
+```
+
+Name it through its enum:
+
+```c
+enum Power { Low, High }
+
+void main() {
+    Power p = Power::Low;
+    print(p == Power::Low);
+}
+```
+
+Or, when the constants are meant to be global, as for a C API, declare a C enum: a trailing `;` or an `=` value makes one (`enum Power { Low, High };`).
+
 ## Runtime panics
 
 A panic prints its message and the source location, then exits with code 101:

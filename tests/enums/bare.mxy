@@ -1,0 +1,17 @@
+// 0.3 named the variants of an enum without payloads bare, as C constants; 0.4 reads
+// such a name as the variant, with a warning (an error from 0.5)
+namespace ui {
+    enum PowerMode { PowerUnknown, PowerLow, PowerHigh }
+
+    PowerMode pick(int m) {
+        return m >= (int)PowerUnknown && m <= (int)PowerHigh ? (PowerMode)m : PowerUnknown;
+    }
+}
+
+enum Look { Light, Dark }
+
+void main() {
+    Look l = Dark;
+    print(l == Look::Dark, (int)ui::pick(1), (int)ui::pick(9));
+    print((int)PowerLow);
+}

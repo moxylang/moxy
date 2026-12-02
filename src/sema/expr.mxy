@@ -92,6 +92,8 @@ static Type *check_ident(Node *n, Type *expected) {
         return ty_unknown;
     }
     if (strcmp(n->name, "NULL") == 0) return ty_null;
+    Type *bare = bare_variant(n, expected);
+    if (bare) return bare;
     suggest_name(n->name, n->loc);
     return ty_unknown;
 }
