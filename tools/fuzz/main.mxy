@@ -6,6 +6,7 @@
 // MOXY_FUZZ_STAGE picks how far each input goes: lex, parse, check or emit
 // (the default). See tools/fuzz/run.sh.
 
+#include <pthread.h>
 #include <setjmp.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -50,16 +51,30 @@ static void fuzz_one(const char *src) {
     free(codegen(&g));
 }
 
+static void *fuzz_thread(void *arg) {
+    jmp_buf jb;
+    if (!setjmp(jb)) {
+        diag_set_recover(&jb);
+        fuzz_one(arg);
+    }
+    diag_set_recover(NULL);
+    return NULL;
+}
+
+// Each input runs on a thread with a large stack. Nesting too deep for the
+// compiler's stack is the user's error E0003, reported by the fault handler that
+// moxy's main installs and this target does not; inputs within -max_len never
+// reach it on this stack, so a stack overflow here is a real runaway recursion.
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     char *src = malloc(size + 1);
     memcpy(src, data, size);
     src[size] = 0;
-    jmp_buf jb;
-    if (!setjmp(jb)) {
-        diag_set_recover(&jb);
-        fuzz_one(src);
-    }
-    diag_set_recover(NULL);
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, (size_t)1 << 30);
+    pthread_t t;
+    if (pthread_create(&t, &attr, fuzz_thread, src) == 0) pthread_join(t, NULL);
+    pthread_attr_destroy(&attr);
     free(src);
     return 0;
 }

@@ -150,7 +150,7 @@ $(FZ)/fuzz.c: $(BIN) $(SRC) tools/fuzz/main.mxy
 	./$(BIN) emit -Isrc tools/fuzz/main.mxy > $@.tmp && mv $@.tmp $@
 
 $(FZ)/moxyfuzz: $(FZ)/fuzz.c
-	$(FUZZCC) -O1 -g -std=c11 -w -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined $< -lm -o $@
+	$(FUZZCC) -O1 -g -std=c11 -w -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined $< -lm -pthread -o $@
 
 fuzz: $(FZ)/moxyfuzz
 	sh tools/fuzz/run.sh parse $(FUZZTIME)
