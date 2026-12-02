@@ -9,7 +9,7 @@ curl -fsSL ${github}/releases/latest/download/install.sh \\
   | sh
 
 # Homebrew
-brew tap wess/moxy https://github.com/wess/moxy
+brew tap moxylang/moxy https://github.com/moxylang/moxy
 brew install moxy`
 
 const source = `git clone --recursive ${github}.git
@@ -31,6 +31,6 @@ ${panel({ label: `Release ${version}`, lang: "sh", code: release, cls: "src" })}
 ${panel({ label: "From source (main)", lang: "sh", code: source, cls: "src" })}
 ${panel({ label: "Then", lang: "sh", code: first, cls: "src" })}
 </div>
-<p class="note">This site documents the <code>main</code> branch. <code>moxy fix</code>, gates, generics, methods, interfaces, async functions and actors are on <code>main</code> and not in ${version} yet; build from source to use them. Debian, Fedora and Arch packages are attached to each <a href="${github}/releases">release</a>, and the <a href="/docs/overview.html#install">README</a> also covers asdf and Windows.</p>
+<p class="note">Gates, generics, methods, interfaces, async functions, actors and <code>moxy fix</code> are all in ${version}. Debian, Fedora and Arch packages are attached to each <a href="${github}/releases">release</a>, and the <a href="/docs/overview.html#install">README</a> also covers asdf and Windows.</p>
 </div>
 </section>`

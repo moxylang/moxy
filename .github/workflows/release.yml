@@ -157,7 +157,7 @@ jobs:
           Priority: optional
           Architecture: ${ARCH}
           Maintainer: Wess Cope
-          Homepage: https://github.com/wess/moxy
+          Homepage: https://github.com/moxylang/moxy
           Description: Moxy programming language
            Moxy is C with modern conveniences: strings, lists, maps, tagged enums,
            match, Result, closures and automatic reference-counted memory
@@ -200,7 +200,7 @@ jobs:
           Release:        1%{?dist}
           Summary:        Moxy programming language transpiler
           License:        MIT
-          URL:            https://github.com/wess/moxy
+          URL:            https://github.com/moxylang/moxy
 
           %description
           Moxy is C with modern conveniences: strings, lists, maps, tagged enums,
@@ -245,7 +245,7 @@ jobs:
           pkgrel=1
           pkgdesc="Moxy programming language transpiler"
           arch=('x86_64' 'aarch64')
-          url="https://github.com/wess/moxy"
+          url="https://github.com/moxylang/moxy"
           license=('MIT')
           depends=('glibc')
           makedepends=('gcc' 'git')
@@ -295,7 +295,7 @@ jobs:
           #!/bin/sh
           set -eu
 
-          REPO="wess/moxy"
+          REPO="moxylang/moxy"
           VERSION="_VERSION_"
           INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 
@@ -417,7 +417,7 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          TARBALL_URL="https://github.com/wess/moxy/archive/refs/tags/v${VERSION}.tar.gz"
+          TARBALL_URL="https://github.com/moxylang/moxy/archive/refs/tags/v${VERSION}.tar.gz"
           SHA256=$(curl -fsSL "${TARBALL_URL}" | sha256sum | awk '{print $1}')
 
           # only the first url/sha256 belong to moxy; the goose resource is pinned separately

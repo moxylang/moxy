@@ -62,25 +62,25 @@ The generated C is clean enough to read and debug, and `moxy emit file.mxy` show
 
 ```sh
 # macOS / Linux
-curl -fsSL https://github.com/wess/moxy/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/moxylang/moxy/releases/latest/download/install.sh | sh
 
 # Homebrew
-brew tap wess/moxy https://github.com/wess/moxy
+brew tap moxylang/moxy https://github.com/moxylang/moxy
 brew install moxy
 
 # asdf
-asdf plugin add moxy https://github.com/wess/moxy.git
+asdf plugin add moxy https://github.com/moxylang/moxy.git
 asdf install moxy latest
 ```
 
-Debian, Fedora and Arch packages are attached to each [release](https://github.com/wess/moxy/releases).
+Debian, Fedora and Arch packages are attached to each [release](https://github.com/moxylang/moxy/releases).
 
 ### From source
 
 You need a C compiler and `make`. The compiler is written in Moxy; `make` bootstraps it from `bootstrap/moxy.c`, the C it generates for itself, so no existing `moxy` is required. [goose](https://github.com/wess/goose), the build and package engine, is a submodule that compiles straight into the `moxy` binary. `moxy` is the only executable you need.
 
 ```sh
-git clone --recursive https://github.com/wess/moxy.git
+git clone --recursive https://github.com/moxylang/moxy.git
 cd moxy
 git submodule update --init libs/goose   # needed if you cloned without --recursive
 make            # builds build/moxy

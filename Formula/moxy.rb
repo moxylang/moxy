@@ -1,11 +1,11 @@
 class Moxy < Formula
   desc "C with modern conveniences and automatic memory management"
-  homepage "https://github.com/wess/moxy"
-  url "https://github.com/wess/moxy/archive/refs/tags/v0.3.1.tar.gz"
+  homepage "https://github.com/moxylang/moxy"
+  url "https://github.com/moxylang/moxy/archive/refs/tags/v0.3.1.tar.gz"
   sha256 "5b659bdcac546f1726d038caa8826793d89b9104a3fcc397eaf5c97b1bd2f70b"
   license "MIT"
 
-  head "https://github.com/wess/moxy.git", branch: "main"
+  head "https://github.com/moxylang/moxy.git", branch: "main"
 
   # source tarballs do not include submodules, so goose is pinned here
   resource "goose" do

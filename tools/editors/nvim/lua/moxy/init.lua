@@ -71,7 +71,7 @@ function M.setup(opts)
         root_dir = util.root_pattern(unpack(o.root_markers)),
         single_file_support = true,
       },
-      docs = { description = "moxylsp, the Moxy language server (https://github.com/wess/moxy)" },
+      docs = { description = "moxylsp, the Moxy language server (https://github.com/moxylang/moxy)" },
     }
   end
   lspconfig.moxylsp.setup(server)

@@ -77,7 +77,7 @@ static void flush(Rec *r, const Scan *s, const char *uri, JsonNode *diags) {
         size_t i = 0;
         for (; r->code[i] && i < sizeof anchor - 1; i++) anchor[i] = (char)tolower((unsigned char)r->code[i]);
         anchor[i] = '\0';
-        snprintf(href, sizeof href, "https://github.com/wess/moxy/blob/main/docs/errors.md#%s", anchor);
+        snprintf(href, sizeof href, "https://github.com/moxylang/moxy/blob/main/docs/errors.md#%s", anchor);
         JsonNode *desc = json_object();
         json_object_set(desc, "href", json_string(href));
         json_object_set(d, "code", json_string(r->code));

@@ -3,5 +3,5 @@ name = "Moxy"
 version = "0.0.2"
 schema_version = 1
 description = "Moxy language support for Zed"
-repository = "https://github.com/wess/moxy"
+repository = "https://github.com/moxylang/moxy"
 authors = ["Wess Cope"]

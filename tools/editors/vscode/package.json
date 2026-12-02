@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "publisher": "moxylang",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/wess/moxy" },
+  "repository": { "type": "git", "url": "https://github.com/moxylang/moxy" },
   "engines": { "vscode": "^1.82.0" },
   "categories": ["Programming Languages"],
   "keywords": ["moxy", "mxy"],

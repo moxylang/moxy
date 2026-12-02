@@ -32,7 +32,7 @@ static void ice_report(const char *what) {
     fprintf(stderr, "error: internal compiler error: %s\n", what);
     ice_where();
     fprintf(stderr, "  = note: this is a bug in moxy, not in your program\n");
-    fprintf(stderr, "  = help: please report it at https://github.com/wess/moxy/issues with the code that "
+    fprintf(stderr, "  = help: please report it at https://github.com/moxylang/moxy/issues with the code that "
         "triggers it and the output of `moxy --version`\n");
 }
 

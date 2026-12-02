@@ -7,7 +7,7 @@ Bug reports, test cases, docs fixes and patches are all welcome. This page says 
 You need a C compiler, `make`, and the goose submodule:
 
 ```sh
-git clone --recursive https://github.com/wess/moxy.git
+git clone --recursive https://github.com/moxylang/moxy.git
 cd moxy
 make                 # build/moxy, bootstrapped from bootstrap/moxy.c
 make test            # the suite in tests/ plus the examples
