@@ -56,11 +56,15 @@ scripts. In 0.5 the repository's tooling moves to Moxy, this generator
 included, as a Moxy program or a MoxyScript (`.mxys`) file. MoxyScript doesn't
 exist yet, so the site doesn't mention it.
 
-## Deploying (planned, not done)
+## Deploying
 
-Nothing here has been run. The plan is to serve `site/dist` as static files
-from `/srv/moxy.codes` on the DigitalOcean droplet gohan, behind the Caddy that
-already serves wess.dev there (see `devops/docs/hosts/gohan.md`).
+The site is live at https://moxy.codes since 2026-12-02: `site/dist` served as
+static files from `/srv/moxy.codes` on the DigitalOcean droplet gohan, behind
+the Caddy that also serves wess.dev. The devops repo deploys it with
+`bun run scripts/gohan.ts moxysite`, which runs `make site` in a checkout of
+this repository and rsyncs `site/dist` (see `devops/docs/services/moxy.md`).
+Deploy from `main` after a release, since the site documents what the checkout
+holds. The records and the Caddy block below are what is live.
 
 ### DNS
 
@@ -72,9 +76,7 @@ The domain's nameservers are already DigitalOcean's. Records to add in the
 | A | `@` | `146.190.75.158` | 3600 |
 | A | `www` | `146.190.75.158` | 3600 |
 
-gohan's IPv6 address wasn't checked; add AAAA records only if the droplet has
-one and Caddy listens on it. Add the records before reloading Caddy, so its
-certificate request for both names succeeds on the first try.
+gohan has no IPv6 address, so there are no AAAA records.
 
 ### Caddy
 

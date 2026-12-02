@@ -16,7 +16,9 @@ static char *cc_pick(const CcOpts *o, int *zig) {
     if (cc_set(env)) return xstrdup(env);
     if (cc_set(o->target)) {
         *zig = 1;
-        return xfmt("zig cc -target %s", o->target);
+        // zig cc turns on UBSan in unoptimized builds; Moxy has its own checks and
+        // fault handler, and --sanitize adds UBSan back after this flag
+        return xfmt("zig cc -target %s -fno-sanitize=undefined", o->target);
     }
 #ifdef _WIN32
     return xstrdup("gcc");

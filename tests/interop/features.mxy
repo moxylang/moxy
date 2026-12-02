@@ -9,8 +9,10 @@ int main() {
     char *copy = strdup("features");
     printf("%s %d\n", copy, (int)strlen(copy));
     free(copy);
-#ifdef _XOPEN_SOURCE
-    print(_XOPEN_SOURCE)
+    // at least what the program asked for: newer glibc raises it to 800 under the
+    // runtime's _GNU_SOURCE
+#if defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700
+    print("xopen 700 or later")
 #endif
     return 0;
 }
