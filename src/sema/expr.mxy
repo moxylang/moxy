@@ -575,7 +575,8 @@ static Type *check_list_lit(Node *n, Type *expected) {
 static Type *check_result_ctor(Node *n, Type *expected) {
     Type *ex = type_unqual(expected);
     if (!ex || ex->kind != TY_RESULT) {
-        if (ex && type_is_unknownish(ex)) return ty_unknown;
+        /* a C value of unknown type is not a Result either: code generation has no
+           Result type to build */
         diag_error(n->loc, "%s(...) needs a Result<T> context", n->kind == N_OK ? "Ok" : "Err");
         diag_hint("return it from a function returning Result<T>, or assign it to a Result<T> variable");
         if (n->a) check_expr(&n->a, NULL);
