@@ -23,11 +23,10 @@ static Type *chan_elem(Node **slot, const char *what) {
     Type *t = check_expr(slot, NULL);
     Type *u = type_unqual(t);
     if (u->kind == TY_CHAN) return u->base;
-    if (!type_is_unknownish(u)) {
-        char *s = type_str(t);
-        diag_error((*slot)->loc, "%s needs a channel, found %s", what, s);
-        free(s);
-    }
+    /* select waits on Moxy channels only: a C value of unknown type has nothing to wait on */
+    char *s = type_is_unknownish(u) ? xstrdup("a C value of unknown type") : type_str(t);
+    diag_error((*slot)->loc, "%s needs a channel, found %s", what, s);
+    free(s);
     return ty_unknown;
 }
 
