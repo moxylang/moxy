@@ -82,6 +82,7 @@ Run-time behavior:
 
 - `None` and `Some(v)` are values where an optional is expected (`p = None;`, `return Some(x);`, `x == None`), as they are patterns in `match`. Before, `None` passed the checker and reached the C compiler undeclared.
 - A bare variant of an enum without payloads (`Low` for `Power::Low`), which 0.3 compiled as a C constant, is warning W0209 and still means the variant; it becomes an error in 0.5.
+- `(void)x` discards a value of any type, as in C. It rejected optionals and managed values (E0430).
 - A Moxy enum followed by a declaration that starts with a name (`namespace`, `ref struct`, `impl`, a function returning a struct) is no longer read as a C enum with a declarator, which made `Color::Blue` an unknown name.
 
 ### Concurrency

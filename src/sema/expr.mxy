@@ -499,8 +499,14 @@ static Type *check_index(Node *n) {
 
 static Type *check_cast(Node *n) {
     Type *to = resolve_type(n->tref);
+    Type *ut = type_unqual(to);
+    /* (void)x discards a value of any type, the C way to mark it unused */
+    if (ut->kind == TY_VOID) {
+        check_expr(&n->a, NULL);
+        return to;
+    }
     Type *from = check_expr(&n->a, to);
-    Type *ut = type_unqual(to), *uf = type_unqual(from);
+    Type *uf = type_unqual(from);
     if (ut->kind == TY_PARAM || uf->kind == TY_PARAM) {
         if (type_eq(ut, uf)) return to;
         /* between numbers and a Num parameter, a cast means what it means in C for every instance */

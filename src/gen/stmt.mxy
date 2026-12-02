@@ -165,7 +165,7 @@ static void gen_expr_stmt(Node *n, Buf *b, int indent) {
                  strncmp(e.s, "MXY_SET(", 8) != 0)
             line = xfmt("(void)%s;", e.s);
         else if ((n->a->kind == N_CALL && strchr(e.s, '(')) || n->a->kind == N_ASSIGN || n->a->kind == N_UNARY ||
-                 n->a->kind == N_POSTFIX)
+                 n->a->kind == N_POSTFIX || (n->a->kind == N_CAST && type_unqual(n->a->type)->kind == TY_VOID))
             line = xfmt("%s;", e.s);
         else line = xfmt("(void)%s;", e.s);
     }

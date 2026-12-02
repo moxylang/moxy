@@ -17343,6 +17343,7 @@ static const ExplainEntry explain_entries[] = {
     "\n"
     "The cast has no meaning between these types: managed values (lists, maps, strings,\n"
     "optionals, structs) don't convert by cast, and a type parameter has no conversions.\n"
+    "`(void)x` is the exception: it discards a value of any type.\n"
     "\n"
     "```c\n"
     "void main() {\n"

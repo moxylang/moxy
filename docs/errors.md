@@ -2594,6 +2594,7 @@ void main() {
 
 The cast has no meaning between these types: managed values (lists, maps, strings,
 optionals, structs) don't convert by cast, and a type parameter has no conversions.
+`(void)x` is the exception: it discards a value of any type.
 
 ```c
 void main() {
