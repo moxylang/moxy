@@ -419,7 +419,7 @@ int explicit_targs(Generic *g, TypeRef *tr, Type **binds) {
 
 /* a written Name<args> in a type */
 Type *resolve_generic_ref(TypeRef *tr) {
-    Sym *s = lookup_quiet(tr->name);
+    Sym *s = lookup_at(tr->name, tr->loc);
     if (!s || !s->generic || s->kind != S_TYPE) {
         if (s && s->kind == S_TYPE) diag_error(tr->loc, "'%s' is not generic; it takes no type arguments", tr->name);
         else diag_error(tr->loc, "unknown generic type '%s'", tr->name);

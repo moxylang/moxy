@@ -52,5 +52,10 @@ TokenVec lex_file(int file, const char *src);
 /* tokenize a fragment (string interpolation), positions offset from `at` */
 TokenVec lex_fragment(const char *src, Loc at);
 
+/* the order of locations in the spliced stream parse_program was given */
+void order_note(TokenVec toks);
+int loc_after(Loc a, Loc b);
+
 #include "lexer.mxy"
 #include "tokname.mxy"
+#include "order.mxy"

@@ -1,0 +1,22 @@
+// std/fmt's global Align and ui::Align, brought in with `using ui;`: fmt's own code,
+// ahead of the using, keeps its Align, and the program names ui's with its namespace
+#include "std/fmt.mxy"
+
+namespace ui {
+    enum Align { Start, Center, End }
+    struct Style { Align align; }
+    Align middle() { return Align::Center; }
+}
+
+using ui;
+
+void main() {
+    Style s = Style{};
+    s.align = ui::Align::Center;
+    assert((int)s.align == 1);
+    assert(s.align == middle());
+    s.align = ui::Align::Start;
+    assert((int)s.align == 0);
+    assert(fmt_center("ab", 6) == "  ab  ");
+    assert("ab".pad_start(4, '.') == "..ab");
+}

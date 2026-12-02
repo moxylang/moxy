@@ -339,7 +339,10 @@ Node *type_field(Type *s, const char *name, Type **ftype, char **path) {
             if (ftype) *ftype = f->type;
             return f;
         }
-        if (!f->name && f->type) {
+        /* only a struct or union defined in place is an anonymous member; a named
+           type here is not, and may be this struct itself */
+        Type *fu = f->name ? NULL : type_unqual(f->type);
+        if (fu && fu->kind == TY_STRUCT && fu->decl && (fu->decl->flags & F_INLINE)) {
             Node *inner = type_field(f->type, name, ftype, NULL);
             if (inner) return inner;
         }

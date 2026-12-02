@@ -251,7 +251,7 @@ Type *check_call(Node **slot, Type *expected) {
         Type *r = check_static_path(n, expected, &handled);
         if (handled) return r;
         char *prefix = xstrndup(name, (size_t)(last - name));
-        Sym *e = lookup_quiet(prefix);
+        Sym *e = lookup_at(prefix, callee->loc);
         free(prefix);
         if (e && e->kind == S_TYPE && e->type && type_unqual(e->type)->kind == TY_ENUM)
             return variant_ctor(n, e, last + 2, expected);

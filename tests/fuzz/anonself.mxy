@@ -1,0 +1,26 @@
+// an unnamed field of the struct's own type sent field lookup into endless
+// recursion; an unnamed field of any named type was taken as an anonymous
+// member, which C does not allow
+ref struct Node<T> {
+    T value;
+    Node<T>;
+}
+
+struct Point {
+    int x;
+}
+
+struct Labeled {
+    Point;
+    int label;
+}
+
+int size<T>(Node<T> n) {
+    return n.children;
+}
+
+int across(Labeled l) {
+    return l.x;
+}
+
+void main() {}

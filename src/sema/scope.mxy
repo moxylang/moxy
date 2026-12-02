@@ -94,19 +94,62 @@ static void note_capture(Sym *s) {
     s->captured = 1;
 }
 
+/* `using ns;` makes ns's names visible as if declared in the scope holding the using.
+   A name found there and in an import, or in two imports, is ambiguous for code after
+   the using: the candidates are kept for lookup_at to report, and the first is
+   returned. Code before it (a library included ahead of the using) keeps its own
+   names, as in C++, and so does the standard library wherever it is included */
+#define AMBIG_MAX 4
+
+typedef struct {
+    Sym *sym;
+    const char *ns;
+    Loc at;          /* the using that imports it */
+    int imported;
+} Ambig;
+
+static Ambig ambig[AMBIG_MAX];
+static int nambig;
+static StrMap ambig_told; /* uses already reported: an expression can be checked twice */
+
+void ambig_reset(void) { strmap_free(&ambig_told); }
+
+static void ambig_add(Sym *s, const char *ns, Loc *at) {
+    for (int i = 0; i < nambig; i++)
+        if (ambig[i].sym == s) return;
+    if (nambig == AMBIG_MAX) return;
+    ambig[nambig].sym = s;
+    ambig[nambig].ns = ns;
+    ambig[nambig].imported = at != NULL;
+    if (at) ambig[nambig].at = *at;
+    nambig++;
+}
+
 static Sym *lookup_in(Scope *s, const char *name) {
     for (; s; s = s->parent) {
         Sym *found = scope_get(s, name);
-        if (found) return found;
+        const char *from = s->ns;
+        Loc *via = NULL;
         for (int i = 0; i < s->imports.len; i++) {
-            found = scope_get(s->imports.items[i], name);
-            if (found) return found;
+            Sym *also = scope_get(s->imports.items[i], name);
+            if (!also || also == found) continue;
+            Loc *at = i < s->import_at.len ? &s->import_at.items[i] : NULL;
+            if (!found) {
+                found = also;
+                from = s->imports.items[i]->ns;
+                via = at;
+                continue;
+            }
+            ambig_add(found, from, via);
+            ambig_add(also, s->imports.items[i]->ns, at);
         }
+        if (found) return found;
     }
     return NULL;
 }
 
 static Sym *lookup_path(const char *path) {
+    nambig = 0;
     if (!strstr(path, "::")) {
         Sym *s = lookup_in(cur_scope, path);
         if (s && s->owner && s->kind == S_VAR) note_capture(s);
@@ -137,9 +180,64 @@ static Sym *lookup_path(const char *path) {
 
 Sym *lookup_quiet(const char *name) { return lookup_path(name); }
 
-Sym *lookup(const char *name, Loc loc) {
-    (void)loc;
+static char *qualified(const char *ns, const char *name) {
+    return ns && *ns ? xfmt("%s::%s", ns, name) : xstrdup(name);
+}
+
+/* lookup_quiet for a name the program uses at loc: a name that is ambiguous there is
+   an error naming every candidate */
+Sym *lookup_at(const char *name, Loc loc) {
     Sym *s = lookup_path(name);
+    Ambig live[AMBIG_MAX];
+    int n = 0;
+    /* the standard library has no usings, and its code always means its own names,
+       wherever a program's using puts it */
+    const SrcFile *f = diag_file(loc.file);
+    if (f && str_starts(f->path, "std/")) nambig = 0;
+    for (int i = 0; i < nambig; i++) {
+        if (ambig[i].imported && !loc_after(loc, ambig[i].at)) continue;
+        /* a static function or global is its file's own: other files can't mean it */
+        Node *d = ambig[i].sym->decl;
+        if (d && (d->kind == N_FUNC || d->kind == N_VAR) && (d->flags & F_STATIC) && d->loc.file != loc.file) continue;
+        live[n++] = ambig[i];
+    }
+    nambig = 0;
+    if (n == 1 && !strstr(name, "::")) return live[0].sym;
+    if (n < 2) return s;
+    char *key = xfmt("%d:%d:%d", loc.file, loc.line, loc.col);
+    if (strmap_get(&ambig_told, key)) {
+        free(key);
+        return s;
+    }
+    strmap_put(&ambig_told, key, &ambig_told);
+    free(key);
+    Buf b = {0};
+    char *hint = NULL;
+    for (int i = 0; i < n; i++) {
+        if (i) buf_put(&b, i == n - 1 ? " or " : ", ");
+        char *q = qualified(live[i].ns, live[i].sym->name);
+        buf_put(&b, q);
+        if (!hint && live[i].ns && *live[i].ns) hint = xstrdup(q);
+        free(q);
+    }
+    const char *sep = strstr(name, "::");
+    char *head = xstrndup(name, sep ? (size_t)(sep - name) : strlen(name));
+    diag_error(loc, "'%s' is ambiguous: it could be %s", head, buf_str(&b));
+    for (int i = 0; i < n; i++) {
+        if (live[i].sym->loc.line <= 0) continue;
+        char *q = qualified(live[i].ns, live[i].sym->name);
+        diag_note(live[i].sym->loc, "%s is declared here", q);
+        free(q);
+    }
+    if (hint) diag_hint("name the one you mean with its namespace, as in %s", hint);
+    free(hint);
+    free(head);
+    buf_free(&b);
+    return s;
+}
+
+Sym *lookup(const char *name, Loc loc) {
+    Sym *s = lookup_at(name, loc);
     if (s) s->used = 1;
     return s;
 }

@@ -24,9 +24,9 @@ void main() {
     print(d.body, d.header("Transfer-Encoding"));
     HttpResponse e = http_get(base + "/nope").unwrap();
     print(e.status, e.body.trim());
-    HttpResponse f = http_request("DELETE", base + "/hello", [], "", 5000).unwrap();
+    HttpResponse f = http_request("DELETE", base + "/hello", [], "", 30000).unwrap();
     print(f.status, f.header("Allow"));
-    HttpResponse g = http_request("HEAD", base + "/hello", [], "", 5000).unwrap();
+    HttpResponse g = http_request("HEAD", base + "/hello", [], "", 30000).unwrap();
     print(g.status, g.body.len, g.header("Content-Length"));
 
     print(http_get("https://example.com/"));

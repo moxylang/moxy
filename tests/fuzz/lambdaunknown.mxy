@@ -1,0 +1,8 @@
+// a lambda whose result is a C value of unknown type, and an await on one, were
+// accepted and generated C with __auto_type where C needs a type
+void main() {
+    auto add = (int x) => x + undeclared;
+    int[] xs = [1, 2];
+    xs.map((int x) => show(x));
+    await later();
+}

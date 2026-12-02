@@ -1,0 +1,9 @@
+fn(int) -> int scaler(int factor) {
+    return (int x) => x * factor;
+}
+
+int main() {
+    fn(int) -> int triple = scaler(3);
+    print(triple(5));
+    return 0;
+}

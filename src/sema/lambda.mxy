@@ -74,6 +74,14 @@ Type *check_lambda(Node *n, Type *expected) {
         check_block_list(&n->a->list);
         if (!ctx->ret) ctx->ret = ty_void;
     }
+    /* the lambda becomes a C function, which needs a return type C can spell: a
+       function or array it returns decays to a pointer, as in C */
+    Type *ur = type_unqual(ctx->ret);
+    if (ctx->infer_ret && (ur->kind == TY_FUNC || ur->kind == TY_ARRAY)) ctx->ret = type_ptr(ur->kind == TY_FUNC ? ur : ur->base);
+    if (ctx->infer_ret && type_unqual(ctx->ret)->kind == TY_UNKNOWN) {
+        diag_error(n->loc, "cannot infer the return type of this lambda from a C value of unknown type");
+        diag_hint("give it a function type, as in fn(int) -> int f = (int x) => ...;");
+    }
     stmt_swap(outer_stmt);
     gate_flush();
     scope_pop();

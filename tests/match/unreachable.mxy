@@ -1,0 +1,39 @@
+// an arm that can never run is a warning; it is left out, and the rest compiles and runs
+// (repeated literal arms would otherwise be repeated C case labels)
+enum Shape { Circle(double r), Rect(int w, int h), Empty }
+
+string size(int k) {
+    match k {
+        1 => return "one",
+        1 => return "uno",
+        _ => return "many",
+    }
+}
+
+void main() {
+    Shape s = Shape::Rect(0, 2);
+    match s {
+        Shape::Rect(_, _) => print("rect"),
+        Shape::Rect(0, h) => print("flat"),
+        _ => print("other"),
+    }
+    int n = 2;
+    match n {
+        2 => print("two"),
+        2 => print("two again"),
+        _ => print("other"),
+        4 => print("late"),
+    }
+    match "a" {
+        "a" => print("A"),
+        "a" => print("AA"),
+        _ => print("?"),
+    }
+    int? o = 3;
+    match o {
+        Some(x) => print(x),
+        None => print("none"),
+        Some(3) => print("three"),
+    }
+    print(size(1), size(5));
+}

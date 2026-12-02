@@ -1,0 +1,6 @@
+// a bare return in int main means 0; it was written as `return;`, which C rejects
+int main() {
+    int x = 1;
+    if (x > 0) return;
+    return 3;
+}

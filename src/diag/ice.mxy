@@ -95,6 +95,14 @@ void diag_ice_arm(void) {
     SetThreadStackGuarantee(&guarantee);
     SetUnhandledExceptionFilter(ice_on_fault);
 }
+#elif defined(__wasi__)
+/* the playground's wasm build: no signals, and a trap ends the instance, which
+   the page reports itself */
+void diag_ice_arm(void) {
+    if (ice_armed) return;
+    ice_armed = 1;
+    atexit(ice_at_exit);
+}
 #else
 #include <signal.h>
 #include <sys/resource.h>

@@ -44,9 +44,21 @@ static int capturable(Node *n) {
     return u->kind != TY_VOID && u->kind != TY_ARRAY && u->kind != TY_FUNC;
 }
 
+/* a literal, sizeof or a C enum constant: read twice without a temporary, and compared
+   as written, so an unsigned left side meets a constant and not an int variable
+   (-Wsign-compare) */
+static int constant(Node *n) {
+    switch (n->kind) {
+    case N_INT: case N_FLOAT: case N_CHAR: case N_BOOL: case N_NULL: case N_SIZEOF: case N_ALIGNOF: return 1;
+    case N_IDENT: return n->sym && n->sym->kind == S_CONST;
+    case N_UNARY: return (n->op == P_MINUS || n->op == P_PLUS || n->op == P_TILDE) && constant(n->a);
+    default: return 0;
+    }
+}
+
 /* evaluate an operand once into a temporary; `out` becomes a name standing for it */
 static void capture(Node *n, Node *out, Ctx *c) {
-    if (type_unqual(n->type)->kind == TY_NULL) {
+    if (type_unqual(n->type)->kind == TY_NULL || constant(n)) {
         *out = *n;
         return;
     }

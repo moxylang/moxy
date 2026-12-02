@@ -1,0 +1,16 @@
+// two usings that both bring in Pad: a type naming it is ambiguous
+namespace a {
+    struct Pad { int w; }
+}
+
+namespace b {
+    struct Pad { int h; }
+}
+
+using a;
+using b;
+
+void main() {
+    Pad p = {};
+    print(p.w);
+}

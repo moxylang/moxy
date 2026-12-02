@@ -1,0 +1,10 @@
+// only a weak field of a plain type gets the 0.4 warning: an optional written out,
+// even on a weak field, has to be checked
+ref struct Node { int v; Node? next; weak Node? up; }
+
+void main() {
+    Node n = Node{ .v = 1 };
+    print(n.next.v);
+    print(n.up.v);
+    n.next.v = 2;
+}

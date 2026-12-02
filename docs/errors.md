@@ -1700,6 +1700,143 @@ void main() {
 }
 ```
 
+### E0327
+
+`field '<name>' is declared twice`
+
+Two fields of one struct have the same name, so a read of that name could mean either.
+
+```c
+struct Shape {
+    int kind;
+    double size;
+    int kind;
+}
+void main() {}
+```
+
+Rename or remove one of them:
+
+```c
+struct Shape {
+    int kind;
+    double size;
+}
+void main() {}
+```
+
+### E0328
+
+`this field needs a name`
+
+A field with a type but no name is only allowed for a struct or union defined in place, whose fields are then read as if they were the outer struct's (an anonymous member). A named type there declares nothing C can use.
+
+```c
+struct Point {
+    int x;
+}
+struct Labeled {
+    Point;
+    int label;
+}
+void main() {}
+```
+
+Name the field, or define the struct in place:
+
+```c
+struct Point {
+    int x;
+}
+struct Labeled {
+    Point at;
+    int label;
+}
+void main() {}
+```
+
+### E0329
+
+`a function cannot return a function`, `a function cannot return a C array`
+
+C has no values of function or array type to return. The declarator `int count()()` declares a function that returns a function.
+
+```c
+int count()() { return 0; }
+void main() {}
+```
+
+Return a function pointer, a closure or a list instead:
+
+```c
+int[] firsts() { return [1, 2, 3]; }
+void main() {}
+```
+
+### E0330
+
+`'<name>' takes <n> parameters here but <m> in another #if branch`
+
+A function can be defined once in each branch of an `#if`, for different platforms. The branches share one declaration, so the parameter types may differ but their number can't.
+
+```c
+#ifdef _WIN32
+bool aborted(int e) { return e == 1; }
+#else
+bool aborted() { return false; }
+#endif
+void main() {}
+```
+
+Give every branch the same parameters, and ignore the ones a branch doesn't need:
+
+```c
+#ifdef _WIN32
+bool aborted(int e) { return e == 1; }
+#else
+bool aborted(int e) { return false; }
+#endif
+void main() {}
+```
+
+### E0331
+
+`'<name>' is ambiguous: it could be <candidates>`
+
+`using ns;` makes the namespace's names visible as if they were declared where the `using` is. When one of them has the same name as a name declared there, or as one another `using` brings in, code after the `using` can't tell which is meant, so naming it is an error rather than a silent pick. Code before the `using`, such as a library included ahead of it, keeps its own names, and so does the standard library wherever it is included; a `static` function or global in another file is never a candidate. Each candidate is listed with where it's declared.
+
+```c
+enum Align { Left, Right, Center }
+
+namespace ui {
+    enum Align { Start, Center, End }
+}
+
+using ui;
+
+void main() {
+    ui::Align a = Align::Center;
+    print((int)a);
+}
+```
+
+Name the one you mean with its namespace:
+
+```c
+enum Align { Left, Right, Center }
+
+namespace ui {
+    enum Align { Start, Center, End }
+}
+
+using ui;
+
+void main() {
+    ui::Align a = ui::Align::Center;
+    print((int)a);
+}
+```
+
 ## Expressions, optionals and slices
 
 ### E0401
@@ -2457,6 +2594,7 @@ void main() {
 
 The cast has no meaning between these types: managed values (lists, maps, strings,
 optionals, structs) don't convert by cast, and a type parameter has no conversions.
+`(void)x` is the exception: it discards a value of any type.
 
 ```c
 void main() {
@@ -2501,9 +2639,9 @@ void main() {
 
 ### E0432
 
-`cannot infer the element type of an empty list`
+`cannot infer the element type of an empty list`, `cannot infer the element type of a list from <null|a C value of unknown type>`
 
-`[]` has no elements to take a type from, and nothing around it says what the list holds.
+`[]` has no elements to take a type from, and nothing around it says what the list holds. The first element can't give the type either when it is `null` or a C name Moxy knows no type for, such as a macro.
 
 ```c
 void main() {
@@ -3104,6 +3242,29 @@ void main() {
     Point[..] view = ps;
     view.sort();
     print(ps[0].x);
+}
+```
+
+### E0457
+
+`cannot infer the return type of this lambda from a C value of unknown type`
+
+A lambda becomes a C function, which needs a return type. With nothing around it saying what the lambda returns, the type comes from its result, and a C name Moxy knows no type for, such as a macro, doesn't give one.
+
+```c
+#define BASE 10
+void main() {
+    auto add = (int x) => x + BASE;
+}
+```
+
+Give the lambda a function type:
+
+```c
+#define BASE 10
+void main() {
+    fn(int) -> int add = (int x) => x + BASE;
+    print(add(1));
 }
 ```
 
@@ -3882,7 +4043,7 @@ void main() {
 
 `<type>? may be null; it has no '<name>'`
 
-A field or method is reached through an optional value. The value may be `null`, which has no fields, so the compiler makes you check first.
+A field or method is reached through an optional value. The value may be `null`, which has no fields, so the compiler makes you check first. (Through a field declared `weak T`, without `?`, this is warning [W0207](#w0207) in 0.4.)
 
 ```c
 struct P { int x; }
@@ -5275,6 +5436,31 @@ Result<int> mixed(int x) {
 void main() {}
 ```
 
+### E0649
+
+`variant '<name>' is declared twice`
+
+Two variants of one enum have the same name, so `Enum::Name` could mean either.
+
+```c
+enum Entry {
+    File(string name),
+    Dir(string name),
+    File(string path),
+}
+void main() {}
+```
+
+Rename or remove one of them:
+
+```c
+enum Entry {
+    File(string name),
+    Dir(string name),
+}
+void main() {}
+```
+
 ## Compile-time reflection
 
 ### E0701
@@ -5903,36 +6089,6 @@ void main() {
     Light l = Light::Red;
     match l {
         Light::Green => print("green"),
-        _ => print("other"),
-    }
-}
-```
-
-### E0802
-
-`unreachable match arm: the arms above already match every value it does`
-
-An arm can never run because earlier arms already match everything it would. Typical causes are an arm after `_`, a repeated variant, or a specific case after a broader unguarded one.
-
-```c
-void main() {
-    int n = 2;
-    match n {
-        1 => print("one"),
-        _ => print("other"),
-        2 => print("two"),
-    }
-}
-```
-
-Remove the arm, or move it above the arm that covers it:
-
-```c
-void main() {
-    int n = 2;
-    match n {
-        1 => print("one"),
-        2 => print("two"),
         _ => print("other"),
     }
 }
@@ -8428,6 +8584,97 @@ void main() {
 }
 ```
 
+### W0207
+
+`weak field '<name>' may be null; reading '<member>' through it panics if its object is gone (an error from 0.5)`
+
+A field or method is reached through a `weak T` field, which reads as `T?`: null once its object is gone. Up to 0.3 the read gave a `T` and such code compiled, so in 0.4 it is a warning, and the access is checked as `!` would check it: it panics with the location (`unwrapped a null T?`) when the object is gone. It becomes error E0530 in 0.5.
+
+A null check on the field doesn't remove the warning: `w.app != null && w.app.stopping` reads the field twice, and only locals are narrowed.
+
+```c
+ref struct App { bool stopping; }
+ref struct Window { weak App app; }
+
+void main() {
+    App app = App{ .stopping = false };
+    Window w = Window{ .app = app };
+    if (w.app != null && !w.app.stopping) print("running");
+}
+```
+
+Check a local copy, which also keeps the object alive while it's used. `w.app!.stopping` keeps the panic without the warning, and `w.app?.stopping` gives null instead:
+
+```c
+ref struct App { bool stopping; }
+ref struct Window { weak App app; }
+
+void main() {
+    App app = App{ .stopping = false };
+    Window w = Window{ .app = app };
+    App? a = w.app;
+    if (a != null && !a.stopping) print("running");
+}
+```
+
+### W0208
+
+`unreachable match arm: the arms above already match every value it does`
+
+An arm can never run because earlier arms already match everything it would. Typical causes are an arm after `_`, a repeated variant, or a specific case after a broader unguarded one. The arm is left out of the program. (Before 0.4 shipped this was briefly error E0802.)
+
+```c
+void main() {
+    int n = 2;
+    match n {
+        1 => print("one"),
+        _ => print("other"),
+        2 => print("two"),
+    }
+}
+```
+
+Remove the arm, or move it above the arm that covers it:
+
+```c
+void main() {
+    int n = 2;
+    match n {
+        1 => print("one"),
+        2 => print("two"),
+        _ => print("other"),
+    }
+}
+```
+
+### W0209
+
+`'<name>' is a variant of <enum>; name it <enum>::<name> (an error from 0.5)`
+
+A variant of an enum without payloads is named bare. Up to 0.3 those variants were global C constants, so this compiled; in 0.4 a variant is reached through its enum. The bare name still means the variant when exactly one such enum has it, with this warning, and becomes an error in 0.5. (When two enums have a variant of that name, the name is left to C, as any unknown name is.)
+
+```c
+enum Power { Low, High }
+
+void main() {
+    Power p = Low;
+    print(p == Power::Low);
+}
+```
+
+Name it through its enum:
+
+```c
+enum Power { Low, High }
+
+void main() {
+    Power p = Power::Low;
+    print(p == Power::Low);
+}
+```
+
+Or, when the constants are meant to be global, as for a C API, declare a C enum: a trailing `;` or an `=` value makes one (`enum Power { Low, High };`).
+
 ## Runtime panics
 
 A panic prints its message and the source location, then exits with code 101:
@@ -8447,7 +8694,7 @@ panic: index 10 out of range for list of length 3
 | `key <key> not found in map` | `m[k]` or `m.get(k)` with a missing key; use `get_or` or `has` |
 | `string index <i> out of range (length <n>)`, `string slice [<a>, <b>) out of range (length <n>)` | |
 | `unwrap of Err: <message>` | `r.unwrap()` on an error; a typed error is formatted as `print` would |
-| `unwrapped a null <type>?` | `x!` when `x` is null, including a `weak` field whose object is gone |
+| `unwrapped a null <type>?` | `x!` when `x` is null, including a `weak` field whose object is gone, and `w.f.x` through a `weak` field (warning W0207) |
 | `call of a null closure` | calling an unset `fn(...)` variable |
 | `read through a dead unowned reference` | reading an `unowned` field after its object was freed (debug builds only) |
 | `call through an empty dyn value` | calling a method on a `dyn` variable that was never given a value |

@@ -106,6 +106,10 @@ static void add_dep_paths(const Config *cfg, const char *pkg_dir) {
     }
 }
 
+static int native_source(const char *path) {
+    return str_ends(path, ".c") || str_ends(path, ".m");
+}
+
 static char *entry_for(const Config *cfg) {
     const char *src = cfg->src_dir[0] ? cfg->src_dir : "src";
     int is_lib = strcmp(cfg->type, "lib") == 0;
@@ -171,12 +175,12 @@ static void emit_record_read(const char *path, const char *key, EmitRecord *r) {
 
 static void split_extra_sources(const Config *cfg, const char *pkg_dir, const char *config_file, CcOpts *cc) {
     for (int i = 0; i < cfg->source_count; i++)
-        if (str_ends(cfg->sources[i], ".c")) vec_push(cc->sources, xstrdup(cfg->sources[i]));
+        if (native_source(cfg->sources[i])) vec_push(cc->sources, xstrdup(cfg->sources[i]));
     static char pkg_files[256][512];
     int npkg = 0;
     build_collect_pkg_sources(cfg, pkg_dir, config_file, pkg_files, 256, &npkg, &fw);
     for (int i = 0; i < npkg; i++)
-        if (str_ends(pkg_files[i], ".c")) vec_push(cc->sources, xstrdup(pkg_files[i]));
+        if (native_source(pkg_files[i])) vec_push(cc->sources, xstrdup(pkg_files[i]));
 }
 
 /* after a build that did work: files a renamed project or a removed C source left in
@@ -192,6 +196,11 @@ static void prune_build(const char *name, const char *gen_dir, const char *cache
    inputs did not change since the last build are skipped; see build/<mode>/cache */
 static char *build_here(const Config *cfg, int release, const char *build_dir, const char *pkg_dir,
                         const char *config_file) {
+    // dependency discovery leaves the framework's custom flags set to the last package
+    if (cfg->dep_count > 0) {
+        Config root;
+        if (config_load(config_file, &root, &fw) != 0) return NULL;
+    }
     MoxyConf conf = *(MoxyConf *)fw.custom_data;
     const char *mode = release ? "release" : "debug";
     const char *target = target_of(&conf);
@@ -420,7 +429,7 @@ int project_flags_for(const char *dir, char **cflags, char **ldflags, StrList *i
     *cflags = buf_take(&rest);
     *ldflags = xstrdup(m->ldflags);
     for (int i = 0; i < cfg.source_count; i++)
-        if (str_ends(cfg.sources[i], ".c")) vec_push(*sources, path_join(root, cfg.sources[i]));
+        if (native_source(cfg.sources[i])) vec_push(*sources, path_join(root, cfg.sources[i]));
     for (int i = 0; i < cfg.include_count; i++) vec_push(*includes, path_join(root, cfg.includes[i]));
     return 1;
 }

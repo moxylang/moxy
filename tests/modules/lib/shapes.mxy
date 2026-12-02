@@ -1,0 +1,6 @@
+// a namespace with a static helper of its own, for tests/modules/usingstatic.mxy
+namespace shapes {
+    static int measure(int w, int h) { return w * h; }
+
+    int area(int w, int h) { return measure(w, h); }
+}

@@ -1,0 +1,8 @@
+// Ok(...) and Err(...) stored in a C value of unknown type passed the checker,
+// and code generation crashed looking for the Result type to build
+void f() {
+    handle r = Ok(1);
+    handle e = Err("failed");
+}
+
+void main() {}

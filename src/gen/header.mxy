@@ -5,8 +5,10 @@
 static int c_friendly(Type *t) {
     Type *u = type_unqual(t);
     switch (u->kind) {
-    case TY_RESULT: case TY_ENUM: case TY_SLICE:
+    case TY_RESULT: case TY_SLICE:
         return 0;
+    case TY_ENUM:
+        return u->simple;
     case TY_STRUCT:
         return u->is_ref || !u->decl || !type_is_managed(u);
     case TY_PTR: case TY_ARRAY:
@@ -27,6 +29,20 @@ char *gen_header(const char *libname) {
     buf_put(&b, "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n");
     buf_put(&b, "typedef const char *mxy_str;\ntypedef struct mxy_list mxy_list;\ntypedef struct mxy_map mxy_map;\n");
     buf_put(&b, "typedef struct mxy_fn mxy_fn;\ntypedef struct mxy_future mxy_future;\ntypedef struct mxy_chan mxy_chan;\n\n");
+    for (int i = 0; i < prog.enums.len; i++) {
+        Node *decl = prog.enums.items[i];
+        Type *t = decl->type;
+        if (!t->simple) continue;
+        if (decl->cond) buf_fmt(&b, "#if %s\n", decl->cond);
+        buf_put(&b, "typedef enum {\n");
+        for (int j = 0; j < decl->list.len; j++) {
+            Node *v = decl->list.items[j];
+            buf_fmt(&b, "    %s_%s,\n", t->cname, v->name);
+        }
+        buf_fmt(&b, "} %s;\n", t->cname);
+        if (decl->cond) buf_put(&b, "#endif\n");
+    }
+    buf_put(&b, "\n");
     for (int i = 0; i < prog.structs.len; i++) {
         Type *t = prog.structs.items[i]->type;
         if (!t || !t->cname || str_starts(t->cname, "struct ") || (prog.structs.items[i]->flags & F_INLINE)) continue;

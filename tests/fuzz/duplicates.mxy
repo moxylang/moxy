@@ -1,0 +1,19 @@
+// declarations whose C a compiler rejects were accepted: a field or variant
+// declared twice, a function returning a function or an array
+struct Shape {
+    int kind;
+    double size;
+    int kind;
+}
+
+enum Entry {
+    File(string name),
+    Dir(string name),
+    File(string path),
+}
+
+int count()() { return 0; }
+
+int first()[3] { return 0; }
+
+void main() {}

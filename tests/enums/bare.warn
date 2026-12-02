@@ -1,0 +1,7 @@
+warning[W0209]: 'PowerUnknown' is a variant of PowerMode; name it PowerMode::PowerUnknown (an error from 0.5)
+bare.mxy:7:26
+bare.mxy:7:79
+warning[W0209]: 'PowerHigh' is a variant of PowerMode; name it PowerMode::PowerHigh (an error from 0.5)
+warning[W0209]: 'Dark' is a variant of Look; name it Look::Dark (an error from 0.5)
+did you mean 'Look::Dark'?
+warning[W0209]: 'PowerLow' is a variant of PowerMode; name it ui::PowerMode::PowerLow (an error from 0.5)

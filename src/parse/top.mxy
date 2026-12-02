@@ -284,6 +284,7 @@ Node *parse_program(TokenVec toks) {
     memset(&P, 0, sizeof(P));
     P.toks = toks.items;
     P.len = toks.len;
+    order_note(toks);
     conds.len = 0;
     ast_tests.len = 0;
     strmap_free(&ast_test_refs);

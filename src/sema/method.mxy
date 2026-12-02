@@ -136,14 +136,34 @@ static Type *list_method(Node *call, Node *recv, const Method *m, Type *lt) {
     }
 }
 
-static Type *map_method(Node *call, const Method *m, Type *mt) {
+/* m.get_or(k, d) where a V? is expected and d is null or a V?: the result is a V? */
+static Type *get_or_opt(Node *call, Type *base, Type *expected) {
+    Type *ex = type_unqual(expected);
+    Node *d = call->list.items[1];
+    if (!ex || ex->kind != TY_OPT || type_unqual(base)->kind == TY_OPT || !type_eq(type_unqual(ex->base), type_unqual(base)))
+        return NULL;
+    if (d->kind == N_INITLIST || d->kind == N_LIST || d->kind == N_LAMBDA) return NULL;
+    Type *ot = type_opt(base);
+    Type *du = type_unqual(check_init(&call->list.items[1], ot));
+    if (!du || (du->kind != TY_NULL && du->kind != TY_OPT)) return NULL;
+    coerce(&call->list.items[1], ot, "default value");
+    return ot;
+}
+
+static Type *map_method(Node *call, const Method *m, Type *mt, Type *expected) {
     Type *u = type_unqual(mt);
     switch (m->builtin) {
     case B_MAP_LEN: return ty_long;
     case B_MAP_IS_EMPTY: return ty_bool;
     case B_MAP_SET: arg(call, 0, u->key, "map key"); arg(call, 1, u->base, "map value"); return ty_void;
     case B_MAP_GET: arg(call, 0, u->key, "map key"); return u->base;
-    case B_MAP_GET_OR: arg(call, 0, u->key, "map key"); arg(call, 1, u->base, "default value"); return u->base;
+    case B_MAP_GET_OR: {
+        arg(call, 0, u->key, "map key");
+        Type *opt = get_or_opt(call, u->base, expected);
+        if (opt) return opt;
+        arg(call, 1, u->base, "default value");
+        return u->base;
+    }
     case B_MAP_HAS: arg(call, 0, u->key, "map key"); return ty_bool;
     case B_MAP_REMOVE: arg(call, 0, u->key, "map key"); return ty_bool;
     case B_MAP_KEYS: return type_list(u->key);
@@ -211,11 +231,66 @@ static Type *opt_receiver(Node *n, Node *recv, Type *t) {
     return ty_unknown;
 }
 
+/* `a.b` or `a->b` written out, for a fix-it; NULL for anything else */
+static char *path_text(Node *e) {
+    while (e->kind == N_UNWRAP && e->op == 1) e = e->a; /* a narrowed variable */
+    if (e->kind == N_IDENT) return xstrdup(e->name);
+    if (e->kind != N_MEMBER || !e->name) return NULL;
+    char *a = path_text(e->a);
+    if (!a) return NULL;
+    char *r = xfmt("%s%s%s", a, e->op == P_ARROW ? "->" : ".", e->name);
+    free(a);
+    return r;
+}
+
+/* A weak field of a plain ref struct type reads as T?. Up to 0.3 it read as T, and
+   reaching through it when its object was gone crashed; 0.4 keeps that code compiling
+   with a warning (an error from 0.5) and checks the read, as `!` does, so it panics
+   with a location instead. Fields are not narrowed by a null check (another call can
+   clear them), so `a.w != null && a.w.x` still warns: check a local copy instead.
+   A field declared `weak T?` is new syntax, so it gets the plain error. */
+static int weak_receiver(Node *n, Node **recv, Type *t, int call) {
+    Node *r = *recv;
+    if (r->kind != N_MEMBER || !(r->flags & F_WEAK) || !r->a->type) return 0;
+    int is_ptr = 0;
+    Type *s = struct_of(r->a->type, r->op == P_ARROW, &is_ptr);
+    Type *ft = NULL;
+    if (!s || !s->decl || !type_field(s, r->name, &ft, NULL) || !ft) return 0;
+    if (type_unqual(ft)->kind == TY_OPT) return 0;
+    char *what = xfmt(call ? "%s()" : "%s", n->name);
+    diag_warn(n->loc, "weak field '%s' may be null; reading '%s' through it panics if its object is gone (an error from 0.5)",
+              r->name, what);
+    char *p = path_text(r);
+    if (p) {
+        char *ts = type_str(t);
+        diag_hint("check a local copy: %s %s = %s; if (%s != null) ..., or use %s?.%s", ts, r->name, p, r->name, p,
+                  what);
+        /* last, so the language server's quick fix sees it */
+        diag_hint("or unwrap it with '!' to keep this check: %s!.%s", p, what);
+        free(ts);
+        free(p);
+    } else {
+        diag_hint("check a local copy, use ?., or unwrap it with '!' to keep this check");
+    }
+    free(what);
+    Node *u = node_new(N_UNWRAP, r->loc);
+    u->pos = r->pos;
+    u->a = r;
+    u->builtin = 1;
+    u->type = type_unqual(t)->base;
+    *recv = u;
+    return 1;
+}
+
 Type *check_member(Node **slot) {
     Node *n = *slot;
     Type *t = self_through(&n->a, check_expr(&n->a, NULL));
     Type *u = type_unqual(t);
-    if (u->kind == TY_OPT) return opt_receiver(n, n->a, t);
+    if (u->kind == TY_OPT) {
+        if (!weak_receiver(n, &n->a, t, 0)) return opt_receiver(n, n->a, t);
+        t = n->a->type;
+        u = type_unqual(t);
+    }
     const Method *m = NULL;
     if (u->kind == TY_STRING) m = find_method(str_methods, n->name);
     else if (u->kind == TY_LIST) m = find_method(list_methods, n->name);
@@ -317,8 +392,13 @@ Type *check_method(Node **slot, Type *expected) {
     Type *t = check_expr(&callee->a, NULL);
     Type *u = type_unqual(t);
     if (u->kind == TY_OPT) {
-        for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
-        return opt_receiver(callee, callee->a, t);
+        if (weak_receiver(callee, &callee->a, t, 1)) {
+            t = callee->a->type;
+            u = type_unqual(t);
+        } else {
+            for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
+            return opt_receiver(callee, callee->a, t);
+        }
     }
     if (u->kind == TY_DYN) return check_dyn_call(call, t, expected);
     if (u->kind == TY_PARAM) return check_param_method(call, t, expected);
@@ -364,7 +444,7 @@ Type *check_method(Node **slot, Type *expected) {
         switch (u->kind) {
         case TY_STRING: r = str_method(call, m); break;
         case TY_LIST: r = list_method(call, callee->a, m, t); break;
-        case TY_MAP: r = map_method(call, m, t); break;
+        case TY_MAP: r = map_method(call, m, t, expected); break;
         default: r = res_method(call, m, t); break;
         }
         /* what push, insert and set store goes where the receiver lives */

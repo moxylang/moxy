@@ -1,0 +1,2 @@
+error[E0530]: Node? may be null; it has no 'busy'
+help: 'n' is checked before the defer, but the defer runs when the block ends, after 'n' is assigned again

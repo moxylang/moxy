@@ -262,6 +262,8 @@ Shape s = Shape::Rect(2.0, 3.0);
 
 An enum with an `=` value or a trailing `;` is a plain C enum, and its constants are global: `enum Mode { READ = 1, WRITE = 2 };`.
 
+A Moxy enum's variants are named through the enum (`Color::Red`). Naming one bare (`Red`), which 0.3 allowed for enums without payloads, is warning W0209 in 0.4 and an error from 0.5.
+
 ### Type inference with `auto`
 
 `auto x = expression;` gives `x` the expression's type, as in C23: `auto names = ["a", "b"];` declares a `string[]`.
@@ -302,6 +304,8 @@ Point q = Point{ .x = 0.0, .y = 0.0 };
 ```
 
 In generated C, namespaced names become `geo__Point` and `geo__dist2`.
+
+`using geo;` makes geo's names visible as if they were declared where the `using` is. If one of them shares its name with a name declared there, or with a name another `using` brings in, naming it after the `using` is an error that lists the candidates ([E0331](../errors.md#e0331)); write `geo::Point` to say which. Code before the `using`, such as a library included ahead of it, keeps its own names, and so does the standard library wherever it is included; a `static` function or global in another file is never a candidate.
 
 ## Generics
 
@@ -811,7 +815,7 @@ match n {
 
 Matching an enum, `Result`, optional, `bool` or struct must cover every value, or include `_ =>`; anything else (numbers, chars, strings) must include `_ =>`. A missing case is a compile error that names it (`missing Some(Err(_))`). A guarded arm never counts as covering its pattern, since its guard may fail.
 
-An arm that can never run, because earlier unguarded arms already match everything it would, is a compile error, as is an alternative that earlier patterns already cover.
+An arm that can never run, because earlier unguarded arms already match everything it would, is a warning (W0208), and no code is generated for it. An alternative that earlier patterns already cover is a compile error.
 
 ## Optionals
 
@@ -845,7 +849,16 @@ A local variable or parameter of type `T?` reads as a `T` wherever the compiler 
 - after storing a value that can't be null: `Node? n = make();`, `x = 5;`;
 - at the end of an `if`, a variable stays narrowed when every path that reaches the end narrowed it: `if (x == null) { x = fallback(); }` leaves `x` non-null.
 
-Narrowing ends at any assignment to the variable, except `x += ...`, `x++` and the other compound forms on a narrowed `x`, which update its value in place and leave it narrowed (on an unchecked `int?` they are errors). Code that can run more than once or out of order (a loop body, a `switch` case, a `match` or `select` arm, the right side of `&&` and `||`, a `defer` body, a label) starts without narrowing for every variable it assigns, so a second pass never relies on a stale check. Globals, fields and variables whose address is taken (`&x`) are never narrowed; copy a field into a local to check it.
+Narrowing ends at any assignment to the variable, except `x += ...`, `x++` and the other compound forms on a narrowed `x`, which update its value in place and leave it narrowed (on an unchecked `int?` they are errors). Code that can run more than once or out of order (a loop body, a `switch` case, a `match` or `select` arm, the right side of `&&` and `||`, a label) starts without narrowing for every variable it assigns, so a second pass never relies on a stale check. A `defer` body runs when its block ends, after the statements that follow it, so it keeps the narrowing in effect where the `defer` is written only for variables that none of those statements assigns (and none at all in a block with a `goto` or a label):
+
+```c
+Node? n = find(id);
+if (n == null) return false;
+defer n.busy = false;    // fine: nothing below assigns n
+n.busy = true;
+```
+
+If `n` were assigned after the `defer`, the body could see that value instead, so `n.busy` there is an error; check `n` inside the `defer`, or copy it to a non-optional local (`Node live = n;`) before it. Globals, fields and variables whose address is taken (`&x`) are never narrowed; copy a field into a local to check it.
 
 ### `?.`, `??` and `!`
 
@@ -856,12 +869,16 @@ Narrowing ends at any assignment to the variable, except `x += ...`, `x++` and t
 
 ### Weak fields
 
-Reading a `weak` field gives an optional, whether or not the field is declared with `?`: a weak reference is null once its object is gone. `n.parent.name` is an error; write `n.parent!.name`, `n.parent?.name`, or copy it to a local and check it. A local copy is a strong reference, so the object stays alive while it's in use:
+Reading a `weak` field gives an optional, whether or not the field is declared with `?`: a weak reference is null once its object is gone. Write `n.parent!.name`, `n.parent?.name`, or copy it to a local and check it. A local copy is a strong reference, so the object stays alive while it's in use:
 
 ```c
 Node? p = n.parent;
 if (p != null) { print(p.name); }
 ```
+
+A null check on the field itself doesn't narrow it: `n.parent != null && n.parent.name == "x"` reads the field twice, and a call in between (or the last other reference going away) can leave the second read null. Only a local is narrowed.
+
+`n.parent.name` on a field declared `weak Node` (without `?`) is warning W0207 in 0.4, so code from 0.3, where the read gave a `Node`, keeps compiling; the access is checked like `n.parent!.name` and panics with its location when the object is gone. It becomes an error in 0.5. On a field declared `weak Node?`, and on any other optional, it is error E0530.
 
 ### Cycle collection
 
@@ -1029,7 +1046,7 @@ The `at` line names the statement that was running. Debug builds record it as ea
 | `m.len`, `m.is_empty()` | `long`, `bool` |
 | `m.set(k, v)`, `m[k] = v` | insert or replace |
 | `m.get(k)`, `m[k]` | value (panics if missing) |
-| `m.get_or(k, default)` | value or default |
+| `m.get_or(k, default)` | value or default; where a `V?` is expected, a `null` (or `V?`) default makes it a `V?`: `Node? n = m.get_or(k, null);` |
 | `m.has(k)` | `bool` |
 | `m.remove(k)` | `bool`: whether it was there |
 | `m.keys()`, `m.values()` | lists, in insertion order |
@@ -1101,7 +1118,7 @@ print(await a + await b);              // 7: b finished with 3 lines, a with 4
 - Calling one runs its body at once, on the calling thread, until it first waits. Then the call returns its `Future`, and the caller carries on. A body that never waits has finished when the call returns.
 - Everything an async call does happens on the thread that called it: it never runs at the same time as other code there. It switches only where it waits, so the code between two waits runs without interruption, and no lock is needed around a read and a write of a shared value. Being on one thread, an async call may be given, may capture and may return anything: plain `ref struct`s, slices, values the caller keeps using. Nothing is marked shared and nothing is checked.
 - What waits: `await`, `send`, `recv`, `for v in c`, `select`, `sleep_ms` and `time_sleep` (std/time), and socket operations in [std/net](#stdnet). A waiting async call parks, and its thread runs the next async call that is ready, in the order they became ready, or sleeps until one is. Socket and timer wakeups come from the same poller and timer threads that serve the pool.
-- An async call can await anything: another async call, a `Future` function's task (its finishing wakes the waiting thread), all of them through [`all`, `race` and `timeout`](#all-race-and-timeout).
+- An async call can await anything: another async call, a `Future` function's task (its finishing wakes the waiting thread), all of them through [`all`, `race` and `timeout`](#all-race-timeout-and-result).
 - When code that isn't itself an async call waits, as `main` does in `await a`, its thread runs its async calls until what it waits for is done. A thread gets this machinery (its own stack becomes one of the stacks it switches between) at its first async call.
 - A `Future` function that calls an async function runs it on the worker thread it is on, and that async call stays on that worker, as the task's own waits do.
 - An async call's `Future` belongs to the thread that made it. It can't be passed to a `Future` function, returned from one, sent on a channel or stored in a `shared ref struct`: the compiler reports it where it can see that a `Future` comes from an async call (the call itself, or a variable it initialized), and the runtime panics as one crosses anywhere else (in a `Future<T>[]`, a closure), naming the crossing. Awaiting one on another thread, reached through a global, panics too.

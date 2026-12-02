@@ -25,7 +25,7 @@ void gen_actor_glue(Node *fn) {
     const char *N = s->cname;
     Buf *b = &glue;
     buf_fmt(&out.protos, "struct __mxy_margs_%s {", N);
-    for (int i = 0; i < ft->params.len; i++) buf_fmt(&out.protos, " %s;", cdecl(ft->params.items[i], xfmt("p%d", i)));
+    for (int i = 0; i < ft->params.len; i++) buf_fmt(&out.protos, " %s;", cdecl(type_unqual(ft->params.items[i]), xfmt("p%d", i)));
     buf_put(&out.protos, " };\n");
     Buf params = {0}, args = {0};
     for (int i = 0; i < ft->params.len; i++) {

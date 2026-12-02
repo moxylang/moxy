@@ -134,7 +134,14 @@ void opt_hint(Node *e) {
     if (!u || u->kind != TY_OPT) return;
     Node *id = e;
     while (id->kind == N_CONV) id = id->a;
-    if (id->kind == N_IDENT)
+    int dropped = 0;
+    for (int i = 0; id->kind == N_IDENT && cur_fn && cur_fn->in_defer && i < defer_dropped.len; i++)
+        if (defer_dropped.items[i] == id->sym) dropped = 1;
+    if (dropped)
+        diag_hint("'%s' is checked before the defer, but the defer runs when the block ends, after '%s' is assigned "
+                  "again; check it inside the defer, or copy it to a non-optional local before the defer",
+                  id->name, id->name);
+    else if (id->kind == N_IDENT)
         diag_hint("'%s' may be null: check it with if (%s != null), or use ?., ?? or !", id->name, id->name);
     else if (id->kind == N_MEMBER && (id->flags & F_WEAK))
         diag_hint("weak field '%s' is null once its object is gone: unwrap it with %s!, use %s?., or check a local copy",

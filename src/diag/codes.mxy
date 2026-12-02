@@ -105,6 +105,11 @@ static const DiagCode diag_codes[] = {
     {"E0325", "void can't be optional"},
     {"E0325", "a C array can't be optional; use a list (T[]) instead"},
     {"E0326", "a channel carries values; chan<void> has none"},
+    {"E0327", "field '%s' is declared twice"},
+    {"E0328", "this field needs a name"},
+    {"E0329", "a function cannot return %s"},
+    {"E0330", "'%s' takes %d parameter%s here but %d in another #if branch"},
+    {"E0331", "'%s' is ambiguous: it could be %s"},
     /* E04xx: expressions, optionals and slices */
     {"E0401", "%s: this lambda captures '%s' and cannot become a plain C function pointer"},
     {"E0402", "%s: cannot use a C value of unknown type as %s"},
@@ -144,6 +149,7 @@ static const DiagCode diag_codes[] = {
     {"E0430", "cannot cast %s to %s"},
     {"E0431", "cannot cast to string; use string(value) to format a value"},
     {"E0432", "cannot infer the element type of an empty list"},
+    {"E0432", "cannot infer the element type of a list from %s"},
     {"E0433", "%s(...) needs a Result<T> context"},
     {"E0434", "Ok() of Result<void> takes no value"},
     {"E0434", "Ok(...) needs a value"},
@@ -174,6 +180,7 @@ static const DiagCode diag_codes[] = {
     {"E0454", "cannot slice a value of type %s"},
     {"E0455", "an array of unknown length cannot be a slice"},
     {"E0456", "%s() needs elements that implement %s; %s does not"},
+    {"E0457", "cannot infer the return type of this lambda from a C value of unknown type"},
     /* E05xx: calls and methods */
     {"E0501", "%s::%s carries %d value%s; pass them in parentheses"},
     {"E0502", "%s::%s takes %d value%s, got %d"},
@@ -268,6 +275,7 @@ static const DiagCode diag_codes[] = {
     {"E0646", "'?' in a lambda needs its return type known"},
     {"E0647", "'?' on a Result needs the function to return a Result; %s returns %s"},
     {"E0648", "'?' on an optional needs the function to return an optional; %s returns %s"},
+    {"E0649", "variant '%s' is declared twice"},
     /* E07xx: compile-time reflection */
     {"E0701", "'%s' is not a type reflection can read"},
     {"E0702", "%s is an enum; walk %s.variants instead"},
@@ -298,7 +306,7 @@ static const DiagCode diag_codes[] = {
     {"E0724", "static if needs a condition known at compile time"},
     /* E08xx: match, patterns and control flow */
     {"E0801", "%s has no variant '%s'"},
-    {"E0802", "unreachable match arm: the arms above already match every value it does"},
+    {"E0802", NULL}, /* unreachable match arm: a warning again before 0.4 shipped, W0208 */
     {"E0803", "this alternative never matches: earlier patterns cover it"},
     {"E0804", "match on %s needs a '_ =>' arm"},
     {"E0805", "match is not exhaustive; missing %s"},
@@ -394,6 +402,9 @@ static const DiagCode diag_codes[] = {
     {"W0204", "'%s' may be null, but %s is not optional"},
     {"W0205", "a value that may be null is used as a non-optional %s"},
     {"W0206", "'%s' is not declared in Moxy code; assuming it comes from C"},
+    {"W0207", "weak field '%s' may be null; reading '%s' through it panics if its object is gone (an error from 0.5)"},
+    {"W0208", "unreachable match arm: the arms above already match every value it does"},
+    {"W0209", "'%s' is a variant of %s; name it %s (an error from 0.5)"},
 };
 
 #define DIAG_NCODES ((int)(sizeof(diag_codes) / sizeof(diag_codes[0])))

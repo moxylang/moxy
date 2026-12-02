@@ -1,0 +1,15 @@
+// narrowing before a defer doesn't reach its body when the variable is assigned
+// after the defer: the body runs at the end of the block, after the assignment
+ref struct Node { bool busy; }
+
+Node? find(bool hit) { return hit ? Node{} : null; }
+
+bool run(bool hit) {
+    Node? n = find(hit);
+    if (n == null) return false;
+    defer n.busy = false;
+    n = find(false);
+    return true;
+}
+
+void main() { print(run(true)); }

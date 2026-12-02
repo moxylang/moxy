@@ -249,8 +249,9 @@ static void ref_descriptor(Type *u, Buf *own) {
     const char *T = u->cname;
     /* an actor's fields never cross: they stay with its messages */
     char *share = gen_shares() && !u->is_actor ? xfmt("__mxy_sharef_%s", T) : xstrdup("NULL");
-    char *cyc = ref_cycles(u) ? xfmt(", &__mxy_cyc_%s", T) : xstrdup("");
-    buf_fmt(own, "static const mxy_type __mxy_type_%s = {__mxy_dropf_%s, __mxy_fmtf_%s, \"%s\", sizeof(%s), MXY_DEBUG, %s, %d%s};\n",
+    /* the cyc field exists under MXY_CYCLES, defined when --cycles is on */
+    char *cyc = ref_cycles(u) ? xfmt(", &__mxy_cyc_%s", T) : xstrdup(gopts->cycles ? ", NULL" : "");
+    buf_fmt(own, "static const mxy_type __mxy_type_%s __attribute__((unused)) = {__mxy_dropf_%s, __mxy_fmtf_%s, \"%s\", sizeof(%s), MXY_DEBUG, %s, %d%s};\n",
             T, T, T, u->name, T, share, u->is_shared || u->is_actor ? 1 : 0, cyc);
     free(share);
     free(cyc);

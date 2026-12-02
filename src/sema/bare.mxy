@@ -1,0 +1,57 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* A bare variant name, `Low` for `Power::Low`. Up to 0.3 the variants of an enum
+   without payloads were global C constants, so code named them bare; 0.4 gives them
+   the enum's prefix in C. A name Moxy doesn't know that is the variant of exactly one
+   such enum still means that variant, with a warning (an error from 0.5). Two enums
+   with the variant were a C redefinition in 0.3, so that case is left to C. */
+
+static StrMap bare_found;  /* variant name -> enum declaration, or &bare_none */
+static int bare_enums = -1; /* prog.enums.len the map was built for */
+static char bare_none;
+
+void bare_reset(void) {
+    strmap_free(&bare_found);
+    bare_enums = -1;
+}
+
+static Node *bare_enum(const char *name) {
+    if (bare_enums != prog.enums.len) {
+        strmap_free(&bare_found);
+        bare_enums = prog.enums.len;
+    }
+    void *hit = strmap_get(&bare_found, name);
+    if (hit) return hit == &bare_none ? NULL : hit;
+    Node *found = NULL;
+    int many = 0;
+    for (int i = 0; i < prog.enums.len && !many; i++) {
+        Node *e = prog.enums.items[i];
+        if (!e->type || !type_unqual(e->type)->simple || e->tparams.len) continue;
+        for (int j = 0; j < e->list.len; j++) {
+            if (!str_eq(e->list.items[j]->name, name)) continue;
+            if (found) many = 1;
+            found = e;
+            break;
+        }
+    }
+    if (many) found = NULL;
+    strmap_put(&bare_found, name, found ? (void *)found : (void *)&bare_none);
+    return found;
+}
+
+/* the variant `name` names, as Enum::name, or NULL */
+Type *bare_variant(Node *n, Type *expected) {
+    Node *e = bare_enum(n->name);
+    if (!e) return NULL;
+    Sym *sym = scope_get(ns_scope(e->ns), e->name);
+    if (!sym || sym->kind != S_TYPE || sym->type != e->type) return NULL;
+    char *full = lookup_quiet(e->name) == sym || !e->ns || !*e->ns ? xfmt("%s::%s", e->name, n->name)
+                                                                   : xfmt("%s::%s::%s", e->ns, e->name, n->name);
+    diag_warn(n->loc, "'%s' is a variant of %s; name it %s (an error from 0.5)", n->name, e->name, full);
+    diag_hint("did you mean '%s'?", full);
+    free(full);
+    return variant_ctor(n, sym, n->name, expected);
+}
