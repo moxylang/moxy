@@ -475,6 +475,9 @@ static const char *gen_drop_globals(Buf *b) {
         if (!s || s->decl != v || str_starts(s->cname, "mxy_") || (v->flags & (F_EXTERN | F_THREADLOCAL))) continue;
         Type *t = s->type;
         if (!managed(t) || type_unqual(t)->kind == TY_ARRAY) continue;
+        /* a const global keeps its constant initializer (a literal string), and may
+           sit in read-only memory: clearing it would crash */
+        if (t->quals & Q_CONST) continue;
         if (v->cond) buf_fmt(&body, "#if %s\n", v->cond);
         release_into(&body, 1, t, s->cname);
         buf_fmt(&body, "    memset(&%s, 0, sizeof(%s));\n", s->cname, s->cname);

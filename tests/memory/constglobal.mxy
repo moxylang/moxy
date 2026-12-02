@@ -1,0 +1,8 @@
+// a const string global is a literal, possibly in read-only memory: the debug build's
+// release of globals before the leak report leaves it alone
+static const string keys = "ABC";
+const string names = "xyz";
+
+void main() {
+    print(keys.find("B"), names.len);
+}
