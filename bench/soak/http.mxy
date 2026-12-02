@@ -177,13 +177,20 @@ void main() {
     double start = monotonic_ms();
     double next = start;
     long round = 0;
+    long opened = 0;
     while (seconds <= 0 || monotonic_ms() - start < seconds * 1000) {
         Future<void>[] fs = [];
         for _ in 0..16 { fs.push(kept(addr, t, 20)); }
-        for i in 0..32 { fs.push(fresh(base, t, i)); }
+        for i in 0..16 { fs.push(fresh(base, t, i)); }
         if (round % 4 == 0) { fs.push(rude(addr, base, t)); }
         await all(fs);
         round++;
+        // every connection a client closes holds one of its ephemeral ports in
+        // TIME_WAIT (about 16,000 ports on macOS, for 30 s): rounds are paced to
+        // stay near 250 new connections a second so the soak doesn't run out
+        opened += 16 + 16 * 2 + (round % 4 == 1 ? 4 : 0);
+        double due = start + (double)opened * 4;
+        if (monotonic_ms() < due) { sleep_ms((long)(due - monotonic_ms())); }
         if (monotonic_ms() >= next) {
             print("soak t=\((long)((monotonic_ms() - start) / 1000)) rounds=\(round) ok=\(t.ok) failed=\(t.failed) stacks=\(soak_stacks())");
             fflush(stdout);
