@@ -1,0 +1,19 @@
+// a method whose body doesn't read self still has it as a C parameter
+ref struct Node { int v; }
+
+impl Drop for Node {
+    void drop() { print("drop"); }
+}
+
+struct Unit { int x; }
+
+impl Unit {
+    string name() { return "unit"; }
+    static Unit make() { return Unit{ .x = 1 }; }
+}
+
+void main() {
+    Node n = Node{ .v = 1 };
+    Unit u = Unit::make();
+    print(n.v, u.name());
+}
