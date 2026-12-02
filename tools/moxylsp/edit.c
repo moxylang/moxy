@@ -223,6 +223,10 @@ JsonNode *edit_actions(const char *uri, const char *content, JsonNode *diagnosti
             while (start < a && (s->text[start] == ' ' || s->text[start] == '\t')) start++;
             json_array_push(out, action(uri, "Make the field weak", d, text_edit(s, start, start, "weak ")));
             json_array_push(out, action(uri, "Keep the field strong", d, text_edit(s, start, start, "strong ")));
+        } else if (strncmp(help, "or unwrap it with '!' to keep this check: ", 42) == 0) {
+            /* a member reached through a weak field: `!` before the '.' that reaches it */
+            if (a == 0 || s->text[a - 1] != '.') continue;
+            json_array_push(out, action(uri, "Unwrap with '!'", d, text_edit(s, a - 1, a - 1, "!")));
         } else if (strncmp(help, "make it optional: ", 18) == 0) {
             /* a non-optional ref struct that may be null: `?` after the declared type,
                which ends where the blanks before the name begin */

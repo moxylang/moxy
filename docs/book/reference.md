@@ -856,12 +856,16 @@ Narrowing ends at any assignment to the variable, except `x += ...`, `x++` and t
 
 ### Weak fields
 
-Reading a `weak` field gives an optional, whether or not the field is declared with `?`: a weak reference is null once its object is gone. `n.parent.name` is an error; write `n.parent!.name`, `n.parent?.name`, or copy it to a local and check it. A local copy is a strong reference, so the object stays alive while it's in use:
+Reading a `weak` field gives an optional, whether or not the field is declared with `?`: a weak reference is null once its object is gone. Write `n.parent!.name`, `n.parent?.name`, or copy it to a local and check it. A local copy is a strong reference, so the object stays alive while it's in use:
 
 ```c
 Node? p = n.parent;
 if (p != null) { print(p.name); }
 ```
+
+A null check on the field itself doesn't narrow it: `n.parent != null && n.parent.name == "x"` reads the field twice, and a call in between (or the last other reference going away) can leave the second read null. Only a local is narrowed.
+
+`n.parent.name` on a field declared `weak Node` (without `?`) is warning W0207 in 0.4, so code from 0.3, where the read gave a `Node`, keeps compiling; the access is checked like `n.parent!.name` and panics with its location when the object is gone. It becomes an error in 0.5. On a field declared `weak Node?`, and on any other optional, it is error E0530.
 
 ### Cycle collection
 

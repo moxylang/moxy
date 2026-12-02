@@ -211,11 +211,66 @@ static Type *opt_receiver(Node *n, Node *recv, Type *t) {
     return ty_unknown;
 }
 
+/* `a.b` or `a->b` written out, for a fix-it; NULL for anything else */
+static char *path_text(Node *e) {
+    while (e->kind == N_UNWRAP && e->op == 1) e = e->a; /* a narrowed variable */
+    if (e->kind == N_IDENT) return xstrdup(e->name);
+    if (e->kind != N_MEMBER || !e->name) return NULL;
+    char *a = path_text(e->a);
+    if (!a) return NULL;
+    char *r = xfmt("%s%s%s", a, e->op == P_ARROW ? "->" : ".", e->name);
+    free(a);
+    return r;
+}
+
+/* A weak field of a plain ref struct type reads as T?. Up to 0.3 it read as T, and
+   reaching through it when its object was gone crashed; 0.4 keeps that code compiling
+   with a warning (an error from 0.5) and checks the read, as `!` does, so it panics
+   with a location instead. Fields are not narrowed by a null check (another call can
+   clear them), so `a.w != null && a.w.x` still warns: check a local copy instead.
+   A field declared `weak T?` is new syntax, so it gets the plain error. */
+static int weak_receiver(Node *n, Node **recv, Type *t, int call) {
+    Node *r = *recv;
+    if (r->kind != N_MEMBER || !(r->flags & F_WEAK) || !r->a->type) return 0;
+    int is_ptr = 0;
+    Type *s = struct_of(r->a->type, r->op == P_ARROW, &is_ptr);
+    Type *ft = NULL;
+    if (!s || !s->decl || !type_field(s, r->name, &ft, NULL) || !ft) return 0;
+    if (type_unqual(ft)->kind == TY_OPT) return 0;
+    char *what = xfmt(call ? "%s()" : "%s", n->name);
+    diag_warn(n->loc, "weak field '%s' may be null; reading '%s' through it panics if its object is gone (an error from 0.5)",
+              r->name, what);
+    char *p = path_text(r);
+    if (p) {
+        char *ts = type_str(t);
+        diag_hint("check a local copy: %s %s = %s; if (%s != null) ..., or use %s?.%s", ts, r->name, p, r->name, p,
+                  what);
+        /* last, so the language server's quick fix sees it */
+        diag_hint("or unwrap it with '!' to keep this check: %s!.%s", p, what);
+        free(ts);
+        free(p);
+    } else {
+        diag_hint("check a local copy, use ?., or unwrap it with '!' to keep this check");
+    }
+    free(what);
+    Node *u = node_new(N_UNWRAP, r->loc);
+    u->pos = r->pos;
+    u->a = r;
+    u->builtin = 1;
+    u->type = type_unqual(t)->base;
+    *recv = u;
+    return 1;
+}
+
 Type *check_member(Node **slot) {
     Node *n = *slot;
     Type *t = self_through(&n->a, check_expr(&n->a, NULL));
     Type *u = type_unqual(t);
-    if (u->kind == TY_OPT) return opt_receiver(n, n->a, t);
+    if (u->kind == TY_OPT) {
+        if (!weak_receiver(n, &n->a, t, 0)) return opt_receiver(n, n->a, t);
+        t = n->a->type;
+        u = type_unqual(t);
+    }
     const Method *m = NULL;
     if (u->kind == TY_STRING) m = find_method(str_methods, n->name);
     else if (u->kind == TY_LIST) m = find_method(list_methods, n->name);
@@ -317,8 +372,13 @@ Type *check_method(Node **slot, Type *expected) {
     Type *t = check_expr(&callee->a, NULL);
     Type *u = type_unqual(t);
     if (u->kind == TY_OPT) {
-        for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
-        return opt_receiver(callee, callee->a, t);
+        if (weak_receiver(callee, &callee->a, t, 1)) {
+            t = callee->a->type;
+            u = type_unqual(t);
+        } else {
+            for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
+            return opt_receiver(callee, callee->a, t);
+        }
     }
     if (u->kind == TY_DYN) return check_dyn_call(call, t, expected);
     if (u->kind == TY_PARAM) return check_param_method(call, t, expected);

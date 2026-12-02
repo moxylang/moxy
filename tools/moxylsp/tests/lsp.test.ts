@@ -395,6 +395,16 @@ try {
     eq(applyEdits(nul, nacts[0].edit.changes[ndoc.uri]).split("\n")[2], "    Node? n = null;", "the declaration becomes optional");
   }
 
+  const weak = "ref struct App { bool stopping; }\nref struct Win { weak App app; }\nvoid show(Win w) {\n    print(w.app.stopping);\n}\nvoid main() {}\n";
+  const wdoc = await open(join(dir, "weak.mxy"), weak);
+  const through = wdoc.diags.find((d: any) => /weak field 'app' may be null/.test(d.message));
+  ok(!!through && through.severity === 2, "a warning for reaching through a weak field", wdoc.diags);
+  if (through) {
+    const wacts = (await request("textDocument/codeAction", { textDocument: { uri: wdoc.uri }, range: through.range, context: { diagnostics: [through] } })).result;
+    eq(wacts.map((a: any) => a.title), ["Unwrap with '!'"], "code action for a read through a weak field");
+    eq(applyEdits(weak, wacts[0].edit.changes[wdoc.uri]).split("\n")[3], "    print(w.app!.stopping);", "the weak read is unwrapped");
+  }
+
   const none = (await request("textDocument/codeAction", { textDocument: { uri: clean.uri }, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, context: { diagnostics: [] } })).result;
   eq(none, [], "no code actions without diagnostics");
 

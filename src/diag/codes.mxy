@@ -394,6 +394,7 @@ static const DiagCode diag_codes[] = {
     {"W0204", "'%s' may be null, but %s is not optional"},
     {"W0205", "a value that may be null is used as a non-optional %s"},
     {"W0206", "'%s' is not declared in Moxy code; assuming it comes from C"},
+    {"W0207", "weak field '%s' may be null; reading '%s' through it panics if its object is gone (an error from 0.5)"},
 };
 
 #define DIAG_NCODES ((int)(sizeof(diag_codes) / sizeof(diag_codes[0])))

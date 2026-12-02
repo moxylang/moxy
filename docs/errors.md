@@ -3882,7 +3882,7 @@ void main() {
 
 `<type>? may be null; it has no '<name>'`
 
-A field or method is reached through an optional value. The value may be `null`, which has no fields, so the compiler makes you check first.
+A field or method is reached through an optional value. The value may be `null`, which has no fields, so the compiler makes you check first. (Through a field declared `weak T`, without `?`, this is warning [W0207](#w0207) in 0.4.)
 
 ```c
 struct P { int x; }
@@ -8428,6 +8428,39 @@ void main() {
 }
 ```
 
+### W0207
+
+`weak field '<name>' may be null; reading '<member>' through it panics if its object is gone (an error from 0.5)`
+
+A field or method is reached through a `weak T` field, which reads as `T?`: null once its object is gone. Up to 0.3 the read gave a `T` and such code compiled, so in 0.4 it is a warning, and the access is checked as `!` would check it: it panics with the location (`unwrapped a null T?`) when the object is gone. It becomes error E0530 in 0.5.
+
+A null check on the field doesn't remove the warning: `w.app != null && w.app.stopping` reads the field twice, and only locals are narrowed.
+
+```c
+ref struct App { bool stopping; }
+ref struct Window { weak App app; }
+
+void main() {
+    App app = App{ .stopping = false };
+    Window w = Window{ .app = app };
+    if (w.app != null && !w.app.stopping) print("running");
+}
+```
+
+Check a local copy, which also keeps the object alive while it's used. `w.app!.stopping` keeps the panic without the warning, and `w.app?.stopping` gives null instead:
+
+```c
+ref struct App { bool stopping; }
+ref struct Window { weak App app; }
+
+void main() {
+    App app = App{ .stopping = false };
+    Window w = Window{ .app = app };
+    App? a = w.app;
+    if (a != null && !a.stopping) print("running");
+}
+```
+
 ## Runtime panics
 
 A panic prints its message and the source location, then exits with code 101:
@@ -8447,7 +8480,7 @@ panic: index 10 out of range for list of length 3
 | `key <key> not found in map` | `m[k]` or `m.get(k)` with a missing key; use `get_or` or `has` |
 | `string index <i> out of range (length <n>)`, `string slice [<a>, <b>) out of range (length <n>)` | |
 | `unwrap of Err: <message>` | `r.unwrap()` on an error; a typed error is formatted as `print` would |
-| `unwrapped a null <type>?` | `x!` when `x` is null, including a `weak` field whose object is gone |
+| `unwrapped a null <type>?` | `x!` when `x` is null, including a `weak` field whose object is gone, and `w.f.x` through a `weak` field (warning W0207) |
 | `call of a null closure` | calling an unset `fn(...)` variable |
 | `read through a dead unowned reference` | reading an `unowned` field after its object was freed (debug builds only) |
 | `call through an empty dyn value` | calling a method on a `dyn` variable that was never given a value |
