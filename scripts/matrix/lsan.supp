@@ -14,3 +14,5 @@ leak:deadlock.mxy
 
 # C code that leaks on purpose: moxy fix must leave this early return alone.
 leak:cleanup.mxy
+# The actors example shows a failed message being caught; the same rule.
+leak:examples/actors.mxy

@@ -16,18 +16,19 @@ async int tick(Count c, int i) {
     return i;
 }
 
-#if defined(__SANITIZE_THREAD__)
-#define TSAN 1
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define SANITIZED 1
 #elif defined(__has_feature)
-#if __has_feature(thread_sanitizer)
-#define TSAN 1
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define SANITIZED 1
 #endif
 #endif
 
 // peak resident memory in bytes, or -1 where this test can't tell: on Windows,
-// and under ThreadSanitizer, whose shadow memory grows with every stack touched
+// and under ASan or TSan, whose redzones and shadow memory grow with every
+// stack touched
 long long peak() {
-#if defined(_WIN32) || defined(TSAN)
+#if defined(_WIN32) || defined(SANITIZED)
     return -1;
 #else
     struct rusage ru;
