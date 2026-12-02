@@ -6,9 +6,19 @@
 #include <sys/resource.h>
 #endif
 
-// peak resident memory in bytes, or -1 where this test can't tell
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define SANITIZED 1
+#endif
+#endif
+
+// peak resident memory in bytes, or -1 where this test can't tell: on Windows,
+// and under ASan (which holds freed memory in quarantine) or TSan (shadow memory);
+// LeakSanitizer checks the same thing there
 long long peak() {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(SANITIZED)
     return -1;
 #else
     struct rusage ru;
