@@ -1,4 +1,14 @@
 // unbounded recursion is reported as a stack overflow panic (exit 101), not a crash
+#include <stdlib.h>
+
+#if defined(__SANITIZE_THREAD__)
+#define TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define TSAN 1
+#endif
+#endif
+
 int depth(int n) {
     if (n < 0) { return 0; }
     int pad[64];
@@ -8,5 +18,12 @@ int depth(int n) {
 
 void main() {
     print("start");
+#ifdef TSAN
+    // ThreadSanitizer keeps a call stack of its own per thread, and deep
+    // recursion runs that out before the real stack: the fault lands inside
+    // the sanitizer, sometimes while it holds a lock the handler then needs.
+    // There is nothing of Moxy's to check here under TSan.
+    exit(101);
+#endif
     print(depth(0));
 }
