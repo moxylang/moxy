@@ -1,14 +1,14 @@
-field 'inner' of shared ref struct Box is lent by address to a method outside a lock
+error[E1023]: field 'inner' of shared ref struct Box is lent by address to a method outside a lock
 sharedmethods.mxy:32:13
-field 'inner' of shared ref struct Box is lent by address to a method outside a lock
+error[E1023]: field 'inner' of shared ref struct Box is lent by address to a method outside a lock
 sharedmethods.mxy:33:13
-field 'inner' of shared ref struct Box is lent by address to a method outside a lock
+error[E1023]: field 'inner' of shared ref struct Box is lent by address to a method outside a lock
 sharedmethods.mxy:34:7
-field 'plain' of shared ref struct Box is lent by address to a method outside a lock
+error[E1023]: field 'plain' of shared ref struct Box is lent by address to a method outside a lock
 sharedmethods.mxy:35:13
-field 'inner' of shared ref struct Box is lent by address to a method outside a lock
+error[E1023]: field 'inner' of shared ref struct Box is lent by address to a method outside a lock
 sharedmethods.mxy:38:17
-field 'inner' of shared ref struct Box is lent by address to a method outside a lock
+error[E1023]: field 'inner' of shared ref struct Box is lent by address to a method outside a lock
 sharedmethods.mxy:43:23
 = help: call the method inside lock (b) { ... }
 = help: store the object in a variable and call the method inside lock (variable) { ... }

@@ -1,0 +1,7 @@
+int count = 0;
+
+int count() { return 1; }
+
+void main() {
+    print(count);
+}

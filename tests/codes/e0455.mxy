@@ -1,0 +1,7 @@
+extern int table[];
+
+long total(int[..] xs) { return xs.len(); }
+
+void main() {
+    print(total(table));
+}

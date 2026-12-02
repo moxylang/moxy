@@ -30,6 +30,9 @@ jobs:
           ./build/moxy test std
           sh tests/blocks/run.sh
 
+      - name: Diagnostics (every code has a test and a docs entry)
+        run: sh tests/diag/run.sh
+
       - name: Examples
         run: |
           for f in examples/*.mxy; do

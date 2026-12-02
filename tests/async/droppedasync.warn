@@ -1,2 +1,2 @@
-this Future is dropped at once, which cancels the call
+warning[W0201]: this Future is dropped at once, which cancels the call
 an async call whose Future is dropped is cancelled where it first waits

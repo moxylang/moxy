@@ -1,2 +1,2 @@
-unknown type parameter 'U'
-unknown type parameter 'V'
+error[E0615]: unknown type parameter 'U'
+error[E0615]: unknown type parameter 'V'

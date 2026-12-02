@@ -1,0 +1,1 @@
+error[E0520]: Box is generic; give its type arguments, as in Box<int>::of()

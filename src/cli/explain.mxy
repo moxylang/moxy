@@ -1,0 +1,60 @@
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "index.mxy"
+#include "diag/index.mxy"
+#include "embed/index.mxy"
+
+/* moxy explain E0412: the code's entry from docs/errors.md, embedded at build time.
+   `moxy explain --list` prints every code with its message. */
+
+/* the first message of an entry: its first line that isn't blank, without the backticks */
+static void explain_title(const char *text, Buf *out) {
+    while (*text == '\n') text++;
+    for (const char *p = text; *p && *p != '\n'; p++) {
+        if (*p != '`') buf_putc(out, *p);
+    }
+}
+
+static int explain_list(void) {
+    for (int i = 0; i < embed_explain_count(); i++) {
+        const char *code = embed_explain_code(i);
+        Buf title = { 0 };
+        explain_title(embed_explain(code), &title);
+        printf("%s  %s\n", code, buf_str(&title));
+        buf_free(&title);
+    }
+    return 0;
+}
+
+int cmd_explain(int argc, char **argv) {
+    if (argc == 1 && strcmp(argv[0], "--list") == 0) return explain_list();
+    if (argc != 1) {
+        fprintf(stderr, "usage: moxy explain <code>, as in moxy explain E0412, or moxy explain --list\n");
+        return 1;
+    }
+    char code[16];
+    size_t n = strlen(argv[0]);
+    if (n >= sizeof(code)) n = sizeof(code) - 1;
+    for (size_t i = 0; i < n; i++) code[i] = (char)toupper((unsigned char)argv[0][i]);
+    code[n] = '\0';
+    const char *text = embed_explain(code);
+    if (!text) {
+        fprintf(stderr, "moxy explain: no diagnostic has the code '%s'; moxy explain --list shows them all\n", argv[0]);
+        return 1;
+    }
+    Buf title = { 0 };
+    explain_title(text, &title);
+    printf("%s: %s\n", code, buf_str(&title));
+    buf_free(&title);
+    /* the rest of the entry, after the message line */
+    while (*text == '\n') text++;
+    const char *rest = strchr(text, '\n');
+    rest = rest ? rest : text + strlen(text);
+    size_t len = strlen(rest);
+    while (len > 0 && rest[len - 1] == '\n') len--;
+    fwrite(rest, 1, len, stdout);
+    putchar('\n');
+    return 0;
+}

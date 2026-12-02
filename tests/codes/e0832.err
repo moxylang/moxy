@@ -1,0 +1,3 @@
+error[E0832]: return is not allowed inside defer
+error[E0832]: break is not allowed inside defer
+error[E0832]: continue is not allowed inside defer

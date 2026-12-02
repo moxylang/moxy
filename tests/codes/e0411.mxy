@@ -1,0 +1,7 @@
+namespace geo {
+    int origin() { return 0; }
+}
+
+void main() {
+    int n = geo::nothing;
+}

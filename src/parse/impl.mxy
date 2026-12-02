@@ -105,7 +105,7 @@ void method_group(Node *owner, int iface, const char *what) {
     Node *group = parse_decl_group(1);
     for (int i = 0; i < group->list.len; i++) {
         Node *d = group->list.items[i];
-        if (d->kind != N_FUNC) fail(d->loc.line ? d->loc : loc, "%s", what);
+        if (d->kind != N_FUNC) fail(d->loc.line ? d->loc : loc, what);
         if (d->tparams.len) fail(d->loc, "methods can't have their own type parameters yet");
         d->flags |= F_METHOD;
         if (d->flags & F_STATIC) {

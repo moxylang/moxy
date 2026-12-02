@@ -1,0 +1,5 @@
+#include <stdio.h>
+interface Shape { double area(); }
+void main() {
+    dyn Shape s = stdin;
+}

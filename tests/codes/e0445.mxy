@@ -1,0 +1,5 @@
+int apply(fn(int) -> int f, int x) { return f(x); }
+
+void main() {
+    print(apply((double a) => (int)a * 2, 2));
+}

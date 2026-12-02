@@ -1,1 +1,1 @@
-initializer: expected string[], found int[]
+error[E0403]: initializer: expected string[], found int[]

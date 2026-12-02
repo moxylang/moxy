@@ -1,0 +1,1 @@
+error[E0445]: lambda parameter is double but int is expected

@@ -1,0 +1,5 @@
+// dyn Num parses only when the program also declares an interface named Num
+interface Num {}
+void main() {
+    dyn Num n;
+}

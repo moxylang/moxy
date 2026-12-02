@@ -556,6 +556,7 @@ static CExpr gen_await(Node *n, Ctx *c) {
 }
 
 CExpr gen_expr(Node *n, Ctx *c) {
+    diag_at(n->loc);
     switch (n->kind) {
     case N_INT: case N_FLOAT:
         return bor(xstrdup(n->text));

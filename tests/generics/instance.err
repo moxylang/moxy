@@ -1,2 +1,2 @@
-P does not implement Ord
+error[E0302]: P does not implement Ord
 required by the bound T: Ord on bigger

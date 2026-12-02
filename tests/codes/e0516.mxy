@@ -1,0 +1,5 @@
+async int work() { return 1; }
+
+void main() {
+    int? n = await work().timeout();
+}

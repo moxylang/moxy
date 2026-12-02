@@ -1,5 +1,6 @@
 #!/bin/sh
-# Embed VERSION, runtime/*.h (cycle.h apart) and std/*.mxy into src/embed/data.mxy
+# Embed VERSION, runtime/*.h (cycle.h apart), std/*.mxy and the error code entries of
+# docs/errors.md (for moxy explain) into src/embed/data.mxy
 set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -50,6 +51,42 @@ escape() {
     echo "const char *embed_std_name(int index) {"
     echo "    if (index < 0 || index >= embed_std_count()) return NULL;"
     echo "    return std_entries[index].path;"
+    echo "}"
+    echo
+    echo "/* the entries of docs/errors.md, one per error code, for moxy explain */"
+    echo "typedef struct {"
+    echo "    const char *code;"
+    echo "    const char *text;"
+    echo "} ExplainEntry;"
+    echo
+    echo "static const ExplainEntry explain_entries[] = {"
+    # outside code blocks, any heading ends an entry; ### Ennnn starts one. ? is
+    # escaped too, or '??' followed by some characters is a C trigraph
+    sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/?/\\?/g' "$ROOT/docs/errors.md" | awk '
+        function close_entry() { if (open) print "    \"\"},"; open = 0 }
+        /^```/ { fence = !fence }
+        !fence && /^#/ {
+            close_entry()
+            if ($0 ~ /^### [EW][0-9][0-9][0-9][0-9]$/) { print "    {\"" $2 "\","; open = 1 }
+            next
+        }
+        open { print "    \"" $0 "\\n\"" }
+        END { close_entry() }
+    '
+    echo "    {NULL, NULL},"
+    echo "};"
+    echo
+    echo "int embed_explain_count(void) { return (int)(sizeof(explain_entries) / sizeof(explain_entries[0])) - 1; }"
+    echo
+    echo "const char *embed_explain_code(int index) {"
+    echo "    if (index < 0 || index >= embed_explain_count()) return NULL;"
+    echo "    return explain_entries[index].code;"
+    echo "}"
+    echo
+    echo "const char *embed_explain(const char *code) {"
+    echo "    for (int i = 0; i < embed_explain_count(); i++)"
+    echo "        if (strcmp(explain_entries[i].code, code) == 0) return explain_entries[i].text;"
+    echo "    return NULL;"
     echo "}"
     echo
     echo "const char *embed_std(const char *path) {"

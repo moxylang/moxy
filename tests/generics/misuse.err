@@ -1,2 +1,2 @@
-'Pair' is generic; give its type arguments, as in Pair<A, B>
-'id' is generic; call it, or name one instance as id<T>
+error[E0320]: 'Pair' is generic; give its type arguments, as in Pair<A, B>
+error[E0640]: 'id' is generic; call it, or name one instance as id<T>

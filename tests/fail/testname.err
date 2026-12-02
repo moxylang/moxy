@@ -1,1 +1,1 @@
-a test name is a plain string, without interpolation
+error[E0229]: a test name is a plain string, without interpolation

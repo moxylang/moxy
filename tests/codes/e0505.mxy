@@ -1,0 +1,4 @@
+void main() {
+    int n = 3;
+    assert(n > 0, "positive", 1);
+}

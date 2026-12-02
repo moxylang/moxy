@@ -1,1 +1,1 @@
-'..=' needs an end: a[i..=j]
+error[E0223]: '..=' needs an end: a[i..=j]

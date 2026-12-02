@@ -1,0 +1,6 @@
+enum Shape { Circle(double r), Square(double s) }
+
+void main() {
+    Shape s = Shape::Circle(1.0);
+    match s {
+        Circle(r) => print(r),

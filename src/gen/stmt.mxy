@@ -343,6 +343,7 @@ static void share_written(Node *n, Buf *b, int indent) {
 static void gen_stmt_in(Node *n, Buf *b, int indent);
 
 void gen_stmt(Node *n, Buf *b, int indent) {
+    diag_at(n->loc);
     move_reset();
     Node *outer = own_stmt_enter(n);
     gen_stmt_in(n, b, indent);

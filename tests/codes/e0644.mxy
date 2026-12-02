@@ -1,0 +1,9 @@
+int? find() { return 1; }
+
+/* a global's initializer runs outside any function, so ? has nowhere to return to.
+   This used to crash the compiler. */
+int g = find()?;
+
+void main() {
+    print(g);
+}

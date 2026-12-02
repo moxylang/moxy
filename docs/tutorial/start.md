@@ -148,7 +148,7 @@ void main() {
 Delete the `Command::Quit` arm and the compiler tells you exactly what's missing:
 
 ```
-error: match is not exhaustive; missing Command::Quit
+error[E0805]: match is not exhaustive; missing Command::Quit
 ```
 
 `match` also works on numbers, chars and strings, with `_ =>` as the catch-all.

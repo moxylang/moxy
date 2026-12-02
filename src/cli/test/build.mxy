@@ -121,7 +121,7 @@ Outcome test_build(Build *b, char **why) {
             char *got = file_read(log);
             char *want = file_read(warnfile);
             /* an empty .warn file means no warnings at all */
-            if (want && !*want && got && strstr(got, "warning:")) missing = xstrdup("");
+            if (want && !*want && got && (strstr(got, "warning:") || strstr(got, "warning["))) missing = xstrdup("");
             else missing = missing_line(want, got);
             if (missing && got) fputs(got, stderr);
         } else {

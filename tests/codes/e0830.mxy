@@ -1,0 +1,7 @@
+extern int table[];
+
+void main() {
+    for x in table {
+        print(x);
+    }
+}

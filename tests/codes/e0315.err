@@ -1,0 +1,2 @@
+error[E0315]: cannot infer a type for 'nothing'
+error[E0315]: cannot infer a type from null

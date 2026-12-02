@@ -1,0 +1,508 @@
+/* Checks the diagnostic code registry (src/diag/codes.mxy) against its users:
+
+   - every message template passed to diag_error, diag_warn, fail, pat_type_error or
+     method_group in src/ is registered, so no diagnostic is printed without a code,
+     and every registered template is still used (a removed one keeps its code with
+     a NULL template)
+   - every code has an entry in docs/errors.md (### Ennnn, the message, at least two
+     code blocks); the entry's first ```c block, compiled, reports the code, and its
+     second ```c block compiles without errors and without the code
+   - every code is expected by a test: an .err or .warn file under tests/, or a
+     shell test there for what those can't express (lint, code generation, files)
+
+   Run from the repository root: build/moxy run scripts/diagcheck.mxy [path to moxy] */
+
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+typedef struct {
+    char **items;
+    int len;
+    int cap;
+} Strs;
+
+static int problems;
+
+static void push(Strs *v, char *s) {
+    if (v->len == v->cap) {
+        v->cap = v->cap ? v->cap * 2 : 64;
+        v->items = (char **)realloc(v->items, (size_t)v->cap * sizeof(char *));
+    }
+    v->items[v->len++] = s;
+}
+
+static int has(const Strs *v, const char *s) {
+    for (int i = 0; i < v->len; i++) {
+        if (strcmp(v->items[i], s) == 0) return 1;
+    }
+    return 0;
+}
+
+static void problem(const char *what, const char *detail) {
+    fprintf(stderr, "diagcheck: %s: %s\n", what, detail);
+    problems++;
+}
+
+static char *slurp(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *text = (char *)malloc((size_t)n + 1);
+    size_t got = fread(text, 1, (size_t)n, f);
+    text[got] = '\0';
+    fclose(f);
+    return text;
+}
+
+static int ends_with(const char *s, const char *tail) {
+    size_t a = strlen(s), b = strlen(tail);
+    return a >= b && strcmp(s + a - b, tail) == 0;
+}
+
+static char *join(const char *dir, const char *name) {
+    size_t n = strlen(dir) + strlen(name) + 2;
+    char *p = (char *)malloc(n);
+    snprintf(p, n, "%s/%s", dir, name);
+    return p;
+}
+
+/* files under dir whose names end in one of the suffixes */
+static void walk(const char *dir, const char *a, const char *b, Strs *out) {
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.') continue;
+        char *p = join(dir, e->d_name);
+        struct stat st;
+        if (stat(p, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) walk(p, a, b, out);
+        else if (ends_with(p, a) || (b && ends_with(p, b))) push(out, p);
+    }
+    closedir(d);
+}
+
+/* ---- C source scanning ---- */
+
+/* the end of the string or character literal starting at s */
+static const char *skip_literal(const char *s) {
+    char q = *s++;
+    while (*s && *s != q) {
+        if (*s == '\\' && s[1]) s++;
+        s++;
+    }
+    return *s ? s + 1 : s;
+}
+
+/* a copy of src with comments blanked, so call sites inside them are not seen */
+static char *strip_comments(const char *src) {
+    char *out = strdup(src);
+    char *w = out;
+    const char *s = src;
+    while (*s) {
+        if (s[0] == '"' || s[0] == '\'') {
+            const char *e = skip_literal(s);
+            w += e - s;
+            s = e;
+        } else if (s[0] == '/' && s[1] == '/') {
+            while (*s && *s != '\n') *w++ = ' ', s++;
+        } else if (s[0] == '/' && s[1] == '*') {
+            while (*s && !(s[0] == '*' && s[1] == '/')) *w++ = *s == '\n' ? '\n' : ' ', s++;
+            if (*s) *w++ = ' ', *w++ = ' ', s += 2;
+        } else {
+            *w++ = *s++;
+        }
+    }
+    return out;
+}
+
+static int line_of(const char *start, const char *at) {
+    int n = 1;
+    for (const char *p = start; p < at; p++) {
+        if (*p == '\n') n++;
+    }
+    return n;
+}
+
+static int ident_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+/* argument `want` (0-based) of the call whose '(' is at open: [*from, *to) */
+static int call_arg(const char *open, int want, const char **from, const char **to) {
+    int depth = 0, index = 0;
+    const char *start = open + 1;
+    for (const char *s = open; *s; s++) {
+        if (*s == '"' || *s == '\'') {
+            s = skip_literal(s) - 1;
+            continue;
+        }
+        if (*s == '(' || *s == '[' || *s == '{') depth++;
+        else if (*s == ')' || *s == ']' || *s == '}') {
+            if (--depth == 0) {
+                if (index == want) {
+                    *from = start;
+                    *to = s;
+                    return 1;
+                }
+                return 0;
+            }
+        } else if (*s == ',' && depth == 1) {
+            if (index == want) {
+                *from = start;
+                *to = s;
+                return 1;
+            }
+            index++;
+            start = s + 1;
+        }
+    }
+    return 0;
+}
+
+/* the message templates in one argument: each run of adjacent string literals is
+   one (a ?: picks between two); returns how many */
+static int templates_in(const char *from, const char *to, Strs *out) {
+    int n = 0;
+    char *cur = NULL;
+    size_t len = 0;
+    for (const char *s = from; s < to; s++) {
+        if (*s == '"') {
+            const char *e = skip_literal(s);
+            size_t k = (size_t)(e - s - 2);
+            cur = (char *)realloc(cur, len + k + 1);
+            memcpy(cur + len, s + 1, k);
+            len += k;
+            cur[len] = '\0';
+            s = e - 1;
+        } else if (*s != ' ' && *s != '\n' && *s != '\t' && cur) {
+            push(out, cur);
+            n++;
+            cur = NULL;
+            len = 0;
+        }
+    }
+    if (cur) {
+        push(out, cur);
+        n++;
+    }
+    return n;
+}
+
+typedef struct {
+    const char *name;
+    int arg;
+} Reporter;
+
+/* functions that print a diagnostic, and which argument is the message template */
+static const Reporter reporters[] = {
+    { "diag_error", 1 }, { "diag_warn", 1 }, { "fail", 1 }, { "pat_type_error", 1 }, { "method_group", 2 }, { NULL, 0 },
+};
+
+/* parameters that forward a caller's template, inside the reporters themselves */
+static int forwarding(const char *from, const char *to) {
+    while (from < to && (*from == ' ' || *from == '\n')) from++;
+    while (to > from && (to[-1] == ' ' || to[-1] == '\n')) to--;
+    return (to - from == 3 && strncmp(from, "fmt", 3) == 0) || (to - from == 4 && strncmp(from, "what", 4) == 0);
+}
+
+/* the word ending at b is a keyword a statement can start with, not a type */
+static int after_keyword(const char *src, const char *b) {
+    const char *w = b;
+    while (w > src && ident_char(w[-1])) w--;
+    static const char *words[] = { "else", "return", "do", NULL };
+    for (int i = 0; words[i]; i++) {
+        if ((size_t)(b - w) == strlen(words[i]) && strncmp(w, words[i], (size_t)(b - w)) == 0) return 1;
+    }
+    return 0;
+}
+
+static void scan_source(const char *path, Strs *used) {
+    char *raw = slurp(path);
+    if (!raw) return;
+    char *src = strip_comments(raw);
+    for (const char *s = src; *s; s++) {
+        if (*s == '"' || *s == '\'') {
+            s = skip_literal(s) - 1;
+            continue;
+        }
+        if (s > src && ident_char(s[-1])) continue;
+        for (int r = 0; reporters[r].name; r++) {
+            size_t n = strlen(reporters[r].name);
+            if (strncmp(s, reporters[r].name, n) != 0) continue;
+            const char *p = s + n;
+            while (*p == ' ') p++;
+            if (*p != '(') continue;
+            /* a declaration or definition: a type name before it */
+            const char *b = s;
+            while (b > src && b[-1] == ' ') b--;
+            if (b > src && (ident_char(b[-1]) || b[-1] == '*') && !after_keyword(src, b)) continue;
+            const char *from, *to;
+            if (!call_arg(p, reporters[r].arg, &from, &to)) continue;
+            if (templates_in(from, to, used) == 0 && !forwarding(from, to)) {
+                char at[512];
+                snprintf(at, sizeof at, "%s:%d", path, line_of(src, s));
+                problem("a diagnostic without a literal message template, so its code can't be checked", at);
+            }
+        }
+    }
+    free(src);
+    free(raw);
+}
+
+/* ---- the registry ---- */
+
+typedef struct {
+    Strs codes; /* one per row */
+    Strs fmts; /* "" for a retired code */
+} Registry;
+
+static void read_registry(const char *path, Registry *reg) {
+    char *text = slurp(path);
+    if (!text) {
+        problem("cannot read", path);
+        return;
+    }
+    const char *s = strstr(text, "diag_codes[] = {");
+    for (; s && *s; s++) {
+        if (s[0] == '}' && s[1] == ';') break;
+        if (s[0] != '{') continue;
+        const char *c = s + 1;
+        while (*c == ' ') c++;
+        if (*c++ != '"') continue;
+        const char *ce = strchr(c, '"');
+        char *code = strndup(c, (size_t)(ce - c));
+        const char *f = ce + 1;
+        while (*f == ',' || *f == ' ') f++;
+        char *fmt;
+        if (*f == '"') {
+            const char *fe = skip_literal(f);
+            fmt = strndup(f + 1, (size_t)(fe - f - 2));
+            s = fe;
+        } else {
+            fmt = strdup("");
+            s = f;
+        }
+        int ok = strlen(code) == 5 && (code[0] == 'E' || code[0] == 'W');
+        for (int i = 1; i < 5 && ok; i++) ok = code[i] >= '0' && code[i] <= '9';
+        if (!ok) problem("a code is not E or W and four digits", code);
+        for (int i = 0; i < reg->fmts.len; i++) {
+            if (*fmt && strcmp(reg->fmts.items[i], fmt) == 0) problem("a template is registered twice", fmt);
+        }
+        push(&reg->codes, code);
+        push(&reg->fmts, fmt);
+    }
+    free(text);
+}
+
+/* a code still in use: some row of it has a template (a retired code has none,
+   needs no test, and keeps a docs entry only if it ever shipped) */
+static int live(const Registry *reg, const char *code) {
+    for (int i = 0; i < reg->codes.len; i++) {
+        if (strcmp(reg->codes.items[i], code) == 0 && *reg->fmts.items[i]) return 1;
+    }
+    return 0;
+}
+
+/* ---- docs and tests ---- */
+
+static char *tmpdir;
+static const char *moxy;
+
+/* compiles one block; returns its output, NULL when it could not run */
+static char *compile_block(const char *code, const char *block, size_t n, const char *name) {
+    char *path = join(tmpdir, name);
+    FILE *f = fopen(path, "wb");
+    if (!f) return NULL;
+    fwrite(block, 1, n, f);
+    fclose(f);
+    char *log = join(tmpdir, "log");
+    char cmd[4096];
+    if (strncmp(code, "W01", 3) == 0) {
+        snprintf(cmd, sizeof cmd, "cd '%s' && NO_COLOR=1 '%s' lint '%s' > '%s' 2>&1", tmpdir, moxy, name, log);
+    } else {
+        snprintf(cmd, sizeof cmd, "cd '%s' && NO_COLOR=1 '%s' emit '%s' -o x.c > '%s' 2>&1", tmpdir, moxy, name, log);
+    }
+    system(cmd);
+    char *out = slurp(log);
+    free(log);
+    free(path);
+    return out ? out : strdup("");
+}
+
+static int reports_error(const char *out) {
+    if (strncmp(out, "error", 5) == 0) return 1;
+    return strstr(out, "\nerror") != NULL;
+}
+
+/* one docs entry: from just after its heading to the next heading */
+static void check_entry(const Registry *reg, const char *code, const char *body, size_t len) {
+    if (!live(reg, code)) return;
+    char tag[16];
+    snprintf(tag, sizeof tag, "[%s]", code);
+    const char *p = body;
+    while (p < body + len && (*p == '\n' || *p == ' ')) p++;
+    if (*p != '`') problem("docs entry does not start with the message in backticks", code);
+    int fences = 0, cblocks = 0;
+    const char *end = body + len;
+    for (const char *line = body; line < end;) {
+        const char *nl = memchr(line, '\n', (size_t)(end - line));
+        if (!nl) nl = end;
+        if (strncmp(line, "```", 3) == 0 && line + 3 < nl) {
+            int is_c = nl - line == 4 && line[3] == 'c';
+            const char *start = nl + 1;
+            const char *close = start;
+            while (close < end && strncmp(close, "```", 3) != 0) {
+                const char *n2 = memchr(close, '\n', (size_t)(end - close));
+                close = n2 ? n2 + 1 : end;
+            }
+            fences++;
+            if (is_c && cblocks < 2) {
+                char *out = compile_block(code, start, (size_t)(close - start), cblocks ? "fixed.mxy" : "example.mxy");
+                if (!out) {
+                    problem("cannot write a docs example to compile", code);
+                } else if (cblocks == 0 && !strstr(out, tag)) {
+                    problem("docs example does not report its code", code);
+                } else if (cblocks == 1 && (reports_error(out) || strstr(out, tag))) {
+                    problem("docs fix example still fails or reports the code", code);
+                }
+                free(out);
+                cblocks++;
+            }
+            const char *n3 = close < end ? memchr(close, '\n', (size_t)(end - close)) : NULL;
+            line = n3 ? n3 + 1 : end;
+            continue;
+        }
+        line = nl < end ? nl + 1 : end;
+    }
+    if (fences < 2) problem("docs entry needs an example and a fix (two code blocks)", code);
+}
+
+static void check_docs(const char *path, const Registry *reg) {
+    char *text = slurp(path);
+    if (!text) {
+        problem("cannot read", path);
+        return;
+    }
+    Strs seen = { 0 };
+    int fence = 0;
+    const char *entry = NULL;
+    char entry_code[8] = { 0 };
+    for (const char *line = text; *line;) {
+        const char *nl = strchr(line, '\n');
+        if (!nl) nl = line + strlen(line);
+        if (strncmp(line, "```", 3) == 0) fence = !fence;
+        if (!fence && line[0] == '#') {
+            if (entry) check_entry(reg, entry_code, entry, (size_t)(line - entry));
+            entry = NULL;
+            if (nl - line == 9 && strncmp(line, "### ", 4) == 0) {
+                memcpy(entry_code, line + 4, 5);
+                entry_code[5] = '\0';
+                if (!has(&reg->codes, entry_code)) problem("docs entry for an unregistered code", entry_code);
+                if (has(&seen, entry_code)) problem("docs entry written twice", entry_code);
+                push(&seen, strdup(entry_code));
+                entry = *nl ? nl + 1 : nl;
+            }
+        }
+        line = *nl ? nl + 1 : nl;
+    }
+    if (entry) check_entry(reg, entry_code, entry, strlen(entry));
+    for (int i = 0; i < reg->codes.len; i++) {
+        if (!has(&seen, reg->codes.items[i]) && live(reg, reg->codes.items[i])) {
+            push(&seen, reg->codes.items[i]);
+            problem("no docs/errors.md entry", reg->codes.items[i]);
+        }
+    }
+    free(text);
+}
+
+static void check_tests(const Registry *reg) {
+    Strs files = { 0 };
+    walk("tests", ".err", ".warn", &files);
+    walk("tests", ".sh", NULL, &files);
+    Strs named = { 0 };
+    for (int i = 0; i < files.len; i++) {
+        char *text = slurp(files.items[i]);
+        for (const char *s = text; s && (s = strchr(s, '[')) != NULL; s++) {
+            int digits = 1;
+            for (int k = 2; k < 6 && digits; k++) digits = s[k] >= '0' && s[k] <= '9';
+            /* a shell test escapes the brackets for grep: \[E0002\] */
+            int closed = s[6] == ']' || (s[6] == '\\' && s[7] == ']');
+            if ((s[1] == 'E' || s[1] == 'W') && digits && closed) {
+                char code[6];
+                memcpy(code, s + 1, 5);
+                code[5] = '\0';
+                if (!has(&named, code)) push(&named, strdup(code));
+                if (!has(&reg->codes, code)) {
+                    char at[512];
+                    snprintf(at, sizeof at, "%s names %s", files.items[i], code);
+                    problem("a test expects an unregistered code", at);
+                }
+            }
+        }
+        free(text);
+    }
+    Strs done = { 0 };
+    for (int i = 0; i < reg->codes.len; i++) {
+        const char *code = reg->codes.items[i];
+        if (has(&done, code)) continue;
+        push(&done, (char *)code);
+        if (!has(&named, code) && live(reg, code)) problem("no test expects this code (.err or .warn under tests/)", code);
+    }
+}
+
+int main(int argc, char **argv) {
+    moxy = argc > 1 ? argv[1] : "build/moxy";
+    if (moxy[0] != '/') {
+        char cwd[4096];
+        if (getcwd(cwd, sizeof cwd)) moxy = join(cwd, moxy);
+    }
+    char tmpl[] = "/tmp/diagcheckXXXXXX";
+    const char *base = getenv("TMPDIR");
+    char *pattern = join(base && *base ? base : "/tmp", "diagcheckXXXXXX");
+    tmpdir = mkdtemp(pattern);
+    if (!tmpdir) tmpdir = mkdtemp(tmpl);
+
+    Registry reg;
+    memset(&reg, 0, sizeof reg);
+    read_registry("src/diag/codes.mxy", &reg);
+
+    Strs sources = { 0 };
+    walk("src", ".mxy", NULL, &sources);
+    Strs used = { 0 };
+    for (int i = 0; i < sources.len; i++) {
+        if (ends_with(sources.items[i], "embed/data.mxy") || ends_with(sources.items[i], "diag/codes.mxy")) continue;
+        scan_source(sources.items[i], &used);
+    }
+    for (int i = 0; i < used.len; i++) {
+        if (!has(&reg.fmts, used.items[i])) problem("a diagnostic has no code; add its template to src/diag/codes.mxy", used.items[i]);
+    }
+    for (int i = 0; i < reg.fmts.len; i++) {
+        /* E0003 is reported by the crash handler, which looks its code up by this text */
+        if (*reg.fmts.items[i] && !has(&used, reg.fmts.items[i]) && !strstr(reg.fmts.items[i], "nested too deeply"))
+            problem("a registered template is no longer used; keep its code with a NULL template", reg.fmts.items[i]);
+    }
+
+    check_docs("docs/errors.md", &reg);
+    check_tests(&reg);
+
+    char cmd[4200];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", tmpdir);
+    system(cmd);
+    if (problems) {
+        fprintf(stderr, "diagcheck: %d problem%s\n", problems, problems == 1 ? "" : "s");
+        return 1;
+    }
+    int codes = 0;
+    Strs done = { 0 };
+    for (int i = 0; i < reg.codes.len; i++) {
+        if (!has(&done, reg.codes.items[i]) && live(&reg, reg.codes.items[i])) push(&done, reg.codes.items[i]), codes++;
+    }
+    printf("  diagnostics ok (%d codes)\n", codes);
+    return 0;
+}

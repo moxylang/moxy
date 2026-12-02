@@ -1,0 +1,5 @@
+void main() {
+    fn(string) -> int size = (string s) => s.len;
+    int[] xs = [1, 2, 3];
+    int[] ys = xs.map(size);
+}

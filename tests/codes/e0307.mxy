@@ -1,0 +1,9 @@
+namespace geo {
+    double area(double w, double h) { return w * h; }
+}
+
+using geom;
+
+void main() {
+    print(area(2, 3));
+}

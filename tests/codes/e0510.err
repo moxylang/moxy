@@ -1,0 +1,1 @@
+error[E0510]: construct Point with Point{ ... } instead of calling it

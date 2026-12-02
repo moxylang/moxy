@@ -1,0 +1,1 @@
+error[E0321]: generic structs are declared on their own at the top level

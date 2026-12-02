@@ -1,0 +1,15 @@
+struct Value {
+    int tag;
+    union {
+        int i;
+        double d;
+    };
+}
+
+void main() {
+    Value v = Value{ .tag = 0 };
+    match v {
+        Value{ .i = 0 } => print("zero"),
+        _ => print("other"),
+    }
+}

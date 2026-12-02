@@ -1,0 +1,1 @@
+error[E0721]: '++' is not allowed in a static if condition

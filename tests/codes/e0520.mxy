@@ -1,0 +1,9 @@
+struct Box<T> { T value; }
+
+impl<T> Box<T> {
+    static Box<T> of(T v) { return Box<T>{ v }; }
+}
+
+void main() {
+    Box<int> b = Box::of(1);
+}

@@ -1,0 +1,1 @@
+error[E0442]: map literals need 'key: value' entries

@@ -1,1 +1,1 @@
-a ref struct Node made inside a gate can't leave it
+error[E0908]: a ref struct Node made inside a gate can't leave it

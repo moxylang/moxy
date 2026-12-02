@@ -1,0 +1,5 @@
+void greet() { print("hi"); }
+
+void main() {
+    auto r = greet();
+}

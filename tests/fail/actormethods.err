@@ -1,5 +1,5 @@
-a method of actor Svc can't be async: called from outside, it is a message already
-a method of actor Svc can't return a Future: called from outside, it returns one already
-actor Svc can't implement Format: its methods would be called directly, from any thread
-a pattern cannot read the fields of actor Svc
-lock needs a shared ref struct, found Svc
+error[E1002]: a method of actor Svc can't be async: called from outside, it is a message already
+error[E1003]: a method of actor Svc can't return a Future: called from outside, it returns one already
+error[E1004]: actor Svc can't implement Format: its methods would be called directly, from any thread
+error[E0819]: a pattern cannot read the fields of actor Svc
+error[E1026]: lock needs a shared ref struct, found Svc

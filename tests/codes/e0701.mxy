@@ -1,0 +1,6 @@
+struct Pair<A, B> { A a; B b; }
+typedef Pair Both;
+
+void main() {
+    print(Both.name);
+}

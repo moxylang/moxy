@@ -11,6 +11,7 @@
 typedef struct {
     int open;
     int severity;
+    char code[8]; /* E0412, or empty */
     char msg[1024];
     char help[512];
     int line, col, span;
@@ -69,6 +70,19 @@ static void flush(Rec *r, const Scan *s, const char *uri, JsonNode *diags) {
     json_object_set(d, "range", r->has_loc ? range_at(s, r->line, r->col, r->span) : range_at(s, 0, 0, 1));
     json_object_set(d, "severity", json_int(r->severity));
     json_object_set(d, "source", json_string("moxy"));
+    if (r->code[0]) {
+        /* moxy explain <code> prints the same entry */
+        char href[128];
+        char anchor[8];
+        size_t i = 0;
+        for (; r->code[i] && i < sizeof anchor - 1; i++) anchor[i] = (char)tolower((unsigned char)r->code[i]);
+        anchor[i] = '\0';
+        snprintf(href, sizeof href, "https://github.com/wess/moxy/blob/main/docs/errors.md#%s", anchor);
+        JsonNode *desc = json_object();
+        json_object_set(desc, "href", json_string(href));
+        json_object_set(d, "code", json_string(r->code));
+        json_object_set(d, "codeDescription", desc);
+    }
     char full[1600];
     if (r->help[0]) snprintf(full, sizeof full, "%s\nhelp: %s", r->msg, r->help);
     else snprintf(full, sizeof full, "%s", r->msg);
@@ -94,6 +108,26 @@ static void parse_loc(char *loc, Rec *r, const char *tmp_base) {
     r->here = strcmp(proc_base(loc), tmp_base) == 0;
 }
 
+/* "error[E0412]: ...", "warning: ...", "note: ...": the severity (0 if the line is
+   not a diagnostic header) and the code in brackets, if any */
+int header(const char *line, char *code) {
+    static const struct { const char *kind; int sev; } kinds[] = {{"error", 1}, {"warning", 2}, {"note", 3}};
+    for (int i = 0; i < 3; i++) {
+        size_t n = strlen(kinds[i].kind);
+        if (strncmp(line, kinds[i].kind, n) != 0) continue;
+        const char *p = line + n;
+        if (*p == '[') {
+            const char *end = strchr(p, ']');
+            if (!end || end - p - 1 >= 8) return 0;
+            memcpy(code, p + 1, (size_t)(end - p - 1));
+            code[end - p - 1] = '\0';
+            p = end + 1;
+        }
+        return strncmp(p, ": ", 2) == 0 ? kinds[i].sev : 0;
+    }
+    return 0;
+}
+
 JsonNode *run_diagnostics(const char *uri, const char *content, const char *moxy) {
     JsonNode *diags = json_array();
     char *tmp = proc_tmp(uri, content);
@@ -106,17 +140,15 @@ JsonNode *run_diagnostics(const char *uri, const char *content, const char *moxy
     Scan *s = scan_new(content);
     Rec r = {0};
     for (char *line = strtok(out, "\n"); line; line = strtok(NULL, "\n")) {
-        int sev = 0;
-        const char *rest = NULL;
-        if (strncmp(line, "error: ", 7) == 0) { sev = 1; rest = line + 7; }
-        else if (strncmp(line, "warning: ", 9) == 0) { sev = 2; rest = line + 9; }
-        else if (strncmp(line, "note: ", 6) == 0) { sev = 3; rest = line + 6; }
+        char code[8] = "";
+        int sev = header(line, code);
         if (sev) {
             flush(&r, s, uri, diags);
             memset(&r, 0, sizeof r);
             r.open = 1;
             r.severity = sev;
-            snprintf(r.msg, sizeof r.msg, "%s", rest);
+            snprintf(r.code, sizeof r.code, "%s", code);
+            snprintf(r.msg, sizeof r.msg, "%s", strstr(line, ": ") + 2);
             continue;
         }
         if (!r.open) continue;

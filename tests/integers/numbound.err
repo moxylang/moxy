@@ -1,6 +1,6 @@
-'+' is not defined between T and T
+error[E0417]: '+' is not defined between T and T
 add Num to the bounds of T: <T: Num>
-'<' is not defined between T and T
+error[E0417]: '<' is not defined between T and T
 add Ord to the bounds of T: <T: Ord>
-'*' is not defined between T and double
-Num is built in: only the integer and floating-point types implement it
+error[E0417]: '*' is not defined between T and double
+error[E0632]: Num is built in: only the integer and floating-point types implement it

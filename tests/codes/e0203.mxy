@@ -1,0 +1,5 @@
+actor Counter {
+    int n;
+    int steps[] = { 1, 2 };
+    void bump() { self.n++; }
+}

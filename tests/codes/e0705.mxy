@@ -1,0 +1,7 @@
+void names<T>() {
+    static for c in T.variants { print(c.name); }
+}
+
+void main() {
+    names<int>();
+}

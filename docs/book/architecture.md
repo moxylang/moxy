@@ -220,6 +220,12 @@ Moxy should stay small on disk: no cache grows with the number of builds, and on
 
 Rules for new caches: an entry is a directory whose modification time is its last use; eviction runs only when something new is written, never on a fully fresh build; removal renames the entry to `.gone<pid>.<name>` before deleting it; and entries used in the last minute are never evicted, which also keeps one large test run from thrashing a small cap. A cache that cannot follow these needs its own line in this table and in `moxy clean`.
 
+## Diagnostics (`src/diag`)
+
+`diag.mxy` prints errors, warnings, notes and `help:` lines with the source line and a caret. A diagnostic's code is not passed at the call site: `codes.mxy` maps each message template (the format string given to `diag_error`, `diag_warn` or the parser's `fail`) to its code, so a message keeps its code wherever it is reported, and several templates can share one. A template that goes away keeps its row with a `NULL` template, so its code is never handed out again; a new message takes the next free number in its phase's range. `scripts/diagcheck.mxy` (run by `tests/diag/run.sh` in `make test`) fails when a call site's template isn't registered, a code has no entry in docs/errors.md (whose two examples it compiles, expecting the code and then none), or no test expects it. `moxy explain` prints the entries, which `scripts/genembed.sh` embeds from docs/errors.md.
+
+`ice.mxy` turns a crash of the compiler into an internal compiler error. While a compile runs (`diag_busy`), the parser, checker and generator record each statement and expression they enter (`diag_at`), and a fault, an abort or a runtime panic is reported at that location as a bug in Moxy (exit 70). A stack overflow there is the user's code nesting too deeply, reported as E0003. Paths that can only be reached through a compiler bug call `diag_ice`.
+
 ## Formatter and linter
 
 - `src/fmt` is token-based: it keeps your line breaks and comments, and normalizes spacing and indentation. It is idempotent.
@@ -247,6 +253,7 @@ The bootstrap stages always build for the host, so `CC`, `CFLAGS` and `LDFLAGS` 
 
 ```sh
 make test                                          # build, then run tests/ and examples
+sh tests/diag/run.sh                               # every diagnostic has a code, a docs entry and a test
 make verify                                        # build/moxy reproduces its own C
 make sanitize && ./build/asan/moxy test --sanitize tests
 bun bench/budget.ts                                # self-compile within 2x a C lexer pass over src/

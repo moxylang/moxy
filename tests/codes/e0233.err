@@ -1,0 +1,1 @@
+error[E0233]: functions cannot be defined inside other functions

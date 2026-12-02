@@ -1,0 +1,5 @@
+interface Shape { double area(); }
+impl dyn Shape {
+    int sides() { return 0; }
+}
+void main() {}

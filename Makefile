@@ -42,7 +42,7 @@ S1    = $(BUILD)/stage1/moxy$(EXE)
 S1C   = $(BUILD)/stage1/moxy.c
 
 EMBED    = src/embed/data.mxy
-EMBED_IN = VERSION $(wildcard runtime/*.h) $(wildcard std/*.mxy) scripts/genembed.sh
+EMBED_IN = VERSION $(wildcard runtime/*.h) $(wildcard std/*.mxy) docs/errors.md scripts/genembed.sh
 SRC      = $(filter-out $(EMBED), $(shell find src -name '*.mxy')) $(EMBED)
 
 GOOSE_SRC = $(filter-out $(GOOSE)/src/main.c, $(wildcard $(GOOSE)/src/*.c)) \
@@ -131,6 +131,7 @@ test: all
 	sh tests/incremental/run.sh
 	sh tests/cache/run.sh
 	sh tests/packages/run.sh $(BIN)
+	MOXY=./$(BIN) sh tests/diag/run.sh
 	@for f in examples/*.mxy; do \
 	  grep -qE "(void|int) main" $$f || continue; \
 	  ./$(BIN) run $$f > /dev/null || exit 1; \
