@@ -23,6 +23,7 @@ set -u
 moxy=$(cd "$(dirname "${MOXY:-./build/moxy}")" && pwd)/$(basename "${MOXY:-./build/moxy}")
 root=$(pwd)
 ccs=""
+space=$IFS
 opts="O0,O2"
 sans="none,address,undefined,thread"
 suites="tests,std,examples"
@@ -33,6 +34,8 @@ limit=${MATRIX_TIMEOUT:-5400}
 # one cell, run by the parallel driver below: --cell name command opt san dir
 if [ "${1:-}" = "--cell" ]; then
   name=$2 cmd=$3 opt=$4 san=$5 dir=$6 suites=$7 ref=$8
+  # "-" for no reference: BSD xargs drops an empty argument
+  [ "$ref" = - ] && ref=""
   echo "matrix: $name -$opt $san" >&2
   mkdir -p "$dir/tmp" "$dir/examples"
   case $san in
@@ -47,7 +50,7 @@ if [ "${1:-}" = "--cell" ]; then
   # no suppressions file: null checks are left out there so the fault
   # handler's tests reach their fault (a real null read still faults, and
   # runtime/fault.h reports it as a panic)
-  [ "$name" = zig ] && sflags="$sflags -fno-sanitize=null"
+  case $cmd in *zig\ cc*) sflags="$sflags -fno-sanitize=null" ;; esac
   export CC="$cmd" CFLAGS="-$opt -g -DMXY_DEBUG=1 $sflags" LDFLAGS="$sflags"
   export MOXY_CACHE="$dir/cache" TMPDIR="$dir/tmp"
   # leak detection where LeakSanitizer exists (not Apple clang's ASan)
@@ -161,8 +164,11 @@ cells=$out/cells
 : > "$cells"
 names=""
 ref=""
-# one name per line: a command given as name=command may hold spaces
-while IFS= read -r n; do
+# split on commas only: a command given as name=command may hold spaces
+set -f
+IFS=,
+for n in $ccs; do
+  IFS=$space
   [ -n "$n" ] || continue
   cmd=$(command_for "$n")
   name=${n%%=*}
@@ -189,15 +195,15 @@ while IFS= read -r n; do
       fi
     done
   done
-done << EOF
-$(echo "$ccs" | tr , '\n')
-EOF
+done
+IFS=$space
+set +f
 
 echo "matrix: $(wc -l < "$cells" | tr -d ' ') more cells, $jobs at a time, logs in $out" >&2
 script=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 # NUL-separated fields so a command with spaces ("zig cc -target ...") stays one argument
 while IFS="$(printf '\t')" read -r name cmd o s d; do
-  printf '%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$name" "$cmd" "$o" "$s" "$d" "$suites" "$ref"
+  printf '%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$name" "$cmd" "$o" "$s" "$d" "$suites" "${ref:--}"
 done < "$cells" | { [ -s "$cells" ] && xargs -0 -n 7 -P "$jobs" sh "$script" --cell; }
 
 # the table: one row per compiler and level, one column per sanitizer
