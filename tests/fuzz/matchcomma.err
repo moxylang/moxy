@@ -1,1 +1,1 @@
-match is not exhaustive; missing Token::Pair
+error[E0805]: match is not exhaustive; missing Token::Pair

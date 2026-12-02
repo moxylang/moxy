@@ -1,3 +1,3 @@
-this field needs a name
-Node<T> has no field 'children'
-Labeled has no field 'x'
+error[E0328]: this field needs a name
+error[E0523]: Node<T> has no field 'children'
+error[E0523]: Labeled has no field 'x'

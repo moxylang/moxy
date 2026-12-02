@@ -105,6 +105,9 @@ static const DiagCode diag_codes[] = {
     {"E0325", "void can't be optional"},
     {"E0325", "a C array can't be optional; use a list (T[]) instead"},
     {"E0326", "a channel carries values; chan<void> has none"},
+    {"E0327", "field '%s' is declared twice"},
+    {"E0328", "this field needs a name"},
+    {"E0329", "a function cannot return %s"},
     /* E04xx: expressions, optionals and slices */
     {"E0401", "%s: this lambda captures '%s' and cannot become a plain C function pointer"},
     {"E0402", "%s: cannot use a C value of unknown type as %s"},
@@ -144,6 +147,7 @@ static const DiagCode diag_codes[] = {
     {"E0430", "cannot cast %s to %s"},
     {"E0431", "cannot cast to string; use string(value) to format a value"},
     {"E0432", "cannot infer the element type of an empty list"},
+    {"E0432", "cannot infer the element type of a list from %s"},
     {"E0433", "%s(...) needs a Result<T> context"},
     {"E0434", "Ok() of Result<void> takes no value"},
     {"E0434", "Ok(...) needs a value"},
@@ -268,6 +272,7 @@ static const DiagCode diag_codes[] = {
     {"E0646", "'?' in a lambda needs its return type known"},
     {"E0647", "'?' on a Result needs the function to return a Result; %s returns %s"},
     {"E0648", "'?' on an optional needs the function to return an optional; %s returns %s"},
+    {"E0649", "variant '%s' is declared twice"},
     /* E07xx: compile-time reflection */
     {"E0701", "'%s' is not a type reflection can read"},
     {"E0702", "%s is an enum; walk %s.variants instead"},

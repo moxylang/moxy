@@ -1700,6 +1700,79 @@ void main() {
 }
 ```
 
+### E0327
+
+`field '<name>' is declared twice`
+
+Two fields of one struct have the same name, so a read of that name could mean either.
+
+```c
+struct Shape {
+    int kind;
+    double size;
+    int kind;
+}
+void main() {}
+```
+
+Rename or remove one of them:
+
+```c
+struct Shape {
+    int kind;
+    double size;
+}
+void main() {}
+```
+
+### E0328
+
+`this field needs a name`
+
+A field with a type but no name is only allowed for a struct or union defined in place, whose fields are then read as if they were the outer struct's (an anonymous member). A named type there declares nothing C can use.
+
+```c
+struct Point {
+    int x;
+}
+struct Labeled {
+    Point;
+    int label;
+}
+void main() {}
+```
+
+Name the field, or define the struct in place:
+
+```c
+struct Point {
+    int x;
+}
+struct Labeled {
+    Point at;
+    int label;
+}
+void main() {}
+```
+
+### E0329
+
+`a function cannot return a function`, `a function cannot return a C array`
+
+C has no values of function or array type to return. The declarator `int count()()` declares a function that returns a function.
+
+```c
+int count()() { return 0; }
+void main() {}
+```
+
+Return a function pointer, a closure or a list instead:
+
+```c
+int[] firsts() { return [1, 2, 3]; }
+void main() {}
+```
+
 ## Expressions, optionals and slices
 
 ### E0401
@@ -2501,9 +2574,9 @@ void main() {
 
 ### E0432
 
-`cannot infer the element type of an empty list`
+`cannot infer the element type of an empty list`, `cannot infer the element type of a list from <null|a C value of unknown type>`
 
-`[]` has no elements to take a type from, and nothing around it says what the list holds.
+`[]` has no elements to take a type from, and nothing around it says what the list holds. The first element can't give the type either when it is `null` or a C name Moxy knows no type for, such as a macro.
 
 ```c
 void main() {
@@ -5271,6 +5344,31 @@ int? find(int x) { return x > 0 ? x : null; }
 Result<int> mixed(int x) {
     int y = find(x) ?? 0;
     return Ok(y);
+}
+void main() {}
+```
+
+### E0649
+
+`variant '<name>' is declared twice`
+
+Two variants of one enum have the same name, so `Enum::Name` could mean either.
+
+```c
+enum Entry {
+    File(string name),
+    Dir(string name),
+    File(string path),
+}
+void main() {}
+```
+
+Rename or remove one of them:
+
+```c
+enum Entry {
+    File(string name),
+    Dir(string name),
 }
 void main() {}
 ```
