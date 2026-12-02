@@ -305,6 +305,8 @@ Point q = Point{ .x = 0.0, .y = 0.0 };
 
 In generated C, namespaced names become `geo__Point` and `geo__dist2`.
 
+`using geo;` makes geo's names visible as if they were declared where the `using` is. If one of them shares its name with a name declared there, or with a name another `using` brings in, naming it after the `using` is an error that lists the candidates ([E0331](../errors.md#e0331)); write `geo::Point` to say which. Code before the `using`, such as a library included ahead of it, keeps its own names, and so does the standard library wherever it is included; a `static` function or global in another file is never a candidate.
+
 ## Generics
 
 Structs, `ref struct`s, Moxy enums and functions can take type parameters, written in `<...>` after the name:

@@ -192,6 +192,7 @@ static void pass_declare(Node *root) {
             continue;
         }
         vec_push(scope_of(n)->imports, target->members);
+        vec_push(scope_of(n)->import_at, n->loc);
     }
 }
 
@@ -380,6 +381,7 @@ static void reset(void) {
     opt_reset();
     suggest_reset();
     bare_reset();
+    ambig_reset();
     memset(&prog, 0, sizeof(prog));
     global_scope = NULL;
     cur_scope = NULL;

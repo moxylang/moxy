@@ -45,6 +45,12 @@ typedef struct {
     int cap;
 } ScopeList;
 
+typedef struct {
+    Loc *items;
+    int len;
+    int cap;
+} LocList;
+
 struct Scope {
     Scope *parent;
     StrMap names;
@@ -52,6 +58,7 @@ struct Scope {
     int kind;
     char *ns;        /* namespace path for SC_NS/SC_GLOBAL ("" for global) */
     ScopeList imports;
+    LocList import_at; /* where each import's `using` is */
     int tparams;     /* binds a generic's type parameter names */
 };
 
@@ -228,6 +235,8 @@ Sym *scope_declare(Scope *s, Sym *sym);
 Sym *scope_get(Scope *s, const char *name);
 Sym *lookup(const char *name, Loc loc);
 Sym *lookup_quiet(const char *name);
+Sym *lookup_at(const char *name, Loc loc);
+void ambig_reset(void);
 Sym *lookup_tag(const char *name);
 int in_body(void);
 void declare_tag(const char *name, Sym *sym);

@@ -1799,6 +1799,44 @@ bool aborted(int e) { return false; }
 void main() {}
 ```
 
+### E0331
+
+`'<name>' is ambiguous: it could be <candidates>`
+
+`using ns;` makes the namespace's names visible as if they were declared where the `using` is. When one of them has the same name as a name declared there, or as one another `using` brings in, code after the `using` can't tell which is meant, so naming it is an error rather than a silent pick. Code before the `using`, such as a library included ahead of it, keeps its own names, and so does the standard library wherever it is included; a `static` function or global in another file is never a candidate. Each candidate is listed with where it's declared.
+
+```c
+enum Align { Left, Right, Center }
+
+namespace ui {
+    enum Align { Start, Center, End }
+}
+
+using ui;
+
+void main() {
+    ui::Align a = Align::Center;
+    print((int)a);
+}
+```
+
+Name the one you mean with its namespace:
+
+```c
+enum Align { Left, Right, Center }
+
+namespace ui {
+    enum Align { Start, Center, End }
+}
+
+using ui;
+
+void main() {
+    ui::Align a = ui::Align::Center;
+    print((int)a);
+}
+```
+
 ## Expressions, optionals and slices
 
 ### E0401

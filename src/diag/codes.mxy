@@ -109,6 +109,7 @@ static const DiagCode diag_codes[] = {
     {"E0328", "this field needs a name"},
     {"E0329", "a function cannot return %s"},
     {"E0330", "'%s' takes %d parameter%s here but %d in another #if branch"},
+    {"E0331", "'%s' is ambiguous: it could be %s"},
     /* E04xx: expressions, optionals and slices */
     {"E0401", "%s: this lambda captures '%s' and cannot become a plain C function pointer"},
     {"E0402", "%s: cannot use a C value of unknown type as %s"},

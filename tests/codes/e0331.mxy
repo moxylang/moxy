@@ -1,0 +1,14 @@
+// a global enum and one brought in with `using` share a name: Align::Center could be
+// either, so it is an error rather than a silent pick of the global
+enum Align { Left, Right, Center }
+
+namespace ui {
+    enum Align { Start, Center, End }
+}
+
+using ui;
+
+void main() {
+    ui::Align a = Align::Center;
+    print((int)a);
+}

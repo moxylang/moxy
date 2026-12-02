@@ -84,7 +84,7 @@ static Type *check_ident(Node *n, Type *expected) {
         const char *last = n->name;
         for (const char *p = n->name; (p = strstr(p, "::")); p += 2) last = p;
         char *prefix = xstrndup(n->name, (size_t)(last - n->name));
-        Sym *e = lookup_quiet(prefix);
+        Sym *e = lookup_at(prefix, n->loc);
         free(prefix);
         if (e && e->kind == S_TYPE && e->type && type_unqual(e->type)->kind == TY_ENUM)
             return variant_ctor(n, e, last + 2, expected);

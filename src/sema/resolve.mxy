@@ -45,7 +45,7 @@ static Type *resolve_name(TypeRef *tr) {
         if (strcmp(builtins[i].name, tr->name) == 0) return *builtins[i].type;
     if (strcmp(tr->name, "auto") == 0) return ty_unknown;
     if (tr->targs.len) return resolve_generic_ref(tr);
-    Sym *s = lookup_quiet(tr->name);
+    Sym *s = lookup_at(tr->name, tr->loc);
     if (!s && int_alias(tr->name)) return alias_type(int_alias(tr->name));
     if (s && s->kind == S_TYPE && s->generic) {
         Generic *g = s->generic;

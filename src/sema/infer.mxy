@@ -373,7 +373,7 @@ static Node *field_at(Type *s, int idx, int *slot) {
 /* Pair{ .first = 1, .second = "a" }: the arguments come from the field values */
 Type *generic_structlit(Node *n, Type *expected) {
     if (n->tref->targs.len) return NULL;
-    Sym *s = lookup_quiet(n->tref->name);
+    Sym *s = lookup_at(n->tref->name, n->tref->loc);
     if (!s || s->kind != S_TYPE || !s->generic) return NULL;
     Generic *g = s->generic;
     s->used = 1;

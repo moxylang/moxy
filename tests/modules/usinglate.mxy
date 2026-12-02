@@ -1,0 +1,16 @@
+// std/fmt.mxy included after `using ui;`: the standard library's own code keeps its
+// Align, while the program still names ui's with its namespace
+namespace ui {
+    enum Align { Start, Center, End }
+}
+
+using ui;
+
+#include "std/time.mxy"
+
+void main() {
+    ui::Align a = ui::Align::End;
+    assert((int)a == 2);
+    assert(fmt_center("ab", 6) == "  ab  ");
+    assert("ab".pad_end(4, '.') == "ab..");
+}

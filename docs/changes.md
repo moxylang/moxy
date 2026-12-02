@@ -35,6 +35,7 @@ Threads, futures and locks:
 Names:
 
 - Functions and globals named `mxy_*` are error E0304; that prefix belongs to the runtime. 0.3 dropped such globals without a word. Rename them.
+- A name that a `using` brings in and that is also declared where the `using` is, or brought in by a second `using`, is error E0331 in code after the `using`, listing the candidates. 0.3 silently took the global one: with `std/fmt.mxy` included (directly or through `std/time.mxy`) and `using ui;`, `Align::Center` meant fmt's `Align`, and storing it into a `ui::Align` changed its value. Fix: name the one you mean with its namespace (`ui::Align::Center`). `std/fmt.mxy`'s `Align` stays global in 0.4, since `Align::Right` is its documented spelling.
 - C code that reaches into the runtime's object header (`((mxy_obj *)p)->...`) breaks: the header is 16 bytes with different fields. It was never API; use `Drop` for cleanup.
 
 Run-time behavior:
