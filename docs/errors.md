@@ -1773,6 +1773,32 @@ int[] firsts() { return [1, 2, 3]; }
 void main() {}
 ```
 
+### E0330
+
+`'<name>' takes <n> parameters here but <m> in another #if branch`
+
+A function can be defined once in each branch of an `#if`, for different platforms. The branches share one declaration, so the parameter types may differ but their number can't.
+
+```c
+#ifdef _WIN32
+bool aborted(int e) { return e == 1; }
+#else
+bool aborted() { return false; }
+#endif
+void main() {}
+```
+
+Give every branch the same parameters, and ignore the ones a branch doesn't need:
+
+```c
+#ifdef _WIN32
+bool aborted(int e) { return e == 1; }
+#else
+bool aborted(int e) { return false; }
+#endif
+void main() {}
+```
+
 ## Expressions, optionals and slices
 
 ### E0401

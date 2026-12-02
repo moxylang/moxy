@@ -287,6 +287,15 @@ void resolve_signature(Node *fn) {
     }
     Type *ft = type_func(ret, params, fn->op);
     if (s->type && fn->a == NULL) return;
+    /* definitions in #if branches share one symbol, and each is generated with its own
+       parameters against the symbol's type; their types may differ by platform, their
+       number of parameters may not */
+    Type *prev = s->type ? type_unqual(s->type) : NULL;
+    if (prev && prev->kind == TY_FUNC && fn->a && s->decl != fn && prev->params.len != params.len) {
+        diag_error(fn->loc, "'%s' takes %d parameter%s here but %d in another #if branch", fn->name, params.len,
+                   params.len == 1 ? "" : "s", prev->params.len);
+        return;
+    }
     s->type = ft;
     fn->type = ft;
     if (strcmp(fn->name, "main") == 0 && !*fn->ns && fn->a && !(fn->flags & F_METHOD)) {
