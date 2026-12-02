@@ -179,6 +179,7 @@ static const DiagCode diag_codes[] = {
     {"E0454", "cannot slice a value of type %s"},
     {"E0455", "an array of unknown length cannot be a slice"},
     {"E0456", "%s() needs elements that implement %s; %s does not"},
+    {"E0457", "cannot infer the return type of this lambda from a C value of unknown type"},
     /* E05xx: calls and methods */
     {"E0501", "%s::%s carries %d value%s; pass them in parentheses"},
     {"E0502", "%s::%s takes %d value%s, got %d"},

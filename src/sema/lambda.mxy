@@ -74,6 +74,11 @@ Type *check_lambda(Node *n, Type *expected) {
         check_block_list(&n->a->list);
         if (!ctx->ret) ctx->ret = ty_void;
     }
+    /* the lambda becomes a C function, which needs a return type C can spell */
+    if (ctx->infer_ret && type_unqual(ctx->ret)->kind == TY_UNKNOWN) {
+        diag_error(n->loc, "cannot infer the return type of this lambda from a C value of unknown type");
+        diag_hint("give it a function type, as in fn(int) -> int f = (int x) => ...;");
+    }
     stmt_swap(outer_stmt);
     gate_flush();
     scope_pop();

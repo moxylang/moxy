@@ -784,11 +784,10 @@ static Type *check_inner(Node **slot, Type *expected) {
         Type *t = check_expr(&n->a, NULL);
         Type *u = type_unqual(t);
         if (u->kind != TY_FUTURE) {
-            if (!type_is_unknownish(u)) {
-                char *s = type_str(t);
-                diag_error(n->loc, "await needs a Future, found %s", s);
-                free(s);
-            }
+            /* a C value of unknown type is not a Future either: there is nothing to wait on */
+            char *s = type_is_unknownish(u) ? xstrdup("a C value of unknown type") : type_str(t);
+            diag_error(n->loc, "await needs a Future, found %s", s);
+            free(s);
             return ty_unknown;
         }
         prog.threads = 1;

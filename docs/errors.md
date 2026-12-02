@@ -3206,6 +3206,29 @@ void main() {
 }
 ```
 
+### E0457
+
+`cannot infer the return type of this lambda from a C value of unknown type`
+
+A lambda becomes a C function, which needs a return type. With nothing around it saying what the lambda returns, the type comes from its result, and a C name Moxy knows no type for, such as a macro, doesn't give one.
+
+```c
+#define BASE 10
+void main() {
+    auto add = (int x) => x + BASE;
+}
+```
+
+Give the lambda a function type:
+
+```c
+#define BASE 10
+void main() {
+    fn(int) -> int add = (int x) => x + BASE;
+    print(add(1));
+}
+```
+
 ## Calls and methods
 
 ### E0501
