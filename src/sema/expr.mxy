@@ -97,6 +97,10 @@ static Type *check_ident(Node *n, Type *expected) {
 }
 
 static Type *check_unary(Node *n) {
+    if (n->op == P_BANG) {
+        check_cond(&n->a);
+        return ty_bool;
+    }
     Type *t = n->op == P_AMP ? check_raw(&n->a, NULL) : check_expr(&n->a, NULL);
     Type *u = type_unqual(t);
     if (u->kind == TY_OPT && n->op != P_AMP && n->op != P_BANG) {
@@ -118,9 +122,6 @@ static Type *check_unary(Node *n) {
     case P_TILDE:
         if (!type_is_integer(u) && !type_is_unknownish(u)) diag_error(n->loc, "'~' needs an integer");
         return type_is_integer(u) && type_rank(u) < 4 ? ty_int : t;
-    case P_BANG:
-        check_cond(&n->a);
-        return ty_bool;
     case P_STAR:
         if (u->kind == TY_PTR || u->kind == TY_ARRAY) return u->base;
         if (type_is_unknownish(u)) return ty_unknown;

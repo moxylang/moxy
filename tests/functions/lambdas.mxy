@@ -6,6 +6,10 @@ int apply2(int x, int y, int fn(int, int)) {
     return fn(x, y);
 }
 
+bool enabled(fn() -> bool predicate) {
+    return predicate();
+}
+
 void main() {
     // expression lambda
     int a = apply(5, (int x) => x * 2);
@@ -25,4 +29,9 @@ void main() {
     // two-arg lambda
     int d = apply2(3, 4, (int a, int b) => a + b);
     assert(d == 7);
+
+    // each logical operand contributes its lambda definition once
+    assert(!enabled(() => a == 0));
+    assert(enabled(() => a == 10) && enabled(() => d == 7));
+    assert(enabled(() => a == 0) || enabled(() => d == 7));
 }
