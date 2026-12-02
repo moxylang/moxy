@@ -1,0 +1,8 @@
+warning[W0208]: unreachable match arm: the arms above already match every value it does
+unreachable.mxy:8:9
+unreachable.mxy:17:9
+unreachable.mxy:23:9
+unreachable.mxy:25:9
+unreachable.mxy:29:9
+unreachable.mxy:36:9
+remove it, or move it above the arm that covers it

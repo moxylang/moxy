@@ -268,7 +268,7 @@ build:
   includes:
     - "src"
   sources:
-    - "src/native.c"          # extra C files to compile in
+    - "src/native.c"          # extra native sources (.c, or .m with an Objective-C compiler)
 
 dependencies:
   geom:

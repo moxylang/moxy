@@ -262,6 +262,8 @@ Shape s = Shape::Rect(2.0, 3.0);
 
 An enum with an `=` value or a trailing `;` is a plain C enum, and its constants are global: `enum Mode { READ = 1, WRITE = 2 };`.
 
+A Moxy enum's variants are named through the enum (`Color::Red`). Naming one bare (`Red`), which 0.3 allowed for enums without payloads, is warning W0209 in 0.4 and an error from 0.5.
+
 ### Type inference with `auto`
 
 `auto x = expression;` gives `x` the expression's type, as in C23: `auto names = ["a", "b"];` declares a `string[]`.
@@ -811,7 +813,7 @@ match n {
 
 Matching an enum, `Result`, optional, `bool` or struct must cover every value, or include `_ =>`; anything else (numbers, chars, strings) must include `_ =>`. A missing case is a compile error that names it (`missing Some(Err(_))`). A guarded arm never counts as covering its pattern, since its guard may fail.
 
-An arm that can never run, because earlier unguarded arms already match everything it would, is a compile error, as is an alternative that earlier patterns already cover.
+An arm that can never run, because earlier unguarded arms already match everything it would, is a warning (W0208), and no code is generated for it. An alternative that earlier patterns already cover is a compile error.
 
 ## Optionals
 
@@ -856,12 +858,16 @@ Narrowing ends at any assignment to the variable, except `x += ...`, `x++` and t
 
 ### Weak fields
 
-Reading a `weak` field gives an optional, whether or not the field is declared with `?`: a weak reference is null once its object is gone. `n.parent.name` is an error; write `n.parent!.name`, `n.parent?.name`, or copy it to a local and check it. A local copy is a strong reference, so the object stays alive while it's in use:
+Reading a `weak` field gives an optional, whether or not the field is declared with `?`: a weak reference is null once its object is gone. Write `n.parent!.name`, `n.parent?.name`, or copy it to a local and check it. A local copy is a strong reference, so the object stays alive while it's in use:
 
 ```c
 Node? p = n.parent;
 if (p != null) { print(p.name); }
 ```
+
+A null check on the field itself doesn't narrow it: `n.parent != null && n.parent.name == "x"` reads the field twice, and a call in between (or the last other reference going away) can leave the second read null. Only a local is narrowed.
+
+`n.parent.name` on a field declared `weak Node` (without `?`) is warning W0207 in 0.4, so code from 0.3, where the read gave a `Node`, keeps compiling; the access is checked like `n.parent!.name` and panics with its location when the object is gone. It becomes an error in 0.5. On a field declared `weak Node?`, and on any other optional, it is error E0530.
 
 ### Cycle collection
 

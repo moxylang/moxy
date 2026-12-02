@@ -1,0 +1,4 @@
+error[E0530]: Node? may be null; it has no 'v'
+fieldopt.mxy:7:18
+fieldopt.mxy:8:16
+fieldopt.mxy:9:12

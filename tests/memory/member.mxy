@@ -1,0 +1,12 @@
+struct MemberValue {
+    string label;
+}
+
+ref struct MemberOwner {
+    MemberValue value;
+}
+
+void main() {
+    MemberOwner owner = MemberOwner{ .value = MemberValue{ .label = "member" } };
+    assert(string(owner).contains("member"));
+}
