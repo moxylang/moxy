@@ -1,0 +1,8 @@
+struct P { int x; }
+
+void main() {
+    int n = 3;
+    n(1);
+    P p = P{ 1 };
+    p.x();
+}

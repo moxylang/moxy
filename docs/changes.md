@@ -100,6 +100,9 @@
 
 ### Tooling
 
+- Every diagnostic has a stable code, printed as `error[E0805]: ...` or `warning[W0101]: ...`, grouped by phase and never reused. `moxy explain <code>` prints its entry from docs/errors.md (what it means, a program that gets it, the fix); `moxy explain --list` lists them all. Each of the 317 codes has a docs entry whose examples are compiled by `make test`, and at least one test; `scripts/diagcheck.mxy` fails the build when a diagnostic is added without a code, a docs entry or a test. The language server reports the code and links to its entry.
+- A crash inside the compiler is an internal compiler error (exit 70) naming the location being compiled and asking for a bug report, instead of a `panic:` that pointed into the compiler's own source. Code nested too deeply for the compiler's stack is error E0003 instead of a crash.
+- Fixed: `?` in a global's initializer crashed the compiler; it is error E0644. An error found while generating C (gates nested more than 64 deep, E0901) was printed but the build still succeeded.
 - A test block that exits with status 77 fails like any other non-zero exit; it used to be reported as left out by `#if`. The runner now asks the test binary which blocks a false `#if` left out (`--moxy-test-left-out`) before running any.
 - `moxy test` on a directory treats a file another file in the run includes as a part of it: it is built through its includer instead of on its own, so `moxy test std` passes (the net and http parts don't compile alone) and `make test` runs it without `--filter "(doc)"`.
 - Tests in source: `test "name" { ... }` blocks at file scope, run by `moxy test` one process per block (a failed assert, panic, crash or leak fails only that block, reported by name with its message and location), and left out of `build`, `run` and `emit`. `test` stays an ordinary identifier everywhere else.

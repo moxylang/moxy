@@ -1,0 +1,1 @@
+error[E0221]: only a receive binds a value: v = c.recv()

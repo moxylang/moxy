@@ -1,0 +1,2 @@
+error[E0316]: cannot store a void value
+error[E0316]: variables cannot have type void

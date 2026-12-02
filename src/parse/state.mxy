@@ -38,10 +38,8 @@ int accept(TokKind kind) {
 _Noreturn void fail(Loc loc, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    char *msg = xvfmt(fmt, ap);
+    diag_verror(loc, fmt, ap);
     va_end(ap);
-    diag_error(loc, "%s", msg);
-    free(msg);
     diag_bail();
 }
 

@@ -1,0 +1,7 @@
+void hello() {}
+
+void main() {
+    print(hello());
+    string s = string(hello());
+    string t = "got \(hello())";
+}

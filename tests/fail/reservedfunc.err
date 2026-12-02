@@ -1,3 +1,3 @@
-function 'mxy_twice': names starting with mxy_ are reserved
-function 'mxy_hidden': names starting with mxy_ are reserved
-function 'mxy_box::inner': names starting with mxy_ are reserved
+error[E0304]: function 'mxy_twice': names starting with mxy_ are reserved
+error[E0304]: function 'mxy_hidden': names starting with mxy_ are reserved
+error[E0304]: function 'mxy_box::inner': names starting with mxy_ are reserved

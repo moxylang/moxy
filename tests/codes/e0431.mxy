@@ -1,0 +1,4 @@
+void main() {
+    int n = 42;
+    string s = (string)n;
+}

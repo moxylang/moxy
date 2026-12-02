@@ -1,4 +1,4 @@
-Point has no field 'z'
-field 'x' is named twice in this pattern
-pattern 'Size' cannot match a value of type Point
-a pattern cannot read the weak field 'parent'
+error[E0523]: Point has no field 'z'
+error[E0823]: field 'x' is named twice in this pattern
+error[E0818]: pattern 'Size' cannot match a value of type Point
+error[E0822]: a pattern cannot read the weak field 'parent'

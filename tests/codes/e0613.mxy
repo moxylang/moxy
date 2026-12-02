@@ -1,0 +1,4 @@
+struct Box<T> { T value; }
+void main() {
+    Box<void> b;
+}

@@ -1,1 +1,1 @@
-a select arm is c.recv(), v = c.recv(), c.send(value), timeout(ms) or default
+error[E0220]: a select arm is c.recv(), v = c.recv(), c.send(value), timeout(ms) or default

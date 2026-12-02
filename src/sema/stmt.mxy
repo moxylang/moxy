@@ -299,6 +299,7 @@ Node *stmt_swap(Node *n) {
 static void check_stmt_in(Node *n);
 
 void check_stmt(Node *n) {
+    diag_at(n->loc);
     Node *saved = stmt_now;
     stmt_now = n->kind == N_LAMBDA ? NULL : n;
     int reads = unlocked_reads_mark();

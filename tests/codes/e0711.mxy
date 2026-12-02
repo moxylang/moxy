@@ -1,0 +1,3 @@
+void main() {
+    static if (1 == int) { print(1); }
+}

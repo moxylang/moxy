@@ -1,0 +1,2 @@
+error[E0509]: n is not callable (type int)
+error[E0509]: field 'x' is not a function

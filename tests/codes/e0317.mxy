@@ -1,0 +1,7 @@
+namespace geo {
+    struct Point { int x; int y; }
+}
+
+void main() {
+    geom::Point p;
+}

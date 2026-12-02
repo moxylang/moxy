@@ -1,10 +1,10 @@
-P does not implement Shape
+error[E0607]: initializer: P does not implement Shape
 a dyn Shape needs an impl Shape for P
-interface Same can't be used with dyn: method 'same' takes Self
-interface Maker can't be used with dyn: method 'make' returns Self
-dyn Conv: generic interfaces can't be used with dyn yet
-dyn Drop has no methods to call
-a dyn Shape always holds a value; it can't be null
-'==' is not defined between dyn Shape and dyn Shape
-dyn Shape has no method 'perimeter'
-int does not implement Shape
+error[E0627]: interface Same can't be used with dyn: method 'same' takes Self
+error[E0627]: interface Maker can't be used with dyn: method 'make' returns Self
+error[E0624]: dyn Conv: generic interfaces can't be used with dyn yet
+error[E0625]: dyn Drop has no methods to call
+error[E0605]: initializer: a dyn Shape always holds a value; it can't be null
+error[E0417]: '==' is not defined between dyn Shape and dyn Shape
+error[E0513]: dyn Shape has no method 'perimeter'
+error[E0607]: initializer: int does not implement Shape

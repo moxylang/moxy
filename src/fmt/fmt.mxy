@@ -74,7 +74,12 @@ static FTokVec scan(const char *src) {
             p += 2;
             while (*p && !(p[0] == '*' && p[1] == '/')) p++;
             if (*p) p += 2;
-            push(&out, F_BCOMMENT, s, (size_t)(p - s), sp, nl);
+            /* an unterminated comment runs to the end of the file; without its trailing
+               blank lines, or each run would add another final newline */
+            size_t n = (size_t)(p - s);
+            if (!*p)
+                while (n > 2 && (s[n - 1] == '\n' || s[n - 1] == '\r' || s[n - 1] == ' ' || s[n - 1] == '\t')) n--;
+            push(&out, F_BCOMMENT, s, n, sp, nl);
         } else if (*p == '"' || *p == '\'') {
             char q = *p++;
             int depth = 0;

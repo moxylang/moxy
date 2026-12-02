@@ -1,0 +1,6 @@
+async int work() { return 1; }
+
+void main() {
+    Future<int> f = work();
+    Result<int> r = await f.result(1);
+}

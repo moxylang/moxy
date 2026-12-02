@@ -1,0 +1,1 @@
+error[E0720]: division by zero in a static if condition

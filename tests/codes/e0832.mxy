@@ -1,0 +1,16 @@
+int run() {
+    defer {
+        return 1;
+    }
+    for i in 0..3 {
+        defer {
+            if (i == 1) break;
+            if (i == 2) continue;
+        }
+    }
+    return 0;
+}
+
+void main() {
+    print(run());
+}

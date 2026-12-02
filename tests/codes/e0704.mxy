@@ -1,0 +1,5 @@
+struct Opaque;
+
+void main() {
+    static for f in Opaque.fields { print(f.name); }
+}

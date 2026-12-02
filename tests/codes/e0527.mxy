@@ -1,0 +1,6 @@
+void show(int x) { print(x); }
+
+void main() {
+    int[] xs = [1, 2, 3];
+    xs.map((int x) => show(x));
+}

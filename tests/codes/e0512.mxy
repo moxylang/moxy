@@ -1,0 +1,7 @@
+namespace geo {
+    int area(int w, int h) { return w * h; }
+}
+
+void main() {
+    int a = geo::volume(2, 3);
+}

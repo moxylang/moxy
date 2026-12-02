@@ -1,0 +1,5 @@
+Result<int, void> parse(string s) {
+    return Ok(1);
+}
+
+void main() {}

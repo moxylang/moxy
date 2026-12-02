@@ -1,4 +1,4 @@
-cannot infer type parameter T of make
-cannot infer type parameter T of Option::None
-cannot infer type parameter B of Pair in this literal
-conflicting types for T in both: int and string
+error[E0639]: cannot infer type parameter T of make
+error[E0639]: cannot infer type parameter T of Option::None
+error[E0639]: cannot infer type parameter B of Pair in this literal
+error[E0638]: conflicting types for T in both: int and string

@@ -1,0 +1,9 @@
+ref struct Node { int v; }
+
+Node? find(Node[] xs) { return null; }
+
+void main() {
+    Node[] nodes = [Node{ .v = 1 }];
+    nodes.push(find(nodes));
+    print(nodes.len);
+}

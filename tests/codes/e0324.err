@@ -1,0 +1,1 @@
+error[E0324]: a Result's error type can't be void

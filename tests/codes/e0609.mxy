@@ -1,0 +1,2 @@
+union Cell<T> { T value; int raw; }
+void main() {}

@@ -1,0 +1,5 @@
+Result<int> twice(int x) {
+    int y = x?;
+    return Ok(y * 2);
+}
+void main() {}

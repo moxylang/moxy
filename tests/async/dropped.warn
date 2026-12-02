@@ -1,1 +1,1 @@
-this Future is dropped at once, which cancels the call
+warning[W0201]: this Future is dropped at once, which cancels the call

@@ -1,10 +1,10 @@
-initializer: expected int, found int?, which may be null
-'+' is not defined on int?
+error[E0447]: initializer: expected int, found int?, which may be null
+error[E0412]: '+' is not defined on int?
 'd' may be null: check it with if (d != null), or use ?., ?? or !
-Node? may be null; it has no 'name'
+error[E0530]: Node? may be null; it has no 'name'
 'n' may be null: check it with if (n != null)
-cannot index a value of type string[]?
-an optional int? cannot be used as a condition
-'++' is not defined on int?
-'+=' is not defined between int? and int
+error[E0429]: cannot index a value of type string[]?
+error[E0405]: an optional int? cannot be used as a condition
+error[E0412]: '++' is not defined on int?
+error[E0417]: '+=' is not defined between int? and int
 'e' may be null

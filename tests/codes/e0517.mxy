@@ -1,0 +1,14 @@
+struct Version { int major; int minor; }
+
+impl Into<string> for Version {
+    string into() { return "\(self.major).\(self.minor)"; }
+}
+
+impl Into<int> for Version {
+    int into() { return self.major * 100 + self.minor; }
+}
+
+void main() {
+    Version v = Version{ 1, 2 };
+    print(v.into());
+}

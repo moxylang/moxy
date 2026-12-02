@@ -1,0 +1,5 @@
+int twice(int x) { return x * 2; }
+
+void main() {
+    int y = 3 |> 4;
+}

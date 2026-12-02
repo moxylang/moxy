@@ -1,0 +1,6 @@
+actor Counter {
+    int n;
+#ifdef DEBUG
+    void dump() { print(self.n); }
+#endif
+}

@@ -1,0 +1,5 @@
+void? log(string s) {
+    print(s);
+}
+
+void main() {}

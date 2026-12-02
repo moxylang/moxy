@@ -1,1 +1,1 @@
-cannot add a number to a string
+error[E0418]: cannot add a number to a string

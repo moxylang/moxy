@@ -1,0 +1,5 @@
+int[] make() { return [1, 2]; }
+
+void main() {
+    make().push(3);
+}

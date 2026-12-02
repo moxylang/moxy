@@ -1,0 +1,5 @@
+enum Color { Red, Green }
+
+void main() {
+    static for c in Color.variants { print(c.offset); }
+}

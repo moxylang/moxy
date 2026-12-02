@@ -1,0 +1,1 @@
+error[E0837]: switch needs an integer, found string

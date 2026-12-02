@@ -1,0 +1,8 @@
+ref struct Value;
+
+union Value {
+    int i;
+    double d;
+};
+
+void main() {}

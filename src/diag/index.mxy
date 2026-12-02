@@ -12,7 +12,9 @@ int diag_add_file(const char *path, const char *display, char *text);
 const SrcFile *diag_file(int id);
 int diag_file_count(void);
 
+/* fmt is the message template: its stable code comes from codes.mxy */
 void diag_error(Loc loc, const char *fmt, ...);
+void diag_verror(Loc loc, const char *fmt, va_list ap);
 void diag_warn(Loc loc, const char *fmt, ...);
 void diag_note(Loc loc, const char *fmt, ...);
 void diag_hint(const char *fmt, ...);
@@ -27,4 +29,18 @@ void diag_set_recover(jmp_buf *jb);
 _Noreturn void diag_bail(void);
 void diag_check(void);
 
+/* the code registered for a message template, or NULL (codes.mxy) */
+const char *diag_code_of(const char *fmt);
+
+/* internal compiler errors (ice.mxy). diag_ice_arm installs the crash handlers once;
+   while diag_busy(1) is in force, a crash or a panic is reported as an internal
+   compiler error at the last location diag_at recorded, instead of a bare signal */
+void diag_ice_arm(void);
+void diag_busy(int on);
+extern Loc diag_here;
+#define diag_at(loc) (diag_here = (loc))
+_Noreturn void diag_ice(const char *what);
+
+#include "codes.mxy"
 #include "diag.mxy"
+#include "ice.mxy"

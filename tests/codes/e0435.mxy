@@ -1,0 +1,5 @@
+typedef int Num;
+
+void main() {
+    auto n = Num{ 1 };
+}

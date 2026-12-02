@@ -1,6 +1,6 @@
-method 'get' is defined twice
-P already has a method 'twice'
-P already implements Named
-P already has a method 'name'
-interface Twice declares 'f' twice
-'Eq' is a standard interface; pick another name
+error[E0635]: method 'get' is defined twice
+error[E0637]: P already has a method 'twice'
+error[E0636]: P already implements Named
+error[E0637]: P already has a method 'name'
+error[E0618]: interface Twice declares 'f' twice
+error[E0616]: 'Eq' is a standard interface; pick another name

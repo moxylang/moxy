@@ -1,0 +1,1 @@
+warning[W0203]: 'main' uses goto together with managed values or defer; goto skips automatic cleanup

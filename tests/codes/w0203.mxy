@@ -1,0 +1,7 @@
+void main() {
+    string s = "x";
+    if (s.len() > 0) goto done;
+    print(s);
+    done:
+    return;
+}

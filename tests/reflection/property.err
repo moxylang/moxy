@@ -1,2 +1,2 @@
-a type has no compile-time property 'size'
-a field has no compile-time property 'offset'
+error[E0707]: a type has no compile-time property 'size'
+error[E0710]: a field has no compile-time property 'offset'

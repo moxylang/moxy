@@ -1,0 +1,1 @@
+error[E0603]: 'area' must take self, as interface Shape declares it

@@ -1,0 +1,3 @@
+error[E0814]: Ok binds one value
+error[E0814]: Err binds one error
+error[E0814]: patterns for a Result are Ok(value), Err(error) and _
