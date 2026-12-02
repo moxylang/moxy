@@ -1,0 +1,7 @@
+// a ref struct that is declared but never made leaves its type descriptor unused
+ref struct Node { int v; }
+ref struct Leaf { Node? up; }
+
+void show(Node n) { print(n.v); }
+
+void main() { print("ok"); }

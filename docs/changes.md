@@ -177,6 +177,7 @@ Run-time behavior:
 - LLDB formatters and GDB pretty-printers in `tools/debug` for strings, lists, maps, `Result`, enums and `ref struct` objects.
 - `bench/`: benchmarks with C baselines, `make bench`, and a regression check in CI.
 - Browser playground (`make playground`): the compiler built to WebAssembly, showing the generated C and diagnostics as you type.
+- Fewer C compiler warnings in generated C under `-Wall -Wextra`: static closure objects and, with `--cycles`, type descriptors give every field; an unused type descriptor is marked unused; `assert` compares against a literal or `sizeof` as written instead of through an `int` temporary; a lambda parameter its body ignores is marked `(void)`. `tests/cwarn` checks generated C with `-Werror` in CI.
 
 ### Documentation
 
