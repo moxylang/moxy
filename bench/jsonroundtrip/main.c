@@ -1,5 +1,6 @@
 /* JSON round trip: build a document, serialize it, parse it back, serialize again, compare.
    Minimal JSON: no whitespace, no string escapes, integer numbers only. */
+#define _POSIX_C_SOURCE 200809L  /* strndup and strdup under -std=c11 on glibc */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

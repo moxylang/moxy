@@ -2,6 +2,7 @@
    Minimal JSON: no whitespace, no string escapes, integer numbers only.
    main.c with a bump arena per round: what a round allocates is reset at once instead
    of freed piece by piece. The ceiling for gate.mxy. */
+#define _POSIX_C_SOURCE 200809L  /* strndup and strdup under -std=c11 on glibc */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
