@@ -1,0 +1,18 @@
+// lists, maps and slices of C enums: the per-element helpers are named from
+// "enum Mode", which has to become one word
+namespace ui {
+    enum Look { Light, Dark, };
+}
+enum Mode { A = 1, B = 2 };
+struct Rec { ui::Look[] seen; Mode[] modes; }
+
+void main() {
+    ui::Look[] xs = [];
+    xs.push(ui::Dark);
+    Mode[] ms = [A, B];
+    ms.push(A);
+    Rec r = Rec{ .seen = xs, .modes = ms };
+    map[string, Mode] byname = { "a": A };
+    Mode[..] tail = ms[1..];
+    print(xs.len, (int)xs[0], r.seen.len, ms.contains(B), ms.index_of(B), (int)byname["a"], tail.len, (int)ms.pop());
+}
