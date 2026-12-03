@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <string.h>
 
 #include "diag/index.mxy"
@@ -33,6 +34,30 @@ static Type *func_of(Type *t) {
     if (t->kind == TY_FUNC) return t;
     if (t->kind == TY_PTR && type_unqual(t->base)->kind == TY_FUNC) return type_unqual(t->base);
     return NULL;
+}
+
+/* a literal 0: what C converts to a null pointer */
+static int null_constant(Node *n) {
+    return n->kind == N_INT && n->text && strtoll(n->text, NULL, 0) == 0;
+}
+
+/* a pointer to a function converts to one of another signature only by a cast; a
+   signature with a C type Moxy can't see is left to C */
+static int opaque(Type *t) { return !t || (type_is_unknownish(t) && !named_int(type_unqual(t))); }
+
+static int fn_pointer_fits(Node *n, Type *t, Type *f, const char *what) {
+    Type *tf = func_of(t), *ff = func_of(f);
+    if (!tf || !ff || sig_match(tf, ff) || tf->variadic != ff->variadic) return 1;
+    if (opaque(tf->base) || opaque(ff->base)) return 1;
+    for (int i = 0; i < tf->params.len; i++)
+        if (opaque(tf->params.items[i])) return 1;
+    for (int i = 0; i < ff->params.len; i++)
+        if (opaque(ff->params.items[i])) return 1;
+    char *ts = type_str(t), *fs = type_str(f);
+    diag_error(n->loc, "%s: expected %s, found %s", what, ts, fs);
+    free(ts);
+    free(fs);
+    return 0;
 }
 
 int coerce(Node **slot, Type *to, const char *what) {
@@ -96,10 +121,19 @@ int coerce(Node **slot, Type *to, const char *what) {
             return 1;
         }
         if (f->kind == TY_STRUCT && f->is_ref && tb->kind == TY_VOID) return 1;
-        if (type_is_ptrlike(f) || type_is_integer(f) || type_is_unknownish(f)) return 1;
+        if (type_is_unknownish(f)) return 1;
+        /* C takes an integer for a pointer only as the null pointer constant 0 */
+        if (type_is_integer(f) && null_constant(n)) return 1;
+        if (type_is_ptrlike(f)) return fn_pointer_fits(n, t, f, what);
         break;
     }
     case TY_NAMED:
+        /* a <stdint.h> integer takes what an integer takes */
+        if (named_int(t)) {
+            if (type_is_arith(f) || type_is_unknownish(f)) return 1;
+            if (type_is_ptrlike(f) && f->kind != TY_FUNC) return 1;
+            break;
+        }
         if (!type_is_managed(f) || f->kind == TY_STRING) return 1;
         break;
     case TY_CENUM:
@@ -244,8 +278,10 @@ Type *check_cond(Node **slot) {
         free(s);
     } else if (u->kind == TY_PARAM) {
         diag_error((*slot)->loc, "a value of type parameter %s cannot be used as a condition", u->name);
-    } else if (u->kind == TY_DYN) {
+    } else if (u->kind == TY_DYN || (u->kind == TY_ENUM && !u->simple)) {
+        /* an enum with payloads is a struct in C */
         diag_error((*slot)->loc, "a %s value cannot be used as a condition", u->name);
+        if (u->kind == TY_ENUM) diag_hint("match on it");
     }
     return t;
 }

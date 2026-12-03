@@ -71,6 +71,9 @@ static void directive_region(Node *n) {
     }
 }
 
+/* the scope of the for-in whose body is being checked, holding its variables */
+static Scope *forin_head;
+
 static void local_var(Node *n) {
     Type *t;
     Type *init = NULL;
@@ -88,6 +91,14 @@ static void local_var(Node *n) {
         n->type = t;
         report_inferred(n, t);
     } else {
+        /* `k g;` with a local k: C reads an expression, not a declaration */
+        TypeRef *base = n->tref;
+        while (base && (base->kind == TR_PTR || base->kind == TR_ARRAY) && base->inner) base = base->inner;
+        Sym *v = base && base->kind == TR_NAME && !strstr(base->name, "::") ? lookup(base->name, base->loc) : NULL;
+        if (v && (v->kind == S_VAR || v->kind == S_CONST) && !lookup_tag(base->name)) {
+            diag_error(base->loc, "'%s' is a variable, not a type", base->name);
+            base->resolved = ty_unknown;
+        }
         t = resolve_type(n->tref);
         if (n->a) {
             init = type_unqual(check_init(&n->a, t));
@@ -118,12 +129,28 @@ static void local_var(Node *n) {
     Sym *o = scope_get(cur_scope, n->name);
     if (o && (o->param || o->region == pp_region) && !((n->flags & F_EXTERN) && o->decl && (o->decl->flags & F_EXTERN)))
         diag_error(n->loc, "'%s' is already declared", n->name);
+    /* a for-in's variables are declared in the C block of its body */
+    else if (!o && forin_head && cur_scope->parent == forin_head && scope_get(forin_head, n->name))
+        diag_error(n->loc, "'%s' is already declared", n->name);
     Sym *s = sym_new(S_VAR, n->name, n->loc);
     s->region = pp_region;
     s->type = t;
     s->decl = n;
     s->owner = cur_fn;
     n->sym = s;
+    /* the same local in another #if branch is one C variable with one release: it
+       needs one type when managed, and neither declaration's last use may move it,
+       since the other branch's code doesn't */
+    if (o && o->kind == S_VAR && !o->param && o->region != pp_region && o->owner == cur_fn) {
+        if (!type_eq(o->type, t) && (type_is_managed(o->type) || type_is_managed(t))) {
+            char *os = type_str(o->type);
+            diag_error(n->loc, "'%s' is already declared", n->name);
+            diag_hint("another #if branch declares it as %s; a local holding a managed value has one type in every branch", os);
+            free(os);
+        }
+        o->addr_taken = 1;
+        s->addr_taken = 1;
+    }
     scope_declare(cur_scope, s);
     if (!n->a && !(n->flags & F_EXTERN)) null_by_default(n->loc, n->name, t, n->tref, n->loc);
     /* Node? n = make(); starts out non-null */
@@ -251,7 +278,10 @@ static void check_forin(Node *n) {
     cur_fn->loops++;
     narrow_kill_assigned(n->d);
     int mark = narrow_mark();
+    Scope *saved = forin_head;
+    forin_head = cur_scope;
     check_stmt(n->d);
+    forin_head = saved;
     narrow_reset(mark);
     cur_fn->loops--;
     pop_checked();

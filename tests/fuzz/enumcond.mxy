@@ -1,0 +1,12 @@
+// an enum with payloads, a struct in C, used as a condition reached C (found by
+// the fuzz oracle)
+enum Shape { Circle(double r), Dot }
+
+bool round(Shape s) { return true; }
+
+void main() {
+    assert(Shape::Dot);
+    if (round(Shape::Dot) && Shape::Circle(1.0)) {
+        print("yes");
+    }
+}

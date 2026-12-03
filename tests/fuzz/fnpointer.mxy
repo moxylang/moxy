@@ -1,0 +1,9 @@
+// arithmetic on a pointer to a function reached C (found by the fuzz oracle); a
+// function's name in arithmetic was already E0417
+int one() { return 1; }
+
+void main() {
+    auto f = one;
+    long x = f + 1;
+    print(x);
+}

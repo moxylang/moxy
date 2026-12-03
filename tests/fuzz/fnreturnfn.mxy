@@ -1,0 +1,6 @@
+// a typedef of a function returning a function reached C (found by the fuzz
+// oracle); returning a pointer to one is fine
+typedef int pick(int)(int);
+typedef int(*picker(int))(int);
+
+void main() {}

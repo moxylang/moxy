@@ -1,0 +1,7 @@
+// a local variable's name where a declaration's type goes (`k g;`) reached C as
+// an expression (found by the fuzz oracle)
+void main() {
+    int k = 1;
+    k g;
+    print(k);
+}

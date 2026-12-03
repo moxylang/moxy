@@ -1,0 +1,1 @@
+error[E0417]: '+' is not defined between function() -> int* and int

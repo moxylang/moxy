@@ -1,0 +1,9 @@
+// await with nothing after it was read as a C name (found by the fuzz oracle)
+async int load() { return 1; }
+
+async int twice() {
+    int n = await;
+    return n;
+}
+
+void main() {}

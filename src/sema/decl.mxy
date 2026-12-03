@@ -60,6 +60,7 @@ static void declare_func(Node *fn) {
     if (!sema_runtime && (fn->a || !(fn->flags & F_EXTERN)) && str_starts(nested ? fn->ns : fn->name, "mxy_"))
         diag_error(fn->loc, "function '%s%s%s': names starting with mxy_ are reserved", nested ? fn->ns : "",
                    nested ? "::" : "", fn->name);
+    if (fn->a && !(fn->flags & F_METHOD)) check_libc_name(fn, "function");
     vec_push(prog.funcs, fn);
     if (existing && existing->kind == S_FUNC) {
         if (fn->a) {
@@ -104,6 +105,7 @@ static void declare_global(Node *v) {
     if (!sema_runtime && (v->a || !(v->flags & F_EXTERN)) && str_starts(nested ? v->ns : v->name, "mxy_"))
         diag_error(v->loc, "global '%s%s%s': names starting with mxy_ are reserved", nested ? v->ns : "",
                    nested ? "::" : "", v->name);
+    if (!(v->flags & F_EXTERN)) check_libc_name(v, "global");
     vec_push(prog.globals, v);
     if (existing && existing->kind == S_VAR) {
         if (alt_branch(existing->decl, v)) {
@@ -152,6 +154,13 @@ static void declare_typedef(Node *td) {
     }
     if (existing && existing->kind != S_TYPE) {
         diag_error(td->loc, "'%s' is already declared", td->name);
+        return;
+    }
+    /* `typedef enum Look Look;` after `enum Look { ... }`: C has no enum Look tag, the
+       Moxy enum is a typedef of its own */
+    if (existing && existing->decl && existing->decl->kind == N_ENUM) {
+        diag_error(td->loc, "'%s' is already declared", td->name);
+        diag_hint("a Moxy enum is a type by its name already; remove the typedef");
         return;
     }
     Sym *sym = existing ? existing : sym_new(S_TYPE, td->name, td->loc);
@@ -332,7 +341,12 @@ void resolve_signature(Node *fn) {
             Type *p = type_unqual(params.items[0]);
             ok = p->kind == TY_LIST && type_unqual(p->base)->kind == TY_STRING;
         }
-        if (params.len == 2) ok = type_is_integer(params.items[0]);
+        if (params.len == 2) {
+            /* the entry point passes C's argv, a char ** */
+            Type *v = type_unqual(params.items[1]);
+            Type *vs = v->kind == TY_PTR ? type_unqual(v->base) : NULL;
+            ok = type_is_integer(params.items[0]) && vs && vs->kind == TY_PTR && type_unqual(vs->base)->kind == TY_CHAR;
+        }
         if (!ok) diag_error(fn->loc, "main takes no parameters, (string[] args), or (int argc, char **argv)");
     }
 }

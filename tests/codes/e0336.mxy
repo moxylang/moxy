@@ -1,0 +1,5 @@
+int read(int fd) { return fd; }
+
+void main() {
+    print(read(1));
+}
