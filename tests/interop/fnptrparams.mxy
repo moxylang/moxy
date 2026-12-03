@@ -1,0 +1,15 @@
+typedef void (*keepf)(void *p, const char *loc);
+
+void show(const char *loc) { print(loc); }
+
+void twice(void *p, keepf k, const char *loc) {
+    k(p, loc);
+    show(loc);
+}
+
+void keep(void *p, const char *loc) { print("kept", loc); }
+
+int main() {
+    twice(null, keep, "here");
+    return 0;
+}

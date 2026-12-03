@@ -191,7 +191,8 @@ void types_prescan(void) {
             Token *prev = &P.toks[j - 1];
             if (paren == 0 && (nk == P_SEMI || nk == P_COMMA || nk == P_LBRACKET))
                 types_add(u->text);
-            else if (paren == 1 && nk == P_RPAREN && prev->kind == P_STAR)
+            /* (*name): not the last parameter of a function pointer, (void *p) */
+            else if (paren == 1 && nk == P_RPAREN && prev->kind == P_STAR && P.toks[j - 2].kind == P_LPAREN)
                 types_add(u->text);
             else if (paren == 0 && nk == P_LPAREN && prev->kind != P_STAR &&
                      (prev->kind != T_IDENT || types_has(prev->text) || prev->kind >= K_AUTO))
