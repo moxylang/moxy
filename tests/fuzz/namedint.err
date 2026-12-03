@@ -1,0 +1,3 @@
+error[E0513]: uint64_t has no method 'int'
+error[E0523]: int8_t has no field 'wrapping_mul'
+error[E0509]: big is not callable (type uint64_t)

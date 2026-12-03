@@ -1,0 +1,5 @@
+// two parameters of one name reached C, which rejects them (found by the fuzz
+// oracle)
+void assert_eq(long got, long long got, long want) {}
+
+void main() {}

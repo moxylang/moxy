@@ -1,0 +1,8 @@
+// a function declared inside a struct became a field of function type, which C
+// rejects (found by the fuzz oracle); methods go in an impl
+struct Shape {
+    double w;
+    double area();
+}
+
+void main() {}

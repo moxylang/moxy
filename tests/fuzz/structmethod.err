@@ -1,0 +1,1 @@
+error[E0332]: 'area' is a function, and a struct holds only fields; define methods in impl Shape { ... }

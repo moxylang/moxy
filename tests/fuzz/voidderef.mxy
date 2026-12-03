@@ -1,0 +1,10 @@
+// reading through a void * has no value; it reached C as a void argument (found
+// by the fuzz oracle)
+void *held(void *slot) { return slot; }
+
+void take(int x) {}
+
+void main() {
+    int n = 1;
+    take(*held(&n));
+}

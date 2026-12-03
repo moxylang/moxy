@@ -102,6 +102,7 @@ static const DiagCode diag_codes[] = {
     {"E0321", "generic structs are declared on their own at the top level"},
     {"E0322", "redefinition of %s '%s'"},
     {"E0323", "array size must be a constant expression"},
+    {"E0323", "array size must be an integer"},
     {"E0324", "a Result's error type can't be void"},
     {"E0325", "void can't be optional"},
     {"E0325", "a C array can't be optional; use a list (T[]) instead"},
@@ -111,6 +112,9 @@ static const DiagCode diag_codes[] = {
     {"E0329", "a function cannot return %s"},
     {"E0330", "'%s' takes %d parameter%s here but %d in another #if branch"},
     {"E0331", "'%s' is ambiguous: it could be %s"},
+    {"E0332", "'%s' is a function, and a struct holds only fields; define methods in impl %s { ... }"},
+    {"E0333", "'%s' is a function, not a type"},
+    {"E0334", "'%s' is a Moxy name, so it can't stand between the type and the name of '%s'"},
     /* E04xx: expressions, optionals and slices */
     {"E0401", "%s: this lambda captures '%s' and cannot become a plain C function pointer"},
     {"E0402", "%s: cannot use a C value of unknown type as %s"},
@@ -182,6 +186,8 @@ static const DiagCode diag_codes[] = {
     {"E0455", "an array of unknown length cannot be a slice"},
     {"E0456", "%s() needs elements that implement %s; %s does not"},
     {"E0457", "cannot infer the return type of this lambda from a C value of unknown type"},
+    {"E0458", "'%s' is a builtin, not a value; call it, as in %s(...)"},
+    {"E0459", "field '%s' is an array of unknown length; a struct literal can't fill it"},
     /* E05xx: calls and methods */
     {"E0501", "%s::%s carries %d value%s; pass them in parentheses"},
     {"E0502", "%s::%s takes %d value%s, got %d"},

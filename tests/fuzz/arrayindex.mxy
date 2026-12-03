@@ -1,0 +1,7 @@
+// a C array indexed by a list literal: the C compiler reported a subscript that
+// isn't an integer (found by the fuzz oracle)
+void main() {
+    bool marks[4];
+    int i = 1;
+    marks[[i]] = false;
+}

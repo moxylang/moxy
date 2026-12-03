@@ -1,0 +1,7 @@
+// the argument of string.find was never checked, so an interpolated one crashed
+// the code generator and a wrong one reached C (found by the fuzz oracle)
+void main() {
+    string s = "drop 7 now";
+    int id = 7;
+    print(s.find("drop \(id)"), s.find("now"), s.find("x"));
+}

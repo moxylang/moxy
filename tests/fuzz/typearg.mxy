@@ -1,0 +1,10 @@
+// a type passed to a Moxy function, where only a C macro takes one (va_arg(ap,
+// int)), reached C as is (found by the fuzz oracle)
+struct P { int x; }
+
+int f(int x) { return x; }
+
+void main() {
+    f(int);
+    f(P);
+}

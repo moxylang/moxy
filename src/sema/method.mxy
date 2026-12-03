@@ -175,9 +175,9 @@ static Type *map_method(Node *call, const Method *m, Type *mt, Type *expected) {
 
 static Type *str_method(Node *call, const Method *m) {
     switch (m->builtin) {
-    case B_STR_LEN: case B_STR_FIND: return ty_long;
+    case B_STR_LEN: return ty_long;
     case B_STR_IS_EMPTY: return ty_bool;
-    case B_STR_CONTAINS: case B_STR_STARTS: case B_STR_ENDS:
+    case B_STR_FIND: case B_STR_CONTAINS: case B_STR_STARTS: case B_STR_ENDS:
         arg(call, 0, ty_string, m->name);
         return m->builtin == B_STR_FIND ? ty_long : ty_bool;
     case B_STR_SLICE: arg(call, 0, ty_long, "slice start"); arg(call, 1, ty_long, "slice end"); return ty_string;
@@ -332,7 +332,7 @@ Type *check_member(Node **slot) {
         if (f->flags & F_WEAK) return type_opt(ft);
         return ft;
     }
-    if (type_is_unknownish(u)) return ty_unknown;
+    if (type_is_unknownish(u) && !named_int(u)) return ty_unknown;
     if (n->op == P_ARROW && u->kind == TY_PTR && type_is_unknownish(u->base)) return ty_unknown;
     char *ts = type_str(t);
     diag_error(n->loc, "%s has no field '%s'", ts, n->name);
@@ -485,7 +485,7 @@ Type *check_method(Node **slot, Type *expected) {
         for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
         return ty_unknown;
     }
-    if (type_is_unknownish(u) || c_ptr || (s && !s->decl)) {
+    if ((type_is_unknownish(u) && !named_int(u)) || c_ptr || (s && !s->decl)) {
         call->builtin = B_UNKNOWN_CALL;
         callee->type = ty_unknown;
         for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);

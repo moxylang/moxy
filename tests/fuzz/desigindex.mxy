@@ -1,0 +1,5 @@
+// a list literal as an array designator's index reached C as a temporary at the
+// top level (found by the fuzz oracle)
+int grid[6] = { [[1 + 1]] = 5 };
+
+void main() {}

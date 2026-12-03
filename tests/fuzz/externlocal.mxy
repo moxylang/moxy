@@ -1,0 +1,9 @@
+// an extern declaration inside a function lost its extern, so two of them were
+// a redefinition in C (found by the fuzz oracle)
+int shared = 5;
+
+void main() {
+    extern int shared;
+    extern int shared;
+    print(shared);
+}

@@ -1,0 +1,1 @@
+error[E0523]: int has no field 'x'

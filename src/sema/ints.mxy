@@ -10,6 +10,9 @@ static int has_int_methods(Type *u) {
     return u->kind >= TY_CHAR && u->kind <= TY_ULLONG;
 }
 
+/* a <stdint.h> name such as u64 or size_t: an integer, though C declares it */
+int named_int(Type *u) { return u->kind == TY_NAMED && u->cname && int_named_sign(u->cname) >= 0; }
+
 static int int_method_op(const char *op) {
     return strcmp(op, "add") == 0 || strcmp(op, "sub") == 0 || strcmp(op, "mul") == 0;
 }

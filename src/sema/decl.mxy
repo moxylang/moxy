@@ -38,7 +38,20 @@ static void declare_enum(Node *n) {
     vec_push(prog.enums, n);
 }
 
+/* C names each parameter once, in a prototype too */
+static void unique_params(Node *fn) {
+    for (int i = 0; i < fn->params.len; i++) {
+        Param *p = &fn->params.items[i];
+        for (int j = 0; p->name && j < i; j++)
+            if (fn->params.items[j].name && str_eq(fn->params.items[j].name, p->name)) {
+                diag_error(p->loc, "'%s' is already declared", p->name);
+                break;
+            }
+    }
+}
+
 static void declare_func(Node *fn) {
+    unique_params(fn);
     Scope *s = scope_of(fn);
     Sym *existing = scope_get(s, fn->name);
     /* the runtime owns mxy_ names, and a definition or a prototype of one gets no declaration
@@ -259,11 +272,21 @@ void complete_enum(Node *n) {
     }
 }
 
+/* `T CONV f(...)` keeps CONV for the C compiler to expand, so it must be a C macro */
+static void check_decor(Node *fn) {
+    if (!fn->text) return;
+    Sym *d = lookup_quiet(fn->text);
+    if ((d && d->kind != S_TYPE) || builtin_value_name(fn->text) || str_eq(fn->text, "main"))
+        diag_error(fn->loc, "'%s' is a Moxy name, so it can't stand between the type and the name of '%s'", fn->text,
+                   fn->name);
+}
+
 void resolve_signature(Node *fn) {
     Sym *s = fn->sym;
     if (!s) return;
     Scope *saved = cur_scope;
     cur_scope = s->members ? s->members : scope_of(fn);
+    check_decor(fn);
     Type *ret = resolve_type(fn->tref);
     TypeList params = {0};
     for (int i = 0; i < fn->params.len; i++) {

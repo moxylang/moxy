@@ -87,8 +87,11 @@ CExpr gen_interp(Node *n, Ctx *c) {
     for (int i = 0; i < n->list.len; i++) {
         Node *part = n->list.items[i];
         if (part->kind == N_STR && part->op == 2) {
-            if (part->text[0])
-                raw_line(&c->pre, c->indent, "mxy_buf_put(%s, \"%s\", sizeof(\"%s\") - 1);", bp, part->text, part->text);
+            if (part->text[0]) {
+                char *t = c_lit_text(part->text);
+                raw_line(&c->pre, c->indent, "mxy_buf_put(%s, \"%s\", sizeof(\"%s\") - 1);", bp, t, t);
+                free(t);
+            }
             continue;
         }
         fmt_into(c, bp, part, 0);
@@ -562,7 +565,7 @@ CExpr gen_expr(Node *n, Ctx *c) {
     case N_INT: case N_FLOAT:
         return bor(xstrdup(n->text));
     case N_CHAR:
-        return bor(xfmt("'%s'", n->text));
+        return bor(xfmt("'%s'", c_lit_text(n->text)));
     case N_STR:
         if (n->op == 1) return bor(c_string_lit(n->text));
         return bor(lit_ref(n->text));

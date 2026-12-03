@@ -71,6 +71,10 @@ static Type *check_ident(Node *n, Type *expected) {
         diag_error(n->loc, "'string' is a type; did you mean string(value)?");
         return ty_unknown;
     }
+    if (builtin_value_name(n->name)) {
+        diag_error(n->loc, "'%s' is a builtin, not a value; call it, as in %s(...)", n->name, n->name);
+        return ty_unknown;
+    }
     /* outside methods an unknown `self` is left to C, like any other name */
     if (str_eq(n->name, "self") && in_static_method()) {
         diag_error(n->loc, "a static method has no self");
@@ -125,7 +129,7 @@ static Type *check_unary(Node *n) {
         if (!type_is_integer(u) && !type_is_unknownish(u)) diag_error(n->loc, "'~' needs an integer");
         return type_is_integer(u) && type_rank(u) < 4 ? ty_int : t;
     case P_STAR:
-        if (u->kind == TY_PTR || u->kind == TY_ARRAY) return u->base;
+        if ((u->kind == TY_PTR || u->kind == TY_ARRAY) && type_unqual(u->base)->kind != TY_VOID) return u->base;
         if (type_is_unknownish(u)) return ty_unknown;
         if (u->kind == TY_FUNC) return u;
         {
@@ -137,6 +141,12 @@ static Type *check_unary(Node *n) {
     case P_AMP: {
         Node *target = n->a;
         while (target->kind == N_CONV) target = target->a;
+        /* what a Moxy function returns is a value, not a place */
+        if (u->kind == TY_VOID || (target->kind == N_CALL && target->a->kind == N_IDENT && target->a->sym &&
+                                   target->a->sym->kind == S_FUNC)) {
+            diag_error(n->loc, "'%s' needs a variable", tok_spell((TokKind)n->op));
+            return ty_unknown;
+        }
         if (target->kind == N_IDENT && target->sym) {
             target->sym->addr_taken = 1;
             narrow_kill(target->sym);
@@ -219,7 +229,7 @@ static Type *check_binary(Node *n) {
         free(bs);
         return cmp ? ty_bool : ty_unknown;
     }
-    if (ua->kind == TY_DYN || ub->kind == TY_DYN) {
+    if (ua->kind == TY_DYN || ub->kind == TY_DYN || ua->kind == TY_VOID || ub->kind == TY_VOID) {
         char *as = type_str(a), *bs = type_str(b);
         diag_error(n->loc, "'%s' is not defined between %s and %s", tok_spell((TokKind)op), as, bs);
         free(as);
@@ -481,9 +491,12 @@ static Type *check_index(Node *n) {
         check_expr(&n->b, u->key);
         coerce(&n->b, u->key, "map key");
         return u->base;
-    case TY_PTR: case TY_ARRAY:
-        check_expr(&n->b, NULL);
+    case TY_PTR: case TY_ARRAY: {
+        Type *i = check_expr(&n->b, NULL);
+        if (!type_is_integer(i) && !type_is_unknownish(i) && type_unqual(i)->kind != TY_PARAM)
+            diag_error(n->b->loc, "index must be an integer");
         return u->base;
+    }
     default:
         check_expr(&n->b, NULL);
         if (type_is_unknownish(u)) return ty_unknown;
@@ -817,9 +830,16 @@ static Type *check_inner(Node **slot, Type *expected) {
     case N_UNWRAP: return check_unwrap(n);
     case N_COALESCE: return check_coalesce(n, expected);
     case N_OPTCHAIN: return n->type;
-    case N_TYPEARG:
-        resolve_type(n->tref);
+    case N_TYPEARG: {
+        /* a type as an argument is for C macros (va_arg(ap, int)); a parameter wants a value */
+        Type *t = resolve_type(n->tref);
+        if (expected && !type_is_unknownish(expected)) {
+            char *s = type_str(t);
+            diag_error(n->loc, "'%s' is a type, not a value", s);
+            free(s);
+        }
         return ty_unknown;
+    }
     default:
         diag_error(n->loc, "unexpected expression");
         return ty_unknown;
