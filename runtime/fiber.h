@@ -135,8 +135,11 @@ MXY_FN void mxy_ctx_entry(mxy_ctx *c);
 static void __stdcall mxy_ctx_entry_win(void *arg) { mxy_ctx_entry((mxy_ctx *)arg); }
 #elif defined(__x86_64__)
 /* saves the callee-saved registers, mxcsr and the x87 control word on this
-   stack, stores the stack pointer in *save, and restores the same from `to` */
-static __attribute__((naked, noinline, unused)) void mxy_ctx_jump(void **save, void *to) {
+   stack, stores the stack pointer in *save, and restores the same from `to`.
+   The parameters are read as rdi and rsi, so gcc's -Wextra calls them unused,
+   and a naked function can't name them (clang refuses) */
+static __attribute__((naked, noinline, unused)) void mxy_ctx_jump(void **save __attribute__((unused)),
+                                                                  void *to __attribute__((unused))) {
     __asm__ volatile("pushq %rbp\n\t"
                      "pushq %rbx\n\t"
                      "pushq %r12\n\t"

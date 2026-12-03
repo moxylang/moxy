@@ -20,6 +20,9 @@ leak:WordStore_strict
 # A panic ends the program without releasing what the frames below it hold.
 # At -O2 the only reference can be in a register the optimizer has dropped by
 # then, so LeakSanitizer sees the object lost at exit. These are the tests
-# where gcc (dynempty) or clang (slices/index) does that.
+# where gcc (dynempty) or clang (slices/index, and cycles/resurrect: the
+# collector's garbage list, held by mxy_cyc_run when a Drop's resurrection
+# panics) does that.
 leak:tests/interfaces/dynempty.mxy
 leak:tests/slices/index.mxy
+leak:tests/cycles/resurrect.mxy

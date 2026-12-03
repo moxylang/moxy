@@ -20,8 +20,13 @@ MXY_FN MXY_NORETURN void mxy_divzero(const char *where, const char *op) {
     mxy_panic(where, "integer %s by zero", op[0] == '/' ? "division" : "remainder");
 }
 
-/* whether the integer type of x is signed */
-#define MXY_SIGNED(x) ((__typeof__(x))-1 < (__typeof__(x))0)
+/* whether the integer type of x is signed. Neither this nor MXY_NEG compares
+   with 0 by <, which gcc's -Wtype-limits calls always false for an unsigned
+   type (char is one on arm64) */
+#define MXY_SIGNED(x) ((__typeof__(x))-1 < (__typeof__(x))1)
+
+/* whether x is below zero, for an x of any integer type */
+#define MXY_NEG(x) ((x) <= 0 && (x) != 0)
 
 /* x.wrapping_add(y): the result in T, modulo 2^bits, in every build */
 #define MXY_WRAPPING(OP, T, a, b) ({ T mxy_r_; (void)__builtin_##OP##_overflow((T)(a), (T)(b), &mxy_r_); mxy_r_; })
@@ -39,11 +44,11 @@ long double fmodl(long double, long double);
 #define MXY_TMIN(T) ((T)(MXY_SIGNED((T)0) ? -MXY_TMAX(T) - 1 : 0))
 
 /* x.saturating_add(y): the result in T, clamped to T's range */
-#define MXY_SATURATING(OP, T, a, b) ({                                                        \
-    T mxy_a_ = (T)(a), mxy_b_ = (T)(b), mxy_r_;                                              \
-    if (__builtin_##OP##_overflow(mxy_a_, mxy_b_, &mxy_r_))                                  \
-        mxy_r_ = mxy_sat_high_##OP(MXY_SIGNED(mxy_r_), mxy_a_ < 0, mxy_b_ < 0) ? MXY_TMAX(T) \
-                                                                                : MXY_TMIN(T); \
+#define MXY_SATURATING(OP, T, a, b) ({                                                                   \
+    T mxy_a_ = (T)(a), mxy_b_ = (T)(b), mxy_r_;                                                          \
+    if (__builtin_##OP##_overflow(mxy_a_, mxy_b_, &mxy_r_))                                              \
+        mxy_r_ = mxy_sat_high_##OP(MXY_SIGNED(mxy_r_), MXY_NEG(mxy_a_), MXY_NEG(mxy_b_)) ? MXY_TMAX(T)   \
+                                                                                          : MXY_TMIN(T); \
     mxy_r_; })
 
 /* which end an overflowing result saturates to */

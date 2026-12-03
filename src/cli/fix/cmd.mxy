@@ -15,7 +15,8 @@ static int fx_by_line(const void *a, const void *b) {
 /* one "file:line:col: suggestion: ..." line per note. Notes come from the fixed text;
    with map, their lines are moved back to where they are in orig */
 char *fix_notes_text(const char *name, FixNotes *notes, const char *orig, const char *fixed, int map) {
-    qsort(notes->items, (size_t)notes->len, sizeof(FixNote), fx_by_line);
+    /* no notes: items is NULL, which qsort may not be given even with no elements */
+    if (notes->len) qsort(notes->items, (size_t)notes->len, sizeof(FixNote), fx_by_line);
     Buf b = {0};
     for (int i = 0; i < notes->len; i++) {
         FixNote *n = &notes->items[i];

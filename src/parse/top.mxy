@@ -4,8 +4,12 @@
 #include "index.mxy"
 #include "index.mxy"
 
+/* one open #if: `cur` holds while the current branch is taken, `none` while no branch
+   so far was. Both are COND_NEST-joined lines, so a later #elif is only evaluated once
+   the earlier ones are false, as the preprocessor does: an older gcc rejects
+   `defined(__has_feature) && __has_feature(x)` written on one line */
 typedef struct {
-    char *any;
+    char *none;
     char *cur;
 } CondFrame;
 
@@ -21,7 +25,7 @@ static char *current_cond(void) {
     if (!conds.len) return NULL;
     Buf b = {0};
     for (int i = 0; i < conds.len; i++) {
-        if (i) buf_put(&b, " && ");
+        if (i) buf_put(&b, COND_NEST);
         buf_put(&b, conds.items[i].cur);
     }
     return buf_take(&b);
@@ -127,16 +131,16 @@ static void top_directive(Token *t, NodeList *out, const char *ns) {
         char *c = strcmp(w, "if") == 0       ? xfmt("(%s)", rest)
                   : strcmp(w, "ifdef") == 0  ? xfmt("defined(%s)", rest)
                                              : xfmt("!defined(%s)", rest);
-        CondFrame f = {xstrdup(c), c};
+        CondFrame f = {xfmt("!%s", c), c};
         vec_push(conds, f);
     } else if (strcmp(w, "elif") == 0 || strcmp(w, "else") == 0) {
         if (!conds.len) fail(t->loc, "#%s without #if", w);
         CondFrame *f = &vec_last(conds);
         if (strcmp(w, "else") == 0) {
-            f->cur = xfmt("!(%s)", f->any);
+            f->cur = f->none;
         } else {
-            f->cur = xfmt("(!(%s) && (%s))", f->any, rest);
-            f->any = xfmt("(%s) || (%s)", f->any, rest);
+            f->cur = xfmt("%s%s(%s)", f->none, COND_NEST, rest);
+            f->none = xfmt("%s%s!(%s)", f->none, COND_NEST, rest);
         }
     } else if (strcmp(w, "endif") == 0) {
         if (!conds.len) fail(t->loc, "#endif without #if");

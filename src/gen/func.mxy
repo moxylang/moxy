@@ -418,7 +418,7 @@ void gen_globals(void) {
         const char *st = (v->flags & F_EXTERN) && !v->a ? "extern " : (v->flags & F_STATIC) ? "static " : "";
         const char *tl = (v->flags & F_THREADLOCAL) ? "_Thread_local " : "";
         macros_at(&gm, g, v);
-        if (v->cond) buf_fmt(g, "#if %s\n", v->cond);
+        cond_open(g, v->cond);
         char *d = cdecl(t, s->cname);
         if (!v->a) {
             buf_fmt(g, "%s%s%s;\n", st, tl, d);
@@ -442,16 +442,16 @@ void gen_globals(void) {
             char *val = managed(t) ? consume(&c, e, t) : borrow(&c, e, t);
             if (val[0] == '{') val = xfmt("(%s)%s", ctype(t), val);
             macros_at(&im, &out.init, v);
-            if (v->cond) buf_fmt(&out.init, "#if %s\n", v->cond);
+            cond_open(&out.init, v->cond);
             buf_put(&out.init, buf_str(&c.pre));
             buf_fmt(&out.init, "    %s = %s;\n", s->cname, val);
             ctx_release(&c, &out.init);
             /* any thread may read it */
             if (prog.threads && !(v->flags & F_THREADLOCAL)) global_written(&out.init, 1, s);
-            if (v->cond) buf_put(&out.init, "#endif\n");
+            cond_close(&out.init, v->cond);
             ctx_free(&c);
         }
-        if (v->cond) buf_put(g, "#endif\n");
+        cond_close(g, v->cond);
     }
     macros_end(&gm, g);
     macros_end(&im, &out.init);
@@ -468,9 +468,9 @@ void gen_prototypes(void) {
         strmap_put(&done, key, (void *)1);
         Node *decl = fn->a ? fn : fn->sym->decl ? fn->sym->decl : fn;
         macros_at(&mc, &out.protos, decl);
-        if (fn->cond) buf_fmt(&out.protos, "#if %s\n", fn->cond);
+        cond_open(&out.protos, fn->cond);
         prototype(decl);
-        if (fn->cond) buf_put(&out.protos, "#endif\n");
+        cond_close(&out.protos, fn->cond);
     }
     macros_end(&mc, &out.protos);
     strmap_free(&done);
@@ -489,10 +489,10 @@ static const char *gen_drop_globals(Buf *b) {
         /* a const global keeps its constant initializer (a literal string), and may
            sit in read-only memory: clearing it would crash */
         if (t->quals & Q_CONST) continue;
-        if (v->cond) buf_fmt(&body, "#if %s\n", v->cond);
+        cond_open(&body, v->cond);
         release_into(&body, 1, t, s->cname);
         buf_fmt(&body, "    memset(&%s, 0, sizeof(%s));\n", s->cname, s->cname);
-        if (v->cond) buf_put(&body, "#endif\n");
+        cond_close(&body, v->cond);
     }
     if (!body.len) return NULL;
     buf_fmt(b, "static void __mxy_drop_globals(void) {\n%s}\n", buf_str(&body));
@@ -509,16 +509,21 @@ static void gen_test_runner(Buf *b, const char *drop) {
     buf_put(b, "    if (argc == 2 && strcmp(argv[1], \"--moxy-test-left-out\") == 0) {\n");
     for (int i = 0; i < ast_tests.len; i++) {
         Node *fn = ast_tests.items[i].fn;
-        if (fn->cond) buf_fmt(b, "#if %s\n#else\n        puts(\"%d\");\n#endif\n", fn->cond, i);
+        if (!fn->cond) continue;
+        buf_put(b, "        {\n            int in = 0;\n");
+        cond_open(b, fn->cond);
+        buf_put(b, "            in = 1;\n");
+        cond_close(b, fn->cond);
+        buf_fmt(b, "            if (!in) puts(\"%d\");\n        }\n", i);
     }
     buf_put(b, "        return 0;\n    }\n");
     buf_put(b, "    if (argc == 3 && strcmp(argv[1], \"--moxy-test\") == 0) {\n        mxy_argc = 1;\n");
     buf_put(b, "        switch (atoi(argv[2])) {\n");
     for (int i = 0; i < ast_tests.len; i++) {
         Node *fn = ast_tests.items[i].fn;
-        if (fn->cond) buf_fmt(b, "#if %s\n", fn->cond);
+        cond_open(b, fn->cond);
         buf_fmt(b, "        case %d: %s(); break;\n", i, fn->sym->cname);
-        if (fn->cond) buf_put(b, "#endif\n");
+        cond_close(b, fn->cond);
     }
     buf_put(b, "        default: return 2;\n        }\n");
     buf_fmt(b, "        mxy_leaks(%s);\n        return 0;\n    }\n", drop ? drop : "NULL");

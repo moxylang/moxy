@@ -237,6 +237,10 @@ enum { FOR_PLAIN, FOR_MACRO };
 #define F_REFQUAL (F_WEAK | F_UNOWNED | F_STRONG)
 #define F_FIELDQUAL (F_REFQUAL | F_ATOMIC)
 
+/* a top-level declaration's preprocessor condition is one line per enclosing #if,
+   joined by this: each is evaluated only when those before it hold, as written */
+#define COND_NEST "\n#if "
+
 struct Node {
     NodeKind kind;
     Loc loc;
@@ -245,7 +249,7 @@ struct Node {
     char *name;
     char *name2;
     char *text;
-    char *cond;      /* enclosing preprocessor condition (top level) */
+    char *cond;      /* enclosing preprocessor condition (top level), COND_NEST-joined */
     char *ns;        /* enclosing namespace path (top level), "" for global */
     int pos;         /* index of the node's first token in the spliced stream, -1 if unknown */
     int start, stop; /* statements and blocks: their tokens [start, stop); stop is 0 if unknown */

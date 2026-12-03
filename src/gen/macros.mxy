@@ -111,9 +111,9 @@ MacroCursor macros_begin(void) {
 static void replay(Buf *b, MacroHist *h, int from, int to) {
     for (int i = from; i < to; i++) {
         Node *d = h->dirs.items[i];
-        if (d->cond) buf_fmt(b, "#if %s\n", d->cond);
+        cond_open(b, d->cond);
         buf_fmt(b, "%s\n", d->text);
-        if (d->cond) buf_put(b, "#endif\n");
+        cond_close(b, d->cond);
     }
 }
 

@@ -13,6 +13,16 @@ static int lit_counter;
 
 char *fresh(const char *prefix) { return xfmt("__%s%d", prefix, ++tmp_counter); }
 
+void cond_open(Buf *b, const char *cond) {
+    if (cond) buf_fmt(b, "#if %s\n", cond);
+}
+
+void cond_close(Buf *b, const char *cond) {
+    if (!cond) return;
+    buf_put(b, "#endif\n");
+    for (const char *p = cond; (p = strstr(p, COND_NEST)); p += strlen(COND_NEST)) buf_put(b, "#endif\n");
+}
+
 static void indent_to(Buf *b, int indent) {
     for (int i = 0; i < indent; i++) buf_put(b, "    ");
 }
