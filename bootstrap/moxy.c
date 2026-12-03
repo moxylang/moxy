@@ -50849,141 +50849,141 @@ Type *try_typed(Node *n, Type *t) {
     MXY_HERE("src/sema/try.mxy:70:5");
 #line 70 "src/sema/try.mxy"
     Type *u = type_unqual(t);
-    MXY_HERE("src/sema/try.mxy:71:5");
-#line 71 "src/sema/try.mxy"
-    if (type_is_unknownish(u)) {
-        MXY_HERE("src/sema/try.mxy:71:32");
-#line 71 "src/sema/try.mxy"
-        return ty_unknown;
-    }
-    MXY_HERE("src/sema/try.mxy:72:5");
-#line 72 "src/sema/try.mxy"
-    if ((u->kind != TY_RESULT) && (u->kind != TY_OPT)) {
-        MXY_HERE("src/sema/try.mxy:73:9");
+    MXY_HERE("src/sema/try.mxy:73:5");
 #line 73 "src/sema/try.mxy"
-        char *s = type_str(t);
+    if ((!cur_fn) || (!cur_fn->node)) {
         MXY_HERE("src/sema/try.mxy:74:9");
 #line 74 "src/sema/try.mxy"
-        diag_error(n->loc, "'?' needs a Result or an optional; this is %s", s);
+        diag_error(n->loc, "'?' returns from a function; it can only be used inside one");
         MXY_HERE("src/sema/try.mxy:75:9");
 #line 75 "src/sema/try.mxy"
-        free(s);
-        MXY_HERE("src/sema/try.mxy:76:9");
-#line 76 "src/sema/try.mxy"
-        return t;
+        return ((type_is_unknownish(u) || ((u->kind != TY_RESULT) && (u->kind != TY_OPT))) ? ty_unknown : u->base);
+    }
+    MXY_HERE("src/sema/try.mxy:77:5");
+#line 77 "src/sema/try.mxy"
+    if (type_is_unknownish(u)) {
+        MXY_HERE("src/sema/try.mxy:77:32");
+#line 77 "src/sema/try.mxy"
+        return ty_unknown;
     }
     MXY_HERE("src/sema/try.mxy:78:5");
 #line 78 "src/sema/try.mxy"
-    Type *val = u->base;
-    MXY_HERE("src/sema/try.mxy:80:5");
+    if ((u->kind != TY_RESULT) && (u->kind != TY_OPT)) {
+        MXY_HERE("src/sema/try.mxy:79:9");
+#line 79 "src/sema/try.mxy"
+        char *s = type_str(t);
+        MXY_HERE("src/sema/try.mxy:80:9");
 #line 80 "src/sema/try.mxy"
-    if ((!cur_fn) || (!cur_fn->node)) {
+        diag_error(n->loc, "'?' needs a Result or an optional; this is %s", s);
         MXY_HERE("src/sema/try.mxy:81:9");
 #line 81 "src/sema/try.mxy"
-        diag_error(n->loc, "'?' returns from a function; it can only be used inside one");
+        free(s);
         MXY_HERE("src/sema/try.mxy:82:9");
 #line 82 "src/sema/try.mxy"
-        return val;
+        return t;
     }
     MXY_HERE("src/sema/try.mxy:84:5");
 #line 84 "src/sema/try.mxy"
-    if (cur_fn->in_defer) {
-        MXY_HERE("src/sema/try.mxy:85:9");
+    Type *val = u->base;
+    MXY_HERE("src/sema/try.mxy:85:5");
 #line 85 "src/sema/try.mxy"
-        diag_error(n->loc, "'?' can't return from inside defer");
+    if (cur_fn->in_defer) {
         MXY_HERE("src/sema/try.mxy:86:9");
 #line 86 "src/sema/try.mxy"
+        diag_error(n->loc, "'?' can't return from inside defer");
+        MXY_HERE("src/sema/try.mxy:87:9");
+#line 87 "src/sema/try.mxy"
         return val;
     }
-    MXY_HERE("src/sema/try.mxy:88:5");
-#line 88 "src/sema/try.mxy"
-    if ((cur_fn->is_lambda && cur_fn->infer_ret) && (!cur_fn->ret)) {
-        MXY_HERE("src/sema/try.mxy:89:9");
+    MXY_HERE("src/sema/try.mxy:89:5");
 #line 89 "src/sema/try.mxy"
-        diag_error(n->loc, "'?' in a lambda needs its return type known");
+    if ((cur_fn->is_lambda && cur_fn->infer_ret) && (!cur_fn->ret)) {
         MXY_HERE("src/sema/try.mxy:90:9");
 #line 90 "src/sema/try.mxy"
-        diag_hint("pass the lambda where its type is declared, as in fn(string) -> Result<int>");
+        diag_error(n->loc, "'?' in a lambda needs its return type known");
         MXY_HERE("src/sema/try.mxy:91:9");
 #line 91 "src/sema/try.mxy"
+        diag_hint("pass the lambda where its type is declared, as in fn(string) -> Result<int>");
+        MXY_HERE("src/sema/try.mxy:92:9");
+#line 92 "src/sema/try.mxy"
         return val;
     }
-    MXY_HERE("src/sema/try.mxy:93:5");
-#line 93 "src/sema/try.mxy"
-    Type *ret = cur_fn->ret;
     MXY_HERE("src/sema/try.mxy:94:5");
 #line 94 "src/sema/try.mxy"
-    Type *ru = type_unqual(ret);
+    Type *ret = cur_fn->ret;
     MXY_HERE("src/sema/try.mxy:95:5");
 #line 95 "src/sema/try.mxy"
-    char *fn = fn_title();
+    Type *ru = type_unqual(ret);
     MXY_HERE("src/sema/try.mxy:96:5");
 #line 96 "src/sema/try.mxy"
-    if (u->kind == TY_RESULT) {
-        MXY_HERE("src/sema/try.mxy:97:9");
+    char *fn = fn_title();
+    MXY_HERE("src/sema/try.mxy:97:5");
 #line 97 "src/sema/try.mxy"
-        if ((!ru) || (ru->kind != TY_RESULT)) {
-            MXY_HERE("src/sema/try.mxy:98:13");
+    if (u->kind == TY_RESULT) {
+        MXY_HERE("src/sema/try.mxy:98:9");
 #line 98 "src/sema/try.mxy"
-            char *rs = type_str(ret);
+        if ((!ru) || (ru->kind != TY_RESULT)) {
             MXY_HERE("src/sema/try.mxy:99:13");
 #line 99 "src/sema/try.mxy"
-            diag_error(n->loc, "'?' on a Result needs the function to return a Result; %s returns %s", fn, rs);
+            char *rs = type_str(ret);
             MXY_HERE("src/sema/try.mxy:100:13");
 #line 100 "src/sema/try.mxy"
-            diag_hint("handle the error here with match, or use .unwrap_or(...)");
+            diag_error(n->loc, "'?' on a Result needs the function to return a Result; %s returns %s", fn, rs);
             MXY_HERE("src/sema/try.mxy:101:13");
 #line 101 "src/sema/try.mxy"
+            diag_hint("handle the error here with match, or use .unwrap_or(...)");
+            MXY_HERE("src/sema/try.mxy:102:13");
+#line 102 "src/sema/try.mxy"
             free(rs);
         } else {
-            MXY_HERE("src/sema/try.mxy:103:13");
-#line 103 "src/sema/try.mxy"
+            MXY_HERE("src/sema/try.mxy:104:13");
+#line 104 "src/sema/try.mxy"
             convert_err(n, type_err(u), type_err(ru), ret);
         }
     } else {
-        MXY_HERE("src/sema/try.mxy:106:9");
-#line 106 "src/sema/try.mxy"
-        if ((!ru) || (ru->kind != TY_OPT)) {
-            MXY_HERE("src/sema/try.mxy:107:13");
+        MXY_HERE("src/sema/try.mxy:107:9");
 #line 107 "src/sema/try.mxy"
-            char *rs = type_str(ret);
+        if ((!ru) || (ru->kind != TY_OPT)) {
             MXY_HERE("src/sema/try.mxy:108:13");
 #line 108 "src/sema/try.mxy"
-            diag_error(n->loc, "'?' on an optional needs the function to return an optional; %s returns %s", fn, rs);
+            char *rs = type_str(ret);
             MXY_HERE("src/sema/try.mxy:109:13");
 #line 109 "src/sema/try.mxy"
-            diag_hint("give a fallback with ??, or check it with if (x != null)");
+            diag_error(n->loc, "'?' on an optional needs the function to return an optional; %s returns %s", fn, rs);
             MXY_HERE("src/sema/try.mxy:110:13");
 #line 110 "src/sema/try.mxy"
+            diag_hint("give a fallback with ??, or check it with if (x != null)");
+            MXY_HERE("src/sema/try.mxy:111:13");
+#line 111 "src/sema/try.mxy"
             free(rs);
         } else {
-            MXY_HERE("src/sema/try.mxy:112:19");
-#line 112 "src/sema/try.mxy"
+            MXY_HERE("src/sema/try.mxy:113:19");
+#line 113 "src/sema/try.mxy"
             (n->op = TRY_OPT);
         }
     }
-    MXY_HERE("src/sema/try.mxy:115:5");
-#line 115 "src/sema/try.mxy"
-    free(fn);
     MXY_HERE("src/sema/try.mxy:116:5");
 #line 116 "src/sema/try.mxy"
+    free(fn);
+    MXY_HERE("src/sema/try.mxy:117:5");
+#line 117 "src/sema/try.mxy"
     return ((type_unqual(val)->kind == TY_VOID) ? ty_void : val);
 }
 
-#line 119 "src/sema/try.mxy"
+#line 120 "src/sema/try.mxy"
 Type *check_try(Node *n) {
-    MXY_HERE("src/sema/try.mxy:120:5");
-#line 120 "src/sema/try.mxy"
-    if (n->builtin) {
-        MXY_HERE("src/sema/try.mxy:120:21");
-#line 120 "src/sema/try.mxy"
-        return n->type;
-    }
     MXY_HERE("src/sema/try.mxy:121:5");
 #line 121 "src/sema/try.mxy"
-    Type *t = check_raw((&n->a), NULL);
+    if (n->builtin) {
+        MXY_HERE("src/sema/try.mxy:121:21");
+#line 121 "src/sema/try.mxy"
+        return n->type;
+    }
     MXY_HERE("src/sema/try.mxy:122:5");
 #line 122 "src/sema/try.mxy"
+    Type *t = check_raw((&n->a), NULL);
+    MXY_HERE("src/sema/try.mxy:123:5");
+#line 123 "src/sema/try.mxy"
     return try_typed(n, t);
 }
 
@@ -65139,10 +65139,10 @@ static int gen_for_plain(Node *n, Buf *b, int indent) {
     }
     MXY_HERE("src/gen/loop.mxy:173:5");
 #line 173 "src/gen/loop.mxy"
-    if (init) {
-        MXY_HERE("src/gen/loop.mxy:173:28");
+    if (init && (il >= 2)) {
+        MXY_HERE("src/gen/loop.mxy:173:39");
 #line 173 "src/gen/loop.mxy"
-        (init[MXY_SUB(il, 2, "src/gen/loop.mxy:173:23")] = 0);
+        (init[MXY_SUB(il, 2, "src/gen/loop.mxy:173:34")] = 0);
     }
     MXY_HERE("src/gen/loop.mxy:174:5");
 #line 174 "src/gen/loop.mxy"
