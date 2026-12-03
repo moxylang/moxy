@@ -22,7 +22,7 @@ static int script_here_at(Node *n) { return lex_script_file >= 0 && n->loc.file 
 
 /* `T name(...) {` or `T *name(...);` with a return type the parser doesn't know (a C
    typedef): a function, not the expression it would read as */
-static int function_ahead(void) {
+static int script_function_ahead(void) {
     int i = 0;
     for (;; i++) {
         TokKind k = peek_at(i)->kind;
@@ -38,11 +38,11 @@ static int function_ahead(void) {
 /* a statement starts here, in the script's own text */
 int script_stmt_ahead(void) {
     if (!script_here()) return 0;
-    if (decor_wrap_ahead() || async_qualifier_at(0) || function_ahead()) return 0;
+    if (decor_wrap_ahead() || async_qualifier_at(0) || script_function_ahead()) return 0;
     return stmt_ahead();
 }
 
-static void push_cond(const char *text, Loc loc) {
+static void script_push_cond(const char *text, Loc loc) {
     Node *d = mk(N_DIRECTIVE, loc);
     d->text = xstrdup(text);
     vec_push(script_body, d);
@@ -51,11 +51,11 @@ static void push_cond(const char *text, Loc loc) {
 /* `cond` is the #if the statement sits in at the top level (COND_NEST-joined) */
 void script_add(Node *stmt, const char *cond) {
     if (script_first.file < 0) script_first = stmt->loc;
-    if (cond) push_cond(xfmt("#if %s", cond), stmt->loc);
+    if (cond) script_push_cond(xfmt("#if %s", cond), stmt->loc);
     vec_push(script_body, stmt);
     if (!cond) return;
-    push_cond("#endif", stmt->loc);
-    for (const char *p = cond; (p = strstr(p, COND_NEST)); p += strlen(COND_NEST)) push_cond("#endif", stmt->loc);
+    script_push_cond("#endif", stmt->loc);
+    for (const char *p = cond; (p = strstr(p, COND_NEST)); p += strlen(COND_NEST)) script_push_cond("#endif", stmt->loc);
 }
 
 /* the script's variables in a declaration group become statements; returns whether

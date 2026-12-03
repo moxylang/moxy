@@ -7,7 +7,7 @@
 
 /* the generated C goes to a temporary directory, with whatever the C compiler leaves
    beside it; the entry receives only the program and its manifest */
-static int build_in(Script *s, const char *tmp) {
+static int script_build_in(Script *s, const char *tmp) {
     char *cpath = path_join(tmp, "script.c");
     CompileOpts co = {1, 0, cpath, 0, cycles_for(s->dir), 0, s->force};
     int threads = 0, has_main = 0;
@@ -62,7 +62,7 @@ int script_build(Script *s) {
         fprintf(stderr, "moxy: cannot create a temporary directory\n");
         return 1;
     }
-    int rc = build_in(s, tmp);
+    int rc = script_build_in(s, tmp);
     sys_remove_tree(tmp);
     return rc;
 }

@@ -19,7 +19,7 @@ char *script_key(const Script *s) {
 }
 
 /* `#include "x.h"` lines of a source file, resolved next to it */
-static void quoted_headers(const char *path, StrList *out) {
+static void script_headers(const char *path, StrList *out) {
     char *text = file_read(path);
     if (!text) return;
     char *dir = path_dir(path);
@@ -50,7 +50,7 @@ void script_inputs(StrList *out) {
     source_files(&files);
     for (int i = 0; i < files.len; i++) vec_push(*out, path_real(files.items[i]));
     int n = out->len;
-    for (int i = 0; i < n; i++) quoted_headers(out->items[i], out);
+    for (int i = 0; i < n; i++) script_headers(out->items[i], out);
 }
 
 /* an entry stays while its script exists */
