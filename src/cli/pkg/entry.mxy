@@ -1,0 +1,146 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+
+/* an index entry read from YAML and written back. Reading is lenient for the commands
+   that only use an entry (unknown keys are skipped, so older clients read newer
+   entries); with a problem list it is the strict reading `moxy publish --check` does. */
+
+static void note(StrList *problems, char *msg) {
+    if (problems) vec_push(*problems, msg);
+}
+
+/* a string field; "" when absent */
+static char *field(yaml_node_t *map, const char *key, const char *where, StrList *problems) {
+    yaml_node_t *n = yml_get(map, key);
+    if (!n) return xstrdup("");
+    char *s = yml_text(n);
+    if (!s) {
+        note(problems, xfmt("%s%s must be a string", where, key));
+        return xstrdup("");
+    }
+    return s;
+}
+
+static void strings(yaml_node_t *map, const char *key, StrList *out, StrList *problems) {
+    yaml_node_t *n = yml_get(map, key);
+    if (!n) return;
+    if (yml_is_scalar(n) && n->data.scalar.length == 0) return;
+    if (!yml_is_seq(n)) {
+        note(problems, xfmt("%s must be a list of strings", key));
+        return;
+    }
+    for (int i = 0; i < yml_seq_len(n); i++) {
+        char *s = yml_text(yml_seq_at(n, i));
+        if (s) vec_push(*out, s);
+        else note(problems, xfmt("%s[%d] must be a string", key, i));
+    }
+}
+
+static void unknown_keys(yaml_node_t *map, const char **known, const char *where, StrList *problems) {
+    if (!problems) return;
+    for (int i = 0; i < yml_map_len(map); i++) {
+        char *k = yml_map_key(map, i);
+        int ok = 0;
+        for (int j = 0; k && known[j]; j++)
+            if (strcmp(k, known[j]) == 0) ok = 1;
+        if (!ok) note(problems, xfmt("%sunknown key '%s'", where, k ? k : "?"));
+    }
+}
+
+void pkg_add_version(PkgEntry *e, PkgVersion v) {
+    e->versions = xrealloc(e->versions, sizeof(PkgVersion) * (size_t)(e->nversions + 1));
+    e->versions[e->nversions++] = v;
+}
+
+static void read_version(PkgEntry *e, yaml_node_t *n, int i, StrList *problems) {
+    char *where = xfmt("versions[%d].", i);
+    if (!yml_is_map(n)) {
+        note(problems, xfmt("versions[%d] must be a mapping with version, tag and commit", i));
+        return;
+    }
+    static const char *known[] = {"version", "tag", "commit", "moxy", "yanked", NULL};
+    unknown_keys(n, known, where, problems);
+    PkgVersion v = {0};
+    v.version = field(n, "version", where, problems);
+    v.tag = field(n, "tag", where, problems);
+    v.commit = field(n, "commit", where, problems);
+    v.moxy = field(n, "moxy", where, problems);
+    char *y = field(n, "yanked", where, problems);
+    v.yanked = strcmp(y, "true") == 0;
+    if (*y && !v.yanked && strcmp(y, "false") != 0) note(problems, xfmt("%syanked must be true or false", where));
+    if (!*v.tag && !problems) v.tag = xstrdup(v.version);
+    pkg_add_version(e, v);
+}
+
+/* 0 when the text is a mapping with a name; problems (when given) collects what is wrong */
+int pkg_parse(const char *text, PkgEntry *e, StrList *problems) {
+    memset(e, 0, sizeof(*e));
+    char *err = NULL;
+    yaml_node_t *root = yml_load(text, &err);
+    if (!root) {
+        note(problems, xfmt("not valid YAML: %s", err));
+        return -1;
+    }
+    if (!yml_is_map(root)) {
+        note(problems, xstrdup("an entry must be a mapping of keys to values"));
+        return -1;
+    }
+    static const char *known[] = {"name", "description", "repository", "license", "keywords", "owners", "versions", NULL};
+    unknown_keys(root, known, "", problems);
+    e->name = field(root, "name", "", problems);
+    e->description = field(root, "description", "", problems);
+    e->repository = field(root, "repository", "", problems);
+    e->license = field(root, "license", "", problems);
+    strings(root, "keywords", &e->keywords, problems);
+    strings(root, "owners", &e->owners, problems);
+    yaml_node_t *vs = yml_get(root, "versions");
+    if (yml_is_seq(vs)) {
+        for (int i = 0; i < yml_seq_len(vs); i++) read_version(e, yml_seq_at(vs, i), i, problems);
+    } else if (vs && !(yml_is_scalar(vs) && vs->data.scalar.length == 0)) {
+        note(problems, xstrdup("versions must be a list"));
+    }
+    return *e->name ? 0 : -1;
+}
+
+/* newest first */
+void pkg_sort(PkgEntry *e) {
+    for (int i = 1; i < e->nversions; i++)
+        for (int j = i; j > 0 && pkg_version_cmp(e->versions[j - 1].version, e->versions[j].version) < 0; j--) {
+            PkgVersion t = e->versions[j];
+            e->versions[j] = e->versions[j - 1];
+            e->versions[j - 1] = t;
+        }
+}
+
+static void put_list(Buf *b, const char *key, const StrList *xs) {
+    if (xs->len == 0) {
+        buf_fmt(b, "%s: []\n", key);
+        return;
+    }
+    buf_fmt(b, "%s:\n", key);
+    for (int i = 0; i < xs->len; i++) buf_fmt(b, "  - %s\n", yml_quote(xs->items[i]));
+}
+
+/* the canonical text of an entry, as `moxy publish` writes it */
+char *pkg_render(const PkgEntry *e) {
+    Buf b = {0};
+    buf_fmt(&b, "name: %s\n", yml_quote(e->name));
+    buf_fmt(&b, "description: %s\n", yml_quote(e->description));
+    buf_fmt(&b, "repository: %s\n", yml_quote(e->repository));
+    buf_fmt(&b, "license: %s\n", yml_quote(e->license));
+    put_list(&b, "keywords", &e->keywords);
+    put_list(&b, "owners", &e->owners);
+    buf_put(&b, e->nversions ? "versions:\n" : "versions: []\n");
+    for (int i = 0; i < e->nversions; i++) {
+        const PkgVersion *v = &e->versions[i];
+        buf_fmt(&b, "  - version: %s\n", yml_quote(v->version));
+        buf_fmt(&b, "    tag: %s\n", yml_quote(v->tag));
+        buf_fmt(&b, "    commit: %s\n", yml_quote(v->commit));
+        if (v->moxy && *v->moxy) buf_fmt(&b, "    moxy: %s\n", yml_quote(v->moxy));
+        if (v->yanked) buf_put(&b, "    yanked: true\n");
+    }
+    return buf_take(&b);
+}

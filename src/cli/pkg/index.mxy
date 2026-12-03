@@ -1,6 +1,13 @@
 #include "base/index.mxy"
 
-/* package index: names resolved through a git repository of JSON entries */
+/* libyaml is goose's YAML parser, linked into libgoose.a; it is static on Windows */
+#ifndef YAML_DECLARE_STATIC
+#define YAML_DECLARE_STATIC
+#endif
+#include <yaml.h>
+
+/* package index: names resolved through a git repository of YAML entries,
+   packages/<name>.yaml (docs/guide/packages.md) */
 
 #define PKG_DEFAULT_INDEX pkg_default_index()
 const char *pkg_default_index(void);
@@ -15,24 +22,56 @@ typedef struct {
     int has_license;
 } PkgMeta;
 
+/* one published version: the tag and the commit it pointed at when published */
+typedef struct {
+    char *version;
+    char *tag;
+    char *commit;
+    char *moxy; /* the oldest compiler it builds with, or "" */
+    int yanked;
+} PkgVersion;
+
 /* one index entry */
 typedef struct {
     char *name;
     char *description;
     char *repository;
     char *license;
-    char **keywords;
-    int nkeywords;
-    char **tags;
-    char **commits;
-    int ntags;
+    StrList keywords;
+    StrList owners;
+    PkgVersion *versions; /* newest first once sorted */
+    int nversions;
 } PkgEntry;
 
-/* json.mxy */
-char *json_quote(const char *s);
-char *json_get_str(const char *text, const char *key);
-int json_get_strs(const char *text, const char *key, char ***out);
-int json_get_map(const char *text, const char *key, char ***keys, char ***vals);
+/* yaml.mxy */
+yaml_node_t *yml_load(const char *text, char **err);
+int yml_is_map(yaml_node_t *n);
+int yml_is_seq(yaml_node_t *n);
+int yml_is_scalar(yaml_node_t *n);
+char *yml_text(yaml_node_t *n);
+int yml_map_len(yaml_node_t *n);
+char *yml_map_key(yaml_node_t *n, int i);
+yaml_node_t *yml_map_val(yaml_node_t *n, int i);
+yaml_node_t *yml_get(yaml_node_t *n, const char *key);
+int yml_seq_len(yaml_node_t *n);
+yaml_node_t *yml_seq_at(yaml_node_t *n, int i);
+char *yml_quote(const char *s);
+
+/* entry.mxy */
+int pkg_parse(const char *text, PkgEntry *e, StrList *problems);
+char *pkg_render(const PkgEntry *e);
+void pkg_sort(PkgEntry *e);
+void pkg_add_version(PkgEntry *e, PkgVersion v);
+
+/* rules.mxy */
+int pkg_valid_name(const char *s);
+int pkg_reserved(const char *s);
+int pkg_valid_login(const char *s);
+int pkg_valid_semver(const char *s);
+int pkg_valid_tag(const char *s);
+int pkg_valid_sha(const char *s);
+int pkg_valid_repo(const char *s);
+void pkg_check(const PkgEntry *e, const char *file, StrList *problems);
 
 /* sh.mxy */
 char *sh_capture(const char *cmd);
@@ -41,23 +80,26 @@ int sh_run(const char *cmd);
 /* store.mxy */
 int pkg_version_cmp(const char *a, const char *b);
 int pkg_latest(const PkgEntry *e);
-int pkg_find_tag(const PkgEntry *e, const char *tag);
+int pkg_find(const PkgEntry *e, const char *want);
 char *pkg_index_url(void);
 char *pkg_index_sync(void);
-int pkg_load_text(const char *text, PkgEntry *e);
 int pkg_load_name(const char *dir, const char *name, PkgEntry *e);
 
 /* project.mxy */
 int project_meta(PkgMeta *m);
 
-/* search.mxy, add.mxy, publish.mxy */
+/* search.mxy, add.mxy, publish.mxy, check.mxy */
 int cmd_search(int argc, char **argv);
 int cmd_pkg_add(int argc, char **argv);
 int cmd_publish(int argc, char **argv);
+int cmd_publish_check(int argc, char **argv);
 
 #include "add.mxy"
-#include "json.mxy"
+#include "check.mxy"
+#include "entry.mxy"
 #include "publish.mxy"
+#include "rules.mxy"
 #include "search.mxy"
 #include "sh.mxy"
 #include "store.mxy"
+#include "yaml.mxy"

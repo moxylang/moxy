@@ -38,6 +38,11 @@
 
 ### Tools
 
+- The package index is [github.com/moxylang/packages](https://github.com/moxylang/packages), the default for `moxy search` and `moxy add <name>` (it was `github.com/moxylang/index`, which never existed). Entries are YAML, `packages/<name>.yaml`, read with libyaml, which goose already links; the JSON entries and the compiler's JSON reader are gone. Each version lists its `version`, `tag`, the full `commit` the tag pointed at, an optional `moxy` minimum and `yanked`; each entry lists the GitHub `owners` who may change it. See [docs/guide/packages.md](guide/packages.md).
+- `moxy add name@version` (`0.2.0`, `v0.2.0` or the exact tag), as well as `--version`. Before it writes `moxy.yaml`, `moxy add` checks with `git ls-remote` that the tag still points at the commit the index lists, and refuses a moved or missing tag. Without a version it takes the newest one that isn't yanked and that this compiler is new enough for; a yanked version is refused. An entry whose repository or tag could reach goose's shell commands unquoted is refused, whatever index it came from.
+- `moxy publish` builds and tests the tagged commit in a temporary clone (`--no-build` skips it), requires a public https `origin`, `--owner` for a new package, and a `MAJOR.MINOR.PATCH` version, and takes `--moxy` for the oldest compiler a version supports. Package names are now 2 to 40 lowercase letters and digits (no `-` or `_`), and a few are reserved. `moxy publish --check <file|dir>...` validates entries offline, as the index's CI does. `moxy search` on an index with no packages says so instead of failing.
+- Building moxy needs libyaml's header from goose (`-Ilibs/goose/libs/libyaml/include`, added to the Makefile).
+
 - In a project with dependencies, `moxy test`, and `moxy build`, `moxy run` and scripts on a single file, include the dependencies' C `sources` and include paths, as the project build does. They used only the project's own, so a test that included a dependency with C sources (such as Moxy UI's `ui.mxy`) failed to link, and a single file that included one failed to find it.
 - The fuzz oracle writes its cases under the real temporary path, so on macOS an invalid C error at a program line is classed `line` instead of `generated`.
 - `--gate-stress` is listed in `moxy --help` and the README, and works for `moxy test` in a project as well as on files.
@@ -78,6 +83,7 @@ Measured on an M1 Max under load from other work (load average 6 to 14), release
 
 ### Upgrading
 
+- Package index entries are YAML (`packages/<name>.yaml`) instead of JSON. A private index set with `MOXY_INDEX` or `index:` needs its entries converted; `moxy publish --index-dir` writes the new form, and `moxy publish --check` validates it. Names with `-` or `_` can't be published any more.
 - `string line = readln();` is now error E0447, since `readln()` may return null. Declare it `string? line` and check it (`if (line == null) break;`), or give a default (`readln() ?? ""`).
 
 ## 0.4.0

@@ -24,8 +24,8 @@ static void usage(void) {
     printf("projects (moxy.yaml):\n");
     printf("  moxy new <name> | init             create a project\n");
     printf("  moxy build | run | test [--release] [--target triple] [-p member]\n");
-    printf("  moxy add <name|git-url> [--name n] [--version v] | remove <name> | update\n");
-    printf("  moxy search [words] | publish [--index-dir dir] [--keywords a,b]\n");
+    printf("  moxy add <name[@version]|git-url> [--name n] [--version v] | remove <name> | update\n");
+    printf("  moxy search [words] | publish [--index-dir dir] [--owner login] | publish --check <file>\n");
     printf("  moxy clean [--cache] [--dry-run]   remove build/ (and with --cache, ~/.cache/moxy)\n");
     printf("  moxy install [--prefix dir] | task <name>\n");
 }
