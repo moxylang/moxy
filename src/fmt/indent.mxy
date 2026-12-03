@@ -1,0 +1,197 @@
+#include <string.h>
+
+/* Work out the column each line starts at. A statement starts one indent inside the
+   block that holds it and a block's closing brace goes back to the statement that
+   opened it. What braces do not decide is kept from the source: a line that carries
+   on a statement stays where it was written relative to the statement's first line
+   (one indent in if it was not further in), so aligned arguments and chained `?:`
+   keep their shape. A braceless if, while, for or else body is one indent in. Case
+   labels sit at the switch or one indent in, and the statements under a label at
+   the label or one indent in, as the source has them. */
+
+typedef struct {
+    int base, base_orig; /* the statement that opened the block: where its '}' goes */
+    int stmt, stmt_orig; /* the line the current statement started on */
+    int label, label_orig;
+    int in_case;
+    int parens;          /* '(' and '[' open in this block */
+    int init;            /* the braces of a literal or a match: a ',' ends an element */
+    int hang;            /* a literal whose first element is on the line of its '{' */
+    int ifs[16], ifs_orig[16], nifs; /* the lines that began with `if`, for a later `else` */
+} IFrame;
+
+typedef struct {
+    int col;
+    int ctl;
+} IParen;
+
+static const char *const ctl_words[] = {"if", "while", "for", "switch", NULL};
+
+static int ind_label_start(FTokVec *v, int i) {
+    FTok *t = &v->items[i];
+    FTok *n = i + 1 < v->len ? &v->items[i + 1] : NULL;
+    if (is(t, "case")) return 1;
+    return is(t, "default") && n && is(n, ":");
+}
+
+/* the line goes on with the statement above it */
+static int ind_continues(FTokVec *v, int i, const FTok *psig) {
+    FTok *t = &v->items[i];
+    if (!psig || is(psig, ";") || is(psig, "{") || is(psig, "}")) return 0;
+    if (continues(v, i)) return 1;
+    if (is(t, "?") || is(t, ":") || is(t, "??")) return 1;
+    if ((is(t, ".") || is(t, "->") || is(t, "?.")) && valueish(psig)) return 1;
+    if (psig->kind != F_OP || psig->postfix || psig->angle == 2) return 0;
+    if (is(psig, ":")) return !psig->label;
+    return is(psig, "?") || binary_op(psig->text);
+}
+
+/* a comment on a line of its own before a case label lines up as the label would */
+static int ind_next_label(FTokVec *v, int i) {
+    for (int k = i + 1; k < v->len; k++) {
+        FTok *t = &v->items[k];
+        if (t->kind == F_LCOMMENT || t->kind == F_BCOMMENT) continue;
+        return t->newlines && ind_label_start(v, k);
+    }
+    return 0;
+}
+
+/* the '{' at `open` holds the arms of a match */
+static int ind_match(FTokVec *v, int open) {
+    int depth = 0;
+    for (int k = open - 1; k >= 0; k--) {
+        FTok *t = &v->items[k];
+        if (is(t, ")") || is(t, "]")) depth++;
+        else if (is(t, "(") || is(t, "[")) depth--;
+        if (depth < 0) return 0;
+        if (depth) continue;
+        if (is(t, "match")) return 1;
+        if (is(t, ";") || is(t, "{") || is(t, "}") || is(t, ",") || is(t, "=>")) return 0;
+    }
+    return 0;
+}
+
+/* a line that carries on the statement keeps its place relative to the statement's first line */
+static int ind_cont(const IFrame *f, const FTok *t, int unit) {
+    return t->col > f->stmt_orig ? f->stmt + t->col - f->stmt_orig : f->stmt + unit;
+}
+
+static void ind_stmt(IFrame *f, int col, const FTok *t) {
+    f->stmt = col;
+    f->stmt_orig = t->col;
+    if ((is(t, "if") || (is(t, "static") && is(t + 1, "if"))) && f->nifs < 16) {
+        f->ifs[f->nifs] = col;
+        f->ifs_orig[f->nifs++] = t->col;
+    }
+}
+
+/* an `else` lines up with its `if`: the one written at its column, or the latest */
+static int ind_else(IFrame *f, const FTok *t, int unit) {
+    if (!f->nifs) return f->in_case ? f->label : f->base + unit;
+    int k = f->nifs - 1;
+    for (int j = k; j >= 0; j--)
+        if (f->ifs_orig[j] == t->col) {
+            k = j;
+            break;
+        }
+    f->nifs = k + 1;
+    return f->ifs[k];
+}
+
+static int ind_line(FTokVec *v, int i, IFrame *f, int nf, const IParen *open, const FTok *psig, int unit, int *pending) {
+    FTok *t = &v->items[i];
+    int alone = (t->kind == F_LCOMMENT || t->kind == F_BCOMMENT) && (i + 1 >= v->len || v->items[i + 1].newlines);
+    if (is(t, "}") && nf > 1) return f->base;
+    if (f->parens > 0) return (is(t, ")") || is(t, "]")) && open ? open->col : ind_cont(f, t, unit);
+    if (f->hang) return ind_cont(f, t, unit);
+    if (ind_label_start(v, i) || (alone && ind_next_label(v, i))) {
+        int col = f->base + (t->col > f->base_orig ? unit : 0);
+        if (!alone) {
+            f->label = col;
+            f->label_orig = t->col;
+            f->in_case = 1;
+            f->nifs = 0;
+            ind_stmt(f, col, t);
+            *pending = 1;
+        }
+        return col;
+    }
+    if (psig && (psig->ctl || is(psig, "else") || is(psig, "do"))) {
+        if (is(t, "{")) return f->stmt;
+        int col = f->stmt + unit;
+        if (!alone) ind_stmt(f, col, t);
+        return col;
+    }
+    if (is(t, "else") && psig && (is(psig, ";") || is(psig, "}"))) {
+        int col = ind_else(f, t, unit);
+        f->stmt = col;
+        f->stmt_orig = t->col;
+        return col;
+    }
+    if (is(t, "{") && psig && !is(psig, ";") && !is(psig, "{") && !is(psig, "}")) return f->stmt;
+    /* "abc" "def" on the next line, int a,\n b; outside a literal */
+    if (ind_continues(v, i, psig) || (t->kind == F_STR && psig && psig->kind == F_STR) ||
+        (psig && is(psig, ",") && !f->init))
+        return ind_cont(f, t, unit);
+    int col = f->in_case ? f->label + (t->col > f->label_orig ? unit : 0) : f->base + unit;
+    if (!alone) ind_stmt(f, col, t);
+    return col;
+}
+
+static void mark_indent(FTokVec *v, int unit) {
+    IFrame frames[256];
+    IParen parens[512];
+    int nf = 1, np = 0;
+    memset(&frames[0], 0, sizeof(IFrame));
+    frames[0].base = -unit;
+    frames[0].base_orig = -1;
+    int line = 0, line_orig = 0, label_pending = 0;
+    const FTok *psig = NULL;
+    for (int i = 0; i < v->len; i++) {
+        FTok *t = &v->items[i];
+        IFrame *f = &frames[nf - 1];
+        if ((i == 0 || t->newlines) && t->kind != F_DIRECTIVE) {
+            const IParen *open = np > 0 && np <= 512 ? &parens[np - 1] : NULL;
+            int col = ind_line(v, i, f, nf, open, psig, unit, &label_pending);
+            t->indent = col < 0 ? 0 : col;
+            line = t->indent;
+            line_orig = t->col;
+        }
+        if (is(t, "case") || (is(t, "default") && i + 1 < v->len && is(&v->items[i + 1], ":"))) label_pending = 1;
+        if (is(t, "(") || is(t, "[")) {
+            if (np < 512) {
+                parens[np].col = line;
+                parens[np].ctl = is(t, "(") && psig && word_in(psig, ctl_words);
+            }
+            np++;
+            f->parens++;
+        } else if ((is(t, ")") || is(t, "]")) && f->parens > 0) {
+            np--;
+            f->parens--;
+            if (np < 512) t->ctl = parens[np].ctl;
+        } else if (is(t, "{") && nf < 256) {
+            IFrame *g = &frames[nf++];
+            memset(g, 0, sizeof(IFrame));
+            g->base = f->parens > 0 ? line : f->stmt;
+            g->base_orig = f->parens > 0 ? line_orig : f->stmt_orig;
+            g->init = t->init || ind_match(v, i);
+            FTok *n = i + 1 < v->len ? &v->items[i + 1] : NULL;
+            g->hang = t->init && n && !n->newlines && !is(n, "}") && n->kind != F_LCOMMENT && n->kind != F_BCOMMENT;
+            g->stmt = g->hang ? g->base : g->base + unit;
+            g->stmt_orig = g->hang ? g->base_orig : g->base_orig + unit;
+        } else if (is(t, "}") && nf > 1) {
+            IFrame *g = &frames[--nf];
+            f = &frames[nf - 1];
+            if (t->newlines && f->parens == 0) {
+                f->stmt = g->base;
+                f->stmt_orig = t->col;
+            }
+        } else if (is(t, ":") && label_pending && f->parens == 0) {
+            t->label = 1;
+            label_pending = 0;
+        } else if (is(t, ":") && f->parens == 0 && psig && psig->kind == F_WORD && psig->newlines) {
+            t->label = 1; /* a goto label */
+        }
+        if (t->kind != F_LCOMMENT && t->kind != F_BCOMMENT) psig = t;
+    }
+}

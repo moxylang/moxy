@@ -105,5 +105,5 @@ make seed                           # refresh bootstrap/moxy.c after verify
 make sanitize                       # build/asan/moxy with ASan and UBSan
 make test                           # tests and examples
 ./build/asan/moxy test --sanitize tests
-./build/moxy fmt --check tests examples std tools
+./build/moxy fmt --check tests examples std tools bench src
 ```

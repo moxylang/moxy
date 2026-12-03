@@ -360,10 +360,10 @@ JsonNode *lsp_handle(JsonNode *msg) {
     if (method == NULL) return NULL;
 
     if (strcmp(method, "initialize") == 0)
-    return handle_init(id);
+        return handle_init(id);
 
     if (strcmp(method, "initialized") == 0)
-    return NULL;
+        return NULL;
 
     if (strcmp(method, "shutdown") == 0) {
         shutdown_flag = 1;
@@ -396,34 +396,34 @@ JsonNode *lsp_handle(JsonNode *msg) {
     }
 
     if (strcmp(method, "textDocument/completion") == 0)
-    return handle_completion(id);
+        return handle_completion(id);
 
     if (strcmp(method, "textDocument/hover") == 0)
-    return handle_hover(id, params);
+        return handle_hover(id, params);
 
     if (strcmp(method, "textDocument/documentSymbol") == 0)
-    return handle_symbols(id, params);
+        return handle_symbols(id, params);
 
     if (strcmp(method, "textDocument/definition") == 0)
-    return handle_definition(id, params);
+        return handle_definition(id, params);
 
     if (strcmp(method, "textDocument/references") == 0)
-    return handle_references(id, params);
+        return handle_references(id, params);
 
     if (strcmp(method, "textDocument/prepareRename") == 0)
-    return handle_prepare_rename(id, params);
+        return handle_prepare_rename(id, params);
 
     if (strcmp(method, "textDocument/rename") == 0)
-    return handle_rename(id, params);
+        return handle_rename(id, params);
 
     if (strcmp(method, "textDocument/formatting") == 0)
-    return handle_formatting(id, params);
+        return handle_formatting(id, params);
 
     if (strcmp(method, "textDocument/inlayHint") == 0)
-    return handle_inlay(id, params);
+        return handle_inlay(id, params);
 
     if (strcmp(method, "textDocument/codeAction") == 0)
-    return handle_code_action(id, params);
+        return handle_code_action(id, params);
 
     // unknown method with id => method not found
     if (id != NULL) {

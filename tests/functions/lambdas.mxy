@@ -17,9 +17,9 @@ void main() {
 
     // block lambda
     int b = apply(3, (int x) => {
-            int y = x + 10;
-            return y * 2;
-        });
+        int y = x + 10;
+        return y * 2;
+    });
     assert(b == 26);
 
     // lambda with addition

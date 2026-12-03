@@ -7,9 +7,9 @@ void main() {
     print(doubled);
 
     int result = apply(3, (int x) => {
-            int y = x + 10;
-            return y * 2;
-        });
+        int y = x + 10;
+        return y * 2;
+    });
     print(result);
 
     int val = apply(7, (int n) => n + 1);

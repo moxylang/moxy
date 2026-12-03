@@ -20,7 +20,7 @@ typedef struct {
     float b;
 } Color;
 
-typedef int(*BinOp)(int, int);
+typedef int (*BinOp)(int, int);
 
 // C enum (with trailing semicolon)
 enum Direction {

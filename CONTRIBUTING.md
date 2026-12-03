@@ -22,7 +22,7 @@ CI also runs these. Run them yourself before you send a change:
 
 ```sh
 make sanitize && ./build/asan/moxy test --sanitize tests   # if you touched runtime/ or code generation
-./build/moxy fmt --check tests examples std tools bench
+./build/moxy fmt --check tests examples std tools bench src
 make budget                                                # after make test: sizes, memory, threads, cache (needs bun)
 ```
 

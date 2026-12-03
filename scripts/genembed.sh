@@ -7,8 +7,9 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/src/embed/data.mxy"
 RUNTIME="core win arena arith str fmt list slice map leak obj fn dyn gate thread fiber pool loop future chan lock catch actor par io process fault"
 
+# $2 indents an entry's text under its name: {"std/x.mxy",\n        "..."
 escape() {
-    sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/    "/' -e 's/$/\\n"/' "$1"
+    sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e "s/^/${2:-}    \"/" -e 's/$/\\n"/' "$1"
 }
 
 {
@@ -37,8 +38,8 @@ escape() {
     for f in "$ROOT"/std/*.mxy; do
         [ -f "$f" ] || continue
         echo "    {\"std/$(basename "$f")\","
-        escape "$f"
-        echo "    \"\"},"
+        escape "$f" "    "
+        echo "        \"\"},"
     done
     echo "};"
     echo
@@ -63,14 +64,14 @@ escape() {
     # outside code blocks, any heading ends an entry; ### Ennnn starts one. ? is
     # escaped too, or '??' followed by some characters is a C trigraph
     sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/?/\\?/g' "$ROOT/docs/errors.md" | awk '
-        function close_entry() { if (open) print "    \"\"},"; open = 0 }
+        function close_entry() { if (open) print "        \"\"},"; open = 0 }
         /^```/ { fence = !fence }
         !fence && /^#/ {
             close_entry()
             if ($0 ~ /^### [EW][0-9][0-9][0-9][0-9]$/) { print "    {\"" $2 "\","; open = 1 }
             next
         }
-        open { print "    \"" $0 "\\n\"" }
+        open { print "        \"" $0 "\\n\"" }
         END { close_entry() }
     '
     echo "    {NULL, NULL},"

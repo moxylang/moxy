@@ -8,7 +8,7 @@
 
 extern int mxy_async_run();
 extern int mxy_async_fd();
-extern void mxy_async_notify(void(*fn)(void *), void *arg);
+extern void mxy_async_notify(void (*fn)(void *), void *arg);
 
 static int notified = 0;
 

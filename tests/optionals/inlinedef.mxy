@@ -1,6 +1,6 @@
 // a struct defined in the declaration that makes an optional or a list of it
-struct Point { int x; int y; } ? origin = null;
-struct Cell { int v; } [] cells;
+struct Point { int x; int y; }? origin = null;
+struct Cell { int v; }[] cells;
 
 void main() {
     origin = Point{ .x = 1, .y = 2 };

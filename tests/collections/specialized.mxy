@@ -12,7 +12,7 @@ enum Shape {
     Empty,
 }
 
-typedef int(*unary)(int);
+typedef int (*unary)(int);
 
 int twice(int x) { return x * 2; }
 int inc(int x) { return x + 1; }
