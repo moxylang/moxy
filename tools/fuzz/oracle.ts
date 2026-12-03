@@ -18,7 +18,7 @@
 // compiler rejects. Findings are written to --out, one per signature. Crashes and
 // hangs fail the run; invalid C is listed, and fails it only with --strict.
 
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 
@@ -200,7 +200,9 @@ const mutate = (s: Seed) => {
   return toks.map((t) => t.text).join("");
 };
 
-const work = join(tmpdir(), `moxyfuzz${process.pid}`);
+// the real path: the compiler names the file by it in #line, and on macOS tmpdir()
+// is /var/folders, a link to /private/var/folders, so no error would read as a line one
+const work = join(realpathSync(tmpdir()), `moxyfuzz${process.pid}`);
 mkdirSync(work, { recursive: true });
 mkdirSync(out, { recursive: true });
 
