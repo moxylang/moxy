@@ -1,0 +1,18 @@
+// a local declared in both branches of an #ifdef is one C variable, and was
+// released once per declaration: a double free
+struct Pair { string a; string b; }
+
+void main() {
+    int n = 3;
+#ifdef MOXY_NEVER_DEFINED
+    string s = "a" + string(n);
+    int[] xs = [n];
+#else
+    string s = "b" + string(n);
+    int[] xs = [n, n];
+#endif
+    Pair p = Pair{ .a = s, .b = s };
+    print(s);
+    print(xs.len);
+    print(p.a + p.b);
+}

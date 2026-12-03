@@ -14,6 +14,10 @@ void gscope_push(int kind) {
 }
 
 void add_cleanup_var(const char *name, Type *t, Sym *sym) {
+    /* a local declared in two #if branches is released once */
+    GScope *g = &vec_last(gscopes);
+    for (int i = 0; i < g->items.len; i++)
+        if (g->items.items[i].kind == CL_VAR && str_eq(g->items.items[i].name, name)) return;
     Cleanup cl = {CL_VAR, xstrdup(name), t, NULL, sym, 0};
     vec_push(vec_last(gscopes).items, cl);
 }

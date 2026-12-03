@@ -260,6 +260,12 @@ static int string_type_at(int ahead) {
     if (n == P_QUESTION) {
         /* `string? s = ...`, `string?[]`; not `string ? a : b` with a variable named string */
         TokKind a = peek_at(ahead + 2)->kind, b = peek_at(ahead + 3)->kind;
+        if (a == T_IDENT && b == P_LPAREN) {
+            /* `string? f(...) {` or `;`: a function returning one (a script's top level asks) */
+            int close = match_paren(P.pos + ahead + 3);
+            TokKind after = close >= 0 && close + 1 < P.len ? P.toks[close + 1].kind : P_SEMI;
+            return close >= 0 && (after == P_LBRACE || after == P_SEMI);
+        }
         if (a == T_IDENT) return b == P_ASSIGN || b == P_SEMI || b == P_COMMA || b == P_RPAREN;
         return a == P_LBRACKET || a == P_COMMA || a == P_GT || a == P_RPAREN || a == P_RBRACKET;
     }

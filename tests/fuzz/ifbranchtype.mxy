@@ -1,0 +1,9 @@
+// a managed local declared in two #if branches is one C variable with one
+// release, so it needs one type
+void main() {
+#ifdef MOXY_NEVER_DEFINED
+    string s = "a";
+#else
+    int[] s = [1];
+#endif
+}

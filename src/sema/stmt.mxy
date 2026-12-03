@@ -130,6 +130,19 @@ static void local_var(Node *n) {
     s->decl = n;
     s->owner = cur_fn;
     n->sym = s;
+    /* the same local in another #if branch is one C variable with one release: it
+       needs one type when managed, and neither declaration's last use may move it,
+       since the other branch's code doesn't */
+    if (o && o->kind == S_VAR && !o->param && o->region != pp_region && o->owner == cur_fn) {
+        if (!type_eq(o->type, t) && (type_is_managed(o->type) || type_is_managed(t))) {
+            char *os = type_str(o->type);
+            diag_error(n->loc, "'%s' is already declared", n->name);
+            diag_hint("another #if branch declares it as %s; a local holding a managed value has one type in every branch", os);
+            free(os);
+        }
+        o->addr_taken = 1;
+        s->addr_taken = 1;
+    }
     scope_declare(cur_scope, s);
     if (!n->a && !(n->flags & F_EXTERN)) null_by_default(n->loc, n->name, t, n->tref, n->loc);
     /* Node? n = make(); starts out non-null */

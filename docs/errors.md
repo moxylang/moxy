@@ -1162,7 +1162,7 @@ void main() {
 
 Two different kinds of declaration, such as a global and a function, or a type and a function, share one name in the same namespace. Moxy has one namespace for these, as C does.
 
-Locals get the same error when C would see them in one block: a local declared twice in a block, a local named like a parameter of its function, a parameter name repeated, and a local in a `for ... in` loop's body named like the loop's variable (`for x in xs { int x = 0; }`), which the body's block declares.
+Locals get the same error when C would see them in one block: a local declared twice in a block, a local named like a parameter of its function, a parameter name repeated, and a local in a `for ... in` loop's body named like the loop's variable (`for x in xs { int x = 0; }`), which the body's block declares. Declarations in different `#if` branches may share a name, since only one is compiled, but a local holding a managed value (a string, list, map, ...) needs the same type in each: it is one C variable with one release.
 
 ```c
 int count = 0;
