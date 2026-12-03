@@ -48,6 +48,7 @@ struct StdSecurity { unsigned long length; void *descriptor; int inherit; };
 #include <poll.h>
 #include <spawn.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 extern char **environ;
 #endif
@@ -195,6 +196,34 @@ void *std_win_stream(int i, int mode, const char *path, void **parent, int *err)
     }
     return GetStdHandle(i == 0 ? (unsigned long)-10 : (i == 1 ? (unsigned long)-11 : (unsigned long)-12));
 }
+
+#endif
+
+#ifndef _WIN32
+// the program posix_spawnp would start for `name`, looked up on PATH here, into
+// buf: 1 when found. posix_spawnp tries each directory with a spawn that fails
+// until one works, and on macOS each failed try costs tens of microseconds, so a
+// program late on a long PATH took most of a millisecond to start. Gives up (0,
+// leaving the search to posix_spawnp) on a name with a slash, no PATH, a
+// relative directory, which the child resolves after its chdir, or a name too long
+int std_proc_which(const char *name, char *buf, size_t size) {
+    const char *path = getenv("PATH");
+    if (!path || strchr(name, '/')) return 0;
+    size_t n = strlen(name);
+    while (*path) {
+        const char *end = strchr(path, ':');
+        size_t d = end ? (size_t)(end - path) : strlen(path);
+        if (d == 0 || path[0] != '/' || d + 1 + n + 1 > size) return 0;
+        memcpy(buf, path, d);
+        buf[d] = '/';
+        memcpy(buf + d + 1, name, n + 1);
+        struct stat st;
+        if (stat(buf, &st) == 0 && S_ISREG(st.st_mode) && faccessat(AT_FDCWD, buf, X_OK, AT_EACCESS) == 0) return 1;
+        if (!end) break;
+        path = end + 1;
+    }
+    return 0;
+}
 #endif
 
 // starts argv[0] (looked up on PATH) with the given arguments. envp is a NULL-terminated
@@ -298,7 +327,14 @@ int std_proc_spawn(char **argv, char **envp, const char *cwd, int *modes, const 
 #pragma GCC diagnostic pop
     }
     pid_t p = 0;
-    if (!err) err = posix_spawnp(&p, argv[0], &fa, &at, argv, envp ? envp : environ);
+    if (!err) {
+        char found[4096];
+        char **env = envp ? envp : environ;
+        /* the program found is started by its path; if that fails (it went away,
+           or its file system forbids running it), posix_spawnp searches as before */
+        if (!std_proc_which(argv[0], found, sizeof(found)) || posix_spawn(&p, found, &fa, &at, argv, env) != 0)
+            err = posix_spawnp(&p, argv[0], &fa, &at, argv, env);
+    }
     posix_spawn_file_actions_destroy(&fa);
     posix_spawnattr_destroy(&at);
     for (int i = 0; i < 3; i++) {
