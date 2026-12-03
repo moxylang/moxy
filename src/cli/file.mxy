@@ -75,6 +75,9 @@ static int prepare_binary(const FileArgs *a, const char *out, const char *cpath,
     stage_time(NULL);
     char *dir = path_dir(a->file);
     load_add_include_dir(dir);
+    // before compiling: a project's dependencies are include paths too
+    char *cflags = NULL, *ldflags = NULL;
+    project_flags_for(dir, &cflags, &ldflags, &cc->includes, &cc->sources);
     CompileOpts co = {a->lines, 0, cpath, 0, cycles_for(dir), 0, 0, 0};
     int threads = 0, has_main = 0;
     char *c = compile_to_c(a->file, &co, &threads, &has_main);
@@ -88,8 +91,6 @@ static int prepare_binary(const FileArgs *a, const char *out, const char *cpath,
         return 1;
     }
     stage_time("moxy");
-    char *cflags = NULL, *ldflags = NULL;
-    project_flags_for(dir, &cflags, &ldflags, &cc->includes, &cc->sources);
     source_dirs(&cc->includes);
     cc->cflags = cflags;
     cc->ldflags = ldflags;

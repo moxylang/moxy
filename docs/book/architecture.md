@@ -211,7 +211,7 @@ What stays C, and why:
 
 | File | Contents |
 |---|---|
-| `project.mxy` | the goose callbacks: `on_build` compiles the entry file (`src/main.mxy`, or `src/lib.mxy` for libraries) with include paths from configured includes and dependencies, adds extra C sources and dependency C sources, and links or archives; also `on_run`, `on_test`, `on_install`, the `new` template, and the `build:` keys `cc`, `target`, `cflags`, `ldflags`. `--target` is taken out of the arguments before goose sees them |
+| `project.mxy` | the goose callbacks: `on_build` compiles the entry file (`src/main.mxy`, or `src/lib.mxy` for libraries) with include paths from configured includes and dependencies, adds extra C sources and dependency C sources, and links or archives; also `on_run`, `on_test`, `on_install`, the `new` template, and the `build:` keys `cc`, `target`, `cflags`, `ldflags`; `project_flags_for` gives tests and single-file commands in a project the same dependency C sources and include paths. `--target` is taken out of the arguments before goose sees them |
 | `cc.mxy` | the C compiler command: `build.cc`, `$CC`, `zig cc -target <triple>`, or the platform's `cc`; the matching archiver |
 | `target.mxy` | `--target` parsing, the host triple, whether a target runs here, `.exe` names |
 | `doc/` | `moxy doc`: `docs.mxy` finds `///` and `/** */` blocks in the source text (the lexer drops comments), `collect.mxy` walks the parsed top-level declarations and attaches the block that ends on the line above each one, `spell.mxy` prints type syntax, `md.mxy` and `html.mxy` render |

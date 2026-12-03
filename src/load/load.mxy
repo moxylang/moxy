@@ -17,6 +17,8 @@ static StrVec include_dirs;
 static StrVec loaded;
 
 void load_add_include_dir(const char *dir) {
+    for (int i = 0; i < include_dirs.len; i++)
+        if (str_eq(include_dirs.items[i], dir)) return;
     vec_push(include_dirs, xstrdup(dir));
 }
 
