@@ -139,12 +139,27 @@ string replay = value(argv, "--replay", "");
 bool strict = flag(argv, "--strict");
 long long seed = value(argv, "--seed", "\(now_ms() % 2147483647)").to_int().unwrap_or(0);
 
+// the real path: the compiler names a file by it in #line, and on macOS the temp
+// directory is /var/folders, a link to /private/var/folders, so without it no error
+// would read as one at a line of the program
+string real_dir(string p) {
+#ifdef _WIN32
+    return p;
+#else
+    char *r = realpath(p, null);
+    if (!r) { return p; }
+    string s = string(r);
+    free(r);
+    return s;
+#endif
+}
+
 Fuzz f = Fuzz{
     .moxy = value(argv, "--moxy", "build/moxy"),
     .cc = value(argv, "--cc", process::env_get("CC") ?? "cc"),
     .limit = value(argv, "--timeout", "10").to_float().unwrap_or(NAN),
     .out = value(argv, "--out", "build/fuzz/findings"),
-    .work = path_join(fs::temp_dir(), "moxyfuzz\(process::id())"),
+    .work = path_join(real_dir(fs::temp_dir()), "moxyfuzz\(process::id())"),
     .seen = {},
     .counts = {"cases": 0, "accepted": 0, "rejected": 0, "crash": 0, "hang": 0, "invalidc": 0},
     .next = 0,

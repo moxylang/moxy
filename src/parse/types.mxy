@@ -404,6 +404,7 @@ void parse_field_decl(Node *s) {
 Node *parse_cenum_body(Node *e) {
     expect(P_LBRACE, "'{'");
     e->flags |= F_BODY;
+    if (at(P_RBRACE)) fail(e->loc, "an enum needs at least one variant");
     while (!at(P_RBRACE)) {
         Token *n = expect(T_IDENT, "an enumerator name");
         Node *en = node_new(N_ENUMERATOR, n->loc);
@@ -454,6 +455,7 @@ Node *parse_moxy_enum(void) {
         scope = tparams_push(&e->tparams);
     }
     expect(P_LBRACE, "'{'");
+    if (at(P_RBRACE)) fail(e->loc, "an enum needs at least one variant");
     while (!at(P_RBRACE)) {
         Token *vn = expect(T_IDENT, "a variant name");
         Node *v = node_new(N_VARIANT, vn->loc);

@@ -1,0 +1,4 @@
+// the same for a C enum
+typedef enum {} Mode;
+
+void main() {}

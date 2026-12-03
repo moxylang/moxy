@@ -1,0 +1,15 @@
+// a local declared twice in one block was accepted, and the C compiler reported
+// the redefinition (found by the fuzz oracle); an inner block or another #if
+// branch may use the name again
+void main() {
+    long hi = 1;
+    {
+        long hi = 2;
+    }
+#ifdef NEVER
+    long lo = 1;
+#else
+    long lo = 2;
+#endif
+    long hi = 3;
+}

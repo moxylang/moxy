@@ -30,6 +30,7 @@ struct Sym {
     int heapwrite;   /* S_FUNC: may change a value its callers can reach (own/effect.mxy) */
     int gate;        /* S_VAR: how many gate blocks of its function are open around its declaration */
     int reassigned;  /* S_VAR: the variable itself is assigned after its declaration (not just changed in place) */
+    int region;      /* S_VAR local: which #if branch of its function it is declared in (sema/stmt.mxy) */
     Generic *origin; /* an instance of a generic function: the generic, and its arguments */
     TypeList oargs;
     FnCtx *owner;

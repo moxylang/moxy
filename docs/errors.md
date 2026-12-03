@@ -5481,6 +5481,24 @@ enum Entry {
 void main() {}
 ```
 
+### E0650
+
+`an enum needs at least one variant`
+
+An enum with nothing between its braces has no value to hold, and C rejects an empty enum. This holds for Moxy enums and for C enums alike.
+
+```c
+enum Never {}
+void main() {}
+```
+
+Give it a variant, or remove it:
+
+```c
+enum Never { Unreachable }
+void main() {}
+```
+
 ## Compile-time reflection
 
 ### E0701
