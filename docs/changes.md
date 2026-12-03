@@ -10,6 +10,7 @@
 
 ### Compiler
 
+- On Windows, `moxy emit` to standard output writes `\n` line endings, as `-o` always did, instead of `\r\n`. Generated C and the runtime headers are now the same bytes on every host.
 - A parameter written `T *name` at the end of a function pointer typedef's parameter list, as in `typedef void (*f)(void *p, const char *loc);`, no longer makes `name` a type for the rest of the file. A later variable with that name passed as an argument was read as a type.
 - A struct definition that ends its line no longer takes a `?` or `[]` from the next line, which crashed the compiler (found by the fuzzer). `struct S { ... }? x` and `struct S { ... }[] xs` at top level now define `S`.
 - An enum with no variants, Moxy or C, is error E0650 instead of an empty C enum the C compiler rejects (found by the fuzz oracle).

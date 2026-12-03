@@ -187,6 +187,11 @@ char *sys_capture(const char *cmd) {
 
 const char *sys_null(void) { return "NUL"; }
 
+void sys_stdout_binary(void) {
+    fflush(stdout);
+    _setmode(_fileno(stdout), 0x8000); /* _O_BINARY */
+}
+
 char *sys_exe_path(void) {
     char *path = NULL;
     if (_get_pgmptr(&path) != 0 || !path || !*path) return NULL;

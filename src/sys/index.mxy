@@ -43,6 +43,8 @@ char *sys_capture(const char *cmd);
 
 /* the null device, for redirections in sys_shell command lines */
 const char *sys_null(void);
+/* standard output writes \n as \n: emitted C and headers are the same bytes on every host */
+void sys_stdout_binary(void);
 
 /* the running executable's path, or NULL */
 char *sys_exe_path(void);

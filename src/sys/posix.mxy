@@ -228,6 +228,8 @@ char *sys_capture(const char *cmd) {
 
 const char *sys_null(void) { return "/dev/null"; }
 
+void sys_stdout_binary(void) {}
+
 char *sys_exe_path(void) {
     char path[4096];
 #ifdef __APPLE__
