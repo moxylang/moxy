@@ -6,6 +6,10 @@
 
 - A struct definition that ends its line no longer takes a `?` or `[]` from the next line, which crashed the compiler (found by the fuzzer). `struct S { ... }? x` and `struct S { ... }[] xs` at top level now define `S`.
 
+### Tooling
+
+- Soak runs (`make soak`) judge memory by the footprint on macOS instead of resident memory, which also counts pages malloc has freed and marked reusable: an std/http server holding a steady 8 MB showed resident memory climbing about 5 MB an hour to a ceiling, and failed. Resident memory is still recorded (`rss` beside the new `mem` column) and printed. On Linux both are VmRSS.
+
 ## 0.4.0
 
 ### Upgrading from 0.3
