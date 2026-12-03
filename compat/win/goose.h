@@ -53,6 +53,9 @@ static inline int goose_win_system(const char *cmd) {
     return system(c ? c : cmd);
 }
 
+/* MinGW's <stdio.h> already maps them onto _popen and _pclose */
+#undef popen
+#undef pclose
 #define popen goose_win_popen
 #define pclose _pclose
 #define system goose_win_system
