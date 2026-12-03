@@ -1,6 +1,6 @@
 # Roadmap
 
-Moxy's position: **TypeScript for C.** A superset you can adopt one file at a time inside an existing C codebase, that compiles to C you can read, and that removes the busywork of strings, collections, tagged unions, errors and memory. Rust owns "safe", Zig owns "explicit control". Moxy wins on adoption cost, and every item below is judged against that.
+Moxy's position: **Giving C Super Powers.** A superset you can adopt one file at a time inside an existing C codebase, that compiles to C you can read, and that removes the busywork of strings, collections, tagged unions, errors and memory. Rust owns "safe", Zig owns "explicit control". Moxy wins on adoption cost, and every item below is judged against that.
 
 Rules for the whole roadmap:
 

@@ -10,7 +10,7 @@ export const hero = (): string => {
 <div class="wrap">
 <div class="hero-text">
 <p class="label">C11 superset <span aria-hidden="true">/</span> compiles to C <span aria-hidden="true">/</span> MIT</p>
-<h1 id="hero-title">TypeScript for&nbsp;C.</h1>
+<h1 id="hero-title">Giving C Super&nbsp;Powers.</h1>
 <div class="hero-side">
 <p class="lede">Moxy is C with strings, lists, maps, <code>match</code>, <code>Result</code>, closures and automatic memory management added. It compiles to readable C11, and ordinary C compiles unchanged in a <code>.mxy</code> file, so a project can move over one file at a time.</p>
 <p class="actions"><a class="btn primary" href="#install">Install Moxy</a><a class="btn" href="/playground/">Compile in the browser</a></p>

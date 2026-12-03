@@ -1,5 +1,7 @@
 # Moxy
 
+Giving C Super Powers.
+
 Moxy is C with the conveniences you reach for every day: real strings, growable lists, hash maps, tagged enums with `match`, `Result` errors, closures, futures, namespaces, and automatic memory management. It compiles to plain, readable C11, and ordinary C code works unchanged inside a `.mxy` file. A few compiler extensions don't parse; [Working with C](docs/book/reference.md#working-with-c) lists them.
 
 ```c
@@ -401,7 +403,7 @@ See [tools/debug/README.md](tools/debug/README.md).
 
 ### Playground
 
-`playground/` is a browser page that compiles Moxy to C as you type. The compiler's source-to-C pipeline (everything but the CLI and goose) is built to `wasm32-wasi` with `zig cc` and run by a small WASI host written in TypeScript. It shows the generated C and the compiler's diagnostics; it does not run programs yet, since that would need a C compiler in the browser.
+`playground/` is a browser page that compiles Moxy to C as you type. The compiler's source-to-C pipeline (everything but the CLI and goose) is built to `wasm32-wasi` with `zig cc` and run by a small WASI host in the page. It shows the generated C and the compiler's diagnostics; it does not run programs yet, since that would need a C compiler in the browser.
 
 ```sh
 make playground          # needs zig and bun; writes playground/dist

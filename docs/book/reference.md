@@ -1078,7 +1078,7 @@ int[] doubled = [1, 2, 3].map((int x) => x * 2);
 
 Moxy has three tools, one per job, and each call that runs later returns a `Future<T>` that `await` turns into a `T`:
 
-- An **`async` function** is for waiting: I/O, timers, channels, coordinating other work. It runs on the thread that calls it, takes turns with the other async calls there, and shares any value with its caller, as in JavaScript, TypeScript or Swift.
+- An **`async` function** is for waiting: I/O, timers, channels, coordinating other work. It runs on the thread that calls it, takes turns with the other async calls there, and shares any value with its caller, as in JavaScript or Swift.
 - An **`actor`** is for state that several tasks use: one value whose fields only its own methods touch, one message at a time, as with an Elixir GenServer or a GCD serial queue. Nothing needs a lock.
 - **Parallel work** is explicit: `parallel for`, `xs.par_map(f)`, `spawn { ... }` and `Future<T>` functions run on a pool of worker threads, so what they are given must be safe to share between threads.
 

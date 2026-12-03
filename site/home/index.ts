@@ -18,7 +18,7 @@ export const buildHome = (a: Assets): void =>
     "/index.html",
     shell(a, {
       path: "/",
-      title: "Moxy",
+      title: "Giving C Super Powers",
       description: "Moxy is C11 with strings, lists, maps, match, Result, closures and automatic memory management. It compiles to readable C, one file at a time.",
       section: "home",
       bodyClass: "home",

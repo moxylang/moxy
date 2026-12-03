@@ -218,7 +218,7 @@ shared ref struct Counter {            // may cross threads
 
 ## Simpler concurrency (decided 2026-12-01)
 
-After comparing JS/TypeScript and Swift async, Elixir's processes and GenServer, and Grand Central Dispatch: waiting is `async`, state owned by one thread of control is an `actor`, and parallelism is explicit.
+After comparing JavaScript and Swift async, Elixir's processes and GenServer, and Grand Central Dispatch: waiting is `async`, state owned by one thread of control is an `actor`, and parallelism is explicit.
 
 ```c
 async User load(Session s, int id) {          // s is a plain ref struct: fine
