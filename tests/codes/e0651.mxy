@@ -1,0 +1,6 @@
+enum Power { Low, High }
+
+void main() {
+    Power p = Low;
+    print(p == Power::Low);
+}

@@ -84,7 +84,7 @@ Node m = n!;                                // panics with a location if null
 - `T?` is allowed for any Moxy type. For `ref struct` and closures it's a nullable pointer with no extra storage; for value types it's `Option<T>` (a tag and the value).
 - A `T?` value can't be used as a `T` until the compiler has proved it isn't null: inside `if (x != null)`, after `if (x == null) return ...;`, inside a `Some` arm, through `?.`, `??`, or `!`. Narrowing is flow-sensitive and ends at any assignment to the variable.
 - Reading a `weak` field yields `T?`.
-- `ref struct` references are non-optional: a `Node` is never null. Fields of `ref struct` type that aren't optional must be initialized in the struct literal. For one release (0.4) a non-optional `ref struct` that may be null is a warning with a fix-it to add `?`; from 0.5 it's an error.
+- `ref struct` references are non-optional: a `Node` is never null. Fields of `ref struct` type that aren't optional must be initialized in the struct literal. For one release (0.4) a non-optional `ref struct` that may be null was a warning with a fix-it to add `?`; from 0.5 it's an error (E0910, E0911).
 - **C pointers stay C.** `T *` is unchecked, as in C, so existing C code keeps compiling. The SIGSEGV handler (Phase 0) reports where a null C pointer was dereferenced. An optional `--strict-pointers` lint flags unchecked dereferences of pointers returned from C functions.
 
 ## Errors

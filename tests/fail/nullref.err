@@ -1,0 +1,18 @@
+error[E0910]: 'next' may be null, but Node is not optional
+nullref.mxy:3:37
+help: make it optional: Node? next
+error[E0910]: 'none' may be null, but Node is not optional
+nullref.mxy:9:6
+help: make it optional: Node? none
+error[E0910]: 'b' may be null, but Node is not optional
+nullref.mxy:13:10
+help: make it optional: Node? b
+error[E0910]: 'c' may be null, but Node is not optional
+nullref.mxy:14:10
+help: make it optional: Node? c
+error[E0910]: 'd' may be null, but Node is not optional
+nullref.mxy:15:10
+help: make it optional: Node? d
+error[E0910]: 'a' may be null, but Node is not optional
+nullref.mxy:7:16
+help: make it optional: Node? a

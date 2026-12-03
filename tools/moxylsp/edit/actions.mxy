@@ -37,7 +37,7 @@ Json[] fixes(string uri, Scan s, Json d, string help, int a, int b) {
         while (start < a && (text[start] == ' ' || text[start] == '\t')) start++;
         return [action(uri, "Make the field weak", d, text_edit(s, start, start, "weak ")), action(uri, "Keep the field strong", d, text_edit(s, start, start, "strong "))];
     }
-    if (help.starts_with("or unwrap it with '!' to keep this check: ")) {
+    if (help.starts_with("or unwrap it with '!', which panics if its object is gone: ")) {
         // a member reached through a weak field: `!` before the '.' that reaches it
         if (a == 0 || text[a - 1] != '.') return [];
         return [action(uri, "Unwrap with '!'", d, text_edit(s, a - 1, a - 1, "!"))];

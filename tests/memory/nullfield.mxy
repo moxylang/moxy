@@ -1,9 +1,12 @@
-// reading through a null ref is reported like a panic (exit 101), not a bare signal
-ref struct N { int v; N next; }
+// reading through a null pointer is reported like a panic (exit 101), not a bare
+// signal. (A ref struct can't hold null unless it is optional, so this is C's pointer,
+// read through a volatile one so an optimizer can't drop the load.)
+struct N { int v; struct N *next; };
 
 void main() {
-    N a = N{ .v = 1 };
+    struct N a = { .v = 1, .next = null };
     print(a.v);
-    print(a.next.v);
+    struct N *volatile next = a.next;
+    print(next->v);
     print("unreachable");
 }

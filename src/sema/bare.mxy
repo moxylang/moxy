@@ -6,8 +6,8 @@
 /* A bare variant name, `Low` for `Power::Low`. Up to 0.3 the variants of an enum
    without payloads were global C constants, so code named them bare; 0.4 gives them
    the enum's prefix in C. A name Moxy doesn't know that is the variant of exactly one
-   such enum still means that variant, with a warning (an error from 0.5). Two enums
-   with the variant were a C redefinition in 0.3, so that case is left to C. */
+   such enum is an error that names the variant (a warning in 0.4). Two enums with the
+   variant were a C redefinition in 0.3, so that case is left to C. */
 
 static StrMap bare_found;  /* variant name -> enum declaration, or &bare_none */
 static int bare_enums = -1; /* prog.enums.len the map was built for */
@@ -50,7 +50,7 @@ Type *bare_variant(Node *n, Type *expected) {
     if (!sym || sym->kind != S_TYPE || sym->type != e->type) return NULL;
     char *full = lookup_quiet(e->name) == sym || !e->ns || !*e->ns ? xfmt("%s::%s", e->name, n->name)
                                                                    : xfmt("%s::%s::%s", e->ns, e->name, n->name);
-    diag_warn(n->loc, "'%s' is a variant of %s; name it %s (an error from 0.5)", n->name, e->name, full);
+    diag_error(n->loc, "'%s' is a variant of %s; name it %s", n->name, e->name, full);
     diag_hint("did you mean '%s'?", full);
     free(full);
     return variant_ctor(n, sym, n->name, expected);

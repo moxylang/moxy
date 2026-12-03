@@ -225,6 +225,7 @@ static const DiagCode diag_codes[] = {
     {"E0528", "par_map needs a function that returns a value"},
     {"E0529", "filter needs a function that returns bool"},
     {"E0530", "%s may be null; it has no '%s'"},
+    {"E0530", "weak field '%s' may be null; check it before reading '%s' through it"},
     {"E0531", "'%s' is a method; call it as %s()"},
     {"E0532", "'->' needs a pointer; use '.' on struct values"},
     {"E0532", "'.' on a pointer; use '->'"},
@@ -286,6 +287,7 @@ static const DiagCode diag_codes[] = {
     {"E0648", "'?' on an optional needs the function to return an optional; %s returns %s"},
     {"E0649", "variant '%s' is declared twice"},
     {"E0650", "an enum needs at least one variant"},
+    {"E0651", "'%s' is a variant of %s; name it %s"},
     /* E07xx: compile-time reflection */
     {"E0701", "'%s' is not a type reflection can read"},
     {"E0702", "%s is an enum; walk %s.variants instead"},
@@ -372,6 +374,8 @@ static const DiagCode diag_codes[] = {
     {"E0907", "%s made inside a gate can't be passed to async '%s': the call may outlive the gate, and ref structs can't be copied out"},
     {"E0908", "a ref struct %s made inside a gate can't leave it: ref structs have identity and can't be copied out"},
     {"E0909", "%s holds ref structs that may be made inside the gate; they can't be copied out"},
+    {"E0910", "'%s' may be null, but %s is not optional"},
+    {"E0911", "a value that may be null is used as a non-optional %s"},
     /* E10xx: threads, channels, actors and parallel loops */
     {"E1001", "field '%s' of actor %s is reached only by its own methods"},
     {"E1002", "a method of actor %s can't be async: called from outside, it is a message already"},
@@ -409,12 +413,12 @@ static const DiagCode diag_codes[] = {
     {"W0201", "this Future is dropped at once, which cancels the call"},
     {"W0202", "strong reference cycle: %s"},
     {"W0203", "'%s' uses goto together with managed values or defer; goto skips automatic cleanup"},
-    {"W0204", "'%s' may be null, but %s is not optional (an error from 0.5)"},
-    {"W0205", "a value that may be null is used as a non-optional %s (an error from 0.5)"},
+    {"W0204", NULL}, /* a non-optional ref struct that may be null: error E0910 from 0.5 */
+    {"W0205", NULL}, /* a value that may be null used as a non-optional ref struct: E0911 from 0.5 */
     {"W0206", "'%s' is not declared in Moxy code; assuming it comes from C"},
-    {"W0207", "weak field '%s' may be null; reading '%s' through it panics if its object is gone (an error from 0.5)"},
+    {"W0207", NULL}, /* reaching through a weak field without a check: E0530 from 0.5 */
     {"W0208", "unreachable match arm: the arms above already match every value it does"},
-    {"W0209", "'%s' is a variant of %s; name it %s (an error from 0.5)"},
+    {"W0209", NULL}, /* a bare variant of an enum without payloads: E0651 from 0.5 */
 };
 
 #define DIAG_NCODES ((int)(sizeof(diag_codes) / sizeof(diag_codes[0])))

@@ -26,7 +26,7 @@ shared ref struct Box {
     Note? head;
     Pair pair;
     weak Note? last;
-    unowned Note owner;
+    unowned Note? owner;
     Result<int> outcome;
     Future<int> job;
     chan<int> inbox;

@@ -1,5 +1,5 @@
-// until 0.5, a non-optional ref struct that may be null is a warning at its declaration,
-// with a fix-it adding '?'
+// a non-optional ref struct that may be null is an error at its declaration (a warning
+// in 0.4), with a fix-it adding ?
 ref struct Node { string name; Node next; }
 
 Node? maybe(bool b) { return b ? Node{ .name = "m", .next = Node{ .name = "end" } } : null; }

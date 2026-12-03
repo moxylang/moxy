@@ -50,7 +50,7 @@ Generics and methods come first because the standard library, the memory work an
 ### Null and errors
 
 - [x] Optionals: `T?` for `ref struct`, `weak` reads and pointers returned from C. The compiler requires a check (`if let`, `match`, `??`) before use. C pointers stay unchecked C, as the design decided; the optional `--strict-pointers` lint is not built.
-- [x] Non-optional `ref struct` references by default once optionals land, with a migration warning period. A warning with a fix-it (compiler and language server) in 0.4; it becomes an error in 0.5. The same holds for reaching through a `weak T` field without a check (W0207, compiled as `!` in 0.4) and for naming a variant of an enum without payloads bare (W0209), both of which 0.3 accepted.
+- [x] Non-optional `ref struct` references by default once optionals land, with a migration warning period. A warning with a fix-it (compiler and language server) in 0.4 (W0204, W0205), an error in 0.5 (E0910, E0911). The same holds for reaching through a `weak T` field without a check (W0207, compiled as `!` in 0.4, E0530 in 0.5) and for naming a variant of an enum without payloads bare (W0209 in 0.4, E0651 in 0.5), both of which 0.3 accepted.
 - [x] `Result<T, E>` with typed errors; `Result<T>` stays as `Result<T, string>`.
 - [x] `?` to return an `Err` early, converting error types through an interface.
 

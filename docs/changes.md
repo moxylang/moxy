@@ -34,7 +34,7 @@
 - `using ns;` inside a function body is error E0240. `using` is a declaration of the file or a namespace; in a body it was read as a variable of a type named `using` and reached the C compiler as an undeclared identifier.
 - `moxy emit` and `moxy build` take their options after the file as well as before it: `moxy emit f.mxy --explain-ownership` was silently ignored. An argument after the file that isn't an option is an error instead of being dropped.
 - `string(x)` of a C value Moxy can't see the type of, such as `string(getenv("X"))`, gives a null string for a null `char *`, as `string(p)` on a `char *` variable and assigning the pointer already did. It gave `"(null)"`.
-- Warnings W0204 and W0205 say they become errors in 0.5, as W0207 and W0209 do.
+- The 0.4 migration warnings are errors, as 0.4 announced: a non-optional `ref struct` that may be null is E0910 (was W0204) or E0911 (was W0205), reaching through a `weak T` field without a check is E0530 (was W0207, which compiled the read as `!`), and a bare variant of an enum without payloads is E0651 (was W0209). Each keeps its fix as a help line, and the language server's quick fixes (make it optional, unwrap with `!`, name the variant) still apply. The W codes are retired; `moxy explain` points from each to its error. See Upgrading below.
 
 ### Tools
 
@@ -78,7 +78,15 @@ Measured on an M1 Max under load from other work (load average 6 to 14), release
 
 ### Upgrading
 
+Every change since 0.4.0 that can stop a 0.4 program from compiling. A program that compiled without warnings W0204, W0205, W0207 and W0209 in 0.4 is affected only by the first item.
+
 - `string line = readln();` is now error E0447, since `readln()` may return null. Declare it `string? line` and check it (`if (line == null) break;`), or give a default (`readln() ?? ""`).
+- A non-optional `ref struct` variable, parameter, field or return value that is left null or given a value that may be null (`Node n;`, `Node n = null;`, a field a struct literal leaves out, `return null;`, `f(null)` for a `Node` parameter, `Node n = w.parent;`) is error E0910, warning W0204 in 0.4. Declare it optional (`Node? n`) and check it where it's used, or give it a real object. The help line, and the language server's "Make it optional" fix, add the `?`.
+- A `T?` stored where a non-optional `ref struct` is expected with no declaration to blame (`nodes.push(find(nodes))`) is error E0911, warning W0205 in 0.4. Check it for null first, or unwrap it with `!`.
+- Reaching through a `weak T` field without a check (`w.app.stopping`, `w.app.stop()`) is error E0530, warning W0207 in 0.4, where the read compiled as a checked `!`. `w.app!.stopping` keeps that behavior exactly (the language server's "Unwrap with '!'" fix writes it); `w.app?.stopping` gives null instead; or check a local copy, `App? app = w.app; if (app != null) ...`. A null check on the field itself doesn't count, since fields aren't narrowed.
+- Naming a variant of an enum without payloads bare (`Low` for `Power::Low`) is error E0651, warning W0209 in 0.4. Qualify it (the help line and the language server's fix give the full name), or make the enum a C enum with a trailing `;` when the constants are meant to be global.
+
+`moxy fix` has no rule for these; the compiler's help lines and the language server's quick fixes do the mechanical part.
 
 ## 0.4.0
 

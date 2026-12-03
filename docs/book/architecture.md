@@ -68,7 +68,7 @@ Sema resolves every name and computes a type for every expression.
 | `stmt.mxy`, `match.mxy`, `lambda.mxy` | statements, `match` arms and guards, lambda return inference, lint checks |
 | `pattern.mxy`, `cover.mxy` | patterns: a bare name becomes a constructor, a binding or a constant; alternatives must bind the same names. Coverage uses the usefulness algorithm over constructor sets (enum variants, `Ok`/`Err`, `Some`/`None`, `true`/`false`, one per struct): an arm useless after the unguarded arms above it is unreachable, and a match is exhaustive when `_` would be useless. The missing cases are spelled out from a witness |
 | `ints.mxy` | `wrapping_`, `saturating_` and `checked_` methods on integers (`checked_` gives a `T?`) |
-| `opt.mxy` | optionals: conversions to and from `T?`, `!`, `??`, `?.`, comparisons with `null`, and the 0.4 warning for a non-optional `ref struct` that may be null |
+| `opt.mxy` | optionals: conversions to and from `T?`, `!`, `??`, `?.`, comparisons with `null`, and the error (a 0.4 warning) for a non-optional `ref struct` that may be null |
 | `narrow.mxy` | flow-sensitive narrowing: a stack of facts about which optional locals are non-null, pushed by checks, early exits and non-null stores, killed by assignments; code that may run again first forgets what it assigns. A narrowed read becomes an `N_UNWRAP` that code generation reads as the value |
 | `try.mxy` | postfix `?` on a `Result` (with the error conversion: identity, `Into`, or `Format` to `string`) and on an optional |
 | `generic.mxy`, `infer.mxy` | generics: declarations, the instance cache, type-argument inference and target matching (see below) |

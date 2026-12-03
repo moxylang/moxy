@@ -521,7 +521,7 @@ if (!cycle.is_null()) {
 string nul = "ref struct Node { string name; }\nvoid main() {\n    Node n = null;\n    print(n == null);\n}\n";
 Opened ndoc = open_doc(c, path_join(dir, "nul.mxy"), nul);
 Json maybe = find_diag(ndoc.diags, "may be null");
-ok(!maybe.is_null() && num(maybe.get("severity")) == 2, "a warning for a non-optional ref struct that may be null", ndoc.diags);
+ok(!maybe.is_null() && num(maybe.get("severity")) == 1, "an error for a non-optional ref struct that may be null", ndoc.diags);
 if (!maybe.is_null()) {
     Json nacts = actions(c, ndoc.uri, maybe);
     eq(titles(nacts), strs(["Make it optional"]), "code action for a ref struct that may be null");
@@ -531,7 +531,7 @@ if (!maybe.is_null()) {
 string weak = "ref struct App { bool stopping; }\nref struct Win { weak App app; }\nvoid show(Win w) {\n    print(w.app.stopping);\n}\nvoid main() {}\n";
 Opened wdoc = open_doc(c, path_join(dir, "weak.mxy"), weak);
 Json through = find_diag(wdoc.diags, "weak field 'app' may be null");
-ok(!through.is_null() && num(through.get("severity")) == 2, "a warning for reaching through a weak field", wdoc.diags);
+ok(!through.is_null() && num(through.get("severity")) == 1, "an error for reaching through a weak field", wdoc.diags);
 if (!through.is_null()) {
     Json wacts = actions(c, wdoc.uri, through);
     eq(titles(wacts), strs(["Unwrap with '!'"]), "code action for a read through a weak field");

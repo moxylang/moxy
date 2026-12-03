@@ -265,7 +265,7 @@ Shape s = Shape::Rect(2.0, 3.0);
 
 An enum with an `=` value or a trailing `;` is a plain C enum, and its constants are global: `enum Mode { READ = 1, WRITE = 2 };`.
 
-A Moxy enum's variants are named through the enum (`Color::Red`). Naming one bare (`Red`), which 0.3 allowed for enums without payloads, is warning W0209 in 0.4 and an error from 0.5.
+A Moxy enum's variants are named through the enum (`Color::Red`). Naming one bare (`Red`), which 0.3 allowed for enums without payloads, is error E0651 (warning W0209 in 0.4).
 
 ### Type inference with `auto`
 
@@ -883,7 +883,7 @@ if (p != null) { print(p.name); }
 
 A null check on the field itself doesn't narrow it: `n.parent != null && n.parent.name == "x"` reads the field twice, and a call in between (or the last other reference going away) can leave the second read null. Only a local is narrowed.
 
-`n.parent.name` on a field declared `weak Node` (without `?`) is warning W0207 in 0.4, so code from 0.3, where the read gave a `Node`, keeps compiling; the access is checked like `n.parent!.name` and panics with its location when the object is gone. It becomes an error in 0.5. On a field declared `weak Node?`, and on any other optional, it is error E0530.
+`n.parent.name` on a field declared `weak Node` (without `?`) is error E0530, as it is on a field declared `weak Node?` and on any other optional. (In 0.4 it was warning W0207, so code from 0.3, where the read gave a `Node`, kept compiling with the access checked like `n.parent!.name`.)
 
 ### Cycle collection
 
@@ -891,17 +891,17 @@ A null check on the field itself doesn't narrow it: `n.parent != null && n.paren
 
 ### Non-optional `ref struct`
 
-A `Node` is never null. Fields of `ref struct` type that aren't optional must be set in the struct literal, and a `Node` variable needs a value. In the 0.4 release, a non-optional `ref struct` that may be null is a warning, not yet an error, reported at the declaration that should be optional, with a fix-it (also offered by the language server) that adds the `?`:
+A `Node` is never null. Fields of `ref struct` type that aren't optional must be set in the struct literal, and a `Node` variable needs a value. A non-optional `ref struct` that may be null is an error, reported at the declaration that should be optional, with a fix-it (also offered by the language server) that adds the `?`:
 
 ```
-warning[W0204]: 'next' may be null, but Node is not optional (an error from 0.5)
+error[E0910]: 'next' may be null, but Node is not optional
   --> list.mxy:1:30
   = help: make it optional: Node? next
 note: it is left null here
   --> list.mxy:5:14
 ```
 
-It is reported for `Node n = null;`, `Node n;`, a `Node` field a literal leaves out, `return null;` from a function returning `Node`, `null` passed for a `Node` parameter, and a `Node?` stored in a `Node`. From 0.5 these are errors.
+It is reported for `Node n = null;`, `Node n;`, a `Node` field a literal leaves out, `return null;` from a function returning `Node`, `null` passed for a `Node` parameter, and a `Node?` stored in a `Node` (E0911 where no declaration is to blame, such as a pushed list element). In 0.4 these were warnings W0204 and W0205.
 
 C pointers stay C: `T *` is unchecked, as in C, so existing C code keeps compiling; a null C pointer dereference is reported by the fault handler with the location of the statement.
 

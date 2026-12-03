@@ -1,0 +1,3 @@
+error[E0651]: 'Low' is a variant of Power; name it Power::Low
+e0651.mxy:4:15
+help: did you mean 'Power::Low'?

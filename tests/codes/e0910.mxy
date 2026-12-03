@@ -1,0 +1,6 @@
+ref struct Node { string name; }
+
+void main() {
+    Node b = null;
+    print(b == null);
+}
