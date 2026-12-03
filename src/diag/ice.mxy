@@ -117,7 +117,7 @@ static int ice_in_stack_guard(uintptr_t addr) {
     if (!ice_stack_top || !ice_stack_size) return 0;
     uintptr_t slack = (uintptr_t)1 << 20;
     return addr < ice_stack_top && ice_stack_top - addr <= ice_stack_size + slack &&
-    ice_stack_top - addr + slack >= ice_stack_size;
+        ice_stack_top - addr + slack >= ice_stack_size;
 }
 
 static void ice_on_signal(int sig, siginfo_t *info, void *uctx) {

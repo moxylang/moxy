@@ -44,7 +44,7 @@ jobs:
           done
 
       - name: Formatting
-        run: ./build/moxy fmt --check tests examples std tools bench
+        run: ./build/moxy fmt --check tests examples std tools bench src
 
       - uses: oven-sh/setup-bun@v2
 

@@ -98,7 +98,7 @@ Build cost: `moxy emit` of the port takes under 10 ms, but the generated C carri
   - `Buf` (the formatting buffer) is only a type inside `impl` blocks, so printing helpers had to be static methods of a struct.
   - There is no direct way to build a string from bytes; a one-byte string is `string((char)b)`, and UTF-8 encoding concatenates those.
   - `strtod` needs a `const char *` cursor into the text: `(const char *)self.src + self.pos`, and `after - (const char *)digits` (a `string` minus a pointer is an error).
-  - `moxy fmt` writes `void (*free_fn)(void *)` as `void(*free_fn)(void *)`, and the formatted port carries that spelling.
+  - `moxy fmt` wrote `void (*free_fn)(void *)` as `void(*free_fn)(void *)`. It now keeps a function pointer declarator's spacing as written, and the port is back to `void (*free_fn)(void *)`.
   - Cross-compiling the C API with MinGW gcc `-Wall` gives one `-Wstringop-overflow` false positive inside the runtime's `mxy_buf_put`.
 
 ## Reproducing

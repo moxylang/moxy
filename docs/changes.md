@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Tools
+
+- `moxy fmt` keeps C-style code as it is. A line that continues a statement stays where it was written relative to the statement's first line (one indent in if it was not further in), so aligned arguments and chained `?:` keep their shape; a braceless `if`, `while`, `for` or `else` body on the next line is indented under it instead of dedented, and an `else` lines up with its `if`. Case labels stay at the switch's level or one indent in, as written, and so do the statements under a label. A literal keeps the spacing inside its braces (`{0}` and `{ 0 }` both stay; `{.x = 1}` becomes `{ .x = 1 }`), aligned trailing comments, table columns after a `,` and aligned `?` keep their gap, and `int (*f)(int)`, `in + 1` with a variable named `in` and `if (x) (*p)->y = 1` are no longer respaced, nor is the `:` of a conditional whose `?` is on the line above. `struct S { ... }? x` and `struct S { ... }[] xs` are spaced as type suffixes. The body of a block lambda passed to a call is one indent in from the call's line, not two. The compiler's `src/` formats to itself and CI's formatting check now covers it.
+
 ### Compiler
 
 - A struct definition that ends its line no longer takes a `?` or `[]` from the next line, which crashed the compiler (found by the fuzzer). `struct S { ... }? x` and `struct S { ... }[] xs` at top level now define `S`.
