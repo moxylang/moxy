@@ -170,7 +170,7 @@ static int gen_for_plain(Node *n, Buf *b, int indent) {
         free(init);
         return 0;
     }
-    if (init) init[il - 2] = 0;
+    if (init && il >= 2) init[il - 2] = 0; /* `for (; c; s)` has an empty init */
     gscope_push(GS_LOOP);
     vec_last(gscopes).continue_label = NULL;
     char *body;

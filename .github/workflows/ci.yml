@@ -259,6 +259,17 @@ jobs:
           UBSAN_OPTIONS: suppressions=${{ github.workspace }}/scripts/matrix/ubsan.supp
         run: ./build/asan/moxy test --sanitize tests
 
+      # the compiler under ASan and UBSan generating its own C and the runtime headers,
+      # paths `moxy test` doesn't take (an overflow in `emit --runtime` once corrupted
+      # the heap only on Windows)
+      - name: Self-compile and runtime headers under sanitizers
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          ./build/asan/moxy emit src/main.mxy > build/asanself.c
+          cmp build/asan/moxy.c build/asanself.c
+          ./build/asan/moxy scripts/runtime.mxys --check ./build/asan/moxy
+
   # a short run of the fuzzers (tools/fuzz): libFuzzer on the parser and on the whole
   # pipeline in process under ASan and UBSan, then mutated programs through build/moxy
   # with their generated C checked by cc. Findings are uploaded for reproduction.

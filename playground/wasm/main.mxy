@@ -2,10 +2,11 @@
 // It is the compiler's pipeline without the CLI and goose, which need a
 // C compiler, processes and a real file system.
 //
-//   moxy.wasm [-C dir] [--no-lines] <file.mxy>    C on stdout, diagnostics on stderr
+//   moxy.wasm [-C dir] [--no-lines] [--cycles] <file.mxy>    C on stdout, diagnostics on stderr
 //
 // -C sets the working directory first; paths in #line directives and
-// diagnostics are shown relative to it, as with the native compiler.
+// diagnostics are shown relative to it, as with the native compiler. With no
+// goose there is no moxy.yaml: --cycles stands for a project's `cycles: true`.
 
 #include <stdio.h>
 #include <string.h>
@@ -17,22 +18,23 @@
 #include "parse/index.mxy"
 #include "sema/index.mxy"
 
-static char *playground_emit(const char *path, int lines) {
+static char *playground_emit(const char *path, int lines, int cycles) {
     load_add_include_dir(path_dir(path));
     TokenVec toks = load_program(path);
     diag_check();
     Node *root = parse_program(toks);
     sema_check(root, 0);
     diag_check();
-    GenOptions g = { lines, "moxy.c" };
+    GenOptions g = { lines, "moxy.c", 0, cycles };
     return codegen(&g);
 }
 
 int main(int argc, char **argv) {
-    int lines = 1;
+    int lines = 1, cycles = 0;
     const char *path = NULL;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--no-lines") == 0) lines = 0;
+        else if (strcmp(argv[i], "--cycles") == 0) cycles = 1;
         else if (strcmp(argv[i], "-C") == 0 && i + 1 < argc) {
             if (chdir(argv[++i]) != 0) {
                 fprintf(stderr, "moxy: no directory '%s'\n", argv[i]);
@@ -44,10 +46,10 @@ int main(int argc, char **argv) {
         } else path = argv[i];
     }
     if (!path) {
-        fprintf(stderr, "usage: moxy.wasm [-C dir] [--no-lines] <file.mxy>\n");
+        fprintf(stderr, "usage: moxy.wasm [-C dir] [--no-lines] [--cycles] <file.mxy>\n");
         return 2;
     }
-    char *c = playground_emit(path, lines);
+    char *c = playground_emit(path, lines, cycles);
     fputs(c, stdout);
     return 0;
 }

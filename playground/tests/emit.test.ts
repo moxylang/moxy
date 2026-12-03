@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from "bun:test"
 import { Glob } from "bun"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { run } from "../src/wasi"
 
 const repo = join(import.meta.dir, "..", "..")
@@ -19,6 +19,11 @@ const module = new WebAssembly.Module(await Bun.file(wasm).arrayBuffer())
 const sources = [...new Glob("{tests,examples}/**/*.mxy").scanSync(repo)].sort()
 const files: Record<string, string> = {}
 for (const path of sources) files[`/work/${path}`] = await Bun.file(join(repo, path)).text()
+// the directories whose moxy.yaml turns the cycle collector on: the native
+// compiler reads it, the wasm one (no goose) is told with --cycles
+const cycled = new Set<string>()
+for (const path of new Glob("{tests,examples}/**/moxy.yaml").scanSync(repo))
+  if (/^\s*cycles:\s*true\b/m.test(await Bun.file(join(repo, path)).text())) cycled.add(dirname(path))
 
 const viawasm = (path: string, extra: string[] = []) => {
   const r = run(module, { args: ["moxy", "-C", "/work", ...extra, path], files })
@@ -53,7 +58,7 @@ describe("wasm compiler", () => {
   })
 
   test.each(sources)("%s", (path) => {
-    const w = viawasm(path)
+    const w = viawasm(path, cycled.has(dirname(path)) ? ["--cycles"] : [])
     const n = vianative(path)
     expect(w.err).toBe(n.err)
     expect(w.code).toBe(n.code)
