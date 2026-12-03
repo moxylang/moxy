@@ -9091,6 +9091,7 @@ char *sys_quote(const char *s);
 int sys_not_found(int status);
 char *sys_capture(const char *cmd);
 const char *sys_null(void);
+void sys_stdout_binary(void);
 char *sys_exe_path(void);
 const char *sys_home(void);
 char *sys_temp_dir(void);
@@ -9139,6 +9140,9 @@ char *sys_capture(const char *cmd);
 #endif
 #if !defined(_WIN32)
 const char *sys_null(void);
+#endif
+#if !defined(_WIN32)
+void sys_stdout_binary(void);
 #endif
 #if !defined(_WIN32)
 char *sys_exe_path(void);
@@ -9214,6 +9218,9 @@ char *sys_capture(const char *cmd);
 #endif
 #if defined(_WIN32)
 const char *sys_null(void);
+#endif
+#if defined(_WIN32)
+void sys_stdout_binary(void);
 #endif
 #if defined(_WIN32)
 char *sys_exe_path(void);
@@ -13224,358 +13231,364 @@ const char *sys_null(void) {
 #endif
 #if !defined(_WIN32)
 #line 231 "src/sys/posix.mxy"
+void sys_stdout_binary(void) {
+}
+
+#endif
+#if !defined(_WIN32)
+#line 233 "src/sys/posix.mxy"
 char *sys_exe_path(void) {
-#line 232 "src/sys/posix.mxy"
+#line 234 "src/sys/posix.mxy"
     char path[4096];
 #ifdef __APPLE__
-    MXY_HERE("src/sys/posix.mxy:234:5");
-#line 234 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:236:5");
+#line 236 "src/sys/posix.mxy"
     uint32_t len = sizeof(path);
-    MXY_HERE("src/sys/posix.mxy:235:5");
-#line 235 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:237:5");
+#line 237 "src/sys/posix.mxy"
     if (_NSGetExecutablePath(path, (&len)) != 0) {
-        MXY_HERE("src/sys/posix.mxy:235:48");
-#line 235 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:237:48");
+#line 237 "src/sys/posix.mxy"
         return NULL;
     }
 #else
-    MXY_HERE("src/sys/posix.mxy:237:5");
-#line 237 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:239:5");
+#line 239 "src/sys/posix.mxy"
     ssize_t len = readlink("/proc/self/exe", path, (sizeof(path) - 1));
-    MXY_HERE("src/sys/posix.mxy:238:5");
-#line 238 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:240:5");
+#line 240 "src/sys/posix.mxy"
     if (len <= 0) {
-        MXY_HERE("src/sys/posix.mxy:238:19");
-#line 238 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:240:19");
+#line 240 "src/sys/posix.mxy"
         return NULL;
     }
-    MXY_HERE("src/sys/posix.mxy:239:15");
-#line 239 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:241:15");
+#line 241 "src/sys/posix.mxy"
     (path[len] = '\0');
 #endif
-    MXY_HERE("src/sys/posix.mxy:241:5");
-#line 241 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:243:5");
+#line 243 "src/sys/posix.mxy"
     return xstrdup(path);
 }
 
 #endif
 #if !defined(_WIN32)
-#line 244 "src/sys/posix.mxy"
-const char *sys_home(void) {
-    MXY_HERE("src/sys/posix.mxy:245:5");
-#line 245 "src/sys/posix.mxy"
-    const char *home = getenv("HOME");
-    MXY_HERE("src/sys/posix.mxy:246:5");
 #line 246 "src/sys/posix.mxy"
+const char *sys_home(void) {
+    MXY_HERE("src/sys/posix.mxy:247:5");
+#line 247 "src/sys/posix.mxy"
+    const char *home = getenv("HOME");
+    MXY_HERE("src/sys/posix.mxy:248:5");
+#line 248 "src/sys/posix.mxy"
     return ((home && (*home)) ? home : NULL);
 }
 
 #endif
 #if !defined(_WIN32)
-#line 249 "src/sys/posix.mxy"
+#line 251 "src/sys/posix.mxy"
 char *sys_temp_dir(void) {
-    MXY_HERE("src/sys/posix.mxy:250:5");
-#line 250 "src/sys/posix.mxy"
-    const char *base = getenv("TMPDIR");
-    MXY_HERE("src/sys/posix.mxy:251:5");
-#line 251 "src/sys/posix.mxy"
-    if ((!base) || (!(*base))) {
-        MXY_HERE("src/sys/posix.mxy:251:31");
-#line 251 "src/sys/posix.mxy"
-        (base = "/tmp");
-    }
     MXY_HERE("src/sys/posix.mxy:252:5");
 #line 252 "src/sys/posix.mxy"
-    char *tmpl = xfmt("%s/moxy%d.XXXXXX", base, ((int)getpid()));
+    const char *base = getenv("TMPDIR");
     MXY_HERE("src/sys/posix.mxy:253:5");
 #line 253 "src/sys/posix.mxy"
-    if (!mkdtemp(tmpl)) {
-        MXY_HERE("src/sys/posix.mxy:254:9");
+    if ((!base) || (!(*base))) {
+        MXY_HERE("src/sys/posix.mxy:253:31");
+#line 253 "src/sys/posix.mxy"
+        (base = "/tmp");
+    }
+    MXY_HERE("src/sys/posix.mxy:254:5");
 #line 254 "src/sys/posix.mxy"
-        free(tmpl);
-        MXY_HERE("src/sys/posix.mxy:255:9");
+    char *tmpl = xfmt("%s/moxy%d.XXXXXX", base, ((int)getpid()));
+    MXY_HERE("src/sys/posix.mxy:255:5");
 #line 255 "src/sys/posix.mxy"
+    if (!mkdtemp(tmpl)) {
+        MXY_HERE("src/sys/posix.mxy:256:9");
+#line 256 "src/sys/posix.mxy"
+        free(tmpl);
+        MXY_HERE("src/sys/posix.mxy:257:9");
+#line 257 "src/sys/posix.mxy"
         return NULL;
     }
-    MXY_HERE("src/sys/posix.mxy:257:5");
-#line 257 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:259:5");
+#line 259 "src/sys/posix.mxy"
     sys_temp_track(tmpl);
-    MXY_HERE("src/sys/posix.mxy:258:5");
-#line 258 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:260:5");
+#line 260 "src/sys/posix.mxy"
     return tmpl;
 }
 
 #endif
 #if !defined(_WIN32)
-#line 261 "src/sys/posix.mxy"
-static int temp_dead(const char *name, time_t now, int legacy, const struct stat *st) {
-    MXY_HERE("src/sys/posix.mxy:262:5");
-#line 262 "src/sys/posix.mxy"
-    const char *p = (name + 4);
-    MXY_HERE("src/sys/posix.mxy:263:5");
 #line 263 "src/sys/posix.mxy"
-    if (((*p) >= '0') && ((*p) <= '9')) {
+static int temp_dead(const char *name, time_t now, int legacy, const struct stat *st) {
+    MXY_HERE("src/sys/posix.mxy:264:5");
 #line 264 "src/sys/posix.mxy"
-        char *end;
-        MXY_HERE("src/sys/posix.mxy:265:9");
+    const char *p = (name + 4);
+    MXY_HERE("src/sys/posix.mxy:265:5");
 #line 265 "src/sys/posix.mxy"
-        long pid = strtol(p, (&end), 10);
-        MXY_HERE("src/sys/posix.mxy:266:9");
+    if (((*p) >= '0') && ((*p) <= '9')) {
 #line 266 "src/sys/posix.mxy"
-        if (((*end) != '.') || (pid <= 0)) {
-            MXY_HERE("src/sys/posix.mxy:266:38");
-#line 266 "src/sys/posix.mxy"
-            return 0;
-        }
+        char *end;
         MXY_HERE("src/sys/posix.mxy:267:9");
 #line 267 "src/sys/posix.mxy"
+        long pid = strtol(p, (&end), 10);
+        MXY_HERE("src/sys/posix.mxy:268:9");
+#line 268 "src/sys/posix.mxy"
+        if (((*end) != '.') || (pid <= 0)) {
+            MXY_HERE("src/sys/posix.mxy:268:38");
+#line 268 "src/sys/posix.mxy"
+            return 0;
+        }
+        MXY_HERE("src/sys/posix.mxy:269:9");
+#line 269 "src/sys/posix.mxy"
         return ((kill(((pid_t)pid), 0) != 0) && (errno == ESRCH));
     }
-    MXY_HERE("src/sys/posix.mxy:270:5");
-#line 270 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:272:5");
+#line 272 "src/sys/posix.mxy"
     if (((!legacy) || (strlen(name) != 10)) || ((now - st->st_mtime) < 86400)) {
-        MXY_HERE("src/sys/posix.mxy:270:70");
-#line 270 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:272:70");
+#line 272 "src/sys/posix.mxy"
         return 0;
     }
-    MXY_HERE("src/sys/posix.mxy:271:5");
+    MXY_HERE("src/sys/posix.mxy:273:5");
     {
-#line 271 "src/sys/posix.mxy"
+#line 273 "src/sys/posix.mxy"
         for (; *p; (p++)) {
-            MXY_HERE("src/sys/posix.mxy:272:9");
-#line 272 "src/sys/posix.mxy"
+            MXY_HERE("src/sys/posix.mxy:274:9");
+#line 274 "src/sys/posix.mxy"
             if (!isalnum(((unsigned char)(*p)))) {
-                MXY_HERE("src/sys/posix.mxy:272:42");
-#line 272 "src/sys/posix.mxy"
+                MXY_HERE("src/sys/posix.mxy:274:42");
+#line 274 "src/sys/posix.mxy"
                 return 0;
             }
         }
     }
-    MXY_HERE("src/sys/posix.mxy:273:5");
-#line 273 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:275:5");
+#line 275 "src/sys/posix.mxy"
     return 1;
 }
 
 #endif
 #if !defined(_WIN32)
-#line 276 "src/sys/posix.mxy"
+#line 278 "src/sys/posix.mxy"
 int sys_temp_sweep(int legacy, int dry, long long *bytes) {
-    MXY_HERE("src/sys/posix.mxy:277:5");
-#line 277 "src/sys/posix.mxy"
-    const char *base = getenv("TMPDIR");
-    MXY_HERE("src/sys/posix.mxy:278:5");
-#line 278 "src/sys/posix.mxy"
-    if ((!base) || (!(*base))) {
-        MXY_HERE("src/sys/posix.mxy:278:31");
-#line 278 "src/sys/posix.mxy"
-        (base = "/tmp");
-    }
     MXY_HERE("src/sys/posix.mxy:279:5");
 #line 279 "src/sys/posix.mxy"
-    DIR *d = opendir(base);
+    const char *base = getenv("TMPDIR");
     MXY_HERE("src/sys/posix.mxy:280:5");
 #line 280 "src/sys/posix.mxy"
-    if (!d) {
-        MXY_HERE("src/sys/posix.mxy:280:13");
+    if ((!base) || (!(*base))) {
+        MXY_HERE("src/sys/posix.mxy:280:31");
 #line 280 "src/sys/posix.mxy"
-        return 0;
+        (base = "/tmp");
     }
     MXY_HERE("src/sys/posix.mxy:281:5");
 #line 281 "src/sys/posix.mxy"
-    int n = 0;
+    DIR *d = opendir(base);
     MXY_HERE("src/sys/posix.mxy:282:5");
 #line 282 "src/sys/posix.mxy"
-    time_t now = time(NULL);
+    if (!d) {
+        MXY_HERE("src/sys/posix.mxy:282:13");
+#line 282 "src/sys/posix.mxy"
+        return 0;
+    }
     MXY_HERE("src/sys/posix.mxy:283:5");
 #line 283 "src/sys/posix.mxy"
-    uid_t me = getuid();
+    int n = 0;
+    MXY_HERE("src/sys/posix.mxy:284:5");
 #line 284 "src/sys/posix.mxy"
-    struct dirent *e;
+    time_t now = time(NULL);
     MXY_HERE("src/sys/posix.mxy:285:5");
 #line 285 "src/sys/posix.mxy"
+    uid_t me = getuid();
+#line 286 "src/sys/posix.mxy"
+    struct dirent *e;
+    MXY_HERE("src/sys/posix.mxy:287:5");
+#line 287 "src/sys/posix.mxy"
     while ((e = readdir(d))) {
-        MXY_HERE("src/sys/posix.mxy:286:9");
-#line 286 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:288:9");
+#line 288 "src/sys/posix.mxy"
         if (strncmp(e->d_name, "moxy", 4) != 0) {
-#line 286 "src/sys/posix.mxy"
+#line 288 "src/sys/posix.mxy"
             continue;
         }
-        MXY_HERE("src/sys/posix.mxy:287:9");
-#line 287 "src/sys/posix.mxy"
-        char *path = path_join(base, e->d_name);
-#line 288 "src/sys/posix.mxy"
-        struct stat st;
         MXY_HERE("src/sys/posix.mxy:289:9");
 #line 289 "src/sys/posix.mxy"
-        if ((((lstat(path, (&st)) == 0) && S_ISDIR(st.st_mode)) && (st.st_uid == me)) && temp_dead(e->d_name, now, legacy, (&st))) {
-            MXY_HERE("src/sys/posix.mxy:290:14");
+        char *path = path_join(base, e->d_name);
 #line 290 "src/sys/posix.mxy"
-            MXY_POST(ADD, ++, n, "src/sys/posix.mxy:290:14");
-            MXY_HERE("src/sys/posix.mxy:291:13");
+        struct stat st;
+        MXY_HERE("src/sys/posix.mxy:291:9");
 #line 291 "src/sys/posix.mxy"
+        if ((((lstat(path, (&st)) == 0) && S_ISDIR(st.st_mode)) && (st.st_uid == me)) && temp_dead(e->d_name, now, legacy, (&st))) {
+            MXY_HERE("src/sys/posix.mxy:292:14");
+#line 292 "src/sys/posix.mxy"
+            MXY_POST(ADD, ++, n, "src/sys/posix.mxy:292:14");
+            MXY_HERE("src/sys/posix.mxy:293:13");
+#line 293 "src/sys/posix.mxy"
             if (bytes) {
-                MXY_HERE("src/sys/posix.mxy:291:31");
-#line 291 "src/sys/posix.mxy"
-                MXY_SET(ADD, +=, (*bytes), sys_tree_size(path), "src/sys/posix.mxy:291:31");
+                MXY_HERE("src/sys/posix.mxy:293:31");
+#line 293 "src/sys/posix.mxy"
+                MXY_SET(ADD, +=, (*bytes), sys_tree_size(path), "src/sys/posix.mxy:293:31");
             }
-            MXY_HERE("src/sys/posix.mxy:292:13");
-#line 292 "src/sys/posix.mxy"
+            MXY_HERE("src/sys/posix.mxy:294:13");
+#line 294 "src/sys/posix.mxy"
             if (!dry) {
-                MXY_HERE("src/sys/posix.mxy:292:23");
-#line 292 "src/sys/posix.mxy"
+                MXY_HERE("src/sys/posix.mxy:294:23");
+#line 294 "src/sys/posix.mxy"
                 sys_remove_tree(path);
             }
         }
-        MXY_HERE("src/sys/posix.mxy:294:9");
-#line 294 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:296:9");
+#line 296 "src/sys/posix.mxy"
         free(path);
     }
-    MXY_HERE("src/sys/posix.mxy:296:5");
-#line 296 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:298:5");
+#line 298 "src/sys/posix.mxy"
     closedir(d);
-    MXY_HERE("src/sys/posix.mxy:297:5");
-#line 297 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:299:5");
+#line 299 "src/sys/posix.mxy"
     return n;
 }
 
 #endif
 #if !defined(_WIN32)
-#line 300 "src/sys/posix.mxy"
+#line 302 "src/sys/posix.mxy"
 long long sys_tree_size(const char *path) {
-#line 301 "src/sys/posix.mxy"
+#line 303 "src/sys/posix.mxy"
     struct stat st;
-    MXY_HERE("src/sys/posix.mxy:302:5");
-#line 302 "src/sys/posix.mxy"
-    if (lstat(path, (&st)) != 0) {
-        MXY_HERE("src/sys/posix.mxy:302:32");
-#line 302 "src/sys/posix.mxy"
-        return 0;
-    }
-    MXY_HERE("src/sys/posix.mxy:303:5");
-#line 303 "src/sys/posix.mxy"
-    if (!S_ISDIR(st.st_mode)) {
-        MXY_HERE("src/sys/posix.mxy:303:31");
-#line 303 "src/sys/posix.mxy"
-        return ((long long)st.st_size);
-    }
     MXY_HERE("src/sys/posix.mxy:304:5");
 #line 304 "src/sys/posix.mxy"
-    long long total = 0;
-    MXY_HERE("src/sys/posix.mxy:305:5");
-#line 305 "src/sys/posix.mxy"
-    DIR *d = opendir(path);
-    MXY_HERE("src/sys/posix.mxy:306:5");
-#line 306 "src/sys/posix.mxy"
-    if (!d) {
-        MXY_HERE("src/sys/posix.mxy:306:13");
-#line 306 "src/sys/posix.mxy"
+    if (lstat(path, (&st)) != 0) {
+        MXY_HERE("src/sys/posix.mxy:304:32");
+#line 304 "src/sys/posix.mxy"
         return 0;
     }
+    MXY_HERE("src/sys/posix.mxy:305:5");
+#line 305 "src/sys/posix.mxy"
+    if (!S_ISDIR(st.st_mode)) {
+        MXY_HERE("src/sys/posix.mxy:305:31");
+#line 305 "src/sys/posix.mxy"
+        return ((long long)st.st_size);
+    }
+    MXY_HERE("src/sys/posix.mxy:306:5");
+#line 306 "src/sys/posix.mxy"
+    long long total = 0;
+    MXY_HERE("src/sys/posix.mxy:307:5");
 #line 307 "src/sys/posix.mxy"
-    struct dirent *e;
+    DIR *d = opendir(path);
     MXY_HERE("src/sys/posix.mxy:308:5");
 #line 308 "src/sys/posix.mxy"
+    if (!d) {
+        MXY_HERE("src/sys/posix.mxy:308:13");
+#line 308 "src/sys/posix.mxy"
+        return 0;
+    }
+#line 309 "src/sys/posix.mxy"
+    struct dirent *e;
+    MXY_HERE("src/sys/posix.mxy:310:5");
+#line 310 "src/sys/posix.mxy"
     while ((e = readdir(d))) {
-        MXY_HERE("src/sys/posix.mxy:309:9");
-#line 309 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:311:9");
+#line 311 "src/sys/posix.mxy"
         if ((strcmp(e->d_name, ".") == 0) || (strcmp(e->d_name, "..") == 0)) {
-#line 309 "src/sys/posix.mxy"
+#line 311 "src/sys/posix.mxy"
             continue;
         }
-        MXY_HERE("src/sys/posix.mxy:310:9");
-#line 310 "src/sys/posix.mxy"
-        char *child = path_join(path, e->d_name);
-        MXY_HERE("src/sys/posix.mxy:311:15");
-#line 311 "src/sys/posix.mxy"
-        MXY_SET(ADD, +=, total, sys_tree_size(child), "src/sys/posix.mxy:311:15");
         MXY_HERE("src/sys/posix.mxy:312:9");
 #line 312 "src/sys/posix.mxy"
+        char *child = path_join(path, e->d_name);
+        MXY_HERE("src/sys/posix.mxy:313:15");
+#line 313 "src/sys/posix.mxy"
+        MXY_SET(ADD, +=, total, sys_tree_size(child), "src/sys/posix.mxy:313:15");
+        MXY_HERE("src/sys/posix.mxy:314:9");
+#line 314 "src/sys/posix.mxy"
         free(child);
     }
-    MXY_HERE("src/sys/posix.mxy:314:5");
-#line 314 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:316:5");
+#line 316 "src/sys/posix.mxy"
     closedir(d);
-    MXY_HERE("src/sys/posix.mxy:315:5");
-#line 315 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:317:5");
+#line 317 "src/sys/posix.mxy"
     return total;
 }
 
 #endif
 #if !defined(_WIN32)
-#line 318 "src/sys/posix.mxy"
-void sys_remove_tree(const char *path) {
-    MXY_HERE("src/sys/posix.mxy:319:5");
-#line 319 "src/sys/posix.mxy"
-    sys_temp_untrack(path);
-    MXY_HERE("src/sys/posix.mxy:320:5");
 #line 320 "src/sys/posix.mxy"
-    DIR *d = opendir(path);
+void sys_remove_tree(const char *path) {
     MXY_HERE("src/sys/posix.mxy:321:5");
 #line 321 "src/sys/posix.mxy"
-    if (d) {
+    sys_temp_untrack(path);
+    MXY_HERE("src/sys/posix.mxy:322:5");
 #line 322 "src/sys/posix.mxy"
-        struct dirent *e;
-        MXY_HERE("src/sys/posix.mxy:323:9");
+    DIR *d = opendir(path);
+    MXY_HERE("src/sys/posix.mxy:323:5");
 #line 323 "src/sys/posix.mxy"
+    if (d) {
+#line 324 "src/sys/posix.mxy"
+        struct dirent *e;
+        MXY_HERE("src/sys/posix.mxy:325:9");
+#line 325 "src/sys/posix.mxy"
         while ((e = readdir(d))) {
-            MXY_HERE("src/sys/posix.mxy:324:13");
-#line 324 "src/sys/posix.mxy"
+            MXY_HERE("src/sys/posix.mxy:326:13");
+#line 326 "src/sys/posix.mxy"
             if ((strcmp(e->d_name, ".") == 0) || (strcmp(e->d_name, "..") == 0)) {
-#line 324 "src/sys/posix.mxy"
+#line 326 "src/sys/posix.mxy"
                 continue;
             }
-            MXY_HERE("src/sys/posix.mxy:325:13");
-#line 325 "src/sys/posix.mxy"
-            char *child = path_join(path, e->d_name);
-#line 326 "src/sys/posix.mxy"
-            struct stat st;
             MXY_HERE("src/sys/posix.mxy:327:13");
 #line 327 "src/sys/posix.mxy"
-            if ((lstat(child, (&st)) == 0) && S_ISDIR(st.st_mode)) {
-                MXY_HERE("src/sys/posix.mxy:327:64");
-#line 327 "src/sys/posix.mxy"
-                sys_remove_tree(child);
-            } else {
-                MXY_HERE("src/sys/posix.mxy:328:18");
+            char *child = path_join(path, e->d_name);
 #line 328 "src/sys/posix.mxy"
-                unlink(child);
-            }
+            struct stat st;
             MXY_HERE("src/sys/posix.mxy:329:13");
 #line 329 "src/sys/posix.mxy"
+            if ((lstat(child, (&st)) == 0) && S_ISDIR(st.st_mode)) {
+                MXY_HERE("src/sys/posix.mxy:329:64");
+#line 329 "src/sys/posix.mxy"
+                sys_remove_tree(child);
+            } else {
+                MXY_HERE("src/sys/posix.mxy:330:18");
+#line 330 "src/sys/posix.mxy"
+                unlink(child);
+            }
+            MXY_HERE("src/sys/posix.mxy:331:13");
+#line 331 "src/sys/posix.mxy"
             free(child);
         }
-        MXY_HERE("src/sys/posix.mxy:331:9");
-#line 331 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:333:9");
+#line 333 "src/sys/posix.mxy"
         closedir(d);
     }
-    MXY_HERE("src/sys/posix.mxy:333:5");
-#line 333 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:335:5");
+#line 335 "src/sys/posix.mxy"
     rmdir(path);
 }
 
 #endif
 #if !defined(_WIN32)
-#line 336 "src/sys/posix.mxy"
-int sys_copy(const char *src, const char *dst_dir) {
-    MXY_HERE("src/sys/posix.mxy:337:5");
-#line 337 "src/sys/posix.mxy"
-    char *cmd = xfmt("cp %s %s", sys_quote(src), sys_quote(dst_dir));
-    MXY_HERE("src/sys/posix.mxy:338:5");
 #line 338 "src/sys/posix.mxy"
+int sys_copy(const char *src, const char *dst_dir) {
+    MXY_HERE("src/sys/posix.mxy:339:5");
+#line 339 "src/sys/posix.mxy"
+    char *cmd = xfmt("cp %s %s", sys_quote(src), sys_quote(dst_dir));
+    MXY_HERE("src/sys/posix.mxy:340:5");
+#line 340 "src/sys/posix.mxy"
     return ((sys_shell(cmd) == 0) ? 0 : (-1));
 }
 
 #endif
 #if !defined(_WIN32)
-#line 341 "src/sys/posix.mxy"
-double sys_now_ms(void) {
-#line 342 "src/sys/posix.mxy"
-    struct timeval tv;
-    MXY_HERE("src/sys/posix.mxy:343:5");
 #line 343 "src/sys/posix.mxy"
-    gettimeofday((&tv), NULL);
-    MXY_HERE("src/sys/posix.mxy:344:5");
+double sys_now_ms(void) {
 #line 344 "src/sys/posix.mxy"
+    struct timeval tv;
+    MXY_HERE("src/sys/posix.mxy:345:5");
+#line 345 "src/sys/posix.mxy"
+    gettimeofday((&tv), NULL);
+    MXY_HERE("src/sys/posix.mxy:346:5");
+#line 346 "src/sys/posix.mxy"
     return ((tv.tv_sec * 1000.0) + (tv.tv_usec / 1000.0));
 }
 
@@ -14082,320 +14095,332 @@ const char *sys_null(void) {
 #endif
 #if defined(_WIN32)
 #line 190 "src/sys/win.mxy"
-char *sys_exe_path(void) {
+void sys_stdout_binary(void) {
     MXY_HERE("src/sys/win.mxy:191:5");
 #line 191 "src/sys/win.mxy"
-    char *path = NULL;
+    fflush(stdout);
     MXY_HERE("src/sys/win.mxy:192:5");
 #line 192 "src/sys/win.mxy"
+    _setmode(_fileno(stdout), 0x8000);
+}
+
+#endif
+#if defined(_WIN32)
+#line 195 "src/sys/win.mxy"
+char *sys_exe_path(void) {
+    MXY_HERE("src/sys/win.mxy:196:5");
+#line 196 "src/sys/win.mxy"
+    char *path = NULL;
+    MXY_HERE("src/sys/win.mxy:197:5");
+#line 197 "src/sys/win.mxy"
     if (((_get_pgmptr((&path)) != 0) || (!path)) || (!(*path))) {
-        MXY_HERE("src/sys/win.mxy:192:53");
-#line 192 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:197:53");
+#line 197 "src/sys/win.mxy"
         return NULL;
     }
-    MXY_HERE("src/sys/win.mxy:193:5");
-#line 193 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:198:5");
+#line 198 "src/sys/win.mxy"
     char *p = xstrdup(path);
-    MXY_HERE("src/sys/win.mxy:194:5");
+    MXY_HERE("src/sys/win.mxy:199:5");
     {
-        MXY_HERE("src/sys/win.mxy:194:10");
-#line 194 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:199:10");
+#line 199 "src/sys/win.mxy"
         char *q = p;
-#line 194 "src/sys/win.mxy"
+#line 199 "src/sys/win.mxy"
         for (; *q; (q++)) {
-            MXY_HERE("src/sys/win.mxy:195:9");
-#line 195 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:200:9");
+#line 200 "src/sys/win.mxy"
             if ((*q) == '\\') {
-                MXY_HERE("src/sys/win.mxy:195:28");
-#line 195 "src/sys/win.mxy"
+                MXY_HERE("src/sys/win.mxy:200:28");
+#line 200 "src/sys/win.mxy"
                 ((*q) = '/');
             }
         }
     }
-    MXY_HERE("src/sys/win.mxy:196:5");
-#line 196 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:201:5");
+#line 201 "src/sys/win.mxy"
     return p;
 }
 
 #endif
 #if defined(_WIN32)
-#line 199 "src/sys/win.mxy"
+#line 204 "src/sys/win.mxy"
 const char *sys_home(void) {
-    MXY_HERE("src/sys/win.mxy:200:5");
-#line 200 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:205:5");
+#line 205 "src/sys/win.mxy"
     const char *home = getenv("USERPROFILE");
-    MXY_HERE("src/sys/win.mxy:201:5");
-#line 201 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:206:5");
+#line 206 "src/sys/win.mxy"
     if ((!home) || (!(*home))) {
-        MXY_HERE("src/sys/win.mxy:201:31");
-#line 201 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:206:31");
+#line 206 "src/sys/win.mxy"
         (home = getenv("HOME"));
     }
-    MXY_HERE("src/sys/win.mxy:202:5");
-#line 202 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:207:5");
+#line 207 "src/sys/win.mxy"
     return ((home && (*home)) ? home : NULL);
 }
 
 #endif
 #if defined(_WIN32)
-#line 205 "src/sys/win.mxy"
+#line 210 "src/sys/win.mxy"
 char *sys_temp_dir(void) {
-    MXY_HERE("src/sys/win.mxy:206:5");
-#line 206 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:211:5");
+#line 211 "src/sys/win.mxy"
     const char *base = getenv("TEMP");
-    MXY_HERE("src/sys/win.mxy:207:5");
-#line 207 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:212:5");
+#line 212 "src/sys/win.mxy"
     if ((!base) || (!(*base))) {
-        MXY_HERE("src/sys/win.mxy:207:31");
-#line 207 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:212:31");
+#line 212 "src/sys/win.mxy"
         (base = getenv("TMP"));
     }
-    MXY_HERE("src/sys/win.mxy:208:5");
-#line 208 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:213:5");
+#line 213 "src/sys/win.mxy"
     if ((!base) || (!(*base))) {
-        MXY_HERE("src/sys/win.mxy:208:31");
-#line 208 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:213:31");
+#line 213 "src/sys/win.mxy"
         (base = ".");
     }
-#line 209 "src/sys/win.mxy"
+#line 214 "src/sys/win.mxy"
     static unsigned int counter;
-    MXY_HERE("src/sys/win.mxy:210:5");
+    MXY_HERE("src/sys/win.mxy:215:5");
     {
-        MXY_HERE("src/sys/win.mxy:210:10");
-#line 210 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:215:10");
+#line 215 "src/sys/win.mxy"
         int i = 0;
-#line 210 "src/sys/win.mxy"
+#line 215 "src/sys/win.mxy"
         for (; i < 1000; (i++)) {
-            MXY_HERE("src/sys/win.mxy:211:9");
-#line 211 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:216:9");
+#line 216 "src/sys/win.mxy"
             char *p = xfmt("%s/moxy%d.%u.%u", base, _getpid(), ((unsigned int)time(NULL)), (counter++));
-            MXY_HERE("src/sys/win.mxy:212:9");
+            MXY_HERE("src/sys/win.mxy:217:9");
             {
-                MXY_HERE("src/sys/win.mxy:212:14");
-#line 212 "src/sys/win.mxy"
+                MXY_HERE("src/sys/win.mxy:217:14");
+#line 217 "src/sys/win.mxy"
                 char *q = p;
-#line 212 "src/sys/win.mxy"
+#line 217 "src/sys/win.mxy"
                 for (; *q; (q++)) {
-                    MXY_HERE("src/sys/win.mxy:213:13");
-#line 213 "src/sys/win.mxy"
+                    MXY_HERE("src/sys/win.mxy:218:13");
+#line 218 "src/sys/win.mxy"
                     if ((*q) == '\\') {
-                        MXY_HERE("src/sys/win.mxy:213:32");
-#line 213 "src/sys/win.mxy"
+                        MXY_HERE("src/sys/win.mxy:218:32");
+#line 218 "src/sys/win.mxy"
                         ((*q) = '/');
                     }
                 }
             }
-            MXY_HERE("src/sys/win.mxy:214:9");
-#line 214 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:219:9");
+#line 219 "src/sys/win.mxy"
             if (_mkdir(p) == 0) {
-                MXY_HERE("src/sys/win.mxy:215:13");
-#line 215 "src/sys/win.mxy"
+                MXY_HERE("src/sys/win.mxy:220:13");
+#line 220 "src/sys/win.mxy"
                 sys_temp_track(p);
-                MXY_HERE("src/sys/win.mxy:216:13");
-#line 216 "src/sys/win.mxy"
+                MXY_HERE("src/sys/win.mxy:221:13");
+#line 221 "src/sys/win.mxy"
                 return p;
             }
-            MXY_HERE("src/sys/win.mxy:218:9");
-#line 218 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:223:9");
+#line 223 "src/sys/win.mxy"
             free(p);
         }
     }
-    MXY_HERE("src/sys/win.mxy:220:5");
-#line 220 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:225:5");
+#line 225 "src/sys/win.mxy"
     return NULL;
 }
 
 #endif
 #if defined(_WIN32)
-#line 225 "src/sys/win.mxy"
+#line 230 "src/sys/win.mxy"
 int sys_temp_sweep(int legacy, int dry, long long *bytes) {
-    MXY_HERE("src/sys/win.mxy:226:5");
-#line 226 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:231:5");
+#line 231 "src/sys/win.mxy"
     ((void)legacy);
-    MXY_HERE("src/sys/win.mxy:227:5");
-#line 227 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:232:5");
+#line 232 "src/sys/win.mxy"
     ((void)dry);
-    MXY_HERE("src/sys/win.mxy:228:5");
-#line 228 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:233:5");
+#line 233 "src/sys/win.mxy"
     ((void)bytes);
-    MXY_HERE("src/sys/win.mxy:229:5");
-#line 229 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:234:5");
+#line 234 "src/sys/win.mxy"
     return 0;
 }
 
 #endif
 #if defined(_WIN32)
-#line 232 "src/sys/win.mxy"
-long long sys_tree_size(const char *path) {
-#line 233 "src/sys/win.mxy"
-    struct stat st;
-    MXY_HERE("src/sys/win.mxy:234:5");
-#line 234 "src/sys/win.mxy"
-    if (stat(path, (&st)) != 0) {
-        MXY_HERE("src/sys/win.mxy:234:31");
-#line 234 "src/sys/win.mxy"
-        return 0;
-    }
-    MXY_HERE("src/sys/win.mxy:235:5");
-#line 235 "src/sys/win.mxy"
-    if (!(st.st_mode & S_IFDIR)) {
-        MXY_HERE("src/sys/win.mxy:235:34");
-#line 235 "src/sys/win.mxy"
-        return ((long long)st.st_size);
-    }
-    MXY_HERE("src/sys/win.mxy:236:5");
-#line 236 "src/sys/win.mxy"
-    long long total = 0;
-    MXY_HERE("src/sys/win.mxy:237:5");
 #line 237 "src/sys/win.mxy"
-    DIR *d = opendir(path);
-    MXY_HERE("src/sys/win.mxy:238:5");
+long long sys_tree_size(const char *path) {
 #line 238 "src/sys/win.mxy"
-    if (!d) {
-        MXY_HERE("src/sys/win.mxy:238:13");
-#line 238 "src/sys/win.mxy"
+    struct stat st;
+    MXY_HERE("src/sys/win.mxy:239:5");
+#line 239 "src/sys/win.mxy"
+    if (stat(path, (&st)) != 0) {
+        MXY_HERE("src/sys/win.mxy:239:31");
+#line 239 "src/sys/win.mxy"
         return 0;
     }
-#line 239 "src/sys/win.mxy"
-    struct dirent *e;
     MXY_HERE("src/sys/win.mxy:240:5");
 #line 240 "src/sys/win.mxy"
+    if (!(st.st_mode & S_IFDIR)) {
+        MXY_HERE("src/sys/win.mxy:240:34");
+#line 240 "src/sys/win.mxy"
+        return ((long long)st.st_size);
+    }
+    MXY_HERE("src/sys/win.mxy:241:5");
+#line 241 "src/sys/win.mxy"
+    long long total = 0;
+    MXY_HERE("src/sys/win.mxy:242:5");
+#line 242 "src/sys/win.mxy"
+    DIR *d = opendir(path);
+    MXY_HERE("src/sys/win.mxy:243:5");
+#line 243 "src/sys/win.mxy"
+    if (!d) {
+        MXY_HERE("src/sys/win.mxy:243:13");
+#line 243 "src/sys/win.mxy"
+        return 0;
+    }
+#line 244 "src/sys/win.mxy"
+    struct dirent *e;
+    MXY_HERE("src/sys/win.mxy:245:5");
+#line 245 "src/sys/win.mxy"
     while ((e = readdir(d))) {
-        MXY_HERE("src/sys/win.mxy:241:9");
-#line 241 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:246:9");
+#line 246 "src/sys/win.mxy"
         if ((strcmp(e->d_name, ".") == 0) || (strcmp(e->d_name, "..") == 0)) {
-#line 241 "src/sys/win.mxy"
+#line 246 "src/sys/win.mxy"
             continue;
         }
-        MXY_HERE("src/sys/win.mxy:242:9");
-#line 242 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:247:9");
+#line 247 "src/sys/win.mxy"
         char *child = path_join(path, e->d_name);
-        MXY_HERE("src/sys/win.mxy:243:15");
-#line 243 "src/sys/win.mxy"
-        MXY_SET(ADD, +=, total, sys_tree_size(child), "src/sys/win.mxy:243:15");
-        MXY_HERE("src/sys/win.mxy:244:9");
-#line 244 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:248:15");
+#line 248 "src/sys/win.mxy"
+        MXY_SET(ADD, +=, total, sys_tree_size(child), "src/sys/win.mxy:248:15");
+        MXY_HERE("src/sys/win.mxy:249:9");
+#line 249 "src/sys/win.mxy"
         free(child);
     }
-    MXY_HERE("src/sys/win.mxy:246:5");
-#line 246 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:251:5");
+#line 251 "src/sys/win.mxy"
     closedir(d);
-    MXY_HERE("src/sys/win.mxy:247:5");
-#line 247 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:252:5");
+#line 252 "src/sys/win.mxy"
     return total;
 }
 
 #endif
 #if defined(_WIN32)
-#line 250 "src/sys/win.mxy"
-void sys_remove_tree(const char *path) {
-    MXY_HERE("src/sys/win.mxy:251:5");
-#line 251 "src/sys/win.mxy"
-    sys_temp_untrack(path);
-    MXY_HERE("src/sys/win.mxy:252:5");
-#line 252 "src/sys/win.mxy"
-    DIR *d = opendir(path);
-    MXY_HERE("src/sys/win.mxy:253:5");
-#line 253 "src/sys/win.mxy"
-    if (d) {
-#line 254 "src/sys/win.mxy"
-        struct dirent *e;
-        MXY_HERE("src/sys/win.mxy:255:9");
 #line 255 "src/sys/win.mxy"
+void sys_remove_tree(const char *path) {
+    MXY_HERE("src/sys/win.mxy:256:5");
+#line 256 "src/sys/win.mxy"
+    sys_temp_untrack(path);
+    MXY_HERE("src/sys/win.mxy:257:5");
+#line 257 "src/sys/win.mxy"
+    DIR *d = opendir(path);
+    MXY_HERE("src/sys/win.mxy:258:5");
+#line 258 "src/sys/win.mxy"
+    if (d) {
+#line 259 "src/sys/win.mxy"
+        struct dirent *e;
+        MXY_HERE("src/sys/win.mxy:260:9");
+#line 260 "src/sys/win.mxy"
         while ((e = readdir(d))) {
-            MXY_HERE("src/sys/win.mxy:256:13");
-#line 256 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:261:13");
+#line 261 "src/sys/win.mxy"
             if ((strcmp(e->d_name, ".") == 0) || (strcmp(e->d_name, "..") == 0)) {
-#line 256 "src/sys/win.mxy"
+#line 261 "src/sys/win.mxy"
                 continue;
             }
-            MXY_HERE("src/sys/win.mxy:257:13");
-#line 257 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:262:13");
+#line 262 "src/sys/win.mxy"
             char *child = path_join(path, e->d_name);
-            MXY_HERE("src/sys/win.mxy:258:13");
-#line 258 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:263:13");
+#line 263 "src/sys/win.mxy"
             if (dir_exists(child)) {
-                MXY_HERE("src/sys/win.mxy:258:36");
-#line 258 "src/sys/win.mxy"
+                MXY_HERE("src/sys/win.mxy:263:36");
+#line 263 "src/sys/win.mxy"
                 sys_remove_tree(child);
             } else {
-                MXY_HERE("src/sys/win.mxy:259:18");
-#line 259 "src/sys/win.mxy"
+                MXY_HERE("src/sys/win.mxy:264:18");
+#line 264 "src/sys/win.mxy"
                 _unlink(child);
             }
-            MXY_HERE("src/sys/win.mxy:260:13");
-#line 260 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:265:13");
+#line 265 "src/sys/win.mxy"
             free(child);
         }
-        MXY_HERE("src/sys/win.mxy:262:9");
-#line 262 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:267:9");
+#line 267 "src/sys/win.mxy"
         closedir(d);
     }
-    MXY_HERE("src/sys/win.mxy:264:5");
-#line 264 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:269:5");
+#line 269 "src/sys/win.mxy"
     _rmdir(path);
 }
 
 #endif
 #if defined(_WIN32)
-#line 267 "src/sys/win.mxy"
-int sys_copy(const char *src, const char *dst_dir) {
-    MXY_HERE("src/sys/win.mxy:268:5");
-#line 268 "src/sys/win.mxy"
-    char *dst = path_join(dst_dir, path_base(src));
-    MXY_HERE("src/sys/win.mxy:269:5");
-#line 269 "src/sys/win.mxy"
-    FILE *in = fopen(src, "rb");
-    MXY_HERE("src/sys/win.mxy:270:5");
-#line 270 "src/sys/win.mxy"
-    FILE *out = (in ? fopen(dst, "wb") : NULL);
-    MXY_HERE("src/sys/win.mxy:271:5");
-#line 271 "src/sys/win.mxy"
-    free(dst);
-    MXY_HERE("src/sys/win.mxy:272:5");
 #line 272 "src/sys/win.mxy"
-    int ok = (in && out);
+int sys_copy(const char *src, const char *dst_dir) {
+    MXY_HERE("src/sys/win.mxy:273:5");
 #line 273 "src/sys/win.mxy"
-    char chunk[8192];
+    char *dst = path_join(dst_dir, path_base(src));
+    MXY_HERE("src/sys/win.mxy:274:5");
 #line 274 "src/sys/win.mxy"
-    size_t n;
+    FILE *in = fopen(src, "rb");
     MXY_HERE("src/sys/win.mxy:275:5");
 #line 275 "src/sys/win.mxy"
-    while (ok && ((n = fread(chunk, 1, sizeof(chunk), in)) > 0)) {
-        MXY_HERE("src/sys/win.mxy:275:67");
-#line 275 "src/sys/win.mxy"
-        (ok = (fwrite(chunk, 1, n, out) == n));
-    }
+    FILE *out = (in ? fopen(dst, "wb") : NULL);
     MXY_HERE("src/sys/win.mxy:276:5");
 #line 276 "src/sys/win.mxy"
-    if (in) {
-        MXY_HERE("src/sys/win.mxy:276:13");
-#line 276 "src/sys/win.mxy"
-        fclose(in);
-    }
+    free(dst);
     MXY_HERE("src/sys/win.mxy:277:5");
 #line 277 "src/sys/win.mxy"
+    int ok = (in && out);
+#line 278 "src/sys/win.mxy"
+    char chunk[8192];
+#line 279 "src/sys/win.mxy"
+    size_t n;
+    MXY_HERE("src/sys/win.mxy:280:5");
+#line 280 "src/sys/win.mxy"
+    while (ok && ((n = fread(chunk, 1, sizeof(chunk), in)) > 0)) {
+        MXY_HERE("src/sys/win.mxy:280:67");
+#line 280 "src/sys/win.mxy"
+        (ok = (fwrite(chunk, 1, n, out) == n));
+    }
+    MXY_HERE("src/sys/win.mxy:281:5");
+#line 281 "src/sys/win.mxy"
+    if (in) {
+        MXY_HERE("src/sys/win.mxy:281:13");
+#line 281 "src/sys/win.mxy"
+        fclose(in);
+    }
+    MXY_HERE("src/sys/win.mxy:282:5");
+#line 282 "src/sys/win.mxy"
     if (out && (fclose(out) != 0)) {
-        MXY_HERE("src/sys/win.mxy:277:37");
-#line 277 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:282:37");
+#line 282 "src/sys/win.mxy"
         (ok = 0);
     }
-    MXY_HERE("src/sys/win.mxy:278:5");
-#line 278 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:283:5");
+#line 283 "src/sys/win.mxy"
     return (ok ? 0 : (-1));
 }
 
 #endif
 #if defined(_WIN32)
-#line 281 "src/sys/win.mxy"
+#line 286 "src/sys/win.mxy"
 double sys_now_ms(void) {
-#line 282 "src/sys/win.mxy"
+#line 287 "src/sys/win.mxy"
     struct timespec ts;
-    MXY_HERE("src/sys/win.mxy:283:5");
-#line 283 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:288:5");
+#line 288 "src/sys/win.mxy"
     timespec_get((&ts), TIME_UTC);
-    MXY_HERE("src/sys/win.mxy:284:5");
-#line 284 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:289:5");
+#line 289 "src/sys/win.mxy"
     return ((((double)ts.tv_sec) * 1000.0) + (((double)ts.tv_nsec) / 1000000.0));
 }
 
@@ -109745,207 +109770,210 @@ static int __mxy_main(int argc, char **argv) {
     diag_ice_arm();
     MXY_HERE("src/main.mxy:70:5");
 #line 70 "src/main.mxy"
-    int first = 1;
+    sys_stdout_binary();
     MXY_HERE("src/main.mxy:71:5");
 #line 71 "src/main.mxy"
-    while ((first < argc) && str_starts(argv[first], "--enable-")) {
-        MXY_HERE("src/main.mxy:71:71");
-#line 71 "src/main.mxy"
-        MXY_POST(ADD, ++, first, "src/main.mxy:71:71");
-    }
+    int first = 1;
     MXY_HERE("src/main.mxy:72:5");
 #line 72 "src/main.mxy"
+    while ((first < argc) && str_starts(argv[first], "--enable-")) {
+        MXY_HERE("src/main.mxy:72:71");
+#line 72 "src/main.mxy"
+        MXY_POST(ADD, ++, first, "src/main.mxy:72:71");
+    }
+    MXY_HERE("src/main.mxy:73:5");
+#line 73 "src/main.mxy"
     if (first > 1) {
-        MXY_HERE("src/main.mxy:73:9");
+        MXY_HERE("src/main.mxy:74:9");
         {
-            MXY_HERE("src/main.mxy:73:14");
-#line 73 "src/main.mxy"
+            MXY_HERE("src/main.mxy:74:14");
+#line 74 "src/main.mxy"
             int i = first;
-#line 73 "src/main.mxy"
+#line 74 "src/main.mxy"
             for (; i < argc; (i++)) {
-                MXY_HERE("src/main.mxy:73:64");
-#line 73 "src/main.mxy"
-                (argv[MXY_ADD(MXY_SUB(i, first, "src/main.mxy:73:51"), 1, "src/main.mxy:73:59")] = argv[i]);
+                MXY_HERE("src/main.mxy:74:64");
+#line 74 "src/main.mxy"
+                (argv[MXY_ADD(MXY_SUB(i, first, "src/main.mxy:74:51"), 1, "src/main.mxy:74:59")] = argv[i]);
             }
         }
-        MXY_HERE("src/main.mxy:74:14");
-#line 74 "src/main.mxy"
-        MXY_SET(SUB, -=, argc, MXY_SUB(first, 1, "src/main.mxy:74:23"), "src/main.mxy:74:14");
+        MXY_HERE("src/main.mxy:75:14");
+#line 75 "src/main.mxy"
+        MXY_SET(SUB, -=, argc, MXY_SUB(first, 1, "src/main.mxy:75:23"), "src/main.mxy:75:14");
     }
-    MXY_HERE("src/main.mxy:76:5");
-#line 76 "src/main.mxy"
-    if (argc < 2) {
-        MXY_HERE("src/main.mxy:77:9");
+    MXY_HERE("src/main.mxy:77:5");
 #line 77 "src/main.mxy"
-        usage();
+    if (argc < 2) {
         MXY_HERE("src/main.mxy:78:9");
 #line 78 "src/main.mxy"
+        usage();
+        MXY_HERE("src/main.mxy:79:9");
+#line 79 "src/main.mxy"
         return 1;
     }
-    MXY_HERE("src/main.mxy:80:5");
-#line 80 "src/main.mxy"
+    MXY_HERE("src/main.mxy:81:5");
+#line 81 "src/main.mxy"
     const char *cmd = argv[1];
-    MXY_HERE("src/main.mxy:83:5");
-#line 83 "src/main.mxy"
-    if (is_script(cmd) || (strchr(cmd, '/') && script_shebang(cmd))) {
-        MXY_HERE("src/main.mxy:83:70");
-#line 83 "src/main.mxy"
-        return cmd_run_file(MXY_SUB(argc, 1, "src/main.mxy:83:95"), (argv + 1));
-    }
     MXY_HERE("src/main.mxy:84:5");
 #line 84 "src/main.mxy"
-    take_cycles((&argc), argv);
+    if (is_script(cmd) || (strchr(cmd, '/') && script_shebang(cmd))) {
+        MXY_HERE("src/main.mxy:84:70");
+#line 84 "src/main.mxy"
+        return cmd_run_file(MXY_SUB(argc, 1, "src/main.mxy:84:95"), (argv + 1));
+    }
     MXY_HERE("src/main.mxy:85:5");
 #line 85 "src/main.mxy"
-    if (strcmp(cmd, "test") == 0) {
-        MXY_HERE("src/main.mxy:85:35");
-#line 85 "src/main.mxy"
-        test_take_options((&argc), argv);
-    }
+    take_cycles((&argc), argv);
     MXY_HERE("src/main.mxy:86:5");
 #line 86 "src/main.mxy"
-    if (((strcmp(cmd, "--help") == 0) || (strcmp(cmd, "-h") == 0)) || (strcmp(cmd, "help") == 0)) {
-        MXY_HERE("src/main.mxy:87:9");
+    if (strcmp(cmd, "test") == 0) {
+        MXY_HERE("src/main.mxy:86:35");
+#line 86 "src/main.mxy"
+        test_take_options((&argc), argv);
+    }
+    MXY_HERE("src/main.mxy:87:5");
 #line 87 "src/main.mxy"
-        usage();
+    if (((strcmp(cmd, "--help") == 0) || (strcmp(cmd, "-h") == 0)) || (strcmp(cmd, "help") == 0)) {
         MXY_HERE("src/main.mxy:88:9");
 #line 88 "src/main.mxy"
+        usage();
+        MXY_HERE("src/main.mxy:89:9");
+#line 89 "src/main.mxy"
         return 0;
     }
-    MXY_HERE("src/main.mxy:90:5");
-#line 90 "src/main.mxy"
-    if (((strcmp(cmd, "--version") == 0) || (strcmp(cmd, "-V") == 0)) || (strcmp(cmd, "version") == 0)) {
-        MXY_HERE("src/main.mxy:91:9");
+    MXY_HERE("src/main.mxy:91:5");
 #line 91 "src/main.mxy"
-        printf("moxy %s\n", MOXY_VERSION_STR);
+    if (((strcmp(cmd, "--version") == 0) || (strcmp(cmd, "-V") == 0)) || (strcmp(cmd, "version") == 0)) {
         MXY_HERE("src/main.mxy:92:9");
 #line 92 "src/main.mxy"
+        printf("moxy %s\n", MOXY_VERSION_STR);
+        MXY_HERE("src/main.mxy:93:9");
+#line 93 "src/main.mxy"
         return 0;
-    }
-    MXY_HERE("src/main.mxy:94:5");
-#line 94 "src/main.mxy"
-    if (str_ends(cmd, ".mxy")) {
-        MXY_HERE("src/main.mxy:94:32");
-#line 94 "src/main.mxy"
-        return cmd_emit(MXY_SUB(argc, 1, "src/main.mxy:94:53"), (argv + 1));
     }
     MXY_HERE("src/main.mxy:95:5");
 #line 95 "src/main.mxy"
-    if (strcmp(cmd, "emit") == 0) {
-        MXY_HERE("src/main.mxy:95:35");
+    if (str_ends(cmd, ".mxy")) {
+        MXY_HERE("src/main.mxy:95:32");
 #line 95 "src/main.mxy"
-        return cmd_emit(MXY_SUB(argc, 2, "src/main.mxy:95:56"), (argv + 2));
+        return cmd_emit(MXY_SUB(argc, 1, "src/main.mxy:95:53"), (argv + 1));
     }
     MXY_HERE("src/main.mxy:96:5");
 #line 96 "src/main.mxy"
-    if (strcmp(cmd, "check") == 0) {
-        MXY_HERE("src/main.mxy:96:36");
+    if (strcmp(cmd, "emit") == 0) {
+        MXY_HERE("src/main.mxy:96:35");
 #line 96 "src/main.mxy"
-        return cmd_check(MXY_SUB(argc, 2, "src/main.mxy:96:58"), (argv + 2));
+        return cmd_emit(MXY_SUB(argc, 2, "src/main.mxy:96:56"), (argv + 2));
     }
     MXY_HERE("src/main.mxy:97:5");
 #line 97 "src/main.mxy"
-    if (strcmp(cmd, "fmt") == 0) {
-        MXY_HERE("src/main.mxy:97:34");
+    if (strcmp(cmd, "check") == 0) {
+        MXY_HERE("src/main.mxy:97:36");
 #line 97 "src/main.mxy"
-        return cmd_fmt(MXY_SUB(argc, 2, "src/main.mxy:97:54"), (argv + 2));
+        return cmd_check(MXY_SUB(argc, 2, "src/main.mxy:97:58"), (argv + 2));
     }
     MXY_HERE("src/main.mxy:98:5");
 #line 98 "src/main.mxy"
-    if (strcmp(cmd, "doc") == 0) {
+    if (strcmp(cmd, "fmt") == 0) {
         MXY_HERE("src/main.mxy:98:34");
 #line 98 "src/main.mxy"
-        return cmd_doc(MXY_SUB(argc, 2, "src/main.mxy:98:54"), (argv + 2));
+        return cmd_fmt(MXY_SUB(argc, 2, "src/main.mxy:98:54"), (argv + 2));
     }
     MXY_HERE("src/main.mxy:99:5");
 #line 99 "src/main.mxy"
-    if (strcmp(cmd, "lint") == 0) {
-        MXY_HERE("src/main.mxy:99:35");
+    if (strcmp(cmd, "doc") == 0) {
+        MXY_HERE("src/main.mxy:99:34");
 #line 99 "src/main.mxy"
-        return cmd_lint(MXY_SUB(argc, 2, "src/main.mxy:99:56"), (argv + 2));
+        return cmd_doc(MXY_SUB(argc, 2, "src/main.mxy:99:54"), (argv + 2));
     }
     MXY_HERE("src/main.mxy:100:5");
 #line 100 "src/main.mxy"
-    if (strcmp(cmd, "explain") == 0) {
-        MXY_HERE("src/main.mxy:100:38");
+    if (strcmp(cmd, "lint") == 0) {
+        MXY_HERE("src/main.mxy:100:35");
 #line 100 "src/main.mxy"
-        return cmd_explain(MXY_SUB(argc, 2, "src/main.mxy:100:62"), (argv + 2));
+        return cmd_lint(MXY_SUB(argc, 2, "src/main.mxy:100:56"), (argv + 2));
     }
     MXY_HERE("src/main.mxy:101:5");
 #line 101 "src/main.mxy"
-    if (strcmp(cmd, "fix") == 0) {
-        MXY_HERE("src/main.mxy:101:34");
+    if (strcmp(cmd, "explain") == 0) {
+        MXY_HERE("src/main.mxy:101:38");
 #line 101 "src/main.mxy"
-        return cmd_fix(MXY_SUB(argc, 2, "src/main.mxy:101:54"), (argv + 2));
+        return cmd_explain(MXY_SUB(argc, 2, "src/main.mxy:101:62"), (argv + 2));
     }
     MXY_HERE("src/main.mxy:102:5");
 #line 102 "src/main.mxy"
-    if ((strcmp(cmd, "run") == 0) && has_mxy_arg(argc, argv)) {
-        MXY_HERE("src/main.mxy:102:61");
+    if (strcmp(cmd, "fix") == 0) {
+        MXY_HERE("src/main.mxy:102:34");
 #line 102 "src/main.mxy"
-        return cmd_run_file(MXY_SUB(argc, 2, "src/main.mxy:102:86"), (argv + 2));
+        return cmd_fix(MXY_SUB(argc, 2, "src/main.mxy:102:54"), (argv + 2));
     }
     MXY_HERE("src/main.mxy:103:5");
 #line 103 "src/main.mxy"
-    if ((strcmp(cmd, "build") == 0) && has_mxy_arg(argc, argv)) {
-        MXY_HERE("src/main.mxy:103:63");
+    if ((strcmp(cmd, "run") == 0) && has_mxy_arg(argc, argv)) {
+        MXY_HERE("src/main.mxy:103:61");
 #line 103 "src/main.mxy"
-        return cmd_build_file(MXY_SUB(argc, 2, "src/main.mxy:103:90"), (argv + 2));
+        return cmd_run_file(MXY_SUB(argc, 2, "src/main.mxy:103:86"), (argv + 2));
     }
     MXY_HERE("src/main.mxy:104:5");
 #line 104 "src/main.mxy"
-    if ((strcmp(cmd, "test") == 0) && (has_mxy_arg(argc, argv) || (!file_exists("moxy.yaml")))) {
-        MXY_HERE("src/main.mxy:105:9");
-#line 105 "src/main.mxy"
-        return cmd_test_files(MXY_SUB(argc, 2, "src/main.mxy:105:36"), (argv + 2));
+    if ((strcmp(cmd, "build") == 0) && has_mxy_arg(argc, argv)) {
+        MXY_HERE("src/main.mxy:104:63");
+#line 104 "src/main.mxy"
+        return cmd_build_file(MXY_SUB(argc, 2, "src/main.mxy:104:90"), (argv + 2));
     }
-    MXY_HERE("src/main.mxy:106:5");
+    MXY_HERE("src/main.mxy:105:5");
+#line 105 "src/main.mxy"
+    if ((strcmp(cmd, "test") == 0) && (has_mxy_arg(argc, argv) || (!file_exists("moxy.yaml")))) {
+        MXY_HERE("src/main.mxy:106:9");
 #line 106 "src/main.mxy"
-    if (strcmp(cmd, "clean") == 0) {
-        MXY_HERE("src/main.mxy:106:36");
-#line 106 "src/main.mxy"
-        return clean_main(MXY_SUB(argc, 2, "src/main.mxy:106:59"), (argv + 2));
+        return cmd_test_files(MXY_SUB(argc, 2, "src/main.mxy:106:36"), (argv + 2));
     }
     MXY_HERE("src/main.mxy:107:5");
 #line 107 "src/main.mxy"
-    if (strcmp(cmd, "search") == 0) {
-        MXY_HERE("src/main.mxy:107:37");
+    if (strcmp(cmd, "clean") == 0) {
+        MXY_HERE("src/main.mxy:107:36");
 #line 107 "src/main.mxy"
-        return cmd_search(MXY_SUB(argc, 2, "src/main.mxy:107:60"), (argv + 2));
+        return clean_main(MXY_SUB(argc, 2, "src/main.mxy:107:59"), (argv + 2));
     }
     MXY_HERE("src/main.mxy:108:5");
 #line 108 "src/main.mxy"
-    if (strcmp(cmd, "publish") == 0) {
-        MXY_HERE("src/main.mxy:108:38");
+    if (strcmp(cmd, "search") == 0) {
+        MXY_HERE("src/main.mxy:108:37");
 #line 108 "src/main.mxy"
-        return cmd_publish(MXY_SUB(argc, 2, "src/main.mxy:108:62"), (argv + 2));
+        return cmd_search(MXY_SUB(argc, 2, "src/main.mxy:108:60"), (argv + 2));
     }
     MXY_HERE("src/main.mxy:109:5");
 #line 109 "src/main.mxy"
-    if (strcmp(cmd, "add") == 0) {
-        MXY_HERE("src/main.mxy:110:9");
+    if (strcmp(cmd, "publish") == 0) {
+        MXY_HERE("src/main.mxy:109:38");
+#line 109 "src/main.mxy"
+        return cmd_publish(MXY_SUB(argc, 2, "src/main.mxy:109:62"), (argv + 2));
+    }
+    MXY_HERE("src/main.mxy:110:5");
 #line 110 "src/main.mxy"
-        int added = cmd_pkg_add(argc, argv);
+    if (strcmp(cmd, "add") == 0) {
         MXY_HERE("src/main.mxy:111:9");
 #line 111 "src/main.mxy"
+        int added = cmd_pkg_add(argc, argv);
+        MXY_HERE("src/main.mxy:112:9");
+#line 112 "src/main.mxy"
         if (added >= 0) {
-            MXY_HERE("src/main.mxy:111:25");
-#line 111 "src/main.mxy"
+            MXY_HERE("src/main.mxy:112:25");
+#line 112 "src/main.mxy"
             return added;
         }
     }
-    MXY_HERE("src/main.mxy:113:5");
-#line 113 "src/main.mxy"
-    int rc = with_member(argc, argv);
     MXY_HERE("src/main.mxy:114:5");
 #line 114 "src/main.mxy"
-    if (rc >= 0) {
-        MXY_HERE("src/main.mxy:114:18");
-#line 114 "src/main.mxy"
-        return rc;
-    }
+    int rc = with_member(argc, argv);
     MXY_HERE("src/main.mxy:115:5");
 #line 115 "src/main.mxy"
+    if (rc >= 0) {
+        MXY_HERE("src/main.mxy:115:18");
+#line 115 "src/main.mxy"
+        return rc;
+    }
+    MXY_HERE("src/main.mxy:116:5");
+#line 116 "src/main.mxy"
     return project_main(argc, argv);
     return 0;
 }
