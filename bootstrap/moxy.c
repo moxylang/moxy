@@ -7911,6 +7911,9 @@ typedef struct CondFrame CondFrame;
 typedef struct CondFrameVec CondFrameVec;
 typedef struct Manifest Manifest;
 typedef struct CacheEntry CacheEntry;
+#if defined(_WIN32)
+typedef struct CacheFileTime CacheFileTime;
+#endif
 typedef struct DocItemList DocItemList;
 typedef struct DocBlock DocBlock;
 typedef struct DocBlockList DocBlockList;
@@ -8507,6 +8510,12 @@ struct CacheEntry {
     long long when;
     long long size;
 };
+#if defined(_WIN32)
+struct CacheFileTime {
+    unsigned long low;
+    unsigned long high;
+};
+#endif
 struct DocItemList {
     DocItem **items;
     int len;
@@ -10556,6 +10565,21 @@ long long cache_limit(const char *env, long long fallback);
 void cache_prune(const char *dir, const StrList *keep);
 int cc_cached(const CcOpts *base, const char *manifest, int *ran);
 static char *hex(uint64_t h);
+#if defined(_WIN32)
+void *CreateFileA(const char *name, unsigned long access, unsigned long share, void *security, unsigned long disposition, unsigned long flags, void *tmpl);
+#endif
+#if defined(_WIN32)
+int SetFileTime(void *file, const CacheFileTime *created, const CacheFileTime *accessed, const CacheFileTime *written);
+#endif
+#if defined(_WIN32)
+void GetSystemTimeAsFileTime(CacheFileTime *now);
+#endif
+#if defined(_WIN32)
+void cache_touch(const char *path);
+#endif
+#if !defined(_WIN32)
+void cache_touch(const char *path);
+#endif
 static int entry_newer(const void *a, const void *b);
 static char *cc_key(const CcOpts *o);
 static char *human(long long n);
@@ -84731,295 +84755,323 @@ void cache_dirs(const StrList *files, StrList *out) {
     }
 }
 
-#line 31 "src/cli/cache/evict.mxy"
+#if defined(_WIN32)
+#line 43 "src/cli/cache/evict.mxy"
 void cache_touch(const char *path) {
-    MXY_HERE("src/cli/cache/evict.mxy:31:38");
-#line 31 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:45:5");
+#line 45 "src/cli/cache/evict.mxy"
+    void *h = CreateFileA(path, 0x100UL, 7UL, NULL, 3UL, 0x02000000UL, NULL);
+    MXY_HERE("src/cli/cache/evict.mxy:46:5");
+#line 46 "src/cli/cache/evict.mxy"
+    if (h == ((void *)((intptr_t)(-1)))) {
+#line 46 "src/cli/cache/evict.mxy"
+        return;
+    }
+#line 47 "src/cli/cache/evict.mxy"
+    CacheFileTime now;
+    MXY_HERE("src/cli/cache/evict.mxy:48:5");
+#line 48 "src/cli/cache/evict.mxy"
+    GetSystemTimeAsFileTime((&now));
+    MXY_HERE("src/cli/cache/evict.mxy:49:5");
+#line 49 "src/cli/cache/evict.mxy"
+    SetFileTime(h, NULL, (&now), (&now));
+    MXY_HERE("src/cli/cache/evict.mxy:50:5");
+#line 50 "src/cli/cache/evict.mxy"
+    CloseHandle(h);
+}
+
+#endif
+#if !defined(_WIN32)
+#line 53 "src/cli/cache/evict.mxy"
+void cache_touch(const char *path) {
+    MXY_HERE("src/cli/cache/evict.mxy:53:38");
+#line 53 "src/cli/cache/evict.mxy"
     utime(path, NULL);
 }
 
-#line 33 "src/cli/cache/evict.mxy"
+#endif
+#line 56 "src/cli/cache/evict.mxy"
 int cache_drop(const char *dir, const char *name) {
-    MXY_HERE("src/cli/cache/evict.mxy:34:5");
-#line 34 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:57:5");
+#line 57 "src/cli/cache/evict.mxy"
     char *from = path_join(dir, name);
-    MXY_HERE("src/cli/cache/evict.mxy:35:5");
-#line 35 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:58:5");
+#line 58 "src/cli/cache/evict.mxy"
     char *to = xfmt("%s/.gone%d.%s", dir, ((int)getpid()), name);
-    MXY_HERE("src/cli/cache/evict.mxy:36:5");
-#line 36 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:59:5");
+#line 59 "src/cli/cache/evict.mxy"
     int ok = (rename(from, to) == 0);
-    MXY_HERE("src/cli/cache/evict.mxy:37:5");
-#line 37 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:60:5");
+#line 60 "src/cli/cache/evict.mxy"
     if (ok && dir_exists(to)) {
-        MXY_HERE("src/cli/cache/evict.mxy:37:31");
-#line 37 "src/cli/cache/evict.mxy"
+        MXY_HERE("src/cli/cache/evict.mxy:60:31");
+#line 60 "src/cli/cache/evict.mxy"
         sys_remove_tree(to);
     } else {
-        MXY_HERE("src/cli/cache/evict.mxy:38:10");
-#line 38 "src/cli/cache/evict.mxy"
+        MXY_HERE("src/cli/cache/evict.mxy:61:10");
+#line 61 "src/cli/cache/evict.mxy"
         if (ok) {
-            MXY_HERE("src/cli/cache/evict.mxy:38:18");
-#line 38 "src/cli/cache/evict.mxy"
+            MXY_HERE("src/cli/cache/evict.mxy:61:18");
+#line 61 "src/cli/cache/evict.mxy"
             unlink(to);
         }
     }
-    MXY_HERE("src/cli/cache/evict.mxy:39:5");
-#line 39 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:62:5");
+#line 62 "src/cli/cache/evict.mxy"
     free(from);
-    MXY_HERE("src/cli/cache/evict.mxy:40:5");
-#line 40 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:63:5");
+#line 63 "src/cli/cache/evict.mxy"
     free(to);
-    MXY_HERE("src/cli/cache/evict.mxy:41:5");
-#line 41 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:64:5");
+#line 64 "src/cli/cache/evict.mxy"
     return ok;
 }
 
-#line 44 "src/cli/cache/evict.mxy"
+#line 67 "src/cli/cache/evict.mxy"
 static int entry_newer(const void *a, const void *b) {
-    MXY_HERE("src/cli/cache/evict.mxy:45:5");
-#line 45 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:68:5");
+#line 68 "src/cli/cache/evict.mxy"
     const CacheEntry *x = a;
-#line 45 "src/cli/cache/evict.mxy"
+#line 68 "src/cli/cache/evict.mxy"
     const CacheEntry *y = b;
-    MXY_HERE("src/cli/cache/evict.mxy:46:5");
-#line 46 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:69:5");
+#line 69 "src/cli/cache/evict.mxy"
     return ((x->when < y->when) ? 1 : ((x->when > y->when) ? (-1) : 0));
 }
 
-#line 49 "src/cli/cache/evict.mxy"
+#line 72 "src/cli/cache/evict.mxy"
 int cache_evict(const char *dir, int keep, long long max_bytes, int (*alive)(const char *)) {
-    MXY_HERE("src/cli/cache/evict.mxy:50:5");
-#line 50 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:73:5");
+#line 73 "src/cli/cache/evict.mxy"
     DIR *d = opendir(dir);
-    MXY_HERE("src/cli/cache/evict.mxy:51:5");
-#line 51 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:74:5");
+#line 74 "src/cli/cache/evict.mxy"
     if (!d) {
-        MXY_HERE("src/cli/cache/evict.mxy:51:13");
-#line 51 "src/cli/cache/evict.mxy"
+        MXY_HERE("src/cli/cache/evict.mxy:74:13");
+#line 74 "src/cli/cache/evict.mxy"
         return 0;
     }
-    MXY_HERE("src/cli/cache/evict.mxy:52:5");
-#line 52 "src/cli/cache/evict.mxy"
-    CacheEntry *list = NULL;
-    MXY_HERE("src/cli/cache/evict.mxy:53:5");
-#line 53 "src/cli/cache/evict.mxy"
-    int n = 0;
-#line 53 "src/cli/cache/evict.mxy"
-    int cap = 0;
-#line 53 "src/cli/cache/evict.mxy"
-    int dropped = 0;
-    MXY_HERE("src/cli/cache/evict.mxy:54:5");
-#line 54 "src/cli/cache/evict.mxy"
-    long long now = ((long long)time(NULL));
-#line 55 "src/cli/cache/evict.mxy"
-    struct dirent *e;
-    MXY_HERE("src/cli/cache/evict.mxy:56:5");
-#line 56 "src/cli/cache/evict.mxy"
-    while ((e = readdir(d))) {
-        MXY_HERE("src/cli/cache/evict.mxy:57:9");
-#line 57 "src/cli/cache/evict.mxy"
-        if ((e->d_name[0] == '.') && ((!e->d_name[1]) || (e->d_name[1] == '.'))) {
-#line 57 "src/cli/cache/evict.mxy"
-            continue;
-        }
-        MXY_HERE("src/cli/cache/evict.mxy:58:9");
-#line 58 "src/cli/cache/evict.mxy"
-        char *path = path_join(dir, e->d_name);
-#line 59 "src/cli/cache/evict.mxy"
-        struct stat st;
-        MXY_HERE("src/cli/cache/evict.mxy:60:9");
-#line 60 "src/cli/cache/evict.mxy"
-        if ((stat(path, (&st)) != 0) || (!(st.st_mode & S_IFDIR))) {
-            MXY_HERE("src/cli/cache/evict.mxy:61:13");
-#line 61 "src/cli/cache/evict.mxy"
-            free(path);
-#line 62 "src/cli/cache/evict.mxy"
-            continue;
-        }
-        MXY_HERE("src/cli/cache/evict.mxy:65:9");
-#line 65 "src/cli/cache/evict.mxy"
-        if (str_starts(e->d_name, ".gone")) {
-            MXY_HERE("src/cli/cache/evict.mxy:66:13");
-#line 66 "src/cli/cache/evict.mxy"
-            if (MXY_SUB(now, ((long long)st.st_mtime), "src/cli/cache/evict.mxy:66:21") > CACHE_GRACE) {
-                MXY_HERE("src/cli/cache/evict.mxy:66:61");
-#line 66 "src/cli/cache/evict.mxy"
-                sys_remove_tree(path);
-            }
-            MXY_HERE("src/cli/cache/evict.mxy:67:13");
-#line 67 "src/cli/cache/evict.mxy"
-            free(path);
-#line 68 "src/cli/cache/evict.mxy"
-            continue;
-        }
-        MXY_HERE("src/cli/cache/evict.mxy:70:9");
-#line 70 "src/cli/cache/evict.mxy"
-        if (alive && (!(alive)(path))) {
-            MXY_HERE("src/cli/cache/evict.mxy:71:21");
-#line 71 "src/cli/cache/evict.mxy"
-            MXY_SET(ADD, +=, dropped, cache_drop(dir, e->d_name), "src/cli/cache/evict.mxy:71:21");
-            MXY_HERE("src/cli/cache/evict.mxy:72:13");
-#line 72 "src/cli/cache/evict.mxy"
-            free(path);
-#line 73 "src/cli/cache/evict.mxy"
-            continue;
-        }
-        MXY_HERE("src/cli/cache/evict.mxy:75:9");
+    MXY_HERE("src/cli/cache/evict.mxy:75:5");
 #line 75 "src/cli/cache/evict.mxy"
-        if (n == cap) {
-            MXY_HERE("src/cli/cache/evict.mxy:76:17");
+    CacheEntry *list = NULL;
+    MXY_HERE("src/cli/cache/evict.mxy:76:5");
 #line 76 "src/cli/cache/evict.mxy"
-            (cap = (cap ? MXY_MUL(cap, 2, "src/cli/cache/evict.mxy:76:29") : 16));
-            MXY_HERE("src/cli/cache/evict.mxy:77:18");
+    int n = 0;
+#line 76 "src/cli/cache/evict.mxy"
+    int cap = 0;
+#line 76 "src/cli/cache/evict.mxy"
+    int dropped = 0;
+    MXY_HERE("src/cli/cache/evict.mxy:77:5");
 #line 77 "src/cli/cache/evict.mxy"
-            (list = xrealloc(list, MXY_MUL(((size_t)cap), sizeof((*list)), "src/cli/cache/evict.mxy:77:47")));
-        }
-        MXY_HERE("src/cli/cache/evict.mxy:79:22");
+    long long now = ((long long)time(NULL));
+#line 78 "src/cli/cache/evict.mxy"
+    struct dirent *e;
+    MXY_HERE("src/cli/cache/evict.mxy:79:5");
 #line 79 "src/cli/cache/evict.mxy"
-        (list[n].name = xstrdup(e->d_name));
-        MXY_HERE("src/cli/cache/evict.mxy:80:22");
+    while ((e = readdir(d))) {
+        MXY_HERE("src/cli/cache/evict.mxy:80:9");
 #line 80 "src/cli/cache/evict.mxy"
-        (list[n].when = ((long long)st.st_mtime));
-        MXY_HERE("src/cli/cache/evict.mxy:81:22");
+        if ((e->d_name[0] == '.') && ((!e->d_name[1]) || (e->d_name[1] == '.'))) {
+#line 80 "src/cli/cache/evict.mxy"
+            continue;
+        }
+        MXY_HERE("src/cli/cache/evict.mxy:81:9");
 #line 81 "src/cli/cache/evict.mxy"
-        (list[n].size = ((max_bytes > 0) ? sys_tree_size(path) : 0));
-        MXY_HERE("src/cli/cache/evict.mxy:82:10");
+        char *path = path_join(dir, e->d_name);
 #line 82 "src/cli/cache/evict.mxy"
-        MXY_POST(ADD, ++, n, "src/cli/cache/evict.mxy:82:10");
+        struct stat st;
         MXY_HERE("src/cli/cache/evict.mxy:83:9");
 #line 83 "src/cli/cache/evict.mxy"
+        if ((stat(path, (&st)) != 0) || (!(st.st_mode & S_IFDIR))) {
+            MXY_HERE("src/cli/cache/evict.mxy:84:13");
+#line 84 "src/cli/cache/evict.mxy"
+            free(path);
+#line 85 "src/cli/cache/evict.mxy"
+            continue;
+        }
+        MXY_HERE("src/cli/cache/evict.mxy:88:9");
+#line 88 "src/cli/cache/evict.mxy"
+        if (str_starts(e->d_name, ".gone")) {
+            MXY_HERE("src/cli/cache/evict.mxy:89:13");
+#line 89 "src/cli/cache/evict.mxy"
+            if (MXY_SUB(now, ((long long)st.st_mtime), "src/cli/cache/evict.mxy:89:21") > CACHE_GRACE) {
+                MXY_HERE("src/cli/cache/evict.mxy:89:61");
+#line 89 "src/cli/cache/evict.mxy"
+                sys_remove_tree(path);
+            }
+            MXY_HERE("src/cli/cache/evict.mxy:90:13");
+#line 90 "src/cli/cache/evict.mxy"
+            free(path);
+#line 91 "src/cli/cache/evict.mxy"
+            continue;
+        }
+        MXY_HERE("src/cli/cache/evict.mxy:93:9");
+#line 93 "src/cli/cache/evict.mxy"
+        if (alive && (!(alive)(path))) {
+            MXY_HERE("src/cli/cache/evict.mxy:94:21");
+#line 94 "src/cli/cache/evict.mxy"
+            MXY_SET(ADD, +=, dropped, cache_drop(dir, e->d_name), "src/cli/cache/evict.mxy:94:21");
+            MXY_HERE("src/cli/cache/evict.mxy:95:13");
+#line 95 "src/cli/cache/evict.mxy"
+            free(path);
+#line 96 "src/cli/cache/evict.mxy"
+            continue;
+        }
+        MXY_HERE("src/cli/cache/evict.mxy:98:9");
+#line 98 "src/cli/cache/evict.mxy"
+        if (n == cap) {
+            MXY_HERE("src/cli/cache/evict.mxy:99:17");
+#line 99 "src/cli/cache/evict.mxy"
+            (cap = (cap ? MXY_MUL(cap, 2, "src/cli/cache/evict.mxy:99:29") : 16));
+            MXY_HERE("src/cli/cache/evict.mxy:100:18");
+#line 100 "src/cli/cache/evict.mxy"
+            (list = xrealloc(list, MXY_MUL(((size_t)cap), sizeof((*list)), "src/cli/cache/evict.mxy:100:47")));
+        }
+        MXY_HERE("src/cli/cache/evict.mxy:102:22");
+#line 102 "src/cli/cache/evict.mxy"
+        (list[n].name = xstrdup(e->d_name));
+        MXY_HERE("src/cli/cache/evict.mxy:103:22");
+#line 103 "src/cli/cache/evict.mxy"
+        (list[n].when = ((long long)st.st_mtime));
+        MXY_HERE("src/cli/cache/evict.mxy:104:22");
+#line 104 "src/cli/cache/evict.mxy"
+        (list[n].size = ((max_bytes > 0) ? sys_tree_size(path) : 0));
+        MXY_HERE("src/cli/cache/evict.mxy:105:10");
+#line 105 "src/cli/cache/evict.mxy"
+        MXY_POST(ADD, ++, n, "src/cli/cache/evict.mxy:105:10");
+        MXY_HERE("src/cli/cache/evict.mxy:106:9");
+#line 106 "src/cli/cache/evict.mxy"
         free(path);
     }
-    MXY_HERE("src/cli/cache/evict.mxy:85:5");
-#line 85 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:108:5");
+#line 108 "src/cli/cache/evict.mxy"
     closedir(d);
-    MXY_HERE("src/cli/cache/evict.mxy:86:5");
-#line 86 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:109:5");
+#line 109 "src/cli/cache/evict.mxy"
     if (n) {
-        MXY_HERE("src/cli/cache/evict.mxy:86:12");
-#line 86 "src/cli/cache/evict.mxy"
+        MXY_HERE("src/cli/cache/evict.mxy:109:12");
+#line 109 "src/cli/cache/evict.mxy"
         qsort(list, ((size_t)n), sizeof((*list)), entry_newer);
     }
-    MXY_HERE("src/cli/cache/evict.mxy:87:5");
-#line 87 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:110:5");
+#line 110 "src/cli/cache/evict.mxy"
     long long total = 0;
-    MXY_HERE("src/cli/cache/evict.mxy:88:5");
+    MXY_HERE("src/cli/cache/evict.mxy:111:5");
     {
-        MXY_HERE("src/cli/cache/evict.mxy:88:10");
-#line 88 "src/cli/cache/evict.mxy"
+        MXY_HERE("src/cli/cache/evict.mxy:111:10");
+#line 111 "src/cli/cache/evict.mxy"
         int i = 0;
-#line 88 "src/cli/cache/evict.mxy"
+#line 111 "src/cli/cache/evict.mxy"
         for (; i < n; (i++)) {
-            MXY_HERE("src/cli/cache/evict.mxy:89:15");
-#line 89 "src/cli/cache/evict.mxy"
-            MXY_SET(ADD, +=, total, list[i].size, "src/cli/cache/evict.mxy:89:15");
-            MXY_HERE("src/cli/cache/evict.mxy:90:9");
-#line 90 "src/cli/cache/evict.mxy"
+            MXY_HERE("src/cli/cache/evict.mxy:112:15");
+#line 112 "src/cli/cache/evict.mxy"
+            MXY_SET(ADD, +=, total, list[i].size, "src/cli/cache/evict.mxy:112:15");
+            MXY_HERE("src/cli/cache/evict.mxy:113:9");
+#line 113 "src/cli/cache/evict.mxy"
             int over = ((i >= keep) || ((max_bytes > 0) && (total > max_bytes)));
-            MXY_HERE("src/cli/cache/evict.mxy:91:9");
-#line 91 "src/cli/cache/evict.mxy"
-            if ((over && (MXY_SUB(now, list[i].when, "src/cli/cache/evict.mxy:91:25") > CACHE_GRACE)) && cache_drop(dir, list[i].name)) {
-                MXY_HERE("src/cli/cache/evict.mxy:92:20");
-#line 92 "src/cli/cache/evict.mxy"
-                MXY_POST(ADD, ++, dropped, "src/cli/cache/evict.mxy:92:20");
-                MXY_HERE("src/cli/cache/evict.mxy:93:19");
-#line 93 "src/cli/cache/evict.mxy"
-                MXY_SET(SUB, -=, total, list[i].size, "src/cli/cache/evict.mxy:93:19");
+            MXY_HERE("src/cli/cache/evict.mxy:114:9");
+#line 114 "src/cli/cache/evict.mxy"
+            if ((over && (MXY_SUB(now, list[i].when, "src/cli/cache/evict.mxy:114:25") > CACHE_GRACE)) && cache_drop(dir, list[i].name)) {
+                MXY_HERE("src/cli/cache/evict.mxy:115:20");
+#line 115 "src/cli/cache/evict.mxy"
+                MXY_POST(ADD, ++, dropped, "src/cli/cache/evict.mxy:115:20");
+                MXY_HERE("src/cli/cache/evict.mxy:116:19");
+#line 116 "src/cli/cache/evict.mxy"
+                MXY_SET(SUB, -=, total, list[i].size, "src/cli/cache/evict.mxy:116:19");
             }
-            MXY_HERE("src/cli/cache/evict.mxy:95:9");
-#line 95 "src/cli/cache/evict.mxy"
+            MXY_HERE("src/cli/cache/evict.mxy:118:9");
+#line 118 "src/cli/cache/evict.mxy"
             free(list[i].name);
         }
     }
-    MXY_HERE("src/cli/cache/evict.mxy:97:5");
-#line 97 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:120:5");
+#line 120 "src/cli/cache/evict.mxy"
     free(list);
-    MXY_HERE("src/cli/cache/evict.mxy:98:5");
-#line 98 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:121:5");
+#line 121 "src/cli/cache/evict.mxy"
     return dropped;
 }
 
-#line 102 "src/cli/cache/evict.mxy"
+#line 125 "src/cli/cache/evict.mxy"
 long long cache_limit(const char *env, long long fallback) {
-    MXY_HERE("src/cli/cache/evict.mxy:103:5");
-#line 103 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:126:5");
+#line 126 "src/cli/cache/evict.mxy"
     const char *s = getenv(env);
-    MXY_HERE("src/cli/cache/evict.mxy:104:5");
-#line 104 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:127:5");
+#line 127 "src/cli/cache/evict.mxy"
     if ((!s) || (!(*s))) {
-        MXY_HERE("src/cli/cache/evict.mxy:104:20");
-#line 104 "src/cli/cache/evict.mxy"
+        MXY_HERE("src/cli/cache/evict.mxy:127:20");
+#line 127 "src/cli/cache/evict.mxy"
         return fallback;
     }
-#line 105 "src/cli/cache/evict.mxy"
+#line 128 "src/cli/cache/evict.mxy"
     char *end;
-    MXY_HERE("src/cli/cache/evict.mxy:106:5");
-#line 106 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:129:5");
+#line 129 "src/cli/cache/evict.mxy"
     long long v = strtoll(s, (&end), 10);
-    MXY_HERE("src/cli/cache/evict.mxy:107:5");
-#line 107 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:130:5");
+#line 130 "src/cli/cache/evict.mxy"
     return (((*end) || (v < 0)) ? fallback : v);
 }
 
-#line 112 "src/cli/cache/evict.mxy"
+#line 135 "src/cli/cache/evict.mxy"
 void cache_prune(const char *dir, const StrList *keep) {
-    MXY_HERE("src/cli/cache/evict.mxy:113:5");
-#line 113 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:136:5");
+#line 136 "src/cli/cache/evict.mxy"
     DIR *d = opendir(dir);
-    MXY_HERE("src/cli/cache/evict.mxy:114:5");
-#line 114 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:137:5");
+#line 137 "src/cli/cache/evict.mxy"
     if (!d) {
-#line 114 "src/cli/cache/evict.mxy"
+#line 137 "src/cli/cache/evict.mxy"
         return;
     }
-#line 115 "src/cli/cache/evict.mxy"
+#line 138 "src/cli/cache/evict.mxy"
     struct dirent *e;
-    MXY_HERE("src/cli/cache/evict.mxy:116:5");
-#line 116 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:139:5");
+#line 139 "src/cli/cache/evict.mxy"
     while ((e = readdir(d))) {
-        MXY_HERE("src/cli/cache/evict.mxy:117:9");
-#line 117 "src/cli/cache/evict.mxy"
+        MXY_HERE("src/cli/cache/evict.mxy:140:9");
+#line 140 "src/cli/cache/evict.mxy"
         int kept = (e->d_name[0] == '.');
-        MXY_HERE("src/cli/cache/evict.mxy:118:9");
+        MXY_HERE("src/cli/cache/evict.mxy:141:9");
         {
-            MXY_HERE("src/cli/cache/evict.mxy:118:14");
-#line 118 "src/cli/cache/evict.mxy"
+            MXY_HERE("src/cli/cache/evict.mxy:141:14");
+#line 141 "src/cli/cache/evict.mxy"
             int i = 0;
-#line 118 "src/cli/cache/evict.mxy"
-            for (; (i < keep->len) && (!kept); MXY_POST(ADD, ++, i, "src/cli/cache/evict.mxy:118:50")) {
-                MXY_HERE("src/cli/cache/evict.mxy:119:13");
-#line 119 "src/cli/cache/evict.mxy"
+#line 141 "src/cli/cache/evict.mxy"
+            for (; (i < keep->len) && (!kept); MXY_POST(ADD, ++, i, "src/cli/cache/evict.mxy:141:50")) {
+                MXY_HERE("src/cli/cache/evict.mxy:142:13");
+#line 142 "src/cli/cache/evict.mxy"
                 size_t k = strlen(keep->items[i]);
-                MXY_HERE("src/cli/cache/evict.mxy:120:18");
-#line 120 "src/cli/cache/evict.mxy"
+                MXY_HERE("src/cli/cache/evict.mxy:143:18");
+#line 143 "src/cli/cache/evict.mxy"
                 (kept = ((strncmp(e->d_name, keep->items[i], k) == 0) && ((!e->d_name[k]) || (e->d_name[k] == '.'))));
             }
         }
-        MXY_HERE("src/cli/cache/evict.mxy:122:9");
-#line 122 "src/cli/cache/evict.mxy"
+        MXY_HERE("src/cli/cache/evict.mxy:145:9");
+#line 145 "src/cli/cache/evict.mxy"
         if (kept) {
-#line 122 "src/cli/cache/evict.mxy"
+#line 145 "src/cli/cache/evict.mxy"
             continue;
         }
-        MXY_HERE("src/cli/cache/evict.mxy:123:9");
-#line 123 "src/cli/cache/evict.mxy"
+        MXY_HERE("src/cli/cache/evict.mxy:146:9");
+#line 146 "src/cli/cache/evict.mxy"
         char *path = path_join(dir, e->d_name);
-#line 124 "src/cli/cache/evict.mxy"
+#line 147 "src/cli/cache/evict.mxy"
         struct stat st;
-        MXY_HERE("src/cli/cache/evict.mxy:125:9");
-#line 125 "src/cli/cache/evict.mxy"
+        MXY_HERE("src/cli/cache/evict.mxy:148:9");
+#line 148 "src/cli/cache/evict.mxy"
         if ((stat(path, (&st)) == 0) && (!(st.st_mode & S_IFDIR))) {
-            MXY_HERE("src/cli/cache/evict.mxy:125:62");
-#line 125 "src/cli/cache/evict.mxy"
+            MXY_HERE("src/cli/cache/evict.mxy:148:62");
+#line 148 "src/cli/cache/evict.mxy"
             unlink(path);
         }
-        MXY_HERE("src/cli/cache/evict.mxy:126:9");
-#line 126 "src/cli/cache/evict.mxy"
+        MXY_HERE("src/cli/cache/evict.mxy:149:9");
+#line 149 "src/cli/cache/evict.mxy"
         free(path);
     }
-    MXY_HERE("src/cli/cache/evict.mxy:128:5");
-#line 128 "src/cli/cache/evict.mxy"
+    MXY_HERE("src/cli/cache/evict.mxy:151:5");
+#line 151 "src/cli/cache/evict.mxy"
     closedir(d);
 }
 
