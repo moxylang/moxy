@@ -7,6 +7,9 @@
 #
 # `make verify` checks that build/moxy reproduces its own C; `make seed` refreshes the
 # bootstrap. goose (libs/goose) is linked in as a library.
+#
+# The runtime headers written in Moxy (runtime/X.mxy) are generated into runtime/X.h
+# by build/moxy and committed: `make runtime` regenerates them, `make verify` checks.
 
 CC      ?= cc
 AR      ?= ar
@@ -56,7 +59,7 @@ GOOSE_OBJS  = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/obj/goose/%.o) $(YAML_SRC:$(GOOS
 HGOOSE_LIB  = $(BUILD)/host/libgoose.a
 HGOOSE_OBJS = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o) $(YAML_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o)
 
-.PHONY: all clean install uninstall test check-goose sanitize verify seed bench budget soak playground playground-test site site-check windows fuzz
+.PHONY: all clean install uninstall test check-goose sanitize verify seed runtime bench budget soak playground playground-test site site-check windows fuzz
 
 all: check-goose $(BIN)
 
@@ -107,11 +110,19 @@ $(BUILD)/host/obj/%.o: $(GOOSE)/%.c $(GOOSE_DEP)
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOST_CFLAGS) -std=c11 -w $(GOOSE_OS) -I$(GOOSE)/src -I$(GOOSE)/libs/libyaml/include -c $< -o $@
 
-# build/moxy must generate exactly the C it was built from
+# build/moxy must generate exactly the C it was built from, and the runtime headers
+# that runtime/*.mxy generate
 verify: all
 	./$(BIN) emit src/main.mxy > $(BUILD)/verify.c
 	@cmp $(BINC) $(BUILD)/verify.c || { echo "build/moxy does not reproduce itself"; exit 1; }
 	@echo "  fixed point ok"
+	@sh scripts/runtime.sh --check ./$(BIN)
+	@echo "  runtime headers ok"
+
+# runtime/X.h from runtime/X.mxy, then the compiler that embeds them
+runtime: all
+	sh scripts/runtime.sh ./$(BIN)
+	$(MAKE) all
 
 seed: verify
 	cp $(BINC) $(SEED)
@@ -133,6 +144,7 @@ test: all
 	sh tests/incremental/run.sh
 	sh tests/cache/run.sh
 	sh tests/script/run.sh
+	sh tests/runtime/run.sh
 	sh tests/packages/run.sh $(BIN)
 	MOXY=./$(BIN) sh tests/diag/run.sh
 	MOXY=./$(BIN) sh tests/cwarn/run.sh

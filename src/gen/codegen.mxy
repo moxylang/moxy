@@ -14,7 +14,7 @@ void gen_prototypes(void);
 static void emit_directives(Buf *b, int features) {
     for (int i = 0; i < prog.directives.len; i++) {
         Node *d = prog.directives.items[i];
-        if (macro_is_feature(d->text) != features) continue;
+        if (macro_is_feature(d->text) != features || (gopts->runtime && runtime_in_place(d))) continue;
         cond_open(b, d->cond);
         buf_fmt(b, "%s\n", d->text);
         cond_close(b, d->cond);
@@ -58,6 +58,7 @@ char *codegen(const GenOptions *opts) {
     if (gate_stress) prog.gates = 1;
     own_effects();
     macros_init();
+    if (opts->runtime) return codegen_runtime();
 
     MacroCursor mc = macros_begin();
     for (int i = 0; i < prog.funcs.len; i++) {

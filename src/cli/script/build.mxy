@@ -9,7 +9,7 @@
    beside it; the entry receives only the program and its manifest */
 static int script_build_in(Script *s, const char *tmp) {
     char *cpath = path_join(tmp, "script.c");
-    CompileOpts co = {1, 0, cpath, 0, cycles_for(s->dir), 0, s->force};
+    CompileOpts co = {1, 0, cpath, 0, cycles_for(s->dir), 0, s->force, 0};
     int threads = 0, has_main = 0;
     char *c = compile_to_c(s->file, &co, &threads, &has_main);
     if (!c) return 1;

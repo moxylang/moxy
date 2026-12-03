@@ -377,19 +377,30 @@ static void emit_typedef(Node *td) {
     free(cn);
 }
 
-static void fwd_typedef(Node *d, StrMap *named) {
-    Type *t = d->type;
+static void fwd_name(Type *t, const char *cond, StrMap *named) {
     if (!t || !t->cname || str_starts(t->cname, "struct ")) return;
-    char *key = xfmt("%s|%s", t->cname, d->cond ? d->cond : "");
-    if (strmap_get(named, key)) {
+    char *key = xfmt("%s|%s", t->cname, cond ? cond : "");
+    char *always = xfmt("%s|", t->cname);
+    int named_always = gopts->runtime && strmap_get(named, always) != NULL;
+    free(always);
+    if (named_always || strmap_get(named, key)) {
         free(key);
         return;
     }
     strmap_put(named, key, (void *)1);
     free(key);
-    cond_open(&out.fwd, d->cond);
+    cond_open(&out.fwd, cond);
     buf_fmt(&out.fwd, "typedef %s %s %s;\n", t->is_union ? "union" : "struct", type_tag(t), t->cname);
-    cond_close(&out.fwd, d->cond);
+    cond_close(&out.fwd, cond);
+}
+
+static void fwd_typedef(Node *d, StrMap *named) { fwd_name(d->type, d->cond, named); }
+
+/* `typedef struct X X;` written apart from struct X's definition */
+static void fwd_alias(Node *td, StrMap *named) {
+    Type *u = td->tref->resolved ? type_unqual(td->tref->resolved) : NULL;
+    if (!u || u->kind != TY_STRUCT || !u->cname || !str_eq(u->cname, td->name)) return;
+    fwd_name(u, td->cond, named);
 }
 
 void emit_types(void) {
@@ -398,6 +409,10 @@ void emit_types(void) {
     for (int i = 0; i < prog.cenums.len; i++) emit_cenum(prog.cenums.items[i]);
     for (int i = 0; i < prog.enums.len; i++) emit_moxy_enum_head(prog.enums.items[i]);
     StrMap named = {0};
+    /* a runtime header names a struct where it declares it, which may be outside the
+       #if around its definition (opaque in some programs) */
+    for (int i = 0; gopts->runtime && i < prog.opaque.len; i++) fwd_typedef(prog.opaque.items[i], &named);
+    for (int i = 0; gopts->runtime && i < prog.typedefs.len; i++) fwd_alias(prog.typedefs.items[i], &named);
     for (int i = 0; i < prog.structs.len; i++)
         if (!(prog.structs.items[i]->flags & F_INLINE)) fwd_typedef(prog.structs.items[i], &named);
     /* a struct that is only declared (struct X;) still needs its name */

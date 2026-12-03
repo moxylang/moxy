@@ -156,7 +156,27 @@ A `match` becomes an `if`/`else if` chain over a copy of the value. A pattern tu
 
 ### 6. Runtime (`runtime/*.h`)
 
-The runtime is C, embedded into every generated program (`scripts/genembed.sh` turns it into `src/embed/data.mxy`). All functions are `static`, so separate translation units never collide.
+The runtime is C headers, embedded into every generated program (`scripts/genembed.sh` turns them into `src/embed/data.mxy`). All functions are `static`, so separate translation units never collide.
+
+**Runtime sources in Moxy.** A header with a `runtime/X.mxy` beside it is generated from it by `moxy emit --runtime` (`src/gen/runtime.mxy`), and the `.mxy` is the one to edit. The generated headers are committed, as `bootstrap/moxy.c` is: the embedding, the seed and every build stage read only `runtime/*.h`, so a build from the seed needs no Moxy for the runtime and nothing in the bootstrap is circular. `make runtime` regenerates the headers with `build/moxy` and rebuilds the compiler around them; `make verify` fails when a header is not what its source generates (`scripts/runtime.sh --check`). The emitted header is a piece of every program that follows the headers before it, so `--runtime` writes none of a program's frame:
+
+- no runtime prefix, string objects, value witnesses, specialized operations, closures, glue or run-time initialized globals; a source that would need any of them is refused. String literals are C strings, and `mxy_` names are allowed;
+- no `#line` and no `MXY_HERE`, and arithmetic is C's: the runtime is not checked by its own checks;
+- directives, then types, then functions, prototypes and globals in source order (a runtime header uses what it defined above it, with no prototype section); `#if` blocks are kept around each declaration, and neighbouring blocks with the same condition become one unless the first has an `#else` or redefines what the condition tests. A `#pragma` stays where it was written. A `for` keeps its declarations in its parentheses (`int64_t i = 0, j = n`), and an `if` or `for` body written without braces is generated without them, on the header's line when the source had it there: clang's code changes with the block form of a `for`, and gcc's `-O0` layout with braces and line breaks;
+- an `extern` variable is not written: it tells the checks the type of a global an earlier header defined (`extern _Thread_local mxy_future *mxy_cur_task;`), so the source can assign it. An `extern` function is declared as written (C library functions), and an `extern` definition is left non-static (the host run loop API in `loop.mxy`, exported weak through `MXY_API`);
+- types from earlier headers are named with `@type mxy_list;`. An opaque `typedef struct X X;` is written before the `#if` that defines the struct, at its own condition; anonymous structs are named after their header (`__mxy_anon_pool1`). `p->f(x)` through a pointer to a C type is C's call through a field, `char tmp[vw->size]` is C's variable length array, and names Moxy can't see get no "did you mean";
+- every function is `MXY_FN` (static, may go unused), `inline` ones `MXY_INLINE`, `_Noreturn` is `MXY_NORETURN`; static globals get `__attribute__((unused))`, and `_Thread_local` is `MXY_TLS`, which is thread-local only in programs that start threads;
+- the comment the source starts with is copied, so the header still says what it is. Other comments stay in the `.mxy`.
+
+A header moves to Moxy only when its replacement is equivalent: the same symbols, macros and machine code under every configuration (`MXY_THREADS`, `MXY_GATES`, `MXY_CYCLES`, `-O0`, `-O2` and debug `-O2`, with clang and MinGW gcc), which `sh scripts/rtsame.sh HEAD [cc]` checks function by function (marking every `MXY_FN` used, so a function with its own attributes outside `MXY_FN` in the old header compares only once both are marked), and the generated C of the tests and the compiler unchanged after the runtime. `tests/runtime/run.sh` covers `--runtime` itself. An `__attribute__` on a function goes in a macro around the return type, which Moxy writes back as it is: `#define MXY_COLD(t) __attribute__((noinline, cold)) t` then `MXY_COLD(void *) mxy_gate_heap(...)`. An `#if` must not straddle a statement: `if (a) x; #ifdef MXY_CYCLES else if (b) y; #endif` is written as the two whole statements under `#ifdef`/`#else`, which compile to the same code where an early `return` would not at `-O0`. Platform alternatives of one function need different names (`mxy_on_exception` on Windows, `mxy_on_fault` elsewhere), since Moxy checks a function once.
+
+What stays C, and why:
+
+- `arith.h`: almost all macros (`MXY_ADD`, `MXY_SET`, ...) that generated code expands; there are no functions to port.
+- `fmt.h`: 29 top-level invocations of `MXY_PRIM_VW`, a macro that defines a primitive's witness functions. Moxy can't parse a macro invocation as a declaration, and writing out the 145 functions it makes would be five times the source for the same code.
+- `win.h`: declarations made to match the Windows SDK's, `__declspec` and calling conventions included, so `<windows.h>` can still be included.
+- `thread.h`: the same names typedef'd differently per platform (`typedef pthread_mutex_t mxy_lock;` against a Win32 struct). Moxy resolves a type once, so it keeps one branch.
+- `fiber.h`: the context switch is inline assembly with operands and `naked` functions, which Moxy does not parse; adding them would be new syntax during the feature freeze. The roadmap's "the fiber switch's inline assembly stays inline assembly inside Moxy" is not met.
 
 | File | Contents |
 |---|---|
@@ -320,6 +340,7 @@ make sanitize && ./build/asan/moxy test --sanitize tests
 make budget                                        # resource budgets (bench/budget.json)
 make soak                                          # soak workloads, 2 minutes; SOAKMIN=240 for hours
 sh scripts/emitsame.sh old-moxy build/moxy         # a speedup changed no emitted C or warning
+sh scripts/rtsame.sh HEAD                          # the runtime compiles to the same code as HEAD's
 ```
 
 CI runs the suite on Linux and macOS, plus an ASan/UBSan build of the compiler running every test with sanitizers (and LeakSanitizer) enabled for the generated programs. A Windows job builds and tests under MSYS2 (UCRT64 gcc), starting from C that a Linux job generates, and a cross job compiles every test for `x86_64-linux-musl` (run), `x86_64-windows-gnu` and `aarch64-linux-gnu` (built only) with `zig cc`.

@@ -1,0 +1,209 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+
+/* moxy emit --runtime: a runtime source (runtime/*.mxy) as the C header the compiler
+   embeds (runtime/*.h). The header is a piece of every generated program, after the
+   headers before it, so it carries none of a program's own frame: no runtime, string
+   objects, helpers, prototypes it didn't write, #line or MXY_HERE, and arithmetic is
+   C's. Functions and globals keep their source order, since a runtime header calls and
+   names what it defined above; directives and types come first. Functions are MXY_FN
+   or MXY_INLINE, static globals are marked unused, and _Thread_local is MXY_TLS.
+   extern variables are left out: they give the checks what an earlier header
+   defined. A #pragma stays in place. */
+
+static int by_pos(const void *a, const void *b) {
+    int x = (*(Node *const *)a)->pos, y = (*(Node *const *)b)->pos;
+    return x < y ? -1 : x > y;
+}
+
+/* the comment the source starts with, which says what the header is */
+static void lead_comment(Buf *b, int file) {
+    const SrcFile *f = diag_file(file);
+    if (!f || !f->text || strncmp(f->text, "/*", 2) != 0) return;
+    const char *end = strstr(f->text + 2, "*/");
+    if (!end) return;
+    buf_fmt(b, "%.*s\n", (int)(end + 2 - f->text), f->text);
+}
+
+/* Each declaration sits in its own #if block. Where one block ends and the next
+   opens with the same line, the two become one, unless the first has an #else or
+   #elif, or defines or undefines a name the condition tests. */
+typedef struct {
+    char **items;
+    int len;
+    int cap;
+} Lines;
+
+static int directive(const char *line, const char *name) {
+    while (*line == ' ') line++;
+    if (*line++ != '#') return 0;
+    while (*line == ' ') line++;
+    size_t n = strlen(name);
+    return strncmp(line, name, n) == 0 && (line[n] == 0 || line[n] == ' ' || line[n] == '(');
+}
+
+/* the name a #define or #undef line acts on, in `name` (at most 63 characters) */
+static int defined_name(const char *line, char *name) {
+    if (!directive(line, "define") && !directive(line, "undef")) return 0;
+    const char *p = strchr(line, '#') + 1;
+    while (*p == ' ') p++;
+    while (*p && *p != ' ') p++;
+    while (*p == ' ') p++;
+    int n = 0;
+    while (n < 63 && (*p == '_' || (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9')))
+        name[n++] = *p++;
+    name[n] = 0;
+    return n > 0;
+}
+
+static int is_ident(char c) { return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); }
+
+static int mentions(const char *text, const char *name) {
+    size_t n = strlen(name);
+    for (const char *p = text; (p = strstr(p, name)); p += n)
+        if ((p == text || !is_ident(p[-1])) && !is_ident(p[n])) return 1;
+    return 0;
+}
+
+/* whether the block from line `open` to its #endif at `end` can run on into the next */
+static int block_joins(Lines *ls, int open, int end, char *dropped) {
+    int depth = 0;
+    char name[64];
+    for (int i = open + 1; i < end; i++) {
+        if (dropped[i]) continue;
+        const char *l = ls->items[i];
+        if (directive(l, "if") || directive(l, "ifdef") || directive(l, "ifndef")) depth++;
+        else if (directive(l, "endif")) depth--;
+        else if (depth == 0 && (directive(l, "else") || directive(l, "elif"))) return 0;
+        else if (defined_name(l, name) && mentions(ls->items[open], name)) return 0;
+    }
+    return 1;
+}
+
+/* one pass; 0 when nothing joined */
+static int join_pass(char **text) {
+    Lines ls = {0};
+    for (char *p = *text; *p;) {
+        char *nl = strchr(p, '\n');
+        size_t n = nl ? (size_t)(nl - p) : strlen(p);
+        vec_push(ls, xstrndup(p, n));
+        p += n + (nl != NULL);
+    }
+    char *dropped = xcalloc((size_t)ls.len + 1, 1);
+    int *open = xcalloc((size_t)ls.len + 1, sizeof(int));
+    int depth = 0, joined = 0;
+    for (int i = 0; i < ls.len; i++) {
+        const char *l = ls.items[i];
+        if (directive(l, "if") || directive(l, "ifdef") || directive(l, "ifndef")) {
+            open[depth++] = i;
+        } else if (directive(l, "endif") && depth > 0) {
+            int o = open[--depth];
+            if (i + 1 < ls.len && str_eq(ls.items[i + 1], ls.items[o]) && block_joins(&ls, o, i, dropped)) {
+                dropped[i] = dropped[i + 1] = 1;
+                joined = 1;
+                open[depth++] = o;
+                i++;
+            }
+        }
+    }
+    Buf b = {0};
+    for (int i = 0; i < ls.len; i++) {
+        if (!dropped[i]) buf_fmt(&b, "%s\n", ls.items[i]);
+        free(ls.items[i]);
+    }
+    free(ls.items);
+    free(dropped);
+    free(open);
+    free(*text);
+    *text = buf_take(&b);
+    return joined;
+}
+
+/* blocks nested in joined ones may join in turn */
+static char *join_conds(char *text) {
+    while (join_pass(&text)) {}
+    return text;
+}
+
+/* an extern variable names what a header before this one defined: it tells the
+   checks its type and is not written again. An extern function (one from the C
+   library) is declared as written */
+static int declared_before(Node *n) { return n->kind != N_FUNC && (n->flags & F_EXTERN) && !n->a; }
+
+/* a #pragma stays where it was written, between the declarations around it */
+int runtime_in_place(Node *d) { return d->pos >= 0 && directive(d->text, "pragma"); }
+
+static int fn_emitted(Node *fn) {
+    if (!fn->sym || declared_before(fn)) return 0;
+    if (!fn->a) return 1;
+    return fn->sym->decl == fn || (fn->cond && !str_eq(fn->cond, fn->sym->decl->cond));
+}
+
+/* what a runtime header can't hold: these sections belong to a program */
+static const char *program_part(void) {
+    if (out.lits.len) return "string objects";
+    if (out.hproto.len || out.helpers.len || out.inst.len) return "type helpers";
+    if (out.protos.len || glue.len) return "closures or async glue";
+    if (out.init.len) return "globals initialized at run time";
+    return NULL;
+}
+
+char *codegen_runtime(void) {
+    NodeList items = {0};
+    for (int i = 0; i < prog.funcs.len; i++)
+        if (fn_emitted(prog.funcs.items[i])) vec_push(items, prog.funcs.items[i]);
+    for (int i = 0; i < prog.globals.len; i++)
+        if (global_emitted(prog.globals.items[i]) && !declared_before(prog.globals.items[i]))
+            vec_push(items, prog.globals.items[i]);
+    for (int i = 0; i < prog.directives.len; i++)
+        if (runtime_in_place(prog.directives.items[i])) vec_push(items, prog.directives.items[i]);
+    if (items.len) qsort(items.items, (size_t)items.len, sizeof(Node *), by_pos);
+
+    MacroCursor mc = macros_begin();
+    MacroCursor im = macros_begin();
+    unchecked_depth++;
+    for (int i = 0; i < items.len; i++) {
+        Node *n = items.items[i];
+        if (n->kind == N_DIRECTIVE) {
+            cond_open(&out.funcs, n->cond);
+            buf_fmt(&out.funcs, "%s\n", n->text);
+            cond_close(&out.funcs, n->cond);
+            continue;
+        }
+        if (n->kind != N_FUNC) {
+            gen_global(&out.funcs, n, &mc, &im);
+            continue;
+        }
+        macros_at(&mc, &out.funcs, n);
+        cond_open(&out.funcs, n->cond);
+        if (n->a) gen_function(n);
+        else gen_prototype(n, &out.funcs);
+        cond_close(&out.funcs, n->cond);
+        macros_after(&mc, n);
+    }
+    gen_lambdas(&mc);
+    macros_end(&mc, &out.funcs);
+    macros_end(&im, &out.init);
+    emit_types();
+    unchecked_depth--;
+
+    const char *bad = program_part();
+    if (bad) {
+        fprintf(stderr, "moxy: a runtime source can't use %s\n", bad);
+        free(items.items);
+        return NULL;
+    }
+    Buf all = {0};
+    if (items.len) lead_comment(&all, items.items[0]->loc.file);
+    emit_directives(&all, 1);
+    emit_directives(&all, 0);
+    buf_put(&all, buf_str(&out.fwd));
+    buf_put(&all, buf_str(&out.types));
+    emit_static_asserts(&all);
+    buf_put(&all, buf_str(&out.funcs));
+    free(items.items);
+    return join_conds(buf_take(&all));
+}

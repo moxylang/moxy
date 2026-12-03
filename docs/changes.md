@@ -18,6 +18,11 @@
 
 - The fuzz oracle writes its cases under the real temporary path, so on macOS an invalid C error at a program line is classed `line` instead of `generated`.
 
+### Runtime
+
+- The runtime is moving to Moxy. A runtime header with a `runtime/X.mxy` beside it is generated from it by `moxy emit --runtime`, which writes the source as a piece of the runtime: no program frame, `#line` or checks, every function `static` through the runtime's macros, `_Thread_local` as the runtime's `MXY_TLS`. The headers stay committed, so building from the seed needs no Moxy; `make runtime` regenerates them and `make verify` fails when one is stale. A ported header compiles to the same symbols, macros and machine code as the C it replaces, under every configuration. Ported: 23 of 28 headers, `core`, `str`, `list`, `slice`, `map`, `leak`, `obj`, `fn`, `dyn`, `arena`, `gate`, `cycle`, `pool`, `loop`, `future`, `chan`, `lock`, `catch`, `actor`, `par`, `io`, `process` and `fault` (about 6,000 of 7,000 lines). They stay identical but for one new macro (`MXY_EXTENT` in `str.h`) and the Windows fault filter's name (`mxy_on_exception`). `arith`, `fmt`, `win`, `thread` and `fiber` stay C (docs/book/architecture.md says why).
+- `p->f(x)` through a pointer to a C struct calls its function pointer field instead of failing with "has no method". A one-element `{0}` initializer of a C or named type is kept as written.
+
 ### Tooling
 
 - The language server is a Moxy program. `tools/moxylsp` was Moxy handlers over about 2,200 lines of C; the JSON, the source scanner and name lookup, the compiler runs, diagnostics, formatting, inlay hints and quick fixes are now Moxy too, on std/json, std/process and std/fs, and the compiler is started without a shell. `make -C tools/moxylsp` builds it with `moxy build --release`. Its responses are byte for byte those of the C version over a replay of about 100,000 messages from std, examples, src and tests. A `\uXXXX` escape in a request now reads as its character, where the C version put `?`. The test is a script, `tools/moxylsp/tests/lsp.mxys` (`make -C tools/moxylsp test`, no bun needed), and CI runs it.

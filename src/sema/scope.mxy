@@ -325,9 +325,10 @@ static StrMap suggested;
 
 void suggest_reset(void) { strmap_free(&suggested); }
 
-/* "did you mean" for identifiers Moxy cannot see */
+/* "did you mean" for identifiers Moxy cannot see; not in a runtime source, which names
+   the C of the headers before it throughout */
 void suggest_name(const char *name, Loc loc) {
-    if (strlen(name) < 3 || strmap_get(&suggested, name)) return;
+    if (sema_runtime || strlen(name) < 3 || strmap_get(&suggested, name)) return;
     const char *best = NULL;
     int best_d = strlen(name) > 5 ? 3 : 2;
     collect_names(cur_scope, name, &best, &best_d);

@@ -234,7 +234,7 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
         if (target) info("Compiling", "%s v%s (%s, %s)", cfg->name, cfg->version, mode, target);
         else info("Compiling", "%s v%s (%s)", cfg->name, cfg->version, mode);
         stage_time(NULL);
-        CompileOpts co = {1, 0, cpath, 0, cli_cycles || conf.cycles, 0, 0};
+        CompileOpts co = {1, 0, cpath, 0, cli_cycles || conf.cycles, 0, 0, 0};
         int has_main = 0;
         unlink(emit_manifest);
         c = compile_to_c(entry, &co, &threads, &has_main);

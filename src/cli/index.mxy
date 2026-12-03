@@ -18,6 +18,7 @@ typedef struct {
     int cycles;  /* the cycle collector (runtime/cycle.h) */
     int tests;   /* keep the root file's test blocks (ast_tests) and generate their runner */
     int script;  /* the root file is a script (parse/script.mxy), as a .mxys file always is */
+    int runtime; /* a runtime source, emitted as a runtime header (moxy emit --runtime) */
 } CompileOpts;
 
 /* a MoxyScript file (.mxys), and any Moxy source (.mxy or .mxys) */

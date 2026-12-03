@@ -33,6 +33,13 @@ static char *params_decl(ParamList *params, TypeList *types, int variadic, const
 
 static const char *storage(Node *fn) {
     int nr = (fn->flags & F_NORETURN) != 0;
+    /* runtime/core.h's macros: every runtime function is static and may go unused,
+       except an extern definition, which C code linked with the program can call */
+    if (gopts->runtime) {
+        if (fn->flags & F_EXTERN) return fn->a ? (nr ? "MXY_NORETURN " : "") : (nr ? "extern MXY_NORETURN " : "extern ");
+        if (fn->flags & F_INLINE) return nr ? "MXY_INLINE MXY_NORETURN " : "MXY_INLINE ";
+        return nr ? "MXY_FN MXY_NORETURN " : "MXY_FN ";
+    }
     if (fn == prog.main) return "static ";
     if (fn->flags & F_INLINE) return nr ? "static inline _Noreturn " : "static inline ";
     /* only test blocks call it, and they are not in this build */
@@ -63,6 +70,8 @@ static void prototype_to(Node *fn, Buf *b);
 
 static void prototype(Node *fn) { prototype_to(fn, &out.protos); }
 
+void gen_prototype(Node *fn, Buf *b) { prototype_to(fn, b); }
+
 static StrMap early_protos;
 
 /* a function called from helpers, which come before the prototypes section */
@@ -74,7 +83,7 @@ void need_proto(Sym *s) {
 
 static void prototype_to(Node *fn, Buf *b) {
     Sym *s = fn->sym;
-    if (!s || str_starts(s->cname, "mxy_")) return;
+    if (!s || (str_starts(s->cname, "mxy_") && !gopts->runtime)) return;
     Type *ft = type_unqual(s->type);
     if (!ft || ft->kind != TY_FUNC) return;
     char *params = params_decl(&fn->params, &ft->params, ft->variadic, NULL);
@@ -404,56 +413,69 @@ static int const_init(Node *n) {
     }
 }
 
+/* one global into `g`, its run-time initialization into out.init; runtime globals
+   are thread-local only in programs that start threads (MXY_TLS) and may go unused */
+void gen_global(Buf *g, Node *v, MacroCursor *gm, MacroCursor *im) {
+    Sym *s = v->sym;
+    Type *t = s->type;
+    int rt = gopts->runtime;
+    const char *st = (v->flags & F_EXTERN) && !v->a ? "extern " : (v->flags & F_STATIC) ? "static " : "";
+    const char *tl = (v->flags & F_THREADLOCAL) ? rt ? "MXY_TLS " : "_Thread_local " : "";
+    macros_at(gm, g, v);
+    cond_open(g, v->cond);
+    char *d = cdecl(t, s->cname);
+    if (rt && (v->flags & F_STATIC)) d = xfmt("%s __attribute__((unused))", d);
+    if (!v->a) {
+        buf_fmt(g, "%s%s%s;\n", st, tl, d);
+    } else if (const_init(v->a)) {
+        Ctx c;
+        ctx_init(&c, 0);
+        unchecked_depth++;
+        CExpr e = gen_init(v->a, t, &c);
+        unchecked_depth--;
+        char *val = e.s;
+        Type *u = type_unqual(t);
+        if (val[0] == '{' && u->kind != TY_ARRAY && u->kind != TY_STRUCT && !type_is_unknownish(u))
+            val = xfmt("(%s)%s", ctype(t), val);
+        buf_fmt(g, "%s%s%s = %s;\n", st, tl, d, val);
+        ctx_free(&c);
+    } else {
+        buf_fmt(g, "%s%s%s = {0};\n", st, tl, d);
+        Ctx c;
+        ctx_init(&c, 1);
+        CExpr e = gen_init(v->a, t, &c);
+        char *val = managed(t) ? consume(&c, e, t) : borrow(&c, e, t);
+        if (val[0] == '{') val = xfmt("(%s)%s", ctype(t), val);
+        macros_at(im, &out.init, v);
+        cond_open(&out.init, v->cond);
+        buf_put(&out.init, buf_str(&c.pre));
+        buf_fmt(&out.init, "    %s = %s;\n", s->cname, val);
+        ctx_release(&c, &out.init);
+        /* any thread may read it */
+        if (prog.threads && !(v->flags & F_THREADLOCAL)) global_written(&out.init, 1, s);
+        cond_close(&out.init, v->cond);
+        ctx_free(&c);
+    }
+    cond_close(g, v->cond);
+}
+
+/* whether gen_global writes `v`: the first declaration, or another branch of an #if */
+int global_emitted(Node *v) {
+    Sym *s = v->sym;
+    if (!s) return 0;
+    if (s->decl != v && (v->flags & F_EXTERN)) return 0;
+    return s->decl == v || v->cond || v->a;
+}
+
 void gen_globals(void) {
-    Buf *g = &out.globals;
     MacroCursor gm = macros_begin();
     MacroCursor im = macros_begin();
     for (int i = 0; i < prog.globals.len; i++) {
         Node *v = prog.globals.items[i];
-        Sym *s = v->sym;
-        if (!s || str_starts(s->cname, "mxy_")) continue;
-        if (s->decl != v && (v->flags & F_EXTERN)) continue;
-        if (s->decl != v && !v->cond && !v->a) continue;
-        Type *t = s->type;
-        const char *st = (v->flags & F_EXTERN) && !v->a ? "extern " : (v->flags & F_STATIC) ? "static " : "";
-        const char *tl = (v->flags & F_THREADLOCAL) ? "_Thread_local " : "";
-        macros_at(&gm, g, v);
-        cond_open(g, v->cond);
-        char *d = cdecl(t, s->cname);
-        if (!v->a) {
-            buf_fmt(g, "%s%s%s;\n", st, tl, d);
-        } else if (const_init(v->a)) {
-            Ctx c;
-            ctx_init(&c, 0);
-            unchecked_depth++;
-            CExpr e = gen_init(v->a, t, &c);
-            unchecked_depth--;
-            char *val = e.s;
-            Type *u = type_unqual(t);
-            if (val[0] == '{' && u->kind != TY_ARRAY && u->kind != TY_STRUCT && !type_is_unknownish(u))
-                val = xfmt("(%s)%s", ctype(t), val);
-            buf_fmt(g, "%s%s%s = %s;\n", st, tl, d, val);
-            ctx_free(&c);
-        } else {
-            buf_fmt(g, "%s%s%s = {0};\n", st, tl, d);
-            Ctx c;
-            ctx_init(&c, 1);
-            CExpr e = gen_init(v->a, t, &c);
-            char *val = managed(t) ? consume(&c, e, t) : borrow(&c, e, t);
-            if (val[0] == '{') val = xfmt("(%s)%s", ctype(t), val);
-            macros_at(&im, &out.init, v);
-            cond_open(&out.init, v->cond);
-            buf_put(&out.init, buf_str(&c.pre));
-            buf_fmt(&out.init, "    %s = %s;\n", s->cname, val);
-            ctx_release(&c, &out.init);
-            /* any thread may read it */
-            if (prog.threads && !(v->flags & F_THREADLOCAL)) global_written(&out.init, 1, s);
-            cond_close(&out.init, v->cond);
-            ctx_free(&c);
-        }
-        cond_close(g, v->cond);
+        if (!v->sym || str_starts(v->sym->cname, "mxy_") || !global_emitted(v)) continue;
+        gen_global(&out.globals, v, &gm, &im);
     }
-    macros_end(&gm, g);
+    macros_end(&gm, &out.globals);
     macros_end(&im, &out.init);
 }
 

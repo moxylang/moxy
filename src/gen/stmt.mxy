@@ -228,8 +228,127 @@ static char *cond_value(Node *cond, Buf *b, int indent) {
     return name;
 }
 
+/* One C statement of generated text at indent: the line after it, or NULL. A line
+   ending in ';' is one; a line ending in '{' runs to its '}' (through `} else {`); a
+   header ending in ')' or a bare `else` takes the statement one level in, and an
+   `if` its `else`. Temporaries before a statement make it more than one */
+static int line_is(const char *p, size_t in, const char *what) {
+    size_t n = strlen(what);
+    return strncmp(p + in, what, n) == 0 && (p[in + n] == '\n' || p[in + n] == 0);
+}
+
+static int at_level(const char *p, size_t in) {
+    for (size_t i = 0; i < in; i++)
+        if (p[i] != ' ') return 0;
+    return p[in] && p[in] != ' ' && p[in] != '\n';
+}
+
+static const char *next_line(const char *p) {
+    const char *nl = strchr(p, '\n');
+    return nl ? nl + 1 : p + strlen(p);
+}
+
+static const char *one_stmt(const char *p, int indent);
+
+static const char *after_else(const char *p, int indent);
+
+/* p is the line after one ending in '{' */
+static const char *block_end(const char *p, int indent) {
+    size_t in = (size_t)indent * 4;
+    for (; *p; p = next_line(p)) {
+        if (*p == '#' || !at_level(p, in)) continue;
+        if (p[in] != '}') return NULL;
+        if (line_is(p, in, "}")) return next_line(p);
+        if (line_is(p, in, "} else {")) continue;
+        if (line_is(p, in, "} else")) return one_stmt(next_line(p), indent + 1);
+        return NULL;
+    }
+    return NULL;
+}
+
+static const char *after_else(const char *p, int indent) {
+    size_t in = (size_t)indent * 4;
+    if (!*p || !at_level(p, in)) return p;
+    if (line_is(p, in, "else")) return one_stmt(next_line(p), indent + 1);
+    if (line_is(p, in, "else {")) return block_end(next_line(p), indent);
+    return p;
+}
+
+static const char *one_stmt(const char *p, int indent) {
+    size_t in = (size_t)indent * 4;
+    if (!p || !at_level(p, in)) return NULL;
+    const char *nl = strchr(p, '\n');
+    const char *last = (nl ? nl : p + strlen(p)) - 1;
+    if (*last == ';') return next_line(p);
+    if (*last == '{') return block_end(next_line(p), indent);
+    if (*last != ')' && !line_is(p, in, "else")) return NULL;
+    const char *q = one_stmt(next_line(p), indent + 1);
+    if (!q) return NULL;
+    return strncmp(p + in, "if (", 4) == 0 ? after_else(q, indent) : q;
+}
+
+static int one_statement(const char *text, int indent) {
+    const char *r = one_stmt(text, indent);
+    return r && !*r;
+}
+
+static int starts_compound(const char *text, int indent) {
+    const char *p = text + (size_t)indent * 4;
+    return strncmp(p, "if (", 4) == 0 || strncmp(p, "for (", 5) == 0 || strncmp(p, "while (", 7) == 0;
+}
+
+/* in a runtime source, a body written without braces is generated without them when
+   it stays one statement: gcc -O0 lays out `if (x) return;` differently from
+   `if (x) { return; }` where a variable length array is live */
+char *bare_body(Node *body, int indent, int else_follows, char **text) {
+    Buf t = {0};
+    gen_body(body, &t, indent);
+    *text = buf_take(&t);
+    if (!*text) *text = xstrdup("");
+    if (body->kind == N_BLOCK || !gopts->runtime || !one_statement(*text, indent)) return NULL;
+    if (else_follows && starts_compound(*text, indent)) return NULL;
+    return *text;
+}
+
+/* a header and its body without braces: on one line where the source put them on one,
+   since gcc -O0 lays out code by line too */
+void bare_line(Buf *b, int indent, Node *at, Node *body, const char *head, const char *text) {
+    const char *t = text;
+    while (*t == ' ') t++;
+    const char *nl = strchr(t, '\n');
+    if (body->loc.line == at->loc.line && nl && !nl[1]) {
+        line_at(b, indent, at->loc, "%s %.*s", head, (int)(nl - t), t);
+        return;
+    }
+    line_at(b, indent, at->loc, "%s", head);
+    buf_put(b, text);
+}
+
 static void gen_if(Node *n, Buf *b, int indent) {
     char *cond = cond_value(n->a, b, indent);
+    if (gopts->runtime) {
+        char *then, *els = NULL;
+        int bare = bare_body(n->b, indent + 1, n->c != NULL, &then) != NULL;
+        char *head = xfmt(bare ? "if (%s)" : "if (%s) {", cond);
+        if (bare) {
+            bare_line(b, indent, n, n->b, head, then);
+        } else {
+            line_at(b, indent, n->loc, "%s", head);
+            buf_put(b, then);
+        }
+        free(head);
+        free(then);
+        if (n->c) {
+            int ebare = bare_body(n->c, indent + 1, 0, &els) != NULL;
+            raw_line(b, indent, bare ? (ebare ? "else" : "else {") : (ebare ? "} else" : "} else {"));
+            buf_put(b, els);
+            free(els);
+            if (!ebare) raw_line(b, indent, "}");
+        } else if (!bare) {
+            raw_line(b, indent, "}");
+        }
+        return;
+    }
     line_at(b, indent, n->loc, "if (%s) {", cond);
     gen_body(n->b, b, indent + 1);
     if (n->c) {

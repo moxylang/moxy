@@ -15,6 +15,15 @@ static const struct { const char *name; Type **type; } builtins[] = {
 
 static int anon_counter;
 
+/* runtime headers share one program, so their anonymous structs carry the header's
+   name: __mxy_anon_pool1 */
+static char *runtime_anon(Loc loc, int n) {
+    const SrcFile *f = diag_file(loc.file);
+    const char *base = f ? path_base(f->path) : "rt";
+    const char *dot = strchr(base, '.');
+    return xfmt("__mxy_anon_%.*s%d", dot ? (int)(dot - base) : (int)strlen(base), base, n);
+}
+
 static const char *tag_word(int tag) {
     return tag == K_UNION ? "union" : tag == K_ENUM ? "enum" : "struct";
 }
@@ -163,6 +172,14 @@ char *const_text(Node *e) {
         b = const_text(e->a);
         if (!b) return NULL;
         return xfmt("((%s)%s)", a, b);
+    case N_MEMBER:
+        /* a runtime source's char tmp[vw->size]: C's variable length array */
+        if (!sema_runtime) return NULL;
+        a = const_text(e->a);
+        if (!a) return NULL;
+        r = xfmt("%s%s%s", a, e->op == P_ARROW ? "->" : ".", e->name);
+        free(a);
+        return r;
     default:
         return NULL;
     }
@@ -211,7 +228,7 @@ Type *define_struct(Node *decl, const char *typedef_name) {
         free(base);
     } else if (!decl->name && !typedef_name) {
         t->name = xstrdup("anonymous struct");
-        t->cname = xfmt("__mxy_anon%d", ++anon_counter);
+        t->cname = sema_runtime ? runtime_anon(decl->loc, ++anon_counter) : xfmt("__mxy_anon%d", ++anon_counter);
     }
     if (decl->flags & F_BODY) {
         if (t->decl && t->decl != decl && (t->decl->flags & F_BODY) &&

@@ -47,7 +47,7 @@ static void fuzz_one(const char *src) {
     sema_check(root, 1);
     diag_check();
     if (fuzz_stage == 2) return;
-    GenOptions g = { 1, "moxy.c", 0, 0, 0 };
+    GenOptions g = { 1, "moxy.c", 0, 0, 0, 0 };
     free(codegen(&g));
 }
 

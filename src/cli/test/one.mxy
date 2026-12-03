@@ -13,7 +13,7 @@ static int run_capture(const char *bin, const char *out_path, const char *err_pa
 
 /* a test with a .err file must fail to compile with each listed message */
 static int expect_failure(const char *path, const char *errfile, const char *log, char **why) {
-    CompileOpts co = {0, 0, "x.c", 0, 0, 0, 0};
+    CompileOpts co = {0, 0, "x.c", 0, 0, 0, 0, 0};
     char *c = compile_captured(path, &co, NULL, NULL, log);
     char *got = file_read(log);
     char *want = file_read(errfile);

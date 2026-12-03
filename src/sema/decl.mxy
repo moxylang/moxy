@@ -5,6 +5,7 @@
 
 Program prog;
 int lint_mode;
+int sema_runtime;
 
 Type *check_init(Node **slot, Type *t);
 
@@ -43,7 +44,7 @@ static void declare_func(Node *fn) {
     /* the runtime owns mxy_ names, and a definition or a prototype of one gets no declaration
        of its own; an extern declaration of a runtime function is fine */
     int nested = fn->ns && *fn->ns;
-    if ((fn->a || !(fn->flags & F_EXTERN)) && str_starts(nested ? fn->ns : fn->name, "mxy_"))
+    if (!sema_runtime && (fn->a || !(fn->flags & F_EXTERN)) && str_starts(nested ? fn->ns : fn->name, "mxy_"))
         diag_error(fn->loc, "function '%s%s%s': names starting with mxy_ are reserved", nested ? fn->ns : "",
                    nested ? "::" : "", fn->name);
     vec_push(prog.funcs, fn);
@@ -87,7 +88,7 @@ static void declare_global(Node *v) {
     /* gen_globals leaves mxy_ globals to the runtime, so a definition would vanish;
        an extern declaration of a runtime global is fine */
     int nested = v->ns && *v->ns;
-    if ((v->a || !(v->flags & F_EXTERN)) && str_starts(nested ? v->ns : v->name, "mxy_"))
+    if (!sema_runtime && (v->a || !(v->flags & F_EXTERN)) && str_starts(nested ? v->ns : v->name, "mxy_"))
         diag_error(v->loc, "global '%s%s%s': names starting with mxy_ are reserved", nested ? v->ns : "",
                    nested ? "::" : "", v->name);
     vec_push(prog.globals, v);

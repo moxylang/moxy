@@ -402,6 +402,14 @@ Type *check_method(Node **slot, Type *expected) {
     }
     if (u->kind == TY_DYN) return check_dyn_call(call, t, expected);
     if (u->kind == TY_PARAM) return check_param_method(call, t, expected);
+    /* a runtime source's p->f(x) is C's call through a field, whatever f is named */
+    if (sema_runtime && callee->op == P_ARROW && u->kind == TY_PTR && u->base && type_is_unknownish(type_unqual(u->base))) {
+        call->builtin = B_UNKNOWN_CALL;
+        callee->type = ty_unknown;
+        for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
+        raw_literals(call);
+        return ty_unknown;
+    }
     Type *user = check_user_method(call, t, expected);
     if (user) return user;
     t = self_through(&callee->a, t);
@@ -460,7 +468,9 @@ Type *check_method(Node **slot, Type *expected) {
         Type *ft = NULL;
         if (type_field(s, callee->name, &ft, NULL)) return field_call(call, callee, ft);
     }
-    if (!type_is_unknownish(u) || u->kind == TY_NAMED) {
+    /* p->f(x) through a pointer to a C type Moxy can't see into calls its field */
+    int c_ptr = callee->op == P_ARROW && u->kind == TY_PTR && u->base && type_is_unknownish(type_unqual(u->base));
+    if ((!type_is_unknownish(u) || u->kind == TY_NAMED) && !c_ptr) {
         Type *std = check_std_method(call, t);
         if (std) return std;
     }
@@ -475,7 +485,7 @@ Type *check_method(Node **slot, Type *expected) {
         for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
         return ty_unknown;
     }
-    if (type_is_unknownish(u) || (s && !s->decl)) {
+    if (type_is_unknownish(u) || c_ptr || (s && !s->decl)) {
         call->builtin = B_UNKNOWN_CALL;
         callee->type = ty_unknown;
         for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
