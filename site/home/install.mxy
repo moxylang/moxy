@@ -16,7 +16,7 @@ namespace home {
             "\(panel(Panel{ .label = "From source (main)", .lang = "sh", .code = source, .cls = "src" }))\n"
             "\(panel(Panel{ .label = "Then", .lang = "sh", .code = first, .cls = "src" }))\n"
             "</div>\n"
-            "<p class=\"note\">Gates, generics, methods, interfaces, async functions, actors and <code>moxy fix</code> are all in \(c.version). Debian, Fedora and Arch packages are attached to each <a href=\"\(gh)/releases\">release</a>, and the <a href=\"/docs/overview.html#install\">README</a> also covers asdf and Windows.</p>\n"
+            "<p class=\"note\">Gates, generics, methods, interfaces, async functions, actors and <code>moxy fix</code> are all in \(c.version). Debian, Fedora and Arch packages are attached to each <a href=\"\(gh)/releases\">release</a>, and the <a href=\"/docs/overview.html#install\">README</a> also covers asdf and Windows. Each install includes <code>moxylsp</code>, the language server; editor support is in <a href=\"https://github.com/moxylang/editors\">moxylang/editors</a>.</p>\n"
             "</div>\n"
             "</section>";
     }

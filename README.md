@@ -87,7 +87,7 @@ make            # builds build/moxy
 make test       # runs the test suite
 make verify     # checks that build/moxy rebuilds itself identically
 make bench      # benchmarks against C (see bench/README.md)
-make install    # installs to /usr/local/bin (PREFIX=... to change)
+make install    # installs moxy and moxylsp to /usr/local/bin (PREFIX=... to change)
 make windows    # cross-builds build/windows/moxy.exe with MinGW-w64
 ```
 
@@ -354,7 +354,7 @@ error[E0805]: match is not exhaustive; missing Color::Blue
 
 ### Editor support
 
-**Language server.** `tools/moxylsp` speaks LSP over stdio and uses the compiler for everything that needs types. It is a Moxy program (std/json for the protocol, std/process to run the compiler), and provides:
+**Language server.** `moxylsp` speaks LSP over stdio and uses the compiler for everything that needs types. It ships with `moxy`: the release archives, the Linux packages, `install.sh`, Homebrew and `make install` all install it beside the compiler. It provides:
 
 - diagnostics (errors and warnings with their codes, notes as related information, and the compiler's `help:` line)
 - hover, completion and document symbols
@@ -363,28 +363,17 @@ error[E0805]: match is not exhaustive; missing Color::Blue
 - inlay type hints for `auto` declarations (from `moxy check --types`)
 - quick fixes for the mechanical `help:` suggestions: add a missing `;`, close an unclosed `(`/`[`/`{`, fix a misspelled name, wrap a value in `string(...)`
 
-Build it with the `moxy` you're using and put it on your `PATH`; `MOXY_PATH` tells it which compiler to run:
+It runs the `moxy` on your `PATH`, or the one `MOXY_PATH` names. To build it from a checkout:
 
 ```sh
-make -C tools/moxylsp MOXY=moxy        # or MOXY=../../build/moxy from a source checkout
+make lsp                               # tools/moxylsp/moxylsp, built by build/moxy
                                        # (the same as: moxy build --release tools/moxylsp/moxylsp.mxy -o moxylsp)
-cp tools/moxylsp/moxylsp ~/.local/bin/
 make -C tools/moxylsp test             # drives the server over stdio with JSON-RPC (tests/lsp.mxys)
 ```
 
 Its sources: `moxylsp.mxy` reads messages and `lsp.mxy` dispatches them; `scan/` is the lexical model behind navigation (tokens, declarations and their scopes, `#include`d files, name lookup); `nav/` is definition, references, rename and hover; `check.mxy` turns `moxy check` output into diagnostics, and `edit/` is formatting, inlay hints and quick fixes.
 
-**VS Code.** `tools/editors/vscode` is an extension with a TextMate grammar (C plus Moxy keywords and `\(...)` interpolation), language configuration and a client for `moxylsp`. Package it with `bun install && bun run package` and install the `.vsix`; see [its README](tools/editors/vscode/README.md).
-
-**Neovim.** `tools/editors/nvim` is a plugin with filetype detection, a Vim syntax file (no Tree-sitter needed) and `moxylsp` setup for the built-in LSP client or nvim-lspconfig; see [its README](tools/editors/nvim/README.md).
-
-**Zed.** Copy the extension into Zed's extensions directory. It uses `moxylsp` from your `PATH`:
-
-```sh
-cp -r tools/editors/zed ~/.config/zed/extensions/moxy
-```
-
-Other editors can use any C syntax mode for `.mxy` files and connect to `moxylsp` over stdio.
+**Editors.** [moxylang/editors](https://github.com/moxylang/editors) has the editor side: a VS Code extension (a `.vsix` on each of its releases), a Neovim plugin, a Zed extension, and configuration for Helix, Emacs (eglot), Sublime Text and other TextMate-grammar editors. Each one starts `moxylsp` from your `PATH`. Any other editor can use a C mode for `.mxy` and `.mxys` files and connect its LSP client to `moxylsp` over stdio.
 
 **Debuggers.** Programs are built with `#line` directives, so breakpoints and stepping work in `.mxy` files. `tools/debug` adds formatters that show strings, lists, maps, `Result` values, enums and `ref struct` objects the way `print` would:
 
