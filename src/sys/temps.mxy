@@ -6,7 +6,7 @@
 
 /* Temporary directories this process made and has not removed yet. They go at exit,
    including exit() from a fatal diagnostic, and on POSIX also when SIGINT, SIGTERM or
-   SIGHUP ends the process. A directory left by SIGKILL or a crash carries the owner's
+   SIGHUP ends the process (after a running test's process group is killed). A directory left by SIGKILL or a crash carries the owner's
    pid in its name (moxy<pid>.XXXXXX), so sys_temp_sweep can tell it is stale. The
    table is fixed-size so the signal handler never allocates. */
 
@@ -29,6 +29,7 @@ static void sys_temps_at_exit(void) {
 /* only async-signal-safe calls: rm -rf in a child for each directory, then die of the
    same signal */
 static void sys_temps_on_signal(int sig) {
+    sys_stop_test();
     for (int i = 0; i < SYS_TEMPS; i++) {
         if (!sys_temps[i][0] || !strstr(sys_temps[i], "/moxy")) continue;
         pid_t pid = fork();
@@ -53,16 +54,19 @@ static void sys_temps_catch(int sig) {
 }
 #endif
 
-void sys_temp_track(const char *path) {
-    if (!sys_temps_armed) {
-        sys_temps_armed = 1;
-        atexit(sys_temps_at_exit);
+void sys_signals_arm(void) {
+    if (sys_temps_armed) return;
+    sys_temps_armed = 1;
+    atexit(sys_temps_at_exit);
 #ifndef _WIN32
-        sys_temps_catch(SIGINT);
-        sys_temps_catch(SIGTERM);
-        sys_temps_catch(SIGHUP);
+    sys_temps_catch(SIGINT);
+    sys_temps_catch(SIGTERM);
+    sys_temps_catch(SIGHUP);
 #endif
-    }
+}
+
+void sys_temp_track(const char *path) {
+    sys_signals_arm();
     if (strlen(path) >= SYS_TEMP_PATH) return;
     for (int i = 0; i < SYS_TEMPS; i++) {
         if (sys_temps[i][0]) continue;

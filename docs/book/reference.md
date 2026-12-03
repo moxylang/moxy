@@ -1611,7 +1611,7 @@ A crash inside the compiler is reported as `error: internal compiler error`, wit
 
 ## Testing
 
-`moxy test [files|dirs] [--sanitize] [--release] [--cycles] [--target t] [--filter text]` runs three kinds of test.
+`moxy test [files|dirs] [--sanitize] [--release] [--cycles] [--target t] [--filter text] [--timeout s]` runs three kinds of test.
 
 **Test files.** Every `.mxy` file under a `tests/` directory (or named `*.test.mxy`, or given on the command line) that has a `main` is built and run. It passes if it exits 0, with files next to it adding expectations: `name.out` (exact standard output), `name.code` (exit code), `name.err` (compile errors), `name.warn` (warnings), `name.stderr` (lines standard error must contain), `name.own` (ownership decisions) and `name.fix` (`moxy fix` output). A test also fails if it prints the debug leak report. A file that another file in the run includes is a part of that file, not a test of its own (`lib/util.mxy` under `tests/`, `std/nettcp.mxy` of `std/net.mxy`): it is built through its includer, and only its own test blocks and doc examples run.
 
@@ -1654,6 +1654,10 @@ int clamp(int x, int lo, int hi) { ... }
 - The standard library's examples run with `moxy test std`.
 
 **Options.** `--filter text` runs only the tests whose label contains `text`: a test file's path, `file: block name`, or `file:line (doc)`. Files that can't match are not built. `--sanitize`, `--release`, `--cycles` and `--target` apply to every kind of test; with a `--target` this machine can't run, each binary is only built.
+
+**Time limits.** Every test file's `main`, test block and doc example runs in its own process group with standard input from the null device, under a time limit: `--timeout s` seconds, or `MOXY_TEST_TIMEOUT` when there is no flag, or 60 seconds (180 with `--sanitize`); 0 turns it off. A test still running at the limit is killed with everything it started and reported as `FAILED (timed out after 60s)`, and the run goes on. Processes a test leaves running when it exits are killed too, and so is a running test when `moxy test` is ended by SIGINT, SIGTERM or SIGHUP (on Linux also by SIGKILL, through the test's parent-death signal; its own children are not covered there). On Windows the test runs in a job object, ended as a whole at the limit.
+
+**Logs.** With `MOXY_TEST_LOGS=dir`, each failed test's standard output and standard error are also written to `dir/<label>.out` and `dir/<label>.err`, the label's characters other than letters, digits and dots made dots (`tests/async/interleave.mxy` gives `tests.async.interleave.mxy.out`). `scripts/matrix.sh` sets it for every cell, so CI's matrix artifacts carry the output of whatever failed.
 
 **Cache.** In a project, test files, files with test blocks and the programs built for doc examples each keep a directory under `build/<mode>/cache/tests`, so an unchanged one is run without being rebuilt (see [Incremental builds](#incremental-builds)). An entry goes when its file is deleted, or no longer has the blocks or examples it was built for.
 

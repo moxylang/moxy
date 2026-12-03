@@ -7,8 +7,8 @@
 /* runs the test binary with stdout and stderr captured */
 static int run_capture(const char *bin, const char *out_path, const char *err_path, int sanitize) {
     char *args[] = {(char *)bin, NULL};
-    int rc = sys_spawn(bin, args, out_path, err_path, sanitize, NULL);
-    return rc < 0 ? 127 : rc;
+    int rc = sys_spawn_test(bin, args, out_path, err_path, sanitize, NULL, test_limit(sanitize));
+    return rc == -1 ? 127 : rc;
 }
 
 /* a test with a .err file must fail to compile with each listed message */
@@ -47,7 +47,10 @@ static Outcome check_main(const Build *b, char **why) {
     int want_rc = 0;
     if (file_exists(code_path)) want_rc = atoi(file_read(code_path));
     Outcome result = T_PASS;
-    if (rc != want_rc) {
+    if (rc == SYS_TIMED_OUT) {
+        *why = timeout_reason(b->sanitize);
+        result = T_FAIL;
+    } else if (rc != want_rc) {
         *why = xfmt("exit code %d, expected %d", rc, want_rc);
         result = T_FAIL;
     } else if (reports_leak(errs)) {
@@ -70,6 +73,7 @@ static Outcome check_main(const Build *b, char **why) {
     }
     if (result == T_FAIL && check_stderr && errs && *errs) fputs(errs, stderr);
     if (result == T_FAIL && got && *got && !file_exists(exp_path)) fputs(got, stderr);
+    if (result == T_FAIL) test_keep_logs(path, out, err);
     return result;
 }
 

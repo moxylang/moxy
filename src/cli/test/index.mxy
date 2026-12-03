@@ -44,6 +44,9 @@ int test_wanted(const char *label);
 void test_report(const char *label, Outcome r, const char *note, double t0);
 void test_count_skip(void);
 void test_count_filtered(void);
+int test_limit(int sanitize);
+char *timeout_reason(int sanitize);
+void test_keep_logs(const char *label, const char *out, const char *err);
 int test_summary(double start, const char *target);
 
 /* build.mxy: compiles a file in test mode into a binary that runs its main and, given

@@ -1,9 +1,14 @@
+#include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "index.mxy"
 
 const char *test_filter;
+
+/* --timeout, in seconds; -1 until given */
+static int test_timeout = -1;
 
 static struct {
     int passed;
@@ -17,15 +22,65 @@ static struct {
 /* --filter: a test runs when its label (the file, or file: block name) contains the text */
 int test_wanted(const char *label) { return !test_filter || strstr(label, test_filter) != NULL; }
 
-void test_take_filter(int *argc, char **argv) {
+static int seconds_arg(const char *s) {
+    if (!*s) return -1;
+    for (const char *p = s; *p; p++)
+        if (!isdigit((unsigned char)*p)) return -1;
+    return atoi(s);
+}
+
+static void take_timeout(const char *value) {
+    test_timeout = seconds_arg(value);
+    if (test_timeout < 0) {
+        fprintf(stderr, "moxy test: --timeout takes whole seconds (0 for none), not '%s'\n", value);
+        exit(2);
+    }
+}
+
+void test_take_options(int *argc, char **argv) {
     int n = 2;
     for (int i = 2; i < *argc; i++) {
         if (strcmp(argv[i], "--filter") == 0 && i + 1 < *argc) test_filter = argv[++i];
         else if (str_starts(argv[i], "--filter=")) test_filter = argv[i] + 9;
+        else if (strcmp(argv[i], "--timeout") == 0 && i + 1 < *argc) take_timeout(argv[++i]);
+        else if (str_starts(argv[i], "--timeout=")) take_timeout(argv[i] + 10);
         else argv[n++] = argv[i];
     }
     if (n < *argc) argv[n] = NULL;
     *argc = n;
+}
+
+/* --timeout, else MOXY_TEST_TIMEOUT, else 60 seconds (180 under --sanitize) */
+int test_limit(int sanitize) {
+    if (test_timeout >= 0) return test_timeout;
+    const char *env = getenv("MOXY_TEST_TIMEOUT");
+    int s = env ? seconds_arg(env) : -1;
+    if (s >= 0) return s;
+    return sanitize ? 180 : 60;
+}
+
+char *timeout_reason(int sanitize) { return xfmt("timed out after %ds", test_limit(sanitize)); }
+
+/* a failed test's captured output, kept under MOXY_TEST_LOGS as <label>.out and
+   <label>.err, the label's other characters made dots */
+void test_keep_logs(const char *label, const char *out, const char *err) {
+    const char *dir = getenv("MOXY_TEST_LOGS");
+    if (!dir || !*dir) return;
+    dir_make(dir);
+    char *name = xstrdup(label);
+    for (char *p = name; *p; p++)
+        if (!isalnum((unsigned char)*p) && *p != '.') *p = '.';
+    const char *paths[] = {out, err};
+    const char *exts[] = {"out", "err"};
+    for (int i = 0; i < 2; i++) {
+        char *text = paths[i] ? file_read(paths[i]) : NULL;
+        if (!text) continue;
+        char *dst = xfmt("%s/%s.%s", dir, name, exts[i]);
+        file_write(dst, text);
+        free(dst);
+        free(text);
+    }
+    free(name);
 }
 
 void test_report(const char *label, Outcome r, const char *note, double t0) {

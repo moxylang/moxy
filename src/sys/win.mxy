@@ -85,6 +85,61 @@ int sys_spawn(const char *path, char **args, const char *out_path, const char *e
     return status;
 }
 
+/* the kernel32 calls sys_spawn_test needs beyond the runtime's own declarations
+   (WaitForSingleObject, CloseHandle: runtime/win.h), declared here instead of
+   <windows.h>; x86_64 and arm64 have one calling convention, so no __stdcall */
+int TerminateProcess(void *process, unsigned exit_code);
+void *CreateJobObjectA(void *security, const char *name);
+int AssignProcessToJobObject(void *job, void *process);
+int TerminateJobObject(void *job, unsigned exit_code);
+
+#define SYS_WAIT_TIMEOUT 0x102UL
+#define SYS_INFINITE 0xFFFFFFFFUL
+
+/* the test and what it starts share a job object, ended together on a timeout. A child
+   started before the program is assigned to the job escapes it; nothing here can stop
+   that without CreateProcess's suspended start. Ctrl+C reaches every process on the
+   console already, so moxy's own signals need no handling here. */
+void sys_stop_test(void) {}
+
+int sys_spawn_test(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig,
+                   int limit) {
+    (void)leak_check;
+    (void)sig;
+    int n = 0;
+    while (args[n]) n++;
+    char **quoted = xcalloc((size_t)n + 1, sizeof(char *));
+    for (int i = 0; i < n; i++) quoted[i] = win_arg(args[i]);
+    fflush(stdout);
+    fflush(stderr);
+    int saved_out = win_redirect(1, out_path);
+    int saved_err = win_redirect(2, err_path);
+    intptr_t proc = _spawnv(_P_NOWAIT, path, (const char *const *)quoted);
+    win_restore(2, saved_err);
+    win_restore(1, saved_out);
+    for (int i = 0; i < n; i++) free(quoted[i]);
+    free(quoted);
+    if (proc == -1) return -1;
+    void *job = CreateJobObjectA(NULL, NULL);
+    if (job && !AssignProcessToJobObject(job, (void *)proc)) {
+        CloseHandle(job);
+        job = NULL;
+    }
+    int expired = 0;
+    if (WaitForSingleObject((void *)proc, limit > 0 ? (unsigned long)limit * 1000UL : SYS_INFINITE) == SYS_WAIT_TIMEOUT) {
+        expired = 1;
+        if (!job || !TerminateJobObject(job, 1)) TerminateProcess((void *)proc, 1);
+    }
+    int status = 0;
+    _cwait(&status, proc, 0);
+    if (job) {
+        /* whatever the test started and left running */
+        TerminateJobObject(job, 1);
+        CloseHandle(job);
+    }
+    return expired ? SYS_TIMED_OUT : status;
+}
+
 /* cmd.exe /s /c "..." strips exactly the outer quotes, so quoted arguments
    inside the command survive */
 int sys_shell(const char *cmd) {
