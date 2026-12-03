@@ -1,0 +1,52 @@
+// The files every page links to, written once under /assets/ with a content
+// hash in the name, so they can be cached forever.
+#include "std/process.mxy"
+#include "std/sha256.mxy"
+#include "../util/write.mxy"
+#include "../pixel/index.mxy"
+#include "css.mxy"
+
+namespace assets {
+    struct Assets {
+        string css;
+        string site;
+        string search;
+        string favicon;
+        string wordmark_dark;
+        string wordmark_light;
+    }
+
+    // written under /assets/name.<hash>.ext; returns the URL
+    string put(site::Config c, string name, string ext, string data) {
+        string path = "/assets/\(name).\(sha256_hex(data).slice(0, 10)).\(ext)";
+        util::write(c, path, data);
+        return path;
+    }
+
+    // a browser script, bundled and minified by bun: the browser glue stays TypeScript
+    string bundle(string entry) {
+        process::Output o = process::Command::new("bun").arg("build").arg(entry).arg("--target=browser").arg("--minify").output().unwrap();
+        if (!o.status.success()) panic("bundling \(entry) failed:\n\(o.err)");
+        return o.out;
+    }
+
+    // order matters: tokens first, page styles last
+    string stylesheet(site::Config c) {
+        string[] parts = [];
+        for s in ["tokens", "base", "chrome", "code", "home", "docs", "bench", "play"] {
+            parts.push(fs::read_text(path_join(c.here, "style/\(s).css")).unwrap());
+        }
+        return minify(parts.join("\n"));
+    }
+
+    Assets build(site::Config c) {
+        return Assets{
+            .css = put(c, "style", "css", stylesheet(c)),
+            .site = put(c, "site", "js", bundle(path_join(c.here, "client/site.ts"))),
+            .search = put(c, "search", "js", bundle(path_join(c.here, "client/search.ts"))),
+            .favicon = put(c, "favicon", "png", pixel::favicon()),
+            .wordmark_dark = put(c, "wordmark", "png", pixel::wordmark(false)),
+            .wordmark_light = put(c, "wordmarklight", "png", pixel::wordmark(true)),
+        };
+    }
+}

@@ -12,6 +12,7 @@ on:
       - "docs/**"
       - "site/**"
       - "playground/**"
+      - "std/**"
       - "README.md"
       - "CONTRIBUTING.md"
       - "ROADMAP.md"
@@ -38,6 +39,8 @@ jobs:
         with:
           version: 0.14.0
 
+      # bundles the browser scripts (site/client, playground/src); the
+      # generator itself is a MoxyScript run by the compiler built below
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
@@ -46,8 +49,7 @@ jobs:
         run: make -j4 site
 
       - name: Check links
-        working-directory: site
-        run: bun run check
+        run: make site-check
 
       - uses: actions/upload-artifact@v4
         with:

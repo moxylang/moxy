@@ -1,0 +1,80 @@
+// A minimal PNG encoder: an indexed-colour image, one byte per pixel, no
+// filtering. Enough for pixel art a few dozen pixels across.
+#include "../util/bytes.mxy"
+#include "deflate.mxy"
+
+namespace pixel {
+    struct Rgba { u8 r; u8 g; u8 b; u8 a; }
+
+    u32 crc32(u8[] bytes, long from, long to) {
+        u32 c = 0xFFFFFFFF;
+        for (long i = from; i < to; i++) {
+            c ^= bytes[i];
+            for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320 ^ (c >> 1) : c >> 1;
+        }
+        return c ^ 0xFFFFFFFF;
+    }
+
+    u32 adler32(u8[] bytes) {
+        u32 a = 1;
+        u32 b = 0;
+        for x in bytes {
+            a = (a + x) % 65521;
+            b = (b + a) % 65521;
+        }
+        return (b << 16) | a;
+    }
+
+    void put32(u8[] *out, u32 v) {
+        (*out).push((u8)(v >> 24));
+        (*out).push((u8)(v >> 16));
+        (*out).push((u8)(v >> 8));
+        (*out).push((u8)v);
+    }
+
+    void chunk(u8[] *out, string type, u8[] data) {
+        put32(out, (u32)data.len);
+        long start = (*out).len;
+        for i in 0..type.len { (*out).push((u8)type[i]); }
+        for x in data { (*out).push(x); }
+        put32(out, crc32(*out, start, (*out).len));
+    }
+
+    // the zlib stream around a deflated image
+    u8[] zlib(u8[] raw) {
+        u8[] z = [0x78, 0x01];
+        for x in deflate(raw) { z.push(x); }
+        put32(&z, adler32(raw));
+        return z;
+    }
+
+    // pixels[y][x] is an index into palette
+    string png(int[][] pixels, Rgba[] palette) {
+        long h = pixels.len;
+        long w = pixels[0].len;
+        u8[] head = [];
+        put32(&head, (u32)w);
+        put32(&head, (u32)h);
+        for x in [8, 3, 0, 0, 0] { head.push((u8)x); }
+        u8[] plte = [];
+        u8[] trns = [];
+        for c in palette {
+            plte.push(c.r);
+            plte.push(c.g);
+            plte.push(c.b);
+            trns.push(c.a);
+        }
+        u8[] raw = [];
+        for row in pixels {
+            raw.push(0);
+            for p in row { raw.push((u8)p); }
+        }
+        u8[] out = [137, 80, 78, 71, 13, 10, 26, 10];
+        chunk(&out, "IHDR", head);
+        chunk(&out, "PLTE", plte);
+        chunk(&out, "tRNS", trns);
+        chunk(&out, "IDAT", zlib(raw));
+        chunk(&out, "IEND", []);
+        return util::bytes(out);
+    }
+}

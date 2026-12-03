@@ -1,0 +1,228 @@
+// Inline rules that are one pattern each: escapes, inline HTML, code spans,
+// line breaks, strikethrough, autolinks and the text between them. Each looks
+// at s from byte i and returns where its match ends, or -1.
+#include "token.mxy"
+#include "escape.mxy"
+
+namespace md {
+    // \ before ASCII punctuation
+    long escape_end(string s, long i) {
+        if (at(s, i) != '\\') return -1;
+        int c = at(s, i + 1);
+        if (c < 0 || c >= 0x80 || !is_punct(c)) return -1;
+        return i + 2;
+    }
+
+    bool tag_name_char(int c) { return is_word(c) || c == '-'; }
+
+    // one attribute: \s+name(?:\s*=\s*value)?; returns its end or -1
+    long attribute_end(string s, long i) {
+        long k = i;
+        while (is_space(at(s, k))) k++;
+        if (k == i) return -1;
+        int c = at(s, k);
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == ':' || c == '_')) return -1;
+        k++;
+        while (is_word(at(s, k)) || at(s, k) == '.' || at(s, k) == ':' || at(s, k) == '-') k++;
+        long v = k;
+        while (is_space(at(s, v))) v++;
+        if (at(s, v) != '=') return k;
+        v++;
+        while (is_space(at(s, v))) v++;
+        int q = at(s, v);
+        if (q == '"' || q == '\'') {
+            long e = v + 1;
+            while (e < s.len && at(s, e) != q) e++;
+            return e < s.len ? e + 1 : k;
+        }
+        long e = v;
+        while (e < s.len && !is_space(at(s, e)) && q != -1) {
+            int d = at(s, e);
+            if (d == '"' || d == '\'' || d == '=' || d == '<' || d == '>' || d == '`') break;
+            e++;
+        }
+        return e > v ? e : k;
+    }
+
+    // inline HTML: a comment, a closing tag or an opening tag
+    long tag_end(string s, long i) {
+        if (at(s, i) != '<') return -1;
+        if (starts_at(s, i, "<!--")) {
+            if (starts_at(s, i + 4, ">")) return i + 5;
+            if (starts_at(s, i + 4, "->")) return i + 6;
+            long e = find(s, "-->", i + 4);
+            return e < 0 ? -1 : e + 3;
+        }
+        long k = i + 1;
+        bool closing = at(s, k) == '/';
+        if (closing) k++;
+        int c = at(s, k);
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) return -1;
+        k++;
+        if (closing) {
+            while (tag_name_char(at(s, k)) || at(s, k) == ':') k++;
+            while (is_space(at(s, k))) k++;
+            return at(s, k) == '>' ? k + 1 : -1;
+        }
+        while (tag_name_char(at(s, k))) k++;
+        while (true) {
+            long e = k;
+            while (is_space(at(s, e))) e++;
+            if (at(s, e) == '/') e++;
+            if (at(s, e) == '>') return e + 1;
+            long a = attribute_end(s, k);
+            if (a < 0) return -1;
+            k = a;
+        }
+        return -1;
+    }
+
+    // `code`: a run of backticks, then the shortest text ending before an equal run
+    long codespan_end(string s, long i, string *text) {
+        if (at(s, i) != '`') return -1;
+        long n = 0;
+        while (at(s, i + n) == '`') n++;
+        long start = i + n;
+        if (start >= s.len || at(s, start) == '`') return -1;
+        for (long j = start + 1; j + n <= s.len; j++) {
+            if (at(s, j - 1) == '`' || at(s, j) != '`') continue;
+            long r = 0;
+            while (at(s, j + r) == '`') r++;
+            if (r != n) continue;
+            string t = s.slice(start, j).replace("\n", " ");
+            bool inner = false;
+            for (long k = 0; k < t.len; k++) {
+                if (t[k] != ' ') inner = true;
+            }
+            if (inner && t.len >= 2 && t[0] == ' ' && t[t.len - 1] == ' ') t = t.slice(1, t.len - 1);
+            *text = t;
+            return j + n;
+        }
+        return -1;
+    }
+
+    // two or more spaces, or a backslash, before a newline that isn't the end
+    long br_end(string s, long i) {
+        long k = i;
+        if (at(s, k) == '\\') k++;
+        else {
+            while (at(s, k) == ' ') k++;
+            if (k - i < 2) return -1;
+        }
+        if (at(s, k) != '\n') return -1;
+        long r = k + 1;
+        while (r < s.len && is_space(at(s, r))) r++;
+        return r >= s.len ? -1 : k + 1;
+    }
+
+    // ~text~ or ~~text~~
+    long del_end(string s, long i, string *text) {
+        if (at(s, i) != '~') return -1;
+        for (long d = at(s, i + 1) == '~' ? 2 : 1; d >= 1; d--) {
+            long c = i + d;
+            int first = at(s, c);
+            if (first < 0 || first == '~' || is_space(first)) continue;
+            long k = c;
+            while (k < s.len) {
+                // one unit, then try it as the last one before the closing run
+                bool ok = false;
+                if (at(s, k) == '\\') {
+                    if (k + 1 >= s.len || at(s, k + 1) == '\n') break;
+                    k += 2;
+                    ok = true;
+                } else {
+                    int u = at(s, k);
+                    k++;
+                    ok = u != '~' && !is_space(u);
+                }
+                if (!ok) continue;
+                long r = 0;
+                while (r < d && at(s, k + r) == '~') r++;
+                if (r == d && at(s, k + d) != '~') {
+                    *text = s.slice(c, k);
+                    return k + d;
+                }
+            }
+        }
+        return -1;
+    }
+
+    // <scheme:...>
+    long autolink_end(string s, long i) {
+        if (at(s, i) != '<') return -1;
+        long k = i + 1;
+        int c = at(s, k);
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) return -1;
+        k++;
+        while (k - i - 1 < 32 && (is_alnum(at(s, k)) && at(s, k) < 0x80 || at(s, k) == '+' || at(s, k) == '.' || at(s, k) == '-')) k++;
+        if (k - i - 1 < 2 || at(s, k) != ':') return -1;
+        k++;
+        while (k < s.len) {
+            int d = at(s, k);
+            if (d == '>') return k + 1;
+            if (d <= 0x20 || d == '<') return -1;
+            k++;
+        }
+        return -1;
+    }
+
+    // [a-zA-Z0-9.!#$%&'*+/=?_`{|}~-]
+    bool email_char(int c) {
+        if (c < 0 || c >= 0x80) return false;
+        if (is_alnum(c)) return true;
+        return c == '.' || c == '!' || c == '#' || c == '$' || c == '%' || c == '&' || c == '\'' || c == '*' || c == '+' || c == '/'
+            || c == '=' || c == '?' || c == '_' || c == '`' || c == '{' || c == '|' || c == '}' || c == '~' || c == '-';
+    }
+
+    // a run of email characters then @
+    bool email_ahead(string s, long i) {
+        long k = i;
+        while (email_char(at(s, k))) k++;
+        return k > i && at(s, k) == '@';
+    }
+
+    bool ieq(string s, long i, string t) {
+        if (i + t.len > s.len) return false;
+        for (long k = 0; k < t.len; k++) {
+            int c = at(s, i + k);
+            if (c >= 'A' && c <= 'Z') c += 32;
+            if (c != t[k]) return false;
+        }
+        return true;
+    }
+
+    // where a text run stops: before anything another rule might take
+    bool text_stops(string s, long k) {
+        int c = at(s, k);
+        if (c < 0) return true;
+        if (c == '\\' || c == '<' || c == '!' || c == '[' || c == '`' || c == '*' || c == '~' || c == '_') return true;
+        return starts_at(s, k, "http://") || starts_at(s, k, "https://") || starts_at(s, k, "ftp://") || starts_at(s, k, "www.");
+    }
+
+    bool two_spaces_newline(string s, long k) {
+        long n = 0;
+        while (at(s, k + n) == ' ') n++;
+        return n >= 2 && at(s, k + n) == '\n';
+    }
+
+    // plain text up to the next character another rule could start at
+    long text_end(string s, long i) {
+        long q = i;
+        int c = at(s, q);
+        if (c == '`' || c == '~') {
+            while (at(s, q) == '`' || at(s, q) == '~') q++;
+        } else {
+            q++;
+        }
+        if (two_spaces_newline(s, q) || email_ahead(s, q)) return q;
+        long k = q;
+        while (true) {
+            if (text_stops(s, k)) return k;
+            int d = at(s, k);
+            if (d != ' ' && two_spaces_newline(s, k + 1)) return k + 1;
+            if (!email_char(d) && email_ahead(s, k + 1)) return k + 1;
+            k++;
+        }
+        return -1;
+    }
+}

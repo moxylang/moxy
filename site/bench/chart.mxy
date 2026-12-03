@@ -1,0 +1,32 @@
+// The benchmarks page's summary: every language on every program, time as a
+// ratio to C, drawn in block characters with the figure beside each bar.
+#include "std/fmt.mxy"
+#include "../markdown/chars.mxy"
+#include "parse.mxy"
+#include "bars.mxy"
+
+namespace bench {
+    string chart(site::Config c) {
+        string text = source(c);
+        map[string, string] m = machine(text);
+        string[] groups = [];
+        for b in benches(text) {
+            string[] rows = [];
+            for r in b.rows {
+                string mine = r.lang == "Moxy" ? " mine" : "";
+                rows.push("<p class=\"bar-row\(mine)\"><span class=\"bar-name\">\(r.lang)</span><span class=\"bar\" aria-hidden=\"true\">\(blocks(r.time, 10))</span><span class=\"bar-value\">\(fixed2(r.time))x<span class=\"visually-hidden\"> the time of C</span></span></p>");
+            }
+            groups.push("<div class=\"bar-group\"><p class=\"bar-title label\"><a href=\"#\(b.name)\">\(b.name)</a></p>\n\(rows.join("\n"))</div>");
+        }
+        string load = m.get_or("load when run", "");
+        // everything up to the last "load averages: " becomes "load averages "
+        for (long k = load.len - 15; k >= 0; k--) {
+            if (md::starts_at(load, k, "load averages: ")) {
+                load = "load averages " + load.slice(k + 15, load.len);
+                break;
+            }
+        }
+        return "<figure class=\"panel out bars chart\">\n<figcaption class=\"panel-head\"><span class=\"label path\"><b>$</b> bun bench/run.ts --langs moxy,c,rust,zig --runs 21 --page</span><span class=\"label\">time vs C, lower is better</span></figcaption>\n<div class=\"bar-rows\">\n"
+            + groups.join("\n") + "\n</div>\n<p class=\"panel-foot\">The hairline is C (1.0x). \(m.get_or("CPU", "")), \(m.get_or("OS", "")), \(m.get_or("date", "")). The machine was under load (\(load)), so the ratios are the useful part.</p>\n</figure>";
+    }
+}

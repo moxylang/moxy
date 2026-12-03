@@ -1,0 +1,46 @@
+// Where things are, and the few facts every page shares.
+#include "std/fs.mxy"
+#include "std/os.mxy"
+#include "std/path.mxy"
+
+namespace site {
+    string name() { return "Moxy"; }
+    string origin() { return "https://moxy.codes"; }
+    string github() { return "https://github.com/moxylang/moxy"; }
+    string gh_blob() { return "https://github.com/moxylang/moxy/blob/main/"; }
+    string gh_tree() { return "https://github.com/moxylang/moxy/tree/main/"; }
+
+    struct Config {
+        string here; // site/
+        string root; // the repository
+        string out; // where the site is written
+        string version;
+        string moxy; // the compiler that writes the C shown on the home page
+        string wasm; // the playground's wasm build
+    }
+
+    // the absolute form of p, which needn't exist yet
+    string absolute(string p) {
+        if (path_is_abs(p)) return path_normalize(p);
+        return path_normalize(path_join(fs::current_dir().unwrap(), p));
+    }
+
+    // `script` is this script's path as it was run; `out` is the output directory, or ""
+    Config config(string script, string out) {
+        string here = path_parent(absolute(script))!;
+        string root = path_parent(here)!;
+        string moxy = has_env("MOXY") ? env("MOXY") : "";
+        if (moxy.len == 0 || !fs::exists(moxy)) moxy = path_join(root, "build/moxy");
+        if (!fs::exists(moxy)) panic("no compiler: run `make` at the repository root, or set MOXY=/path/to/moxy");
+        string wasm = has_env("MOXY_WASM") ? env("MOXY_WASM") : "";
+        if (wasm.len == 0) wasm = path_join(root, "build/playground/moxy.wasm");
+        return Config{
+            .here = here,
+            .root = root,
+            .out = absolute(out.len > 0 ? out : path_join(here, "dist")),
+            .version = fs::read_text(path_join(root, "VERSION")).unwrap().trim(),
+            .moxy = absolute(moxy),
+            .wasm = wasm,
+        };
+    }
+}

@@ -1,0 +1,93 @@
+// Escaping as marked does it, and the trims its rules use.
+#include "chars.mxy"
+
+namespace md {
+    // an entity reference at i: &#123; &#x1F; or &name;
+    bool entity_at(string s, long i) {
+        long k = i + 1;
+        if (at(s, k) == '#') {
+            k++;
+            long start = k;
+            if (at(s, k) == 'x' || at(s, k) == 'X') {
+                k++;
+                start = k;
+                while (k - start < 6 && (is_digit(at(s, k)) || (at(s, k) >= 'a' && at(s, k) <= 'f') || (at(s, k) >= 'A' && at(s, k) <= 'F'))) k++;
+            } else {
+                while (k - start < 7 && is_digit(at(s, k))) k++;
+            }
+            return k > start && at(s, k) == ';';
+        }
+        long start = k;
+        while (is_word(at(s, k))) k++;
+        return k > start && at(s, k) == ';';
+    }
+
+    // <>"' always; & always when `encode`, otherwise only when it doesn't start an entity
+    string escape(string s, bool encode) {
+        string out = "";
+        long from = 0;
+        for (long i = 0; i < s.len; i++) {
+            char c = s[i];
+            string rep = "";
+            if (c == '<') rep = "&lt;";
+            else if (c == '>') rep = "&gt;";
+            else if (c == '"') rep = "&quot;";
+            else if (c == '\'') rep = "&#39;";
+            else if (c == '&' && (encode || !entity_at(s, i))) rep = "&amp;";
+            else continue;
+            out += s.slice(from, i) + rep;
+            from = i + 1;
+        }
+        if (from == 0) return s;
+        return out + s.slice(from, s.len);
+    }
+
+    // JavaScript's trim: Unicode whitespace off both ends
+    string trim(string s) {
+        long a = 0;
+        long b = s.len;
+        while (a < b) {
+            Cp c = cp_at(s, a);
+            if (!is_space(c.c)) break;
+            a += c.n;
+        }
+        while (b > a) {
+            Cp c = cp_before(s, b);
+            if (!is_space(c.c)) break;
+            b -= c.n;
+        }
+        return s.slice(a, b);
+    }
+
+    string trim_end(string s) {
+        long b = s.len;
+        while (b > 0) {
+            Cp c = cp_before(s, b);
+            if (!is_space(c.c)) break;
+            b -= c.n;
+        }
+        return s.slice(0, b);
+    }
+
+    // s without the run of `c` at its end
+    string rtrim(string s, char c) {
+        long b = s.len;
+        while (b > 0 && s[b - 1] == c) b--;
+        return s.slice(0, b);
+    }
+
+    // \x for any ASCII punctuation x becomes x (marked's anyPunctuation, for hrefs and titles)
+    string unescape_punct(string s) {
+        string out = "";
+        long from = 0;
+        for (long i = 0; i + 1 < s.len; i++) {
+            if (s[i] != '\\') continue;
+            Cp c = cp_at(s, i + 1);
+            if (!is_punct(c.c)) continue;
+            out += s.slice(from, i);
+            from = i + 1;
+            i += c.n;
+        }
+        return out + s.slice(from, s.len);
+    }
+}

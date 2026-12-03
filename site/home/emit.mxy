@@ -1,0 +1,104 @@
+// Runs the compiler on the home page's samples and cuts the generated C down
+// to what the sample's own code became. Nothing here is hand-written C: the
+// excerpt is a filter over `moxy emit --no-lines`, and the note says what was
+// left out and how many lines it was.
+#include "std/fmt.mxy"
+#include "../markdown/escape.mxy"
+#include "run.mxy"
+
+namespace home {
+    struct Sample {
+        string name; // shapes, for samples/shapes.mxy
+        string source; // the sample without main()
+        string c; // the excerpt of the generated C
+        long total; // lines in the full generated C
+        string left; // what the excerpt leaves out
+    }
+
+    // the generated C's sections, by the comment codegen writes before each
+    map[string, string] sections(string c) {
+        string[] names = ["directives", "string literals", "types", "helpers", "declarations", "program"];
+        long[] at = [];
+        string[] which = [];
+        long[] ends = [];
+        long i = 0;
+        while (i < c.len) {
+            long e = md::eol(c, i);
+            string line = c.slice(i, e);
+            if (line.starts_with("/* ") && line.ends_with(" */")) {
+                string name = line.slice(3, line.len - 3);
+                if (names.contains(name)) {
+                    at.push(i);
+                    ends.push(e);
+                    which.push(name);
+                }
+            }
+            i = e + 1;
+        }
+        map[string, string] out = {};
+        for k in 0..at.len {
+            long stop = k + 1 < at.len ? at[k + 1] : c.len;
+            out[which[k]] = md::trim(c.slice(ends[k], stop));
+        }
+        out["runtime"] = c.slice(0, at.len > 0 ? at[0] : 0);
+        return out;
+    }
+
+    // top-level C definitions in a section, each with its first line: a definition
+    // starts at column 0; continuation lines (indented or "}") join the previous one
+    string[] definitions(string text) {
+        string[] pieces = [];
+        long from = 0;
+        for (long i = 0; i + 1 < text.len; i++) {
+            if (text[i] == '\n' && !md::is_space(md::cp_at(text, i + 1).c)) {
+                pieces.push(text.slice(from, i));
+                from = i + 1;
+            }
+        }
+        pieces.push(text.slice(from, text.len));
+        string[] acc = [];
+        for p in pieces {
+            bool joins = p.len == 0 || p[0] == '}' || md::is_space(md::cp_at(p, 0).c) || md::trim(p).len == 0;
+            if (acc.len > 0 && joins) acc[acc.len - 1] += "\n" + p;
+            else acc.push(p);
+        }
+        return acc;
+    }
+
+    long lines(string s) { return s.len > 0 ? s.split("\n").len : 0; }
+
+    bool is_main(string d) { return d.starts_with("static int __mxy_main(void)") || d.starts_with("int main(int argc"); }
+
+    bool ends_in_semicolon(string line) { return md::trim_end(line).ends_with(";"); }
+
+    Sample emit(site::Config c, string name) {
+        string dir = path_join(c.here, "home/samples");
+        string path = path_join(dir, "\(name).mxy");
+        string full = run(c, ["emit", "--no-lines", path], dir).out;
+        map[string, string] s = sections(full);
+
+        string[] shown = [s.get_or("types", "")];
+        for d in definitions(s.get_or("declarations", "")) {
+            if ((!is_main(d) && !ends_in_semicolon(d.split("\n")[0])) || d.starts_with("struct ")) shown.push(d);
+        }
+        for d in definitions(s.get_or("program", "")) {
+            if (!is_main(d)) shown.push(d);
+        }
+        string[] kept = [];
+        for x in shown {
+            string t = md::trim(x);
+            if (t.len > 0) kept.push(t);
+        }
+
+        long runtime = lines(s.get_or("runtime", ""));
+        long helpers = lines(s.get_or("helpers", ""));
+        string[] left = ["\(fmt_thousands(runtime, ",")) lines of embedded runtime"];
+        if (helpers > 0) left.push("\(helpers) lines of generated helpers");
+        left.push("string literals, prototypes and main()");
+
+        string src = fs::read_text(path).unwrap();
+        long cut = md::find(src, "\nint main(", 0);
+        if (cut >= 0) src = src.slice(0, cut);
+        return Sample{ .name = name, .source = md::trim_end(src), .c = kept.join("\n\n"), .total = lines(full), .left = left.join(", ") };
+    }
+}

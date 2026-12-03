@@ -1,0 +1,27 @@
+// Markdown to HTML for the docs: GitHub-flavored, the parts of it the docs
+// use, rendered the way marked 15 rendered them for this site.
+#include "render.mxy"
+
+namespace md {
+    struct Rendered {
+        string html;
+        Heading[] headings;
+        string title; // the first h1's text
+    }
+
+    // resolve maps a link target found in the markdown to the href the page should use
+    Rendered render(string source, fn(string) -> string resolve) {
+        Lexer lx = Lexer{ .top = true };
+        Page pg = Page{ .headings = [], .seen = {}, .resolve = resolve };
+        Block[] toks = blocks(&lx, source.replace("\r\n", "\n").replace("\r", "\n"));
+        string html = blocks_html(&lx, &pg, toks, true);
+        string title = "";
+        for h in pg.headings {
+            if (h.depth == 1) {
+                title = h.text;
+                break;
+            }
+        }
+        return Rendered{ .html = html, .headings = pg.headings, .title = title };
+    }
+}

@@ -1,0 +1,274 @@
+// [text](href "title"), the brackets that only look like reference links,
+// and bare URLs.
+#include "inlinerules.mxy"
+
+namespace md {
+    struct Link {
+        long end;
+        string raw;
+        string label;
+        string href;
+        string title;
+    }
+
+    // `\[(?:\\.|[^\[\]\\])*\]` at k: one bracketed group inside a label
+    long bracket_group(string s, long k) {
+        long j = k + 1;
+        while (j < s.len && s[j] != '[' && s[j] != ']') {
+            if (s[j] == '\\') {
+                if (j + 1 >= s.len || s[j + 1] == '\n') return -1;
+                j += 2;
+            } else {
+                j++;
+            }
+        }
+        return at(s, j) == ']' ? j + 1 : -1;
+    }
+
+    // a title in quotes or parentheses at q
+    long title_end(string s, long q) {
+        int open = at(s, q);
+        int close = open == '(' ? ')' : open;
+        if (open != '"' && open != '\'' && open != '(') return -1;
+        long j = q + 1;
+        while (j < s.len && s[j] != close) {
+            if (s[j] == '\\') {
+                j++;
+                if (at(s, j) == close) j++;
+            } else {
+                j++;
+            }
+        }
+        return at(s, j) == close ? j + 1 : -1;
+    }
+
+    long skip_space(string s, long k) {
+        while (k < s.len && is_space(at(s, k))) k++;
+        return k;
+    }
+
+    // after the href: an optional title, spaces and the closing parenthesis
+    long link_tail(string s, long h, long *t0, long *t1) {
+        long q = h;
+        while (at(s, q) == ' ' || at(s, q) == '\t') q++;
+        if (at(s, q) == '\n') {
+            q++;
+            while (at(s, q) == ' ' || at(s, q) == '\t') q++;
+        }
+        long t = title_end(s, q);
+        if (t > 0) {
+            long c = skip_space(s, t);
+            if (at(s, c) == ')') {
+                *t0 = q;
+                *t1 = t;
+                return c + 1;
+            }
+        }
+        long c = skip_space(s, h);
+        if (at(s, c) == ')') {
+            *t0 = -1;
+            return c + 1;
+        }
+        return -1;
+    }
+
+    // the index of the first ) that closes nothing: -1 when balanced, -2 when ( is left open
+    long closing_paren(string s) {
+        if (!s.contains(")")) return -1;
+        long level = 0;
+        for (long i = 0; i < s.len; i++) {
+            if (s[i] == '\\') {
+                i++;
+            } else if (s[i] == '(') {
+                level++;
+            } else if (s[i] == ')') {
+                level--;
+                if (level < 0) return i;
+            }
+        }
+        return level > 0 ? -2 : -1;
+    }
+
+    // the label of a link starting at i (on its [): the end of each prefix that is a
+    // whole label, shortest first, until a character no label can hold
+    long[] label_ends(string s, long i) {
+        long[] ends = [];
+        long k = i + 1;
+        while (k <= s.len) {
+            ends.push(k);
+            if (k >= s.len) break;
+            char c = s[k];
+            if (c == '[') {
+                k = bracket_group(s, k);
+            } else if (c == '\\') {
+                k = k + 1 < s.len && s[k + 1] != '\n' ? k + 2 : -1;
+            } else if (c == '`') {
+                long e = k + 1;
+                while (e < s.len && s[e] != '`') e++;
+                k = e < s.len ? e + 1 : -1;
+            } else if (c == ']') {
+                k = -1;
+            } else {
+                k++;
+            }
+            if (k < 0) break;
+        }
+        return ends;
+    }
+
+    Link link_at(string s, long i) {
+        Link none = Link{ .end = -1 };
+        if (at(s, i) != '[') return none;
+        for k in label_ends(s, i) {
+            if (at(s, k) != ']' || at(s, k + 1) != '(') continue;
+            long p = skip_space(s, k + 2);
+            // the href: <...>, or the longest run without spaces that still lets the rest match
+            long[] cands = [];
+            if (at(s, p) == '<') {
+                long j = p + 1;
+                while (j < s.len && s[j] != '>' && s[j] != '<' && s[j] != '\n') j += s[j] == '\\' && j + 1 < s.len && s[j + 1] != '\n' ? 2 : 1;
+                if (at(s, j) == '>' && j > p + 1) cands.push(j + 1);
+            }
+            long run = p;
+            while (run < s.len && at(s, run) > 0x20) run++;
+            for (long h = run; h >= p; h--) cands.push(h);
+            for h in cands {
+                long t0 = -1;
+                long t1 = -1;
+                long end = link_tail(s, h, &t0, &t1);
+                if (end < 0) continue;
+                string label = s.slice(i + 1, k);
+                string href = s.slice(p, h);
+                string title = t0 >= 0 ? s.slice(t0, t1) : "";
+                string raw = s.slice(i, end);
+                string url = trim(href);
+                if (url.starts_with("<")) {
+                    if (!url.ends_with(">")) return none;
+                    string inner = url.slice(0, url.len - 1);
+                    if ((url.len - rtrim(inner, '\\').len) % 2 == 0) return none;
+                } else {
+                    long paren = closing_paren(href);
+                    if (paren == -2) return none;
+                    if (paren > -1) {
+                        href = href.slice(0, paren);
+                        raw = trim(raw.slice(0, 4 + label.len + paren));
+                        title = "";
+                    }
+                }
+                href = trim(href);
+                if (href.starts_with("<")) href = href.slice(1, href.len - 1);
+                string t = title.len > 0 ? title.slice(1, title.len - 1) : "";
+                return Link{ .end = i + raw.len, .raw = raw, .label = label.replace("\\[", "[").replace("\\]", "]"), .href = unescape_punct(href), .title = unescape_punct(t) };
+            }
+            return none;
+        }
+        return none;
+    }
+
+    // `[ref]`, `[label][ref]` or `[ref][]`: with no definitions these only cost their
+    // first character, which becomes text
+    bool reflink_at(string s, long i) {
+        long k = i;
+        if (at(s, k) == '!') k++;
+        if (at(s, k) != '[') return false;
+        // [ref]: not only spaces, then escapes and anything but brackets
+        long j = k + 1;
+        long r = j;
+        while (r < s.len && s[r] != '[' && s[r] != ']') {
+            if (s[r] == '\\') {
+                if (r + 1 >= s.len || s[r + 1] == '\n') break;
+                r += 2;
+            } else {
+                r++;
+            }
+        }
+        if (at(s, r) == ']' && r > j && trim(s.slice(j, r)).len > 0) return true;
+        // [label][ref]
+        for e in label_ends(s, k) {
+            if (at(s, e) != ']' || at(s, e + 1) != '[') continue;
+            long q = e + 2;
+            long t = q;
+            while (t < s.len && s[t] != '[' && s[t] != ']') t += s[t] == '\\' && t + 1 < s.len && s[t + 1] != '\n' ? 2 : 1;
+            if (at(s, t) == ']' && t > q && trim(s.slice(q, t)).len > 0) return true;
+        }
+        return false;
+    }
+
+    bool backpedal_stop(int c) {
+        return c == '?' || c == '!' || c == '.' || c == ',' || c == ':' || c == ';' || c == '*' || c == '_' || c == '\'' || c == '"' || c == '~' || c == '(' || c == ')'
+            || c == '&';
+    }
+
+    bool trailing_punct(int c) { return c != '(' && c != '&' && backpedal_stop(c); }
+
+    // a URL's end without the punctuation that more likely belongs to the sentence
+    string backpedal(string t) {
+        long k = 0;
+        while (k < t.len) {
+            long j = k;
+            while (j < t.len && !backpedal_stop(at(t, j))) j++;
+            if (j > k) {
+                k = j;
+                continue;
+            }
+            if (t[k] == '(') {
+                j = k + 1;
+                while (j < t.len && t[j] != ')') j++;
+                if (j < t.len) {
+                    k = j + 1;
+                    continue;
+                }
+            }
+            if (t[k] == '&') {
+                j = k + 1;
+                while (j < t.len && is_alnum(at(t, j)) && at(t, j) < 0x80) j++;
+                if (!(j > k + 1 && j == t.len - 1 && t[j] == ';')) {
+                    k++;
+                    continue;
+                }
+            }
+            if (trailing_punct(at(t, k))) {
+                j = k;
+                while (j < t.len && trailing_punct(at(t, j))) j++;
+                if (j == t.len) j--;
+                if (j > k) {
+                    k = j;
+                    continue;
+                }
+            }
+            break;
+        }
+        return t.slice(0, k);
+    }
+
+    // a bare http://, https://, ftp:// or www. URL at i
+    long url_end(string s, long i, string *text, string *href) {
+        long p = -1;
+        bool www = false;
+        if (ieq(s, i, "https://")) p = i + 8;
+        else if (ieq(s, i, "http://")) p = i + 7;
+        else if (ieq(s, i, "ftp://")) p = i + 6;
+        else if (ieq(s, i, "www.")) {
+            p = i + 4;
+            www = true;
+        }
+        if (p < 0) return -1;
+        int c = at(s, p);
+        if (!(c == '-' || (c >= 0 && c < 0x80 && is_alnum(c)))) return -1;
+        long e = p;
+        while (e < s.len) {
+            Cp x = cp_at(s, e);
+            if (is_space(x.c) || x.c == '<') break;
+            e += x.n;
+        }
+        string t = s.slice(i, e);
+        while (true) {
+            string b = backpedal(t);
+            if (b == t) break;
+            t = b;
+        }
+        *text = t;
+        *href = www ? "http://" + t : t;
+        return i + t.len;
+    }
+}

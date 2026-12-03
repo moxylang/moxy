@@ -1,0 +1,10 @@
+// Binary data as a string, which holds any byte, NUL included.
+
+extern string mxy_str_fromn(const char *p, int64_t n);
+
+namespace util {
+    string bytes(u8[] b) {
+        if (b.len == 0) return "";
+        return mxy_str_fromn((const char *)&b[0], b.len);
+    }
+}

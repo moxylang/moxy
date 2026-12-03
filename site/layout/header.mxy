@@ -1,0 +1,35 @@
+// The top bar: the pixel wordmark, the site's sections, and the theme switch.
+// Wide screens get the links in a row; narrow ones get the same links behind
+// a labelled menu.
+#include "../assets/index.mxy"
+
+namespace layout {
+    // the section a page belongs to: "home", "docs", "playground", "benchmarks",
+    // "changelog", or "" for none
+    string nav(string current) {
+        string[][] links = [
+            ["docs", "/docs/", "Docs"],
+            ["playground", "/playground/", "Playground"],
+            ["benchmarks", "/benchmarks/", "Benchmarks"],
+            ["changelog", "/changelog/", "Changelog"],
+            ["github", site::github(), "GitHub"],
+        ];
+        string out = "";
+        for l in links {
+            out += "<a href=\"\(l[1])\"" + (l[0] == current ? " aria-current=\"page\"" : "") + ">\(l[2])</a>";
+        }
+        return out;
+    }
+
+    string header(assets::Assets a, string current) {
+        string home = current == "home" ? " aria-current=\"page\"" : "";
+        return "<header class=\"top\">\n"
+            "<div class=\"wrap\">\n"
+            "<a class=\"brand\" href=\"/\"\(home)><img class=\"on-dark\" src=\"\(a.wordmark_dark)\" width=\"108\" height=\"28\" alt=\"Moxy\"><img class=\"on-light\" src=\"\(a.wordmark_light)\" width=\"108\" height=\"28\" alt=\"Moxy\"></a>\n"
+            "<nav class=\"sitenav\" aria-label=\"Site\">\(nav(current))</nav>\n"
+            "<details class=\"menu\"><summary>Menu</summary><nav aria-label=\"Site\">\(nav(current))</nav></details>\n"
+            "<button class=\"theme\" type=\"button\" data-theme-toggle hidden aria-label=\"Switch to the light theme\">Light</button>\n"
+            "</div>\n"
+            "</header>";
+    }
+}

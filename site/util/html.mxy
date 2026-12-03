@@ -1,0 +1,5 @@
+// Escaping for text and attribute values.
+
+namespace util {
+    string esc(string s) { return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;"); }
+}

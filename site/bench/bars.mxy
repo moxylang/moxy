@@ -1,0 +1,16 @@
+// Ratios drawn as runs of block characters, eighths included, so a bar is
+// text: it scales with the font and needs no image. The figure itself is
+// always printed next to it; the blocks are hidden from screen readers.
+#include <math.h>
+
+namespace bench {
+    // `per` blocks for a ratio of 1.0
+    string blocks(double ratio, int per) {
+        string[] eighths = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
+        long n = (long)floor(ratio * per * 8 + 0.5);
+        return "█".repeat(n / 8) + eighths[n % 8];
+    }
+
+    // x.toFixed(2)
+    string fixed2(double x) { return fmt_fixed(x, 2); }
+}

@@ -1,0 +1,138 @@
+// A small highlighter for C and Moxy. It finds comments, preprocessor lines,
+// strings, numbers and words, and wraps them in <span class="t-...">. It does
+// not parse.
+#include "chars.mxy"
+
+namespace hl {
+    string esc(string s) { return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"); }
+
+    string[] c_keywords() {
+        return "auto break case const continue default do else enum extern for goto if inline register restrict return sizeof static struct switch typedef union volatile while _Alignas _Alignof _Atomic _Noreturn _Static_assert".split(" ");
+    }
+
+    string[] moxy_keywords() {
+        return "match in defer namespace using ref weak unowned strong async await fn map impl interface dyn self Self where gate actor spawn parallel shared lock chan select test static".split(" ");
+    }
+
+    string[] type_names() {
+        return "void char short int long float double signed unsigned bool string size_t ssize_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t uintptr_t intptr_t FILE Result Future i8 i16 i32 i64 u8 u16 u32 u64 isize usize f32 f64 mxy_str mxy_list mxy_map mxy_fn mxy_buf mxy_gate".split(" ");
+    }
+
+    // the word lists as one map: word -> class
+    map[string, string] word_classes() {
+        map[string, string] m = {};
+        for w in type_names() { m[w] = "t-t"; }
+        for w in ["true", "false", "null", "NULL", "Ok", "Err", "Some", "None"] { m[w] = "t-l"; }
+        // keywords win over types and literals ("static" is in both keyword lists)
+        for w in c_keywords() { m[w] = "t-k"; }
+        for w in moxy_keywords() { m[w] = "t-k"; }
+        return m;
+    }
+
+    int at(string s, long i) { return md::at(s, i); }
+
+    bool hex(int c) { return md::is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+
+    bool suffix(int c) { return c == 'u' || c == 'U' || c == 'l' || c == 'L' || c == 'f' || c == 'F'; }
+
+    // a word boundary between i-1 and i
+    bool boundary(string s, long i) { return md::is_word(at(s, i - 1)) != md::is_word(at(s, i)); }
+
+    // the longest run of suffix letters from e that ends on a word boundary, or -1
+    long with_suffix(string s, long e) {
+        long n = 0;
+        while (suffix(at(s, e + n))) n++;
+        for (long k = n; k >= 0; k--) {
+            if (boundary(s, e + k)) return e + k;
+        }
+        return -1;
+    }
+
+    // \b(?:0[xX][0-9a-fA-F]+|\d+\.?\d*(?:[eE][+-]?\d+)?)[uUlLfF]*\b, with the
+    // backtracking the regex would do
+    long number_end(string s, long i) {
+        if (!md::is_digit(at(s, i)) || !boundary(s, i)) return -1;
+        if (at(s, i) == '0' && (at(s, i + 1) == 'x' || at(s, i + 1) == 'X') && hex(at(s, i + 2))) {
+            long n = 0;
+            while (hex(at(s, i + 2 + n))) n++;
+            for (long k = n; k >= 1; k--) {
+                long e = with_suffix(s, i + 2 + k);
+                if (e >= 0) return e;
+            }
+        }
+        long d = 0;
+        while (md::is_digit(at(s, i + d))) d++;
+        for (long a = d; a >= 1; a--) {
+            long p = i + a;
+            bool dot = at(s, p) == '.';
+            for (int take = dot ? 1 : 0; take >= 0; take--) {
+                long q = p + take;
+                long f = 0;
+                while (md::is_digit(at(s, q + f))) f++;
+                for (long b = f; b >= 0; b--) {
+                    long r = q + b;
+                    // an exponent if one fits here, longest digits first, then none
+                    if (at(s, r) == 'e' || at(s, r) == 'E') {
+                        long x = r + 1;
+                        if (at(s, x) == '+' || at(s, x) == '-') x++;
+                        long g = 0;
+                        while (md::is_digit(at(s, x + g))) g++;
+                        for (long k = g; k >= 1; k--) {
+                            long e = with_suffix(s, x + k);
+                            if (e >= 0) return e;
+                        }
+                    }
+                    long e = with_suffix(s, r);
+                    if (e >= 0) return e;
+                }
+            }
+        }
+        return -1;
+    }
+
+    // "..." or '...' on one line, backslash escapes allowed; '' isn't a string
+    long string_end(string s, long i) {
+        int q = at(s, i);
+        if (q != '"' && q != '\'') return -1;
+        long k = i + 1;
+        long n = 0;
+        while (k < s.len) {
+            int c = at(s, k);
+            if (c == q) return n > 0 || q == '"' ? k + 1 : -1;
+            if (c == '\n') return -1;
+            if (c == '\\') {
+                if (k + 1 >= s.len || at(s, k + 1) == '\n' || at(s, k + 1) == '\r') return -1;
+                k += 2;
+            } else {
+                k++;
+            }
+            n++;
+        }
+        return -1;
+    }
+
+    // #directive at the start of a line, after spaces and tabs
+    long pre_end(string s, long i) {
+        if (i > 0 && at(s, i - 1) != '\n') return -1;
+        long k = i;
+        while (at(s, k) == ' ' || at(s, k) == '\t') k++;
+        if (at(s, k) != '#') return -1;
+        k++;
+        while (at(s, k) == ' ' || at(s, k) == '\t') k++;
+        long w = k;
+        while (at(s, k) >= 'a' && at(s, k) <= 'z') k++;
+        if (k == w) return -1;
+        return md::eol(s, k);
+    }
+
+    long comment_end(string s, long i) {
+        if (md::starts_at(s, i, "//")) return md::eol(s, i);
+        if (md::starts_at(s, i, "/*")) {
+            long e = md::find(s, "*/", i + 2);
+            return e < 0 ? -1 : e + 2;
+        }
+        return -1;
+    }
+
+    string wrap(string cls, string text) { return "<span class=\"" + cls + "\">" + esc(text) + "</span>"; }
+}

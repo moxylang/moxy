@@ -1,0 +1,136 @@
+// The block lexer: the source split into headings, code, lists, tables and
+// paragraphs, in marked's order of rules. Blockquotes, HTML blocks, link
+// definitions and setext headings aren't recognized: the docs don't use them.
+#include "list.mxy"
+
+namespace md {
+    // ` {0,3}#{1,6}(?:\s|$)`
+    bool heading_interrupts(string s, long i) {
+        long k = i + spaces(s, i, 3);
+        long n = 0;
+        while (n < 6 && at(s, k + n) == '#') n++;
+        if (n == 0) return false;
+        return k + n >= s.len || is_space(cp_at(s, k + n).c);
+    }
+
+    // what ends a paragraph at the start of line i
+    bool paragraph_stops(string s, long i) {
+        if (hr_end(s, i, 3, true) >= 0) return true;
+        if (heading_interrupts(s, i)) return true;
+        if (table_head(s, i) >= 0) return true;
+        if (at(s, i + spaces(s, i, 3)) == '>') return true;
+        if (fence_interrupts(s, i)) return true;
+        if (list_interrupts(s, i)) return true;
+        if (html_interrupts(s, i)) return true;
+        long sp = 0;
+        while (at(s, i + sp) == ' ') sp++;
+        return sp > 0 && at(s, i + sp) == '\n';
+    }
+
+    // a paragraph: non-empty lines until one that starts another block
+    long paragraph_end(string s, long i) {
+        long e = eol(s, i);
+        if (e == i) return -1;
+        while (e < s.len) {
+            long next = e + 1;
+            long ne = eol(s, next);
+            if (ne == next || paragraph_stops(s, next)) break;
+            e = ne;
+        }
+        return e;
+    }
+
+    Block last_of(Block[] toks) { return toks[toks.len - 1]; }
+
+    Block[] blocks(Lexer *lx, string s) {
+        Block[] toks = [];
+        long pos = 0;
+        while (pos < s.len) {
+            long e = space_end(s, pos);
+            if (e > 0) {
+                if (e - pos == 1 && toks.len > 0) toks[toks.len - 1].raw += "\n";
+                else toks.push(block_of(BlockKind::Space, s.slice(pos, e), ""));
+                pos = e;
+                continue;
+            }
+            e = code_end(s, pos);
+            if (e > 0) {
+                string raw = s.slice(pos, e);
+                string text = code_text(raw);
+                long n = toks.len;
+                if (n > 0 && (toks[n - 1].kind == BlockKind::Paragraph || toks[n - 1].kind == BlockKind::Text)) {
+                    toks[n - 1].raw += "\n" + raw;
+                    toks[n - 1].text += "\n" + text;
+                } else {
+                    toks.push(block_of(BlockKind::Code, raw, text));
+                }
+                pos = e;
+                continue;
+            }
+            string lang = "";
+            string code = "";
+            e = fences_end(s, pos, &lang, &code);
+            if (e > 0) {
+                Block b = block_of(BlockKind::Code, s.slice(pos, e), code);
+                b.lang = lang;
+                b.fenced = true;
+                toks.push(b);
+                pos = e;
+                continue;
+            }
+            int depth = 0;
+            string text = "";
+            e = heading_end(s, pos, &depth, &text);
+            if (e > 0) {
+                Block b = block_of(BlockKind::Heading, s.slice(pos, e), text);
+                b.depth = depth;
+                toks.push(b);
+                pos = e;
+                continue;
+            }
+            e = hr_end(s, pos, 3, true);
+            if (e > 0) {
+                toks.push(block_of(BlockKind::Hr, rtrim(s.slice(pos, e), '\n'), ""));
+                pos = e;
+                continue;
+            }
+            Block found = block_of(BlockKind::Space, "", "");
+            e = list_end(lx, s, pos, &found);
+            if (e > 0) {
+                toks.push(found);
+                pos = e;
+                continue;
+            }
+            e = table_end(s, pos, &found);
+            if (e > 0) {
+                toks.push(found);
+                pos = e;
+                continue;
+            }
+            if (lx->top) {
+                e = paragraph_end(s, pos);
+                if (e > 0) {
+                    toks.push(block_of(BlockKind::Paragraph, s.slice(pos, e), s.slice(pos, e)));
+                    pos = e;
+                    continue;
+                }
+            }
+            e = eol(s, pos);
+            if (e > pos) {
+                string line = s.slice(pos, e);
+                long n = toks.len;
+                if (n > 0 && toks[n - 1].kind == BlockKind::Text) {
+                    toks[n - 1].raw += "\n" + line;
+                    toks[n - 1].text += "\n" + line;
+                } else {
+                    toks.push(block_of(BlockKind::Text, line, line));
+                }
+                pos = e;
+                continue;
+            }
+            panic("markdown: no rule matches at byte \(pos)");
+        }
+        lx->top = true;
+        return toks;
+    }
+}

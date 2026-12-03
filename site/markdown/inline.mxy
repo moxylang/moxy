@@ -1,0 +1,223 @@
+// The inline lexer: a paragraph's text into escapes, HTML, links, emphasis,
+// code spans and text, trying marked's rules in marked's order at each point.
+#include "link.mxy"
+#include "emphasis.mxy"
+
+namespace md {
+    // the source with escaped punctuation, links, code spans and <...> blotted
+    // out (same length), for the closing-delimiter scan of emphasis
+    string mask(string s) {
+        string m = "";
+        long from = 0;
+        for (long i = 0; i + 1 < s.len; i++) {
+            if (s[i] != '\\') continue;
+            Cp c = cp_at(s, i + 1);
+            if (!is_punct(c.c)) continue;
+            m += s.slice(from, i) + "+".repeat(1 + c.n);
+            i += c.n;
+            from = i + 1;
+        }
+        m += s.slice(from, s.len);
+        string out = "";
+        from = 0;
+        long p = 0;
+        while (p < m.len) {
+            long e = skip_link(m, p);
+            if (e < 0 && m[p] == '`') {
+                long q = p + 1;
+                while (q < m.len && m[q] != '`') q++;
+                e = q < m.len ? q + 1 : -1;
+            }
+            if (e < 0 && m[p] == '<') {
+                long q = p + 1;
+                while (q < m.len && m[q] != '>' && m[q] != '<') q++;
+                e = at(m, q) == '>' ? q + 1 : -1;
+            }
+            if (e < 0) {
+                p++;
+                continue;
+            }
+            out += m.slice(from, p) + "[" + "a".repeat(e - p - 2) + "]";
+            from = e;
+            p = e;
+        }
+        return out + m.slice(from, m.len);
+    }
+
+    // `\[[^[\]]*?\]\((?:\\.|[^\\\(\)]|\((?:\\.|[^\\\(\)])*\))*\)` at p
+    long skip_link(string m, long p) {
+        if (m[p] != '[') return -1;
+        long k = p + 1;
+        while (k < m.len && m[k] != '[' && m[k] != ']') k++;
+        if (at(m, k) != ']' || at(m, k + 1) != '(') return -1;
+        k += 2;
+        while (k < m.len) {
+            char c = m[k];
+            if (c == ')') return k + 1;
+            if (c == '\\') {
+                if (k + 1 >= m.len || m[k + 1] == '\n') return -1;
+                k += 2;
+            } else if (c == '(') {
+                long q = k + 1;
+                while (q < m.len && m[q] != '(' && m[q] != ')') {
+                    if (m[q] == '\\') {
+                        if (q + 1 >= m.len || m[q + 1] == '\n') return -1;
+                        q += 2;
+                    } else {
+                        q++;
+                    }
+                }
+                if (at(m, q) != ')') return -1;
+                k = q + 1;
+            } else {
+                k++;
+            }
+        }
+        return -1;
+    }
+
+    Inline span(InlineKind kind, string raw, string text, Inline[] toks) {
+        return Inline{ .kind = kind, .raw = raw, .text = text, .toks = toks };
+    }
+
+    // tags that open or close a link, or raw text, as far as marked tracks them
+    void track_tag(Lexer *lx, string tag) {
+        string t = tag.lower();
+        if (!lx->in_link && t.starts_with("<a ")) lx->in_link = true;
+        else if (lx->in_link && t.starts_with("</a>")) lx->in_link = false;
+        bool raw_open = false;
+        bool raw_close = false;
+        for name in ["pre", "code", "kbd", "script"] {
+            for close in [false, true] {
+                string p = (close ? "</" : "<") + name;
+                if (!t.starts_with(p) || t.len <= p.len) continue;
+                char c = t[p.len];
+                if (c == '>' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+                    if (close) raw_close = true;
+                    else raw_open = true;
+                }
+            }
+        }
+        if (!lx->in_raw && raw_open) lx->in_raw = true;
+        else if (lx->in_raw && raw_close) lx->in_raw = false;
+    }
+
+    void push_text(Inline[] *toks, Inline t) {
+        long n = (*toks).len;
+        if (n > 0 && (*toks)[n - 1].kind == InlineKind::Text) {
+            (*toks)[n - 1].raw += t.raw;
+            (*toks)[n - 1].text += t.text;
+            return;
+        }
+        (*toks).push(t);
+    }
+
+    Inline[] inlines(Lexer *lx, string s) {
+        string masked = mask(s);
+        Inline[] toks = [];
+        string prev = "";
+        bool keep = false;
+        long pos = 0;
+        while (pos < s.len) {
+            if (!keep) prev = "";
+            keep = false;
+            long e = escape_end(s, pos);
+            if (e > 0) {
+                toks.push(span(InlineKind::Escape, s.slice(pos, e), s.slice(pos + 1, e), []));
+                pos = e;
+                continue;
+            }
+            e = tag_end(s, pos);
+            if (e > 0) {
+                string raw = s.slice(pos, e);
+                track_tag(lx, raw);
+                Inline h = span(InlineKind::Html, raw, raw, []);
+                toks.push(h);
+                pos = e;
+                continue;
+            }
+            Link l = link_at(s, pos);
+            if (l.end > 0) {
+                lx->in_link = true;
+                Inline a = span(InlineKind::Link, l.raw, l.label, inlines(lx, l.label));
+                lx->in_link = false;
+                a.href = l.href;
+                a.title = l.title;
+                toks.push(a);
+                pos = l.end;
+                continue;
+            }
+            if (reflink_at(s, pos)) {
+                string c = s.slice(pos, pos + 1);
+                push_text(&toks, text_tok(c, c));
+                pos++;
+                continue;
+            }
+            bool strong = false;
+            e = emphasis_end(s, pos, masked, prev, &strong);
+            if (e > 0) {
+                string raw = s.slice(pos, e);
+                long cut = strong ? 2 : 1;
+                string inner = raw.slice(cut, raw.len - cut);
+                toks.push(span(strong ? InlineKind::Strong : InlineKind::Em, raw, inner, inlines(lx, inner)));
+                pos = e;
+                continue;
+            }
+            string text = "";
+            e = codespan_end(s, pos, &text);
+            if (e > 0) {
+                toks.push(span(InlineKind::Codespan, s.slice(pos, e), text, []));
+                pos = e;
+                continue;
+            }
+            e = br_end(s, pos);
+            if (e > 0) {
+                toks.push(span(InlineKind::Br, s.slice(pos, e), "", []));
+                pos = e;
+                continue;
+            }
+            e = del_end(s, pos, &text);
+            if (e > 0) {
+                toks.push(span(InlineKind::Del, s.slice(pos, e), text, inlines(lx, text)));
+                pos = e;
+                continue;
+            }
+            e = autolink_end(s, pos);
+            if (e > 0) {
+                string href = s.slice(pos + 1, e - 1);
+                Inline a = span(InlineKind::Link, s.slice(pos, e), href, [text_tok(href, href)]);
+                a.href = href;
+                toks.push(a);
+                pos = e;
+                continue;
+            }
+            string href = "";
+            if (!lx->in_link) {
+                e = url_end(s, pos, &text, &href);
+                if (e > 0) {
+                    Inline a = span(InlineKind::Link, text, text, [text_tok(text, text)]);
+                    a.href = href;
+                    toks.push(a);
+                    pos = e;
+                    continue;
+                }
+            }
+            e = text_end(s, pos);
+            if (e > pos) {
+                string raw = s.slice(pos, e);
+                if (!raw.ends_with("_")) {
+                    Cp c = cp_before(raw, raw.len);
+                    prev = raw.slice(raw.len - c.n, raw.len);
+                }
+                keep = true;
+                Inline t = text_tok(raw, raw);
+                t.escaped = lx->in_raw;
+                push_text(&toks, t);
+                pos = e;
+                continue;
+            }
+            panic("markdown: no inline rule matches at byte \(pos)");
+        }
+        return toks;
+    }
+}

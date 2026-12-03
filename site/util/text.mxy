@@ -1,0 +1,88 @@
+// JavaScript's string measures, where the pages need them: lengths and cuts
+// count UTF-16 code units, and \s is Unicode whitespace.
+#include "../markdown/escape.mxy"
+
+namespace util {
+    // the length in UTF-16 code units
+    long units(string s) {
+        long n = 0;
+        long i = 0;
+        while (i < s.len) {
+            md::Cp c = md::cp_at(s, i);
+            n += c.c >= 0x10000 ? 2 : 1;
+            i += c.n;
+        }
+        return n;
+    }
+
+    // the first n UTF-16 code units (never half a character)
+    string first_units(string s, long n) {
+        long u = 0;
+        long i = 0;
+        while (i < s.len) {
+            md::Cp c = md::cp_at(s, i);
+            long w = c.c >= 0x10000 ? 2 : 1;
+            if (u + w > n) break;
+            u += w;
+            i += c.n;
+        }
+        return s.slice(0, i);
+    }
+
+    // runs of whitespace as one space
+    string squeeze(string s) {
+        string out = "";
+        long i = 0;
+        bool gap = false;
+        while (i < s.len) {
+            md::Cp c = md::cp_at(s, i);
+            if (md::is_space(c.c)) {
+                gap = true;
+            } else {
+                if (gap) out += " ";
+                gap = false;
+                out += s.slice(i, i + c.n);
+            }
+            i += c.n;
+        }
+        return gap ? out + " " : out;
+    }
+
+    // s without its last word: /\s\S*$/ removed
+    string drop_last_word(string s) {
+        long e = s.len;
+        while (e > 0) {
+            md::Cp c = md::cp_before(s, e);
+            if (md::is_space(c.c)) return s.slice(0, e - c.n);
+            e -= c.n;
+        }
+        return s;
+    }
+
+    // a cut to `max` units ending in an ellipsis, as the pages' descriptions and snippets do
+    string clip(string s, long max, long keep) {
+        if (units(s) <= max) return s;
+        return drop_last_word(first_units(s, keep)) + "…";
+    }
+
+    // tags replaced by `with`
+    string strip_tags(string s, string with) {
+        string out = "";
+        long i = 0;
+        long from = 0;
+        while (i < s.len) {
+            if (s[i] == '<') {
+                long e = i + 1;
+                while (e < s.len && s[e] != '>') e++;
+                if (e < s.len && e > i + 1) {
+                    out += s.slice(from, i) + with;
+                    i = e + 1;
+                    from = i;
+                    continue;
+                }
+            }
+            i++;
+        }
+        return out + s.slice(from, s.len);
+    }
+}

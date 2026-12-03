@@ -1,0 +1,50 @@
+// /playground/: the browser playground (playground/src) inside the site's
+// frame. The same script and wasm build as `make playground`; only the page
+// around them is the site's. The wasm file is fingerprinted like the other assets.
+#include "std/io.mxy"
+#include "../layout/index.mxy"
+
+namespace playground {
+    // writes the page; false when there was no wasm build to put on it
+    bool build(site::Config c, assets::Assets a) {
+        bool have = fs::exists(c.wasm);
+        if (!have) eprintln("  warning: no \(c.wasm); the playground page will say the compiler is missing (make build/playground/moxy.wasm)");
+        string wasm = have ? assets::put(c, "moxy", "wasm", fs::read_text(c.wasm).unwrap()) : "/assets/missing.wasm";
+        string js = assets::put(c, "playground", "js", assets::bundle(path_join(c.root, "playground/src/main.ts")));
+        string main = "<div class=\"play\">\n"
+            "<div class=\"wrap play-bar\">\n"
+            "<h1 class=\"label\">Playground <span aria-hidden=\"true\">/</span> Moxy to C in the browser</h1>\n"
+            "<div class=\"play-controls\">\n"
+            "<label>Example <select id=\"example\"></select></label>\n"
+            "<label class=\"check\"><input type=\"checkbox\" id=\"lines\"> <code>#line</code> directives</label>\n"
+            "<label class=\"check\"><input type=\"checkbox\" id=\"runtime\"> Show the runtime</label>\n"
+            "<output id=\"status\">Loading the compiler…</output>\n"
+            "</div>\n"
+            "</div>\n"
+            "<div class=\"wrap play-panes\">\n"
+            "<section class=\"panel src\" aria-labelledby=\"src-label\">\n"
+            "<h2 class=\"panel-head\"><span class=\"label path\" id=\"src-label\">main.mxy</span><span class=\"label\">Tab indents</span></h2>\n"
+            "<textarea id=\"source\" spellcheck=\"false\" autocapitalize=\"off\" autocomplete=\"off\" disabled aria-labelledby=\"src-label\"></textarea>\n"
+            "</section>\n"
+            "<section class=\"panel out\" aria-labelledby=\"c-label\">\n"
+            "<h2 class=\"panel-head\"><span class=\"label path\" id=\"c-label\">main.c</span><button id=\"copy\" type=\"button\">Copy C</button></h2>\n"
+            "<pre id=\"diagnostics\" hidden></pre>\n"
+            "<pre id=\"c\" tabindex=\"0\" aria-labelledby=\"c-label\" aria-live=\"off\"></pre>\n"
+            "</section>\n"
+            "</div>\n"
+            "<p class=\"wrap play-note\">The compiler runs here as WebAssembly and only translates Moxy to C; the program doesn't run in the browser. Copy the C and build it with any C11 compiler (<code>cc main.c</code>), or <a href=\"/#install\">install Moxy</a> and use <code>moxy run main.mxy</code>. The URL keeps your code, so a link reproduces it.</p>\n"
+            "<noscript><p class=\"wrap play-note\">The playground needs JavaScript and WebAssembly.</p></noscript>\n"
+            "</div>";
+        string page = layout::shell(c, a, layout::Shell{
+            .path = "/playground/",
+            .title = "Playground",
+            .description = "Write Moxy and see the C it compiles to, in your browser. The compiler runs locally as WebAssembly.",
+            .section = "playground",
+            .body_class = "playground",
+            .scripts = [js],
+            .main = main,
+        });
+        util::write(c, "playground/index.html", page.replace("<html lang=\"en\">", "<html lang=\"en\" data-wasm=\"\(wasm)\">"));
+        return have;
+    }
+}

@@ -1,0 +1,171 @@
+// The block-level rules that are one pattern each. Every function looks at
+// the source from byte i and returns where its match ends, or -1.
+#include "token.mxy"
+#include "escape.mxy"
+
+namespace md {
+    // blank lines: ^(?:[ \t]*(?:\n|$))+
+    long space_end(string s, long i) {
+        long k = i;
+        while (true) {
+            long j = k;
+            while (at(s, j) == ' ' || at(s, j) == '\t') j++;
+            if (at(s, j) == '\n') {
+                k = j + 1;
+                continue;
+            }
+            if (j >= s.len) k = j;
+            break;
+        }
+        return k > i ? k : -1;
+    }
+
+    // a thematic break of -, _ or * with at most `indent` spaces before it; `tabs`
+    // lets tabs sit between the marks as well as spaces. The newlines after it are
+    // part of the match.
+    long hr_end(string s, long i, long indent, bool tabs) {
+        long k = i + spaces(s, i, indent);
+        int c = at(s, k);
+        if (c != '-' && c != '_' && c != '*') return -1;
+        int n = 0;
+        while (at(s, k) == c) {
+            n++;
+            k++;
+            while (at(s, k) == ' ' || (tabs && at(s, k) == '\t')) k++;
+        }
+        if (n < 3) return -1;
+        if (k < s.len && at(s, k) != '\n') return -1;
+        while (at(s, k) == '\n') k++;
+        return k;
+    }
+
+    // `#` after at most `indent` spaces
+    bool heading_begins(string s, long i, long indent) { return at(s, i + spaces(s, i, indent)) == '#'; }
+
+    // ``` or ~~~ after at most `indent` spaces
+    bool fence_begins(string s, long i, long indent) {
+        long k = i + spaces(s, i, indent);
+        return starts_at(s, k, "```") || starts_at(s, k, "~~~");
+    }
+
+    // a heading line; sets the depth and the text
+    long heading_end(string s, long i, int *depth, string *text) {
+        long k = i + spaces(s, i, 3);
+        int n = 0;
+        while (at(s, k + n) == '#') n++;
+        if (n < 1 || n > 6) return -1;
+        k += n;
+        if (k < s.len && !is_space(cp_at(s, k).c)) return -1;
+        long e = eol(s, k);
+        string t = trim(s.slice(k, e));
+        if (t.ends_with("#")) {
+            string cut = rtrim(t, '#');
+            if (cut.len == 0 || cut.ends_with(" ")) t = trim(cut);
+        }
+        *depth = n;
+        *text = t;
+        while (at(s, e) == '\n') e++;
+        return e;
+    }
+
+    // a fenced code block; sets the info string and the code
+    long fences_end(string s, long i, string *lang, string *code) {
+        long k = i + spaces(s, i, 3);
+        int c = at(s, k);
+        if (c != '`' && c != '~') return -1;
+        long n = 0;
+        while (at(s, k + n) == c) n++;
+        if (n < 3) return -1;
+        string fence = s.slice(k, k + n);
+        long e = eol(s, k + n);
+        string info = s.slice(k + n, e);
+        if (c == '`' && info.contains("`")) return -1;
+        long body = e < s.len ? e + 1 : e;
+        // the first line that closes it: up to 3 spaces, the fence, more fence marks, spaces
+        long line = body;
+        long close = -1;
+        long end = s.len;
+        while (line < s.len) {
+            long p = line + spaces(s, line, 3);
+            if (starts_at(s, p, fence)) {
+                long q = p + fence.len;
+                while (at(s, q) == '`' || at(s, q) == '~') q++;
+                while (at(s, q) == ' ') q++;
+                if (q >= s.len || at(s, q) == '\n') {
+                    close = line;
+                    end = q;
+                    break;
+                }
+            }
+            long le = eol(s, line);
+            if (le >= s.len) break;
+            line = le + 1;
+        }
+        string text = "";
+        if (close < 0) {
+            text = s.slice(body, s.len);
+            if (text.ends_with("\n")) text = text.slice(0, text.len - 1);
+        } else if (close > body) {
+            text = s.slice(body, close - 1);
+        }
+        // a fence indented by spaces takes that much indentation off each line
+        long indent = k - i;
+        if (indent > 0 && c == '`') {
+            string[] lines = text.split("\n");
+            for j in 0..lines.len {
+                long sp = 0;
+                while (sp < lines[j].len && is_space(cp_at(lines[j], sp).c)) sp += cp_at(lines[j], sp).n;
+                if (sp >= indent) lines[j] = lines[j].slice(indent, lines[j].len);
+            }
+            text = lines.join("\n");
+        }
+        *lang = unescape_punct(trim(info));
+        *code = text;
+        return end;
+    }
+
+    // indented code: lines with four spaces or a tab in front, and the blank lines between them
+    long code_end(string s, long i) {
+        long k = i;
+        bool any = false;
+        while (k < s.len) {
+            long p = k;
+            if (starts_at(s, p, "    ")) p += 4;
+            else {
+                long sp = spaces(s, p, 3);
+                if (at(s, p + sp) != '\t') break;
+                p += sp + 1;
+            }
+            long e = eol(s, p);
+            if (e == p) break;
+            any = true;
+            k = e;
+            if (k >= s.len) break;
+            k++;
+            while (true) {
+                long j = k;
+                while (at(s, j) == ' ' || at(s, j) == '\t') j++;
+                if (at(s, j) == '\n') {
+                    k = j + 1;
+                    continue;
+                }
+                if (j >= s.len) k = j;
+                break;
+            }
+        }
+        return any ? k : -1;
+    }
+
+    // indented code's text: up to four spaces (or spaces and a tab) off each line,
+    // and no newlines at the end
+    string code_text(string raw) {
+        string[] lines = raw.split("\n");
+        for j in 0..lines.len {
+            string l = lines[j];
+            long sp = spaces(l, 0, 4);
+            if (sp > 0) lines[j] = l.slice(sp, l.len);
+            else if (at(l, 0) == '\t') lines[j] = l.slice(1, l.len);
+        }
+        return rtrim(lines.join("\n"), '\n');
+    }
+}

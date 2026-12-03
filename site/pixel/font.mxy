@@ -1,0 +1,25 @@
+// The wordmark's letters, 5 pixels wide on a 7 row grid: x-height on rows
+// 0 to 4, descenders on 5 and 6. "#" is ink, "@" is the accent.
+
+namespace pixel {
+    string[] glyph(char c) {
+        if (c == 'm') return ["##.#.", "#.#.#", "#.#.#", "#.#.#", "#.#.#", ".....", "....."];
+        if (c == 'o') return [".###.", "#...#", "#...#", "#...#", ".###.", ".....", "....."];
+        if (c == 'x') return ["#...#", ".#.#.", "..#..", ".#.#.", "#...#", ".....", "....."];
+        if (c == 'y') return ["#...#", "#...#", "#...#", "#..##", ".##.#", "....#", ".###."];
+        // the cursor that ends the wordmark
+        if (c == '_') return ["@@@", "@@@", "@@@", "@@@", "@@@", "...", "..."];
+        panic("pixel: no glyph for \(c)");
+        return [];
+    }
+
+    // one bitmap for a word: glyphs side by side with a one pixel gap
+    string[] bitmap(string word) {
+        string[] rows = ["", "", "", "", "", "", ""];
+        for i in 0..word.len {
+            string[] g = glyph(word[i]);
+            for r in 0..7 { rows[r] += (i > 0 ? "." : "") + g[r]; }
+        }
+        return rows;
+    }
+}

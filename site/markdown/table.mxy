@@ -1,0 +1,214 @@
+// GFM tables: a header row, a delimiter row, then rows until a blank line or
+// another kind of block.
+#include "blockrules.mxy"
+
+namespace md {
+    // `:?-+:? *` at i
+    long delim_cell(string s, long i) {
+        long k = i;
+        if (at(s, k) == ':') k++;
+        long d = k;
+        while (at(s, k) == '-') k++;
+        if (k == d) return -1;
+        if (at(s, k) == ':') k++;
+        while (at(s, k) == ' ') k++;
+        return k;
+    }
+
+    // a delimiter row from i to the end of its line, after up to 3 spaces; returns the line's end
+    long delim_row(string s, long i) {
+        long k = i + spaces(s, i, 3);
+        long e = eol(s, k);
+        if (at(s, k) == '|') {
+            k++;
+            while (at(s, k) == ' ') k++;
+        }
+        k = delim_cell(s, k);
+        if (k < 0) return -1;
+        while (at(s, k) == '|') {
+            long p = k + 1;
+            while (at(s, p) == ' ') p++;
+            long q = delim_cell(s, p);
+            if (q < 0) break;
+            k = q;
+        }
+        if (at(s, k) == '|') {
+            k++;
+            while (at(s, k) == ' ') k++;
+        }
+        return k == e ? e : -1;
+    }
+
+    // a header line followed by a delimiter row; returns the delimiter row's end
+    long table_head(string s, long i) {
+        long k = i;
+        while (at(s, k) == ' ') k++;
+        if (k >= s.len || at(s, k) == '\n') return -1;
+        long e = eol(s, i);
+        if (e >= s.len) return -1;
+        return delim_row(s, e + 1);
+    }
+
+    // a line that ends a table's rows (and starts something else)
+    bool table_stops(string s, long i) {
+        long sp = 0;
+        while (at(s, i + sp) == ' ') sp++;
+        if (at(s, i + sp) == '\n') return true;
+        if (hr_end(s, i, 3, true) >= 0) return true;
+        long k = i + spaces(s, i, 3);
+        if (at(s, k) == '#') {
+            long n = 0;
+            while (n < 6 && at(s, k + n) == '#') n++;
+            if (k + n >= s.len || is_space(cp_at(s, k + n).c)) return true;
+        }
+        if (at(s, k) == '>') return true;
+        if (starts_at(s, i, "    ") && at(s, i + 4) != '\n' && i + 4 < s.len) return true;
+        if (k - i <= 3 && at(s, k) == '\t' && at(s, k + 1) != '\n' && k + 1 < s.len) return true;
+        if (fence_interrupts(s, i)) return true;
+        if (list_interrupts(s, i)) return true;
+        return html_interrupts(s, i);
+    }
+
+    // ` {0,3}(?:`{3,}(?=[^`\n]*\n)|~{3,})[^\n]*\n`: a fence line with a newline after it
+    bool fence_interrupts(string s, long i) {
+        long k = i + spaces(s, i, 3);
+        int c = at(s, k);
+        if (c != '`' && c != '~') return false;
+        long n = 0;
+        while (at(s, k + n) == c) n++;
+        if (n < 3) return false;
+        long e = eol(s, k + n);
+        if (e >= s.len) return false;
+        return c == '~' || !s.slice(k + n, e).contains("`");
+    }
+
+    // ` {0,3}(?:[*+-]|1[.)]) `
+    bool list_interrupts(string s, long i) {
+        long k = i + spaces(s, i, 3);
+        int c = at(s, k);
+        if (c == '*' || c == '+' || c == '-') return at(s, k + 1) == ' ';
+        return c == '1' && (at(s, k + 1) == '.' || at(s, k + 1) == ')') && at(s, k + 2) == ' ';
+    }
+
+    bool block_tag(string name) {
+        string[] tags = "address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu menuitem meta nav noframes ol optgroup option p param search section summary table tbody td tfoot th thead title tr track ul".split(" ");
+        return tags.contains(name);
+    }
+
+    // `</?(?:tag)(?: +|\n|/?>)|<(?:script|pre|style|textarea|!--)`, at the very start of the line
+    bool html_interrupts(string s, long i) {
+        if (at(s, i) != '<') return false;
+        for t in ["script", "pre", "style", "textarea", "!--"] {
+            if (starts_at(s, i + 1, t)) return true;
+        }
+        long k = i + 1;
+        if (at(s, k) == '/') k++;
+        long n = k;
+        while ((at(s, n) >= 'a' && at(s, n) <= 'z') || is_digit(at(s, n))) n++;
+        // the longest name that is a block tag and is followed by a space, newline, / or >
+        for (long e = n; e > k; e--) {
+            if (!block_tag(s.slice(k, e))) continue;
+            int c = at(s, e);
+            if (c == ' ' || c == '\n' || c == '>' || (c == '/' && at(s, e + 1) == '>')) return true;
+        }
+        return false;
+    }
+
+    // a table cell row split on unescaped pipes, trimmed, padded or cut to `count` (0: as is)
+    string[] split_cells(string row, long count) {
+        string[] cells = [];
+        string cur = "";
+        for (long i = 0; i < row.len; i++) {
+            if (row[i] == '|') {
+                long b = 0;
+                while (i - 1 - b >= 0 && row[i - 1 - b] == '\\') b++;
+                if (b % 2 == 0) {
+                    cells.push(cur);
+                    cur = "";
+                    continue;
+                }
+            }
+            cur += string(row[i]);
+        }
+        cells.push(cur);
+        if (cells.len > 0 && trim(cells[0]).len == 0) cells.remove(0);
+        if (cells.len > 0 && trim(cells[cells.len - 1]).len == 0) cells.pop();
+        if (count > 0) {
+            while (cells.len > count) cells.pop();
+            while (cells.len < count) cells.push("");
+        }
+        for i in 0..cells.len {
+            cells[i] = trim(cells[i]).replace("\\|", "|");
+        }
+        return cells;
+    }
+
+    string align_of(string a) {
+        string t = a;
+        long l = 0;
+        while (l < t.len && t[l] == ' ') l++;
+        long r = t.len;
+        while (r > l && t[r - 1] == ' ') r--;
+        string core = t.slice(l, r);
+        if (core.len < 1) return "";
+        bool left = core[0] == ':';
+        bool right = core[core.len - 1] == ':';
+        string dashes = core.slice(left ? 1 : 0, core.len - (right ? 1 : 0));
+        if (dashes.len == 0 || dashes.replace("-", "").len != 0) return "";
+        if (left && right) return "center";
+        if (right) return "right";
+        if (left) return "left";
+        return "";
+    }
+
+    // a table at i, or -1
+    long table_end(string s, long i, Block *out) {
+        long d = table_head(s, i);
+        if (d < 0) return -1;
+        long he = eol(s, i);
+        string head = s.slice(i, he);
+        string delim = s.slice(he + 1, d);
+        if (!delim.contains("|") && !delim.contains(":")) return -1;
+        // rows until a stop line
+        long k = d;
+        string body = "";
+        if (k < s.len) {
+            k++;
+            long start = k;
+            while (k < s.len && !table_stops(s, k)) {
+                long e = eol(s, k);
+                k = e < s.len ? e + 1 : e;
+            }
+            body = s.slice(start, k);
+            while (at(s, k) == '\n') k++;
+        }
+        string[] headers = split_cells(head, 0);
+        string a = delim.slice(spaces(delim, 0, 3), delim.len);
+        if (a.starts_with("|")) a = a.slice(1, a.len);
+        long r = a.len;
+        while (r > 0 && a[r - 1] == ' ') r--;
+        if (r > 0 && a[r - 1] == '|') a = a.slice(0, r - 1);
+        string[] aligns = a.split("|");
+        if (headers.len != aligns.len) return -1;
+        Block t = block_of(BlockKind::Table, s.slice(i, k), "");
+        for j in 0..headers.len {
+            t.head.push(Cell{ .text = headers[j], .align = align_of(aligns[j]) });
+        }
+        if (trim(body).len > 0) {
+            string b = body;
+            long e = b.len;
+            while (e > 0 && (b[e - 1] == ' ' || b[e - 1] == '\t')) e--;
+            if (e > 0 && b[e - 1] == '\n') b = b.slice(0, e - 1);
+            for row in b.split("\n") {
+                string[] cells = split_cells(row, headers.len);
+                Cell[] cs = [];
+                for j in 0..cells.len {
+                    cs.push(Cell{ .text = cells[j], .align = t.head[j].align });
+                }
+                t.rows.push(cs);
+            }
+        }
+        *out = t;
+        return k;
+    }
+}

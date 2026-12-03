@@ -17,6 +17,11 @@
 - `moxy test` puts a time limit on every test: `--timeout s`, or `MOXY_TEST_TIMEOUT`, default 60 seconds (180 with `--sanitize`), 0 for none. A test past it is killed with its whole process group and reported as `FAILED (timed out after 60s)`, and the run goes on; a hung test used to hang the run. Each test runs in its own process group with stdin from the null device, what it leaves running is killed when it exits, and a SIGINT, SIGTERM or SIGHUP to `moxy test` kills the running test first, where it used to leave it orphaned. Windows uses a job object.
 - `MOXY_TEST_LOGS=dir` keeps each failed test's stdout and stderr as files. The matrix (`scripts/matrix.sh`) sets it, raises the limit to 180 seconds in sanitizer cells, and CI uploads its logs when a job fails or is cancelled, the Windows job's included.
 - Soak runs (`make soak`) judge memory by the footprint on macOS instead of resident memory, which also counts pages malloc has freed and marked reusable: an std/http server holding a steady 8 MB showed resident memory climbing about 5 MB an hour to a ceiling, and failed. Resident memory is still recorded (`rss` beside the new `mem` column) and printed. On Linux both are VmRSS.
+- The moxy.codes generator is a MoxyScript (`site/build.mxys`, run by `make site`) with its own markdown renderer, which follows the rules of marked, its old dependency, closely enough that the docs render byte for byte as before. The local server and the link checker (`make site-check`) are scripts too. bun is still used to bundle the browser scripts, and the site no longer has npm dependencies.
+
+### Standard library
+
+- `std/sha256.mxy` (`sha256`, `sha256_hex`, `sha256_bytes`, `sha256_raw`) and `std/base64.mxy` (`base64_encode`, `base64_encode_bytes`, `base64_decode`).
 
 ## 0.4.0
 

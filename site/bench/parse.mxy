@@ -1,0 +1,82 @@
+// The numbers on docs/benchmarks.md, read back out of its tables so the
+// charts can't drift from the page they summarize.
+#include "../config.mxy"
+
+namespace bench {
+    struct Row {
+        string lang;
+        double ms;
+        double time; // vs C
+        double rss;
+        double mem; // vs C
+    }
+
+    struct Bench {
+        string name;
+        Row[] rows;
+    }
+
+    string source(site::Config c) { return fs::read_text(path_join(c.root, "docs/benchmarks.md")).unwrap(); }
+
+    // [\d.]+, as a number, or -1 when the field isn't one
+    double num(string s) {
+        if (s.len == 0) return -1;
+        for i in 0..s.len {
+            if (!((s[i] >= '0' && s[i] <= '9') || s[i] == '.')) return -1;
+        }
+        return strtod(s, null);
+    }
+
+    // `| Lang | ms | 1.23x | rss | 1.23x |`
+    Row? row(string line) {
+        if (!line.starts_with("| ") || !line.ends_with(" |")) return null;
+        string[] f = line.slice(2, line.len - 2).split(" | ");
+        if (f.len != 5 || !["C", "Moxy", "Rust", "Zig"].contains(f[0])) return null;
+        if (!f[2].ends_with("x") || !f[4].ends_with("x")) return null;
+        double ms = num(f[1]);
+        double time = num(f[2].slice(0, f[2].len - 1));
+        double rss = num(f[3]);
+        double mem = num(f[4].slice(0, f[4].len - 1));
+        if (ms < 0 || time < 0 || rss < 0 || mem < 0) return null;
+        return Row{ .lang = f[0], .ms = ms, .time = time, .rss = rss, .mem = mem };
+    }
+
+    // every "### name" section that has result rows
+    Bench[] benches(string text) {
+        Bench[] out = [];
+        string[] parts = ("\n" + text).split("\n### ");
+        for i in 1..parts.len {
+            string[] lines = parts[i].split("\n");
+            Bench b = Bench{ .name = lines[0].trim(), .rows = [] };
+            for j in 1..lines.len {
+                Row? r = row(lines[j]);
+                if (r != null) b.rows.push(r!);
+            }
+            if (b.rows.len > 0) out.push(b);
+        }
+        return out;
+    }
+
+    // the machine table, as label -> value
+    map[string, string] machine(string text) {
+        map[string, string] out = {};
+        string[] after = text.split("## Machine");
+        if (after.len < 2) return out;
+        string table = after[1].split("##")[0];
+        for line in table.split("\n") {
+            if (!line.starts_with("| ") || !line.ends_with(" |")) continue;
+            long bar = line.find(" | ");
+            if (bar < 2) continue;
+            string key = line.slice(2, bar);
+            bool ok = true;
+            for i in 0..key.len {
+                char k = key[i];
+                if (!((k >= 'a' && k <= 'z') || (k >= 'A' && k <= 'Z') || k == ' ')) ok = false;
+            }
+            string value = line.slice(bar + 3, line.len - 2);
+            if (!ok || value.len == 0) continue;
+            out[key.trim()] = value.replace("`", "").trim();
+        }
+        return out;
+    }
+}

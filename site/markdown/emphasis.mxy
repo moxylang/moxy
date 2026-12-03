@@ -1,0 +1,116 @@
+// Emphasis and strong emphasis with * and _, matched the way marked matches
+// them: a left delimiter run, then a scan of the rest (with code, links and
+// escapes masked out) for the run that closes it.
+#include "chars.mxy"
+
+namespace md {
+    // what the closing scan found at one position
+    struct Delim {
+        long index; // where the match starts (the character before the run)
+        long end; // where it ends
+        int group; // which alternative: 0 for the ones that only skip text
+        long run; // the length of the delimiter run
+        int first; // byte length of the character before the run
+    }
+
+    // GFM's punctuation for *: Unicode punctuation and symbols except ~
+    bool punct_of(int c, bool gfm) { return is_punct(c) && !(gfm && c == '~'); }
+
+    bool punct_space(int c, bool gfm) { return c >= 0 && (punct_of(c, gfm) || is_space(c)); }
+
+    bool not_punct_space(int c, bool gfm) {
+        if (c < 0) return false;
+        if (gfm && c == '~') return true;
+        return !is_space(c) && !is_punct(c);
+    }
+
+    // the skip alternative that only applies at the start: `[^_*]*?AA[^_*]*?B[^_*]*?(?=AA)`
+    // with A and B the two delimiters (__ then * for *, ** then _ for _)
+    long skip_start(string t, char a, char b) {
+        long k = 0;
+        while (k < t.len && t[k] != '_' && t[k] != '*') k++;
+        if (!(at(t, k) == a && at(t, k + 1) == a)) return -1;
+        k += 2;
+        while (k < t.len && t[k] != '_' && t[k] != '*') k++;
+        if (at(t, k) != b) return -1;
+        k++;
+        while (k < t.len && t[k] != '_' && t[k] != '*') k++;
+        return at(t, k) == a && at(t, k + 1) == a ? k : -1;
+    }
+
+    // the next match of the closing pattern in t at or after p
+    Delim next_delim(string t, long p, char d) {
+        bool gfm = d == '*';
+        long k = p;
+        while (k < t.len) {
+            if (k == 0) {
+                long e = skip_start(t, d == '*' ? '_' : '*', d);
+                if (e > 0) return Delim{ .index = 0, .end = e, .group = 0 };
+            }
+            // a run of other characters, leaving the last one for the next try
+            long q = k;
+            while (q < t.len && t[q] != d) q++;
+            long keep = q - cp_before(t, q).n;
+            if (q > k && keep > k) return Delim{ .index = k, .end = keep, .group = 0 };
+            Cp c0 = cp_at(t, k);
+            long r = 0;
+            while (at(t, k + c0.n + r) == d) r++;
+            if (c0.c != d && r > 0) {
+                int a = cp_at(t, k + c0.n + r).c;
+                int g = 0;
+                if (punct_of(c0.c, gfm) && (a < 0 || is_space(a))) g = 1;
+                else if (not_punct_space(c0.c, gfm) && (a < 0 || punct_space(a, gfm))) g = 2;
+                else if (punct_space(c0.c, gfm) && not_punct_space(a, gfm)) g = 3;
+                else if (is_space(c0.c) && punct_of(a, gfm)) g = 4;
+                else if (punct_of(c0.c, gfm) && punct_of(a, gfm)) g = 5;
+                else if (gfm && not_punct_space(c0.c, gfm) && not_punct_space(a, gfm)) g = 6;
+                if (g > 0) return Delim{ .index = k, .end = k + c0.n + r, .group = g, .run = r, .first = c0.n };
+            }
+            k += c0.n > 0 ? c0.n : 1;
+        }
+        return Delim{ .index = -1 };
+    }
+
+    // emphasis at i, given the masked source and the character before i ("" if none);
+    // sets strong and returns the end, or -1
+    long emphasis_end(string s, long i, string masked, string prev, bool *strong) {
+        int d = at(s, i);
+        if (d != '*' && d != '_') return -1;
+        long run = 0;
+        while (at(s, i + run) == d) run++;
+        Cp next = cp_at(s, i + run);
+        if (next.c < 0 || is_space(next.c) || next.c == d) return -1;
+        bool next_punct = punct_of(next.c, true);
+        int pc = prev.len > 0 ? cp_at(prev, 0).c : -1;
+        // _ followed by a non-punctuation character can't open inside a word
+        if (d == '_' && !next_punct && pc >= 0 && is_alnum(pc)) return -1;
+        bool ok = !next_punct || pc < 0 || (pc != '*' && pc != '_' && (is_space(pc) || is_punct(pc)));
+        if (!ok) return -1;
+        long total = run;
+        long mid = 0;
+        string t = masked.slice(i + run, masked.len);
+        long p = 0;
+        while (true) {
+            Delim m = next_delim(t, p, (char)d);
+            if (m.index < 0) return -1;
+            p = m.end;
+            if (m.group == 0) continue;
+            long r = m.run;
+            if (m.group == 3 || m.group == 4) {
+                total += r;
+                continue;
+            }
+            if ((m.group == 5 || m.group == 6) && run % 3 != 0 && (run + r) % 3 == 0) {
+                mid += r;
+                continue;
+            }
+            total -= r;
+            if (total > 0) continue;
+            long close = r + total + mid < r ? r + total + mid : r;
+            long end = i + run + m.index + m.first + close;
+            *strong = (run < close ? run : close) % 2 == 0;
+            return end;
+        }
+        return -1;
+    }
+}

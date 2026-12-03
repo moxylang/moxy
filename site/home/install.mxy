@@ -1,0 +1,23 @@
+// Install: the commands the README documents, and an honest note about which
+// features the release has.
+#include "panel.mxy"
+
+namespace home {
+    string install(site::Config c) {
+        string gh = site::github();
+        string release = "# macOS and Linux: the release binary\ncurl -fsSL \(gh)/releases/latest/download/install.sh \\\n  | sh\n\n# Homebrew\nbrew tap moxylang/moxy https://github.com/moxylang/moxy\nbrew install moxy";
+        string source = "git clone --recursive \(gh).git\ncd moxy\nmake           # needs only cc and make\nmake test\nmake install   # or PREFIX=~/.local";
+        string first = "moxy run hello.mxy    # build and run\nmoxy hello.mxy        # print the C\nmoxy new app          # a project\ncd app && moxy test";
+        return "<section class=\"install\" id=\"install\" aria-labelledby=\"install-title\">\n"
+            "<div class=\"wrap\">\n"
+            "<h2 id=\"install-title\">Install</h2>\n"
+            "<div class=\"install-grid\">\n"
+            "\(panel(Panel{ .label = "Release \(c.version)", .lang = "sh", .code = release, .cls = "src" }))\n"
+            "\(panel(Panel{ .label = "From source (main)", .lang = "sh", .code = source, .cls = "src" }))\n"
+            "\(panel(Panel{ .label = "Then", .lang = "sh", .code = first, .cls = "src" }))\n"
+            "</div>\n"
+            "<p class=\"note\">Gates, generics, methods, interfaces, async functions, actors and <code>moxy fix</code> are all in \(c.version). Debian, Fedora and Arch packages are attached to each <a href=\"\(gh)/releases\">release</a>, and the <a href=\"/docs/overview.html#install\">README</a> also covers asdf and Windows.</p>\n"
+            "</div>\n"
+            "</section>";
+    }
+}

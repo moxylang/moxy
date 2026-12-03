@@ -1,0 +1,82 @@
+// The offline search index: one entry per page and per h2/h3, with the first
+// words of the section, written as JSON and fetched the first time the search
+// box is used.
+#include "std/jsonemit.mxy"
+#include "../util/text.mxy"
+
+namespace docs {
+    struct Entry {
+        string p; // the page
+        string h; // the heading
+        string u; // the URL
+        string x; // the first words
+    }
+
+    // an HTML fragment as plain text: code blocks dropped, tags as spaces, entities decoded
+    string plain(string html) {
+        string s = "";
+        long from = 0;
+        while (true) {
+            long a = md::find(html, "<pre", from);
+            if (a < 0) break;
+            long b = md::find(html, "</pre>", a);
+            if (b < 0) break;
+            s += html.slice(from, a) + " ";
+            from = b + 6;
+        }
+        s += html.slice(from, html.len);
+        s = util::strip_tags(s, " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
+        return md::trim(util::squeeze(s));
+    }
+
+    // a heading at the start of part: <h1 id="..">...</h1> (h2, h3); sets level, id, inner and the end
+    long heading_at(string part, int *level, string *id, string *inner) {
+        if (!(part.starts_with("<h1 id=\"") || part.starts_with("<h2 id=\"") || part.starts_with("<h3 id=\""))) return -1;
+        long q = 8;
+        while (q < part.len && part[q] != '"') q++;
+        if (q == 8 || md::at(part, q + 1) != '>') return -1;
+        string close = "</h" + string(part[2]) + ">";
+        long e = md::find(part, close, q + 2);
+        if (e < 0) return -1;
+        *level = part[2] - '0';
+        *id = part.slice(8, q);
+        *inner = part.slice(q + 2, e);
+        return e + close.len;
+    }
+
+    Entry[] entries(string page, string href, string html) {
+        // split before each <h1 id=", <h2 id=" and <h3 id="
+        long[] cuts = [0];
+        for (long i = 1; i < html.len; i++) {
+            if (html[i] == '<' && md::starts_at(html, i + 1, "h") && (html[i + 2] == '1' || html[i + 2] == '2' || html[i + 2] == '3') && md::starts_at(html, i + 3, " id=\"")) cuts.push(i);
+        }
+        cuts.push(html.len);
+        Entry[] out = [];
+        for k in 0..cuts.len - 1 {
+            string part = html.slice(cuts[k], cuts[k + 1]);
+            int level = 0;
+            string id = "";
+            string inner = "";
+            long e = heading_at(part, &level, &id, &inner);
+            if (e < 0) continue;
+            string rest = plain(part.slice(e, part.len));
+            string h = plain(inner);
+            // a page's own entry is its h1, under the page's title
+            Entry e1 = Entry{ .p = page, .h = h, .u = href + "#" + id, .x = util::clip(rest, 140, 140) };
+            if (level == 1) {
+                e1.h = page;
+                e1.u = href;
+            }
+            out.push(e1);
+        }
+        return out;
+    }
+
+    string json(Entry[] index) {
+        string[] items = [];
+        for e in index {
+            items.push("{\"p\":" + json_quote(e.p) + ",\"h\":" + json_quote(e.h) + ",\"u\":" + json_quote(e.u) + ",\"x\":" + json_quote(e.x) + "}");
+        }
+        return "[" + items.join(",") + "]";
+    }
+}
