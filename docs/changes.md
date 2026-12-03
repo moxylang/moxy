@@ -5,6 +5,12 @@
 ### Compiler
 
 - A struct definition that ends its line no longer takes a `?` or `[]` from the next line, which crashed the compiler (found by the fuzzer). `struct S { ... }? x` and `struct S { ... }[] xs` at top level now define `S`.
+- An enum with no variants, Moxy or C, is error E0650 instead of an empty C enum the C compiler rejects (found by the fuzz oracle).
+- A local declared twice in one block, or with a parameter's name in the function's outer block, is E0303 instead of a C redefinition. Declarations in different `#if` branches may share a name.
+
+### Tools
+
+- The fuzz oracle writes its cases under the real temporary path, so on macOS an invalid C error at a program line is classed `line` instead of `generated`.
 
 ## 0.4.0
 
