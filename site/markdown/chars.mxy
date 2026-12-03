@@ -1,0 +1,110 @@
+// Character classes the markdown rules are written in: UTF-8 decoding, and
+// what counts as whitespace, punctuation and alphanumeric. Whitespace is
+// JavaScript's \s; punctuation is \p{P} and \p{S}, by the Unicode blocks
+// that hold them (close enough for prose: no letter is ever counted as one).
+
+namespace md {
+    struct Cp {
+        int c; // the code point, or -1 past the end
+        int n; // its length in bytes
+    }
+
+    // the code point that starts at byte i
+    Cp cp_at(string s, long i) {
+        if (i < 0 || i >= s.len) return Cp{ .c = -1, .n = 0 };
+        int b = (int)(u8)s[i];
+        if (b < 0x80) return Cp{ .c = b, .n = 1 };
+        int n = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
+        if (i + n > s.len) return Cp{ .c = b, .n = 1 };
+        int c = n == 2 ? b & 0x1F : n == 3 ? b & 0x0F : b & 0x07;
+        for (int k = 1; k < n; k++) c = (c << 6) | ((int)(u8)s[i + k] & 0x3F);
+        return Cp{ .c = c, .n = n };
+    }
+
+    // the code point that ends just before byte i
+    Cp cp_before(string s, long i) {
+        if (i <= 0) return Cp{ .c = -1, .n = 0 };
+        long j = i - 1;
+        while (j > 0 && i - j < 4 && ((int)(u8)s[j] & 0xC0) == 0x80) j--;
+        return cp_at(s, j);
+    }
+
+    bool is_space(int c) {
+        if (c == ' ' || (c >= 9 && c <= 13)) return true;
+        return c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F
+            || c == 0x205F || c == 0x3000 || c == 0xFEFF;
+    }
+
+    bool is_punct(int c) {
+        if (c < 0) return false;
+        if (c < 0x80) return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126);
+        if (c >= 0xA1 && c <= 0xBF) return c != 0xAA && c != 0xAD && c != 0xB2 && c != 0xB3 && c != 0xB5 && c != 0xB9 && c != 0xBA && (c < 0xBC || c > 0xBE);
+        if (c == 0xD7 || c == 0xF7) return true;
+        if (c >= 0x2010 && c <= 0x2027) return true;
+        if (c >= 0x2030 && c <= 0x205E) return true;
+        if (c >= 0x20A0 && c <= 0x20CF) return true;
+        if (c >= 0x2190 && c <= 0x245F) return true;
+        if (c >= 0x2500 && c <= 0x2775) return true;
+        if (c >= 0x2794 && c <= 0x2BFF) return true;
+        if (c >= 0x3001 && c <= 0x3003) return true;
+        if (c >= 0x3008 && c <= 0x3011) return true;
+        if (c >= 0xFF01 && c <= 0xFF0F) return true;
+        if (c >= 0x1F000 && c <= 0x1FAFF) return true;
+        return false;
+    }
+
+    bool is_alnum(int c) {
+        if (c < 0) return false;
+        if (c < 0x80) return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        return !is_space(c) && !is_punct(c);
+    }
+
+    // [A-Za-z0-9_], the word characters of \w and \b
+    bool is_word(int c) { return c == '_' || (c >= 0 && c < 0x80 && is_alnum(c)); }
+
+    bool is_digit(int c) { return c >= '0' && c <= '9'; }
+
+    // the byte at i, or -1 past either end
+    int at(string s, long i) {
+        if (i < 0 || i >= s.len) return -1;
+        return (int)(u8)s[i];
+    }
+
+    // n spaces of indentation at i, at most `most`
+    long spaces(string s, long i, long most) {
+        long n = 0;
+        while (n < most && at(s, i + n) == ' ') n++;
+        return n;
+    }
+
+    // the end of the line that starts at i (the index of its \n, or s.len)
+    long eol(string s, long i) {
+        long e = i;
+        while (e < s.len && s[e] != '\n') e++;
+        return e;
+    }
+
+    // where t next occurs at or after i, or -1
+    long find(string s, string t, long i) {
+        for (long k = i; k + t.len <= s.len; k++) {
+            if (starts_at(s, k, t)) return k;
+        }
+        return -1;
+    }
+
+    // s[i..] starts with t
+    bool starts_at(string s, long i, string t) {
+        if (i < 0 || i + t.len > s.len) return false;
+        for (long k = 0; k < t.len; k++) {
+            if (s[i + k] != t[k]) return false;
+        }
+        return true;
+    }
+
+    bool blank(string s) {
+        for (long i = 0; i < s.len; i++) {
+            if (s[i] != ' ' && s[i] != '\t') return false;
+        }
+        return true;
+    }
+}

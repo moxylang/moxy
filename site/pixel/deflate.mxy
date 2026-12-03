@@ -1,0 +1,91 @@
+// Deflate (RFC 1951) with the fixed Huffman codes and a greedy longest-match
+// search: small and slow, which is fine for images a few hundred bytes big.
+
+namespace pixel {
+    struct Bits {
+        u8[] out;
+        u32 acc;
+        int n;
+    }
+
+    // `count` bits of v, least significant first
+    void bits(Bits *b, u32 v, int count) {
+        for (int i = 0; i < count; i++) {
+            b->acc |= ((v >> i) & 1) << b->n;
+            b->n++;
+            if (b->n == 8) {
+                b->out.push((u8)b->acc);
+                b->acc = 0;
+                b->n = 0;
+            }
+        }
+    }
+
+    // a Huffman code, most significant bit first
+    void code(Bits *b, u32 v, int count) {
+        for (int i = count - 1; i >= 0; i--) bits(b, (v >> i) & 1, 1);
+    }
+
+    void symbol(Bits *b, int s) {
+        if (s < 144) code(b, 0x30 + s, 8);
+        else if (s < 256) code(b, 0x190 + s - 144, 9);
+        else if (s < 280) code(b, s - 256, 7);
+        else code(b, 0xC0 + s - 280, 8);
+    }
+
+    void length(Bits *b, int len) {
+        int[] base = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+        int[] extra = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+        int i = 28;
+        while (base[i] > len) i--;
+        symbol(b, 257 + i);
+        bits(b, (u32)(len - base[i]), extra[i]);
+    }
+
+    void distance(Bits *b, int d) {
+        int i = 0;
+        int lo = 1;
+        // codes 0-3 are 1-4; after that each pair of codes doubles the span
+        while (true) {
+            int extra = i < 4 ? 0 : i / 2 - 1;
+            if (d < lo + (1 << extra)) {
+                code(b, (u32)i, 5);
+                bits(b, (u32)(d - lo), extra);
+                return;
+            }
+            lo += 1 << extra;
+            i++;
+        }
+    }
+
+    u8[] deflate(u8[] raw) {
+        Bits b = Bits{ .out = [], .acc = 0, .n = 0 };
+        bits(&b, 1, 1); // the last block
+        bits(&b, 1, 2); // fixed codes
+        long i = 0;
+        while (i < raw.len) {
+            long best = 0;
+            long dist = 0;
+            long from = i > 32768 ? i - 32768 : 0;
+            for (long j = from; j < i; j++) {
+                long n = 0;
+                while (n < 258 && i + n < raw.len && raw[j + n] == raw[i + n]) n++;
+                if (n > best) {
+                    best = n;
+                    dist = i - j;
+                }
+            }
+            if (best >= 3) {
+                length(&b, (int)best);
+                distance(&b, (int)dist);
+                i += best;
+            } else {
+                symbol(&b, raw[i]);
+                i++;
+            }
+        }
+        symbol(&b, 256);
+        if (b.n > 0) b.out.push((u8)b.acc);
+        return b.out;
+    }
+}

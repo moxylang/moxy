@@ -1,0 +1,61 @@
+// The tokens the lexers produce and the renderer reads. The shapes follow
+// marked's (the library this renderer replaced), because its output is the
+// one the site's pages were written against.
+
+namespace md {
+    enum InlineKind { Escape, Html, Link, Strong, Em, Codespan, Br, Del, Text }
+
+    struct Inline {
+        InlineKind kind;
+        string raw;
+        string text;
+        string href;
+        string title;
+        bool escaped; // text that is already HTML
+        Inline[] toks;
+    }
+
+    enum BlockKind { Space, Code, Heading, Hr, List, Paragraph, Text, Table }
+
+    struct Cell {
+        string text;
+        string align; // "", "left", "center" or "right"
+    }
+
+    struct Item {
+        string raw;
+        bool task;
+        bool checked;
+        bool loose;
+        string text;
+        Block[] toks;
+    }
+
+    struct Block {
+        BlockKind kind;
+        string raw;
+        string text;
+        string lang;
+        bool fenced; // code: fenced; text: already HTML
+        string box; // a paragraph that starts a loose task item: its checkbox
+        int depth;
+        Item[] items;
+        bool ordered;
+        long start;
+        bool loose;
+        Cell[] head;
+        Cell[][] rows;
+    }
+
+    // what marked keeps between tokens: whether paragraphs are allowed here,
+    // and whether inline HTML has opened a link or a <pre>/<code> element
+    struct Lexer {
+        bool top;
+        bool in_link;
+        bool in_raw;
+    }
+
+    Inline text_tok(string raw, string text) { return Inline{ .kind = InlineKind::Text, .raw = raw, .text = text }; }
+
+    Block block_of(BlockKind kind, string raw, string text) { return Block{ .kind = kind, .raw = raw, .text = text }; }
+}

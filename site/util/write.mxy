@@ -1,0 +1,10 @@
+// Writes a page under the output directory, creating folders as needed.
+#include "../config.mxy"
+
+namespace util {
+    void write(site::Config c, string path, string data) {
+        string file = path_join(c.out, path.starts_with("/") ? path.slice(1, path.len) : path);
+        fs::mkdir_all(path_parent(file)!).unwrap();
+        fs::write_text(file, data).unwrap();
+    }
+}

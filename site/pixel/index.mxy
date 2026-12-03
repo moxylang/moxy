@@ -1,0 +1,61 @@
+// The pixel wordmark (one PNG per theme) and the favicon, drawn from the
+// letters in font.mxy. Shown with image-rendering: pixelated, so a 27x9 image
+// scales up without blurring.
+#include "font.mxy"
+#include "png.mxy"
+
+namespace pixel {
+    int hexval(char c) { return c <= '9' ? c - '0' : (c | 32) - 'a' + 10; }
+
+    Rgba hex(string h) {
+        u8 v[3];
+        for i in 0..3 { v[i] = (u8)(hexval(h[1 + 2 * i]) * 16 + hexval(h[2 + 2 * i])); }
+        return Rgba{ .r = v[0], .g = v[1], .b = v[2], .a = 255 };
+    }
+
+    // "#" is colour 1, "@" colour 2, anything else `rest`
+    int[][] indices(string[] rows, int rest) {
+        int[][] out = [];
+        for r in rows {
+            int[] line = [];
+            for i in 0..r.len { line.push(r[i] == '#' ? 1 : r[i] == '@' ? 2 : rest); }
+            out.push(line);
+        }
+        return out;
+    }
+
+    string draw(string[] rows, string ink, string accent) {
+        return png(indices(rows, 0), [Rgba{ .r = 0, .g = 0, .b = 0, .a = 0 }, hex(ink), hex(accent)]);
+    }
+
+    // scales a bitmap by whole pixels and pads it to a square, for the favicon
+    string[] square(string[] rows, long size, long pad) {
+        long w = rows[0].len;
+        long tall = rows.len;
+        long k = (size - 2 * pad) / (w > tall ? w : tall);
+        long left = (size - w * k) / 2;
+        long top = (size - tall * k) / 2;
+        string[] out = [];
+        for y in 0..size {
+            string line = "";
+            for x in 0..size {
+                bool inside = y >= top && x >= left && (y - top) / k < tall && (x - left) / k < w;
+                line += inside ? string(rows[(y - top) / k][(x - left) / k]) : ".";
+            }
+            out.push(line);
+        }
+        return out;
+    }
+
+    string wordmark(bool light) {
+        return light ? draw(bitmap("moxy_"), "#1a1f2b", "#9a4d00") : draw(bitmap("moxy_"), "#e2e8f3", "#ffb14e");
+    }
+
+    // "m" and the cursor in amber on the dark ground, so it reads on any tab bar
+    string favicon() {
+        string[] cut = [];
+        for r in bitmap("m_") { cut.push(r.slice(0, 9)); }
+        Rgba clear = Rgba{ .r = 0, .g = 0, .b = 0, .a = 0 };
+        return png(indices(square(cut, 32, 3), 3), [clear, hex("#e2e8f3"), hex("#ffb14e"), hex("#0b0f18")]);
+    }
+}

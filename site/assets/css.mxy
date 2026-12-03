@@ -1,0 +1,39 @@
+// Comment and whitespace removal: the stylesheet is hand-written and small,
+// so this is all the minifying it needs.
+#include "../util/text.mxy"
+
+namespace assets {
+    string drop_comments(string css) {
+        string out = "";
+        long from = 0;
+        while (true) {
+            long a = md::find(css, "/*", from);
+            if (a < 0) break;
+            long b = md::find(css, "*/", a + 2);
+            if (b < 0) break;
+            out += css.slice(from, a);
+            from = b + 2;
+        }
+        return out + css.slice(from, css.len);
+    }
+
+    string minify(string css) {
+        string s = util::squeeze(drop_comments(css));
+        // no space around { } ; , >
+        string out = "";
+        long i = 0;
+        while (i < s.len) {
+            char c = s[i];
+            if (c == '{' || c == '}' || c == ';' || c == ',' || c == '>') {
+                if (out.ends_with(" ")) out = out.slice(0, out.len - 1);
+                out += string(c);
+                i++;
+                if (i < s.len && s[i] == ' ') i++;
+                continue;
+            }
+            out += string(c);
+            i++;
+        }
+        return md::trim(out.replace(";}", "}"));
+    }
+}

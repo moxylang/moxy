@@ -1,0 +1,98 @@
+// Highlighting a code block by its language: C and Moxy get the full
+// treatment, shell and config files only comments and strings, diffs their
+// C plus added and removed lines, everything else is escaped as it is.
+#include "highlight.mxy"
+
+namespace hl {
+    string c(string code) {
+        map[string, string] words = word_classes();
+        string out = "";
+        long last = 0;
+        long p = 0;
+        while (p < code.len) {
+            string cls = "";
+            long e = comment_end(code, p);
+            if (e >= 0) cls = "t-c";
+            if (cls == "") {
+                e = pre_end(code, p);
+                if (e >= 0) cls = "t-p";
+            }
+            if (cls == "") {
+                e = string_end(code, p);
+                if (e >= 0) cls = "t-s";
+            }
+            if (cls == "") {
+                e = number_end(code, p);
+                if (e >= 0) cls = "t-n";
+            }
+            if (cls == "") {
+                int ch = at(code, p);
+                if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_') {
+                    e = p + 1;
+                    while (md::is_word(at(code, e))) e++;
+                    cls = words.get_or(code.slice(p, e), "-");
+                }
+            }
+            if (cls == "") {
+                p++;
+                continue;
+            }
+            out += esc(code.slice(last, p));
+            string text = code.slice(p, e);
+            out += cls == "-" ? esc(text) : wrap(cls, text);
+            last = e;
+            p = e;
+        }
+        return out + esc(code.slice(last, code.len));
+    }
+
+    // shell and yaml: # comments and quoted strings
+    string plain(string code) {
+        string out = "";
+        long last = 0;
+        long p = 0;
+        while (p < code.len) {
+            int ch = at(code, p);
+            long e = -1;
+            string cls = "t-s";
+            if (ch == '#') {
+                e = md::eol(code, p);
+                cls = "t-c";
+            } else if (ch == '"') {
+                e = string_end(code, p);
+            } else if (ch == '\'') {
+                long q = p + 1;
+                while (q < code.len && code[q] != '\'' && code[q] != '\n') q++;
+                e = at(code, q) == '\'' ? q + 1 : -1;
+            }
+            if (e < 0) {
+                p++;
+                continue;
+            }
+            out += esc(code.slice(last, p)) + wrap(cls, code.slice(p, e));
+            last = e;
+            p = e;
+        }
+        return out + esc(code.slice(last, code.len));
+    }
+
+    // unified diffs: each line keeps the C highlighting, marked added or removed
+    string diff(string code) {
+        string[] out = [];
+        for line in code.split("\n") {
+            if (line.starts_with("+++") || line.starts_with("---") || line.starts_with("@@")) out.push(wrap("t-h", line));
+            else if (line.starts_with("+")) out.push("<span class=\"d-add\">+" + c(line.slice(1, line.len)) + "</span>");
+            else if (line.starts_with("-")) out.push("<span class=\"d-del\">-" + c(line.slice(1, line.len)) + "</span>");
+            else out.push(c(line));
+        }
+        return out.join("\n");
+    }
+
+    string highlight(string lang, string code) {
+        string l = lang.lower();
+        if (l == "diff") return diff(code);
+        if (["c", "mxy", "moxy", "h", "cpp"].contains(l)) return c(code);
+        if (["sh", "bash", "yaml", "yml", "make", "makefile", "cmake", "meson", "toml"].contains(l)) return plain(code);
+        return esc(code);
+    }
+}

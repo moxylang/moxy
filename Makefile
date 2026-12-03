@@ -56,7 +56,7 @@ GOOSE_OBJS  = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/obj/goose/%.o) $(YAML_SRC:$(GOOS
 HGOOSE_LIB  = $(BUILD)/host/libgoose.a
 HGOOSE_OBJS = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o) $(YAML_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o)
 
-.PHONY: all clean install uninstall test check-goose sanitize verify seed bench budget soak playground playground-test site windows fuzz
+.PHONY: all clean install uninstall test check-goose sanitize verify seed bench budget soak playground playground-test site site-check windows fuzz
 
 all: check-goose $(BIN)
 
@@ -225,9 +225,14 @@ playground-test: $(PG)/moxy.wasm
 	cd playground && bun test tests
 
 # the website (moxy.codes): site/dist, static files ready to serve from a directory.
-# The home page's C comes from build/moxy and the playground embeds the wasm build.
+# The generator is a MoxyScript; the home page's C comes from build/moxy, the
+# playground embeds the wasm build, and bun bundles the browser scripts.
 site: $(BIN) $(PG)/moxy.wasm
-	cd site && bun install --frozen-lockfile && REQUIRE_WASM=1 bun run build.ts
+	REQUIRE_WASM=1 MOXY=$(BIN) MOXY_WASM=$(PG)/moxy.wasm ./$(BIN) site/build.mxys
+
+# the links of site/dist: every internal link, fragment and asset
+site-check:
+	./$(BIN) site/check/links.mxys
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin

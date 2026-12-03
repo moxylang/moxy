@@ -1,0 +1,26 @@
+// std/base64: the RFC 4648 vectors both ways, every byte value round-trips, bad input is an error
+#include "std/base64.mxy"
+#include "std/sha256.mxy"
+
+void main() {
+    string[] plain = ["", "f", "fo", "foo", "foob", "fooba", "foobar"];
+    string[] coded = ["", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy"];
+    for i in 0..plain.len {
+        assert(base64_encode(plain[i]) == coded[i]);
+        assert(base64_decode(coded[i]).unwrap() == plain[i]);
+    }
+    u8[] all = [];
+    for (int b = 0; b < 256; b++) { all.push((u8)b); }
+    string e = base64_encode_bytes(all);
+    assert(e.len == 344);
+    string back = base64_decode(e).unwrap();
+    assert(back.len == 256);
+    for (int b = 0; b < 256; b++) { assert((int)(u8)back[b] == b); }
+    // the form a Content-Security-Policy hash takes
+    assert(base64_encode_bytes(sha256("abc")) == "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=");
+    assert(base64_decode("Zm9").is_err());
+    assert(base64_decode("Zm9v!A==").is_err());
+    assert(base64_decode("Z===").is_err());
+    assert(base64_decode("Zg=a").is_err());
+    print("ok");
+}

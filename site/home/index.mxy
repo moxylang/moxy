@@ -1,0 +1,25 @@
+// The home page: the pitch, then the evidence, in the order a C programmer
+// asks: what is it, what does it replace, can I adopt it, what does memory
+// cost, how fast is it, how do I get it.
+#include "../layout/index.mxy"
+#include "hero.mxy"
+#include "facts.mxy"
+#include "tour.mxy"
+#include "adopt.mxy"
+#include "memory.mxy"
+#include "speed.mxy"
+#include "install.mxy"
+
+namespace home {
+    void build(site::Config c, assets::Assets a) {
+        string main = [hero(c), fact_strip(c), tour(c), adopt(c), memory(c), speed(c), install(c)].join("\n");
+        util::write(c, "/index.html", layout::shell(c, a, layout::Shell{
+            .path = "/",
+            .title = "Giving C Super Powers",
+            .description = "Moxy is C11 with strings, lists, maps, match, Result, closures and automatic memory management. It compiles to readable C, one file at a time.",
+            .section = "home",
+            .body_class = "home",
+            .main = main,
+        }));
+    }
+}

@@ -1,0 +1,190 @@
+// Lists, item by item, with marked's rules for where an item ends, when a
+// list is loose and which items are tasks.
+#include "table.mxy"
+
+namespace md {
+    // a bullet (-, + or *) or an ordered marker (1. or 1)) at i; returns its end
+    long bullet_end(string s, long i) {
+        int c = at(s, i);
+        if (c == '-' || c == '+' || c == '*') return i + 1;
+        long k = i;
+        while (k - i < 9 && is_digit(at(s, k))) k++;
+        if (k == i) return -1;
+        if (at(s, k) == '.' || at(s, k) == ')') return k + 1;
+        return -1;
+    }
+
+    // a new item of any kind after at most `indent` spaces
+    bool bullet_line(string s, long i, long indent) {
+        long k = i + spaces(s, i, indent);
+        long b = bullet_end(s, k);
+        if (b < 0) return false;
+        int c = at(s, b);
+        return c == -1 || c == ' ' || c == '\t' || c == '\n';
+    }
+
+    // `^ {0,k}<(?:[a-z].*>|!--)`, case-insensitive
+    bool html_begins(string s, long i, long indent) {
+        long k = i + spaces(s, i, indent);
+        if (at(s, k) != '<') return false;
+        if (starts_at(s, k + 1, "!--")) return true;
+        int c = at(s, k + 1);
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) return false;
+        long e = eol(s, k);
+        return s.slice(k + 2, e).contains(">");
+    }
+
+    long first_nonspace(string s) {
+        for (long i = 0; i < s.len; i++) {
+            if (s[i] != ' ') return i;
+        }
+        return -1;
+    }
+
+    string tabs_to_spaces(string s) { return s.replace("\t", "    "); }
+
+    // `blocks` lexes an item's contents; it comes from block.mxy
+    long list_end(Lexer *lx, string s, long i, Block *out) {
+        long k0 = i + spaces(s, i, 3);
+        long b0 = bullet_end(s, k0);
+        if (b0 < 0) return -1;
+        // ^( {0,3}bull)([ \t][^\n]+?)?(?:\n|$)
+        int after = at(s, b0);
+        if (!(after == -1 || after == '\n' || ((after == ' ' || after == '\t') && eol(s, b0) > b0 + 1))) return -1;
+        string marker = s.slice(k0, b0);
+        bool ordered = marker.len > 1;
+        Block list = block_of(BlockKind::List, "", "");
+        list.ordered = ordered;
+        list.start = ordered ? marker.slice(0, marker.len - 1).to_int().unwrap() : 0;
+        char close = marker[marker.len - 1];
+        bool ends_blank = false;
+        long pos = i;
+        while (pos < s.len) {
+            // ^( {0,3}BULLET)((?:[\t ][^\n]*)?(?:\n|$)) with this list's kind of bullet
+            long k = pos + spaces(s, pos, 3);
+            long b = bullet_end(s, k);
+            if (b < 0) break;
+            if (ordered ? (b - k < 2 || s[b - 1] != close) : (b - k != 1 || s[k] != close)) break;
+            int c = at(s, b);
+            if (!(c == -1 || c == ' ' || c == '\t' || c == '\n')) break;
+            if (hr_end(s, pos, 3, true) >= 0) break;
+            long le = eol(s, b);
+            string cap1 = s.slice(pos, b);
+            string cap2 = s.slice(b, le);
+            long next = le < s.len ? le + 1 : le;
+            string raw = s.slice(pos, next);
+            pos = next;
+            // the first line, leading tabs as three spaces each
+            string line = cap2;
+            long t = 0;
+            while (t < line.len && line[t] == '\t') t++;
+            if (t > 0) line = "   ".repeat(t) + line.slice(t, line.len);
+            string next_line = s.slice(pos, eol(s, pos));
+            bool blank_line = trim(line).len == 0;
+            long indent = 0;
+            string contents = "";
+            if (blank_line) {
+                indent = cap1.len + 1;
+            } else {
+                indent = first_nonspace(cap2);
+                if (indent > 4) indent = 1;
+                contents = line.slice(indent, line.len);
+                indent += cap1.len;
+            }
+            bool early = false;
+            if (blank_line && blank(next_line)) {
+                raw += next_line + "\n";
+                pos = pos + next_line.len + 1 < s.len ? pos + next_line.len + 1 : s.len;
+                early = true;
+            }
+            if (!early) {
+                long cap = indent - 1 < 3 ? indent - 1 : 3;
+                while (pos < s.len) {
+                    long re = eol(s, pos);
+                    string raw_line = s.slice(pos, re);
+                    string flat = tabs_to_spaces(raw_line);
+                    if (fence_begins(s, pos, cap)) break;
+                    if (heading_begins(s, pos, cap)) break;
+                    if (html_begins(s, pos, cap)) break;
+                    if (bullet_line(s, pos, cap)) break;
+                    if (hr_end(s, pos, cap, false) >= 0) break;
+                    long fn = first_nonspace(flat);
+                    if (fn >= indent || trim(raw_line).len == 0) {
+                        contents += "\n" + flat.slice(indent < flat.len ? indent : flat.len, flat.len);
+                    } else {
+                        if (blank_line) break;
+                        if (first_nonspace(tabs_to_spaces(line)) >= 4) break;
+                        if (fence_begins(line, 0, cap)) break;
+                        if (heading_begins(line, 0, cap)) break;
+                        if (hr_end(line, 0, cap, false) >= 0) break;
+                        contents += "\n" + raw_line;
+                    }
+                    if (!blank_line && trim(raw_line).len == 0) blank_line = true;
+                    raw += raw_line + "\n";
+                    pos = re < s.len ? re + 1 : s.len;
+                    line = flat.slice(indent < flat.len ? indent : flat.len, flat.len);
+                }
+            }
+            if (!list.loose) {
+                if (ends_blank) list.loose = true;
+                else if (ends_with_blank_lines(raw)) ends_blank = true;
+            }
+            Item item = Item{ .raw = raw, .text = contents };
+            if (contents.len >= 4 && contents[0] == '[' && (contents[1] == ' ' || contents[1] == 'x' || contents[1] == 'X') && contents[2] == ']' && contents[3] == ' ') {
+                item.task = true;
+                item.checked = contents[1] != ' ';
+                long e = 3;
+                while (at(contents, e) == ' ') e++;
+                item.text = contents.slice(e, contents.len);
+            }
+            list.items.push(item);
+            list.raw += raw;
+        }
+        if (list.items.len == 0) return -1;
+        long last = list.items.len - 1;
+        list.items[last].raw = trim_end(list.items[last].raw);
+        list.items[last].text = trim_end(list.items[last].text);
+        list.raw = trim_end(list.raw);
+        for j in 0..list.items.len {
+            lx->top = false;
+            list.items[j].toks = blocks(lx, list.items[j].text);
+            if (!list.loose) {
+                for tk in list.items[j].toks {
+                    if (tk.kind == BlockKind::Space && two_newlines(tk.raw)) list.loose = true;
+                }
+            }
+        }
+        if (list.loose) {
+            for j in 0..list.items.len {
+                list.items[j].loose = true;
+            }
+        }
+        *out = list;
+        return i + list.raw.len < s.len ? i + list.raw.len : s.len;
+    }
+
+    // /\n[ \t]*\n[ \t]*$/
+    bool ends_with_blank_lines(string raw) {
+        long e = raw.len;
+        while (e > 0 && (raw[e - 1] == ' ' || raw[e - 1] == '\t')) e--;
+        if (e == 0 || raw[e - 1] != '\n') return false;
+        e--;
+        while (e > 0 && (raw[e - 1] == ' ' || raw[e - 1] == '\t')) e--;
+        return e > 0 && raw[e - 1] == '\n';
+    }
+
+    // /\n.*\n/: two newlines with no other line break between
+    bool two_newlines(string raw) {
+        long first = -1;
+        for (long i = 0; i < raw.len; i++) {
+            char c = raw[i];
+            if (c == '\n') {
+                if (first >= 0) return true;
+                first = i;
+            } else if (c == '\r') {
+                first = -1;
+            }
+        }
+        return false;
+    }
+}

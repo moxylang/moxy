@@ -1,0 +1,26 @@
+#!/usr/bin/env moxy
+// Builds the static site into dist/ (or the directory given):
+//   moxy site/build.mxys [outdir]
+// Needs the compiler (build/moxy, or $MOXY) for the C shown on the home page,
+// the playground's wasm build (build/playground/moxy.wasm, or $MOXY_WASM), and
+// bun, which bundles the browser scripts.
+#include "std/fmt.mxy"
+#include "util/size.mxy"
+#include "assets/index.mxy"
+#include "home/index.mxy"
+#include "docs/index.mxy"
+#include "playground/index.mxy"
+#include "notfound/index.mxy"
+
+site::Config c = site::config(args[0], args.len > 1 ? args[1] : "");
+if (fs::exists(c.out)) fs::remove_all(c.out).unwrap();
+
+assets::Assets a = assets::build(c);
+home::build(c, a);
+long pages = docs::build(c, a);
+bool wasm = playground::build(c, a);
+notfound::build(c, a);
+util::write(c, "robots.txt", "User-agent: *\nAllow: /\n");
+
+print("built \(pages + 3) pages into \(util::relative(c.out)): \(fmt_fixed((double)util::size(c.out) / 1024.0, 1)) KiB" + (wasm ? "" : " (no playground compiler)"));
+if (!wasm && has_env("REQUIRE_WASM")) return 1;

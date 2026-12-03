@@ -1,0 +1,54 @@
+// What you stop writing: the README's table of C busywork and its Moxy
+// replacement, beside four compiled examples.
+#include "emit.mxy"
+#include "panel.mxy"
+
+namespace home {
+    string tour(site::Config c) {
+        string[][] swaps = [
+            ["string s = \"hi \" + name;", "<code>malloc</code>, <code>strcpy</code>, <code>strcat</code>, and remembering to <code>free</code>"],
+            ["print(x, y, list)", "<code>printf</code> with the right format codes"],
+            ["int[] xs = [1, 2, 3]; xs.push(4);", "a struct with <code>data</code>/<code>len</code>/<code>cap</code> and <code>realloc</code>"],
+            ["map[string, int] m = {\"a\": 1};", "a hash table library"],
+            ["enum Shape { Circle(double r) } + match", "a tag enum, a union, and a <code>switch</code>"],
+            ["Result<int> parse(string s)", "out-parameters and error codes"],
+            ["(int x) => x + k", "a function plus a context struct"],
+            ["async / Future<T> / await", "callbacks, event loops, pthread boilerplate"],
+            ["actor Cache { ... }", "a mutex around every shared field"],
+            ["defer fclose(f);", "<code>goto cleanup</code>"],
+        ];
+        string[][] tabs = [["words", "Strings and maps"], ["errors", "Errors"], ["closures", "Closures"], ["gates", "Gates"]];
+        string[] rows = [];
+        for s in swaps { rows.push("<tr><td><code>\(hl::esc(s[0]))</code></td><td>\(s[1])</td></tr>"); }
+        string buttons = "";
+        string[] panels = [];
+        for i in 0..tabs.len {
+            Sample s = emit(c, tabs[i][0]);
+            string title = tabs[i][1];
+            buttons += "<button role=\"tab\" type=\"button\" id=\"tab-\(s.name)\" aria-controls=\"ex-\(s.name)\" aria-selected=\"" + (i == 0 ? "true" : "false") + "\">\(title)</button>";
+            panels.push("<div class=\"example\" id=\"ex-\(s.name)\" role=\"tabpanel\" aria-labelledby=\"tab-\(s.name)\">\n<h3 class=\"example-title\">\(title)</h3>\n"
+                + panel(Panel{ .label = "\(s.name).mxy", .lang = "mxy", .code = s.source, .cls = "src" }) + "\n"
+                + panel(Panel{ .label = cmd("moxy emit \(s.name).mxy"), .meta = "excerpt", .lang = "c", .code = s.c, .out = true, .cls = "gen" }) + "\n</div>");
+        }
+        return "<section class=\"tour\" aria-labelledby=\"tour-title\">\n"
+            "<div class=\"wrap\">\n"
+            "<h2 id=\"tour-title\">What you stop writing</h2>\n"
+            "<div class=\"tour-grid\">\n"
+            "<table class=\"swaps\">\n"
+            "<thead><tr><th scope=\"col\">You write</th><th scope=\"col\">Instead of</th></tr></thead>\n"
+            "<tbody>\n"
+            "\(rows.join("\n"))\n"
+            "</tbody>\n"
+            "</table>\n"
+            "<div class=\"tabs\" data-tabs>\n"
+            "<div role=\"tablist\" aria-label=\"Examples\">\n"
+            "\(buttons)\n"
+            "</div>\n"
+            "\(panels.join("\n"))\n"
+            "</div>\n"
+            "</div>\n"
+            "<p class=\"more\">Every feature, with the C each one becomes: the <a href=\"/docs/book/reference.html\">language reference</a>. Learning from zero: the <a href=\"/docs/tutorial/start.html\">tutorial</a>.</p>\n"
+            "</div>\n"
+            "</section>";
+    }
+}

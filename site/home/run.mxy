@@ -1,0 +1,24 @@
+// Running the compiler for the home page: what it prints, or the build stops.
+#include "std/process.mxy"
+#include "../config.mxy"
+
+namespace home {
+    process::Output run(site::Config c, string[] argv, string dir) {
+        process::Output o = process::Command::new(c.moxy).args(argv).cwd(dir).output().unwrap();
+        if (!o.status.success()) panic("moxy \(argv.join(" ")) failed:\n\(o.err)");
+        return o;
+    }
+
+    // JavaScript's Number() on a field: a decimal number, 0 for blank, NaN otherwise
+    double number(string s) {
+        string t = s.trim();
+        if (t.len == 0) return 0;
+        int dots = 0;
+        for i in 0..t.len {
+            if (t[i] == '.') dots++;
+            else if (t[i] < '0' || t[i] > '9') return NAN;
+        }
+        if (dots > 1 || t == ".") return NAN;
+        return strtod(t, null);
+    }
+}

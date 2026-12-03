@@ -1,0 +1,114 @@
+// Renders the repository's markdown: the docs under /docs/, plus the
+// benchmarks and changelog pages, which get their own sections of the site.
+#include "../markdown/index.mxy"
+#include "../bench/chart.mxy"
+#include "landing.mxy"
+#include "links.mxy"
+#include "search.mxy"
+
+namespace docs {
+    // the first paragraph's text, cut to 160 characters
+    string describe(string title, string html) {
+        long a = md::find(html, "<p>", 0);
+        if (a < 0) return title;
+        long b = md::find(html, "</p>", a + 3);
+        if (b < 0) return title;
+        string first = md::trim(util::squeeze(util::strip_tags(html.slice(a + 3, b), "")));
+        return util::clip(first, 160, 157);
+    }
+
+    NavItem item(string p, string src, map[string, string] titles) {
+        return NavItem{ .label = titles[p], .href = url(out_path(p)), .current = p == src };
+    }
+
+    NavGroup[] nav_for(Group[] all, string[] known, string src, map[string, string] titles) {
+        NavGroup[] out = [];
+        for g in all {
+            NavItem[] items = [];
+            for p in g.pages {
+                if (known.contains(p)) items.push(item(p, src, titles));
+            }
+            out.push(NavGroup{ .title = g.title, .items = items });
+        }
+        return out;
+    }
+
+    string section_of(string src) {
+        if (src == "docs/benchmarks.md") return "benchmarks";
+        if (src == "docs/changes.md") return "changelog";
+        return "docs";
+    }
+
+    // writes every page; returns how many
+    long build(site::Config c, assets::Assets a) {
+        string[] sources = collect(c.root);
+        map[string, string] label = labels();
+        map[string, md::Rendered] rendered = {};
+        map[string, string] titles = {};
+        for src in sources {
+            string text = fs::read_text(path_join(c.root, src)).unwrap();
+            md::Rendered r = md::Rendered{ .html = "", .headings = [], .title = "" };
+            if (src.ends_with(".ebnf")) {
+                r.html = "<h1 id=\"grammar\">Grammar</h1>\n<pre><code class=\"lang-ebnf\">" + hl::c(text) + "</code></pre>\n";
+                r.title = "Grammar";
+            } else {
+                r = md::render(text, (string href) => link(c, sources, src, href));
+            }
+            rendered[src] = r;
+            titles[src] = label.get_or(src, r.title.len > 0 ? r.title : src);
+        }
+
+        Group[] all = groups();
+        string[] extra = [];
+        for s in sources {
+            bool listed = false;
+            for g in all {
+                if (g.pages.contains(s)) listed = true;
+            }
+            if (!listed) extra.push(s);
+        }
+        if (extra.len > 0) all.push(Group{ .title = "More", .pages = extra });
+        string[] order = [];
+        for g in all {
+            for p in g.pages {
+                if (sources.contains(p)) order.push(p);
+            }
+        }
+        map[string, string] own = moved();
+
+        Entry[] index = [];
+        for src in sources {
+            md::Rendered r = rendered[src];
+            string href = url(out_path(src));
+            bool moved_out = own.has(src);
+            long at = order.index_of(src);
+            string title = titles[src];
+            for e in entries(title, href, r.html) { index.push(e); }
+            string body = r.html;
+            if (src == "docs/benchmarks.md") body = body.replace("<h2 id=\"results\">", bench::chart(c) + "\n<h2 id=\"results\">");
+            DocPage page = DocPage{
+                .body = body,
+                .nav = nav_for(all, sources, src, titles),
+                .headings = r.headings,
+                .edit = site::gh_blob() + src,
+                .sidebar = !moved_out,
+            };
+            if (!moved_out && at > 0) page.prev = item(order[at - 1], "", titles);
+            if (!moved_out && at >= 0 && at < order.len - 1) page.next = item(order[at + 1], "", titles);
+            util::write(c, out_path(src), layout::shell(c, a, layout::Shell{
+                .path = href,
+                .title = title,
+                .description = describe(title, r.html),
+                .section = section_of(src),
+                .scripts = moved_out ? [] : [a.search],
+                .main = doc_page(page),
+            }));
+        }
+
+        util::write(c, "docs/index.html", landing(c, a, nav_for(all, sources, "", titles), all, titles));
+        util::write(c, "docs/search.json", json(index));
+        // the grammar as a plain file too, for links that point at it
+        util::write(c, "docs/grammar.ebnf", fs::read_text(path_join(c.root, "docs/grammar.ebnf")).unwrap());
+        return sources.len + 1;
+    }
+}

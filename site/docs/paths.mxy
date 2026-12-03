@@ -1,0 +1,45 @@
+// Which markdown files become pages, and where each one is served.
+#include "../config.mxy"
+#include "nav.mxy"
+
+namespace docs {
+    void walk(string root, string dir, string[] *found) {
+        string[] names = [];
+        for e in fs::read_dir(path_join(root, dir)).unwrap() { names.push(e.name); }
+        names.sort();
+        for name in names {
+            string rel = dir + "/" + name;
+            if (fs::is_dir(path_join(root, rel))) walk(root, rel, found);
+            else if (name.ends_with(".md") || name.ends_with(".ebnf")) (*found).push(rel);
+        }
+    }
+
+    // repo-relative path of every source page
+    string[] collect(string root) {
+        string[] found = [];
+        for p in ["README.md", "CONTRIBUTING.md", "ROADMAP.md"] {
+            if (fs::exists(path_join(root, p))) found.push(p);
+        }
+        walk(root, "docs", &found);
+        return found;
+    }
+
+    // the file a source page is written to, relative to the site root
+    string out_path(string src) {
+        map[string, string] m = moved();
+        if (m.has(src)) return m[src];
+        if (src == "README.md") return "docs/overview.html";
+        if (src == "CONTRIBUTING.md" || src == "ROADMAP.md") return "docs/" + src.slice(0, src.len - 3).lower() + ".html";
+        if (src.ends_with("/README.md")) return src.slice(0, src.len - 9) + "index.html";
+        if (src.ends_with(".md")) return src.slice(0, src.len - 3) + ".html";
+        if (src.ends_with(".ebnf")) return src.slice(0, src.len - 5) + ".html";
+        return src;
+    }
+
+    // the URL for a file path: directory indexes drop "index.html"
+    string url(string out) {
+        if (out == "index.html") return "/";
+        if (out.ends_with("/index.html")) return "/" + out.slice(0, out.len - 10);
+        return "/" + out;
+    }
+}

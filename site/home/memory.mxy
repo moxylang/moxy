@@ -1,0 +1,39 @@
+// The memory model in one paragraph, what it doesn't check, and the
+// compiler's own account of what it removed from a real function.
+#include "emit.mxy"
+#include "panel.mxy"
+
+namespace home {
+    // ownership decisions for reverse(), the function shown
+    string explain(site::Config c) {
+        string err = run(c, ["emit", "--explain-ownership", "owned.mxy"], path_join(c.here, "home/samples")).err;
+        string[] kept = [];
+        for l in err.split("\n") {
+            string[] f = l.split(":");
+            if (f.len > 1 && number(f[1]) <= 16 && md::trim(l).len > 0) kept.push(l);
+        }
+        return kept.join("\n");
+    }
+
+    string memory(site::Config c) {
+        Sample s = emit(c, "owned");
+        string src = panel(Panel{ .label = "owned.mxy", .lang = "mxy", .code = s.source, .cls = "src" });
+        string why = panel(Panel{ .label = cmd("moxy emit --explain-ownership owned.mxy"), .lang = "text", .code = explain(c), .out = true });
+        return "<section class=\"memory\" aria-labelledby=\"memory-title\">\n"
+            "<div class=\"wrap\">\n"
+            "<h2 id=\"memory-title\">No <code>malloc</code>, no <code>free</code>, and what that costs</h2>\n"
+            "<div class=\"memory-grid\">\n"
+            "<div class=\"memory-text\">\n"
+            "<p>Strings, lists, maps, closures and <code>ref struct</code> objects are reference counted and freed when the last reference goes. Lists, maps and strings are values with copy-on-write; <code>ref struct</code> objects are shared, and <code>weak</code> fields break cycles (the compiler warns about types that can form one, and <code>--cycles</code> adds a collector). The compiler removes counting it can prove unneeded: a last use moves instead of retaining, arguments are lent to callees that don't write them, and a uniquely held object is reused in place. A <code>gate { }</code> block puts everything made inside it in one arena, freed in a single step at the closing brace, and copies out whatever leaves. Counts stay plain until a value crosses threads, then become atomic.</p>\n"
+            "<p>What isn't checked: raw C pointers aren't tracked, so a pointer must not outlive what it points at. <code>goto</code> skips cleanup (the compiler warns). Unions can't hold managed values. Memory that C code owns and frees stays manual. A value that escapes a gate in a way the compiler missed is caught only in debug builds and under <code>moxy test --gate-stress</code>; release builds don't check. And a program that uses a gate anywhere pays a run-time check on stores, 10 to 18% on allocation-heavy benchmarks.</p>\n"
+            "<p><a href=\"/docs/book/memory.html\">Memory management</a>, with the exact rules and a comparison with Swift, Rust and Go.</p>\n"
+            "</div>\n"
+            "<div class=\"memory-exhibit\">\n"
+            "\(src)\n"
+            "\(why)\n"
+            "</div>\n"
+            "</div>\n"
+            "</div>\n"
+            "</section>";
+    }
+}

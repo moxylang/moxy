@@ -1,0 +1,41 @@
+// How the production Caddy block maps a URL path to a file in dist/: the file
+// itself, its index.html, or the path with .html added. The local server and
+// the link checker both answer from this, so they agree with each other and
+// with production.
+#include "std/fs.mxy"
+#include "std/path.mxy"
+#include "../config.mxy"
+#include "../util/url.mxy"
+
+namespace check {
+    // the URL path's file under root, or "" when there is none (or it leaves root)
+    string find(string root, string url) {
+        string rel = util::normalize(util::decode(url));
+        if (rel == ".." || rel.starts_with("../")) return "";
+        string p = rel == "." ? root : path_join(root, rel);
+        for c in [p, path_join(p, "index.html"), p + ".html"] {
+            if (fs::is_file(c)) return c;
+        }
+        return "";
+    }
+
+    // a directory asked for without its slash, which Caddy's file_server redirects
+    bool needs_slash(string root, string url) {
+        if (url.ends_with("/")) return false;
+        string rel = util::normalize(util::decode(url));
+        if (rel == ".." || rel.starts_with("../")) return false;
+        return fs::is_dir(rel == "." ? root : path_join(root, rel));
+    }
+
+    string content_type(string file) {
+        string ext = path_extension(file) ?? "";
+        if (ext == "html") return "text/html; charset=utf-8";
+        if (ext == "css") return "text/css; charset=utf-8";
+        if (ext == "js") return "text/javascript; charset=utf-8";
+        if (ext == "json") return "application/json; charset=utf-8";
+        if (ext == "png") return "image/png";
+        if (ext == "wasm") return "application/wasm";
+        if (ext == "txt") return "text/plain; charset=utf-8";
+        return "application/octet-stream";
+    }
+}

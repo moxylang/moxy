@@ -1,0 +1,223 @@
+// Tokens to HTML, as marked renders them, with the site's own headings
+// (an id and an anchor), code blocks (highlighted) and links (rewritten).
+#include "block.mxy"
+#include "inline.mxy"
+#include "code.mxy"
+
+namespace md {
+    struct Heading {
+        int depth;
+        string text;
+        string id;
+    }
+
+    // what one render collects on the way: headings and their ids
+    struct Page {
+        Heading[] headings;
+        map[string, int] seen;
+        fn(string) -> string resolve;
+    }
+
+    // a heading's id: lowercase, tags and punctuation dropped, spaces to dashes
+    string slug(string text) {
+        string t = text.lower();
+        string no_tags = "";
+        long i = 0;
+        while (i < t.len) {
+            if (t[i] == '<') {
+                long e = i + 1;
+                while (e < t.len && t[e] != '>') e++;
+                if (e < t.len) {
+                    i = e + 1;
+                    continue;
+                }
+            }
+            no_tags += string(t[i]);
+            i++;
+        }
+        string kept = "";
+        i = 0;
+        while (i < no_tags.len) {
+            Cp c = cp_at(no_tags, i);
+            if (c.c == ' ' || c.c == '_' || c.c == '-' || (is_alnum(c.c) && !is_space(c.c))) kept += no_tags.slice(i, i + c.n);
+            i += c.n;
+        }
+        return trim(kept).replace(" ", "-");
+    }
+
+    // [text](href) -> text, and no `, * or _
+    string strip_marks(string s) {
+        string t = s.replace("`", "").replace("*", "").replace("_", "");
+        string out = "";
+        long i = 0;
+        while (i < t.len) {
+            if (t[i] == '[') {
+                long c = i + 1;
+                while (c < t.len && t[c] != ']') c++;
+                if (at(t, c) == ']' && at(t, c + 1) == '(') {
+                    long e = c + 2;
+                    while (e < t.len && t[e] != ')') e++;
+                    if (e < t.len) {
+                        out += t.slice(i + 1, c);
+                        i = e + 1;
+                        continue;
+                    }
+                }
+            }
+            out += string(t[i]);
+            i++;
+        }
+        return out;
+    }
+
+    bool external(string href) {
+        long k = 0;
+        int c = at(href, 0);
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) return false;
+        k = 1;
+        while (k < href.len) {
+            int d = at(href, k);
+            if (d == ':') return true;
+            if (!((d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || is_digit(d) || d == '+' || d == '.' || d == '-')) return false;
+            k++;
+        }
+        return false;
+    }
+
+    string inline_html(Page *pg, Inline[] toks) {
+        string out = "";
+        for t in toks {
+            match t.kind {
+                Escape => { out += escape(t.text, false); }
+                Html => { out += t.text; }
+                Link => {
+                    string to = pg->resolve(t.href);
+                    string title = t.title.len > 0 ? " title=\"" + t.title.replace("\"", "&quot;") + "\"" : "";
+                    out += "<a href=\"" + to + "\"" + title + (external(to) ? " rel=\"noopener\"" : "") + ">" + inline_html(pg, t.toks) + "</a>";
+                }
+                Strong => { out += "<strong>" + inline_html(pg, t.toks) + "</strong>"; }
+                Em => { out += "<em>" + inline_html(pg, t.toks) + "</em>"; }
+                Codespan => { out += "<code>" + escape(t.text, true) + "</code>"; }
+                Br => { out += "<br>"; }
+                Del => { out += "<del>" + inline_html(pg, t.toks) + "</del>"; }
+                Text => { out += t.escaped ? t.text : escape(t.text, false); }
+            }
+        }
+        return out;
+    }
+
+    // a heading's plain text: each token's text (or raw source), marks stripped
+    string heading_text(Inline[] toks) {
+        string s = "";
+        for t in toks { s += t.kind == InlineKind::Br ? t.raw : t.text; }
+        return strip_marks(s);
+    }
+
+    string heading_html(Lexer *lx, Page *pg, Block b) {
+        Inline[] toks = inlines(lx, b.text);
+        string inner = inline_html(pg, toks);
+        string text = heading_text(toks);
+        string id = slug(text);
+        int n = pg->seen.get_or(id, 0);
+        pg->seen[id] = n + 1;
+        if (n > 0) id = "\(id)-\(n)";
+        pg->headings.push(Heading{ .depth = b.depth, .text = text, .id = id });
+        return "<h\(b.depth) id=\"\(id)\"><a class=\"anchor\" href=\"#\(id)\">\(inner)</a></h\(b.depth)>\n";
+    }
+
+    string code_html(Block b) {
+        // the first word of the info string
+        string l = b.lang;
+        long e = 0;
+        while (e < l.len && !is_space(cp_at(l, e).c)) e += cp_at(l, e).n;
+        l = l.slice(0, e);
+        string cls = l.len > 0 ? " class=\"lang-" + l + "\"" : "";
+        return "<pre><code" + cls + ">" + hl::highlight(l, b.text) + "</code></pre>\n";
+    }
+
+    string table_html(Lexer *lx, Page *pg, Block b) {
+        string head = "";
+        for c in b.head { head += cell_html(lx, pg, c, "th"); }
+        string body = "";
+        for row in b.rows {
+            string cells = "";
+            for c in row { cells += cell_html(lx, pg, c, "td"); }
+            body += "<tr>\n" + cells + "</tr>\n";
+        }
+        if (body.len > 0) body = "<tbody>" + body + "</tbody>";
+        return "<table>\n<thead>\n<tr>\n" + head + "</tr>\n</thead>\n" + body + "</table>\n";
+    }
+
+    string cell_html(Lexer *lx, Page *pg, Cell c, string tag) {
+        string open = c.align.len > 0 ? "<\(tag) align=\"\(c.align)\">" : "<\(tag)>";
+        return open + inline_html(pg, inlines(lx, c.text)) + "</\(tag)>\n";
+    }
+
+    string checkbox(bool checked) { return "<input " + (checked ? "checked=\"\" " : "") + "disabled=\"\" type=\"checkbox\">"; }
+
+    string item_html(Lexer *lx, Page *pg, Item it) {
+        string body = "";
+        if (it.task) {
+            string box = checkbox(it.checked);
+            if (!it.loose) {
+                body += box + " ";
+            } else if (it.toks.len > 0 && it.toks[0].kind == BlockKind::Paragraph) {
+                it.toks[0].box = box;
+            } else {
+                Block t = block_of(BlockKind::Text, box + " ", box + " ");
+                t.fenced = true; // already HTML
+                it.toks.insert(0, t);
+            }
+        }
+        return "<li>" + body + blocks_html(lx, pg, it.toks, it.loose) + "</li>\n";
+    }
+
+    string list_html(Lexer *lx, Page *pg, Block b) {
+        string body = "";
+        for it in b.items { body += item_html(lx, pg, it); }
+        string tag = b.ordered ? "ol" : "ul";
+        string start = b.ordered && b.start != 1 ? " start=\"\(b.start)\"" : "";
+        return "<\(tag)\(start)>\n" + body + "</\(tag)>\n";
+    }
+
+    // a block text token's HTML: its inline tokens, or itself when it is already HTML
+    string text_html(Lexer *lx, Page *pg, Block b) {
+        if (b.fenced) return b.text;
+        return inline_html(pg, inlines(lx, b.text));
+    }
+
+    string blocks_html(Lexer *lx, Page *pg, Block[] toks, bool top) {
+        string out = "";
+        long i = 0;
+        while (i < toks.len) {
+            Block b = toks[i];
+            match b.kind {
+                Space => {}
+                Hr => { out += "<hr>\n"; }
+                Heading => { out += heading_html(lx, pg, b); }
+                Code => { out += code_html(b); }
+                Table => { out += table_html(lx, pg, b); }
+                List => { out += list_html(lx, pg, b); }
+                Paragraph => {
+                    Inline[] its = inlines(lx, b.text);
+                    // marked puts a loose task's checkbox into the first text token, if there is one
+                    if (b.box.len > 0 && its.len > 0 && its[0].kind == InlineKind::Text) {
+                        its[0].text = b.box + " " + escape(its[0].text, false);
+                        its[0].escaped = true;
+                    }
+                    out += "<p>" + inline_html(pg, its) + "</p>\n";
+                }
+                Text => {
+                    string body = text_html(lx, pg, b);
+                    while (i + 1 < toks.len && toks[i + 1].kind == BlockKind::Text) {
+                        i++;
+                        body += "\n" + text_html(lx, pg, toks[i]);
+                    }
+                    out += top ? "<p>" + body + "</p>\n" : body;
+                }
+            }
+            i++;
+        }
+        return out;
+    }
+}

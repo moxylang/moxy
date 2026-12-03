@@ -1,0 +1,33 @@
+// The first screen: what Moxy is in two sentences, and a real compile of a
+// real program, source beside the C the compiler wrote for it.
+#include "emit.mxy"
+#include "panel.mxy"
+
+namespace home {
+    string hero(site::Config c) {
+        Sample s = emit(c, "shapes");
+        string src = panel(Panel{ .label = "\(s.name).mxy", .meta = "\(count(s.source)) lines", .lang = "mxy", .code = s.source, .cls = "src" });
+        string gen = panel(Panel{ .label = cmd("moxy emit \(s.name).mxy"), .meta = "excerpt of \(fmt_thousands(s.total, ",")) lines", .lang = "c", .code = s.c, .out = true, .cls = "gen" });
+        return "<section class=\"hero\" aria-labelledby=\"hero-title\">\n"
+            "<div class=\"wrap\">\n"
+            "<div class=\"hero-text\">\n"
+            "<p class=\"label\">C11 superset <span aria-hidden=\"true\">/</span> compiles to C <span aria-hidden=\"true\">/</span> MIT</p>\n"
+            "<h1 id=\"hero-title\">Giving C Super&nbsp;Powers.</h1>\n"
+            "<div class=\"hero-side\">\n"
+            "<p class=\"lede\">Moxy is C with strings, lists, maps, <code>match</code>, <code>Result</code>, closures and automatic memory management added. It compiles to readable C11, and ordinary C compiles unchanged in a <code>.mxy</code> file, so a project can move over one file at a time.</p>\n"
+            "<p class=\"actions\"><a class=\"btn primary\" href=\"#install\">Install Moxy</a><a class=\"btn\" href=\"/playground/\">Compile in the browser</a></p>\n"
+            "</div>\n"
+            "</div>\n"
+            "<div class=\"exhibit\">\n"
+            "<div class=\"pair\">\n"
+            "<div class=\"pair-side\">\n"
+            "\(src)\n"
+            "<p class=\"exhibit-note\">The C excerpt was written by the compiler when this site was built, and cut only by leaving things out: \(s.left). The runtime is embedded, so the file builds with any C11 compiler and needs no Moxy install.</p>\n"
+            "</div>\n"
+            "\(gen)\n"
+            "</div>\n"
+            "</div>\n"
+            "</div>\n"
+            "</section>";
+    }
+}

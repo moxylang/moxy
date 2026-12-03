@@ -1,0 +1,43 @@
+// URL paths: %XX escapes, and "." and ".." resolved the way posix.normalize
+// resolves them.
+#include "../markdown/chars.mxy"
+
+namespace util {
+    // posix.normalize for a relative path: "." and ".." resolved, a trailing / kept
+    string normalize(string p) {
+        string[] out = [];
+        for part in p.split("/") {
+            if (part == "" || part == ".") continue;
+            if (part == ".." && out.len > 0 && out[out.len - 1] != "..") out.pop();
+            else out.push(part);
+        }
+        string s = out.join("/");
+        if (s.len == 0) s = ".";
+        if (p.ends_with("/") && s != ".") s += "/";
+        return s;
+    }
+
+    // %XX escapes decoded
+    string decode(string s) {
+        if (!s.contains("%")) return s;
+        string out = "";
+        long i = 0;
+        while (i < s.len) {
+            if (s[i] == '%' && i + 2 < s.len) {
+                int a = md::at(s, i + 1);
+                int b = md::at(s, i + 2);
+                bool ha = md::is_digit(a) || (a | 32) >= 'a' && (a | 32) <= 'f';
+                bool hb = md::is_digit(b) || (b | 32) >= 'a' && (b | 32) <= 'f';
+                if (ha && hb) {
+                    int v = (md::is_digit(a) ? a - '0' : (a | 32) - 'a' + 10) * 16 + (md::is_digit(b) ? b - '0' : (b | 32) - 'a' + 10);
+                    out += string((char)v);
+                    i += 3;
+                    continue;
+                }
+            }
+            out += string(s[i]);
+            i++;
+        }
+        return out;
+    }
+}

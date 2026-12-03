@@ -1,0 +1,27 @@
+// A code panel: a head naming the file or the command that produced it, and
+// the code. `out` marks text a tool wrote (scanlines or printer bands).
+#include "../markdown/code.mxy"
+#include "../util/html.mxy"
+
+namespace home {
+    struct Panel {
+        string label; // the head, already HTML
+        string meta; // right side of the head
+        string lang;
+        string code;
+        bool out;
+        string foot;
+        string cls;
+    }
+
+    string panel(Panel p) {
+        string cls = (p.out ? " out" : "") + (p.cls.len > 0 ? " " + p.cls : "");
+        string meta = p.meta.len > 0 ? "<span class=\"label\">\(p.meta)</span>" : "";
+        string foot = p.foot.len > 0 ? "<p class=\"panel-foot\">\(p.foot)</p>" : "";
+        return "<figure class=\"panel\(cls)\">\n<figcaption class=\"panel-head\"><span class=\"label path\">\(p.label)</span>\(meta)</figcaption>\n<pre tabindex=\"0\"><code class=\"lang-\(p.lang)\">\(hl::highlight(p.lang, p.code))</code></pre>\n\(foot)</figure>";
+    }
+
+    string cmd(string s) { return "<b>$</b> " + util::esc(s); }
+
+    long count(string s) { return s.split("\n").len; }
+}

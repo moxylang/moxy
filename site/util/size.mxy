@@ -1,0 +1,28 @@
+// The total size of a directory, and a path relative to the working directory.
+#include "../config.mxy"
+
+namespace util {
+    long long size(string dir) {
+        long long n = 0;
+        for e in fs::walk_all(dir).unwrap() {
+            if (e.kind == fs::FileKind::File) n += fs::metadata(e.path).unwrap().size;
+        }
+        return n;
+    }
+
+    // `to` relative to the working directory, "." for the directory itself
+    string relative(string to) {
+        string[] from = fs::current_dir().unwrap().split("/");
+        string[] parts = to.split("/");
+        long common = 0;
+        while (common < from.len && common < parts.len && from[common] == parts[common]) common++;
+        string[] out = [];
+        for (long i = common; i < from.len; i++) {
+            if (from[i].len > 0) out.push("..");
+        }
+        for (long i = common; i < parts.len; i++) {
+            if (parts[i].len > 0) out.push(parts[i]);
+        }
+        return out.len > 0 ? out.join("/") : ".";
+    }
+}

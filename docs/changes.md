@@ -18,6 +18,11 @@
 - `MOXY_TEST_LOGS=dir` keeps each failed test's stdout and stderr as files. The matrix (`scripts/matrix.sh`) sets it, raises the limit to 180 seconds in sanitizer cells, and CI uploads its logs when a job fails or is cancelled, the Windows job's included.
 - Soak runs (`make soak`) judge memory by the footprint on macOS instead of resident memory, which also counts pages malloc has freed and marked reusable: an std/http server holding a steady 8 MB showed resident memory climbing about 5 MB an hour to a ceiling, and failed. Resident memory is still recorded (`rss` beside the new `mem` column) and printed. On Linux both are VmRSS.
 - The bench runner, budget check and soak runner are MoxyScripts: `moxy bench/run.mxys`, `moxy bench/budget.mxys` and `moxy bench/soak.mxys` (also `make bench`, `make budget`, `make soak`) replace `bun bench/*.ts`, with the same flags, tables, `results.json`, `baseline.json`, `budget.json` and soak CSV columns. On macOS the soak and the budget read memory, threads and descriptors from the kernel directly (`proc_pid_rusage`, `proc_pidinfo`) instead of running `ps` and `lsof`, and a soak keeps each workload's output in `build/soak/<name>.log`. `bench/soak/sample.sh`, for Linux machines without Bun, is gone: nothing needs Bun. "C emitted for hello world" now counts bytes; the old count was UTF-16 code units, 2 fewer for the one em dash in a runtime comment. The fuzz oracle and reducer are `moxy tools/fuzz/oracle.mxys` and `moxy tools/fuzz/reduce.mxys`; the oracle's `--jobs` cases run as async calls on one thread.
+- The moxy.codes generator is a MoxyScript (`site/build.mxys`, run by `make site`) with its own markdown renderer, which follows the rules of marked, its old dependency, closely enough that the docs render byte for byte as before. The local server and the link checker (`make site-check`) are scripts too. bun is still used to bundle the browser scripts, and the site no longer has npm dependencies.
+
+### Standard library
+
+- `std/sha256.mxy` (`sha256`, `sha256_hex`, `sha256_bytes`, `sha256_raw`) and `std/base64.mxy` (`base64_encode`, `base64_encode_bytes`, `base64_decode`).
 
 ## 0.4.0
 
