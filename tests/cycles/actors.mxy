@@ -3,12 +3,13 @@
 // shared from the start (any thread may send to it), so it is never collected
 #include "std/cycles.mxy"
 
+// drops run on whichever worker collects, so the count is atomic
 int freed = 0;
 
 ref struct Node { int id; Node? next; }
 
 impl Drop for Node {
-    void drop() { freed++; }
+    void drop() { __atomic_fetch_add(&freed, 1, __ATOMIC_RELAXED); }
 }
 
 actor Maker {
@@ -32,5 +33,5 @@ void main() {
     Maker m = Maker{};
     for i in 0..4 { m.churn(1000); }
     await m.collect();
-    print(await m.count(), freed);
+    print(await m.count(), __atomic_load_n(&freed, __ATOMIC_ACQUIRE));
 }
