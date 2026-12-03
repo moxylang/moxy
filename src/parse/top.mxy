@@ -40,6 +40,11 @@ Node *parse_decl_group(int top) {
     if (top && decor_wrap_ahead()) sp.base = decor_wrap(&sp, &wrap);
     else if (!parse_specifiers(&sp)) fail(loc, "expected a declaration");
     Node *group = mk(N_DECLS, loc);
+    /* struct S { ... }? x and struct S { ... }[] xs define S too */
+    TypeRef *inner = sp.base;
+    while ((inner->kind == TR_OPT || inner->kind == TR_LIST || inner->kind == TR_SLICE) && inner->inner)
+        inner = inner->inner;
+    if (inner != sp.base && inner->kind == TR_TAG && inner->def) vec_push(group->list, inner->def);
     if (sp.base->kind == TR_TAG && sp.base->def) {
         vec_push(group->list, sp.base->def);
         /* a definition ending its line needs no ';' */

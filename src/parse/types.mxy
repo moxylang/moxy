@@ -243,7 +243,8 @@ int parse_specifiers(Specs *out) {
     else tr = name_ref(builtin_name(sign, shorts, longs, base), loc);
     tr->quals |= quals;
     while (quals_of(peek()->kind)) tr->quals |= quals_of(next()->kind);
-    tr = list_suffix(tr);
+    /* a definition that ended its line takes no `?` or `[]` from the next one */
+    if (!(tr->kind == TR_TAG && tr->def && peek()->bol)) tr = list_suffix(tr);
     out->storage |= weak;
     out->base = tr;
     return 1;

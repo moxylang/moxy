@@ -1,0 +1,6 @@
+// a struct definition that ends its line takes no `?` from the next line
+// (found by the fuzzer: the compiler used to crash here)
+struct Node { int v; }
+? last = null;
+
+void main() {}

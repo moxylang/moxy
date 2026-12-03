@@ -1,0 +1,10 @@
+// a struct defined in the declaration that makes an optional or a list of it
+struct Point { int x; int y; } ? origin = null;
+struct Cell { int v; } [] cells;
+
+void main() {
+    origin = Point{ .x = 1, .y = 2 };
+    cells.push(Cell{ .v = 3 });
+    Point p = origin ?? Point{ .x = 0, .y = 0 };
+    print(p.x + p.y + cells[0].v);
+}

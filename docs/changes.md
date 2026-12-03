@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+### Compiler
+
+- A struct definition that ends its line no longer takes a `?` or `[]` from the next line, which crashed the compiler (found by the fuzzer). `struct S { ... }? x` and `struct S { ... }[] xs` at top level now define `S`.
+
 ## 0.4.0
 
 ### Upgrading from 0.3

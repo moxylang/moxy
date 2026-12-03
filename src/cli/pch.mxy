@@ -56,7 +56,7 @@ static void pch_trim(const char *root) {
 static int pch_clang(const Cmd *base, const char *dir) {
     char *probe = xfmt("%s/probe%d.c", dir, (int)getpid());
     if (file_write(probe, "#ifndef __clang__\n#error not clang\n#endif\ntypedef int moxy_probe;\n") != 0) return 0;
-    Cmd c = { { 0 }, { 0 } };
+    Cmd c = {{0}, {0}};
     cmd_copy(base, &c);
     vec_push(c.argv, "-fsyntax-only");
     vec_push(c.argv, probe);
@@ -85,7 +85,7 @@ char *pch_header(const Cmd *base, const char *prefix, size_t n) {
     }
     if (pch_write_once(hdr, xstrndup(prefix, n)) != 0) return NULL;
     char *tmp = xfmt("%s.%d", pch, (int)getpid());
-    Cmd c = { { 0 }, { 0 } };
+    Cmd c = {{0}, {0}};
     cmd_copy(base, &c);
     vec_push(c.argv, "-x");
     vec_push(c.argv, "c-header");
