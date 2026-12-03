@@ -29,6 +29,7 @@ jobs:
         run: |
           ./build/moxy test std
           sh tests/blocks/run.sh
+          sh tests/timeout/run.sh
 
       - name: Diagnostics (every code has a test and a docs entry)
         run: sh tests/diag/run.sh
@@ -121,6 +122,12 @@ jobs:
       - name: Matrix
         run: MOXY=./build/moxy.exe sh scripts/matrix.sh -j 2 --cc gcc --opt O2 --san none --out matrix
 
+      - uses: actions/upload-artifact@v4
+        if: failure() || cancelled()
+        with:
+          name: matrix-windows
+          path: matrix
+
   # --target through zig cc: musl programs run on this host, Windows ones are
   # only built (there is nothing to run them on)
   cross:
@@ -173,8 +180,9 @@ jobs:
       - name: Matrix
         run: sh scripts/matrix.sh -j 2 --cc ${{ matrix.cc }} --san ${{ matrix.san }} --out matrix
 
+      # cancelled too: a job past its time limit still leaves its logs
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: matrix-${{ matrix.os }}-${{ matrix.cc }}-${{ matrix.san }}
           path: matrix
@@ -196,8 +204,9 @@ jobs:
       - name: Matrix
         run: sh scripts/matrix.sh -j 2 --cc appleclang --san ${{ matrix.san }} --out matrix
 
+      # cancelled too: a job past its time limit still leaves its logs
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: matrix-macos-${{ matrix.san }}
           path: matrix
@@ -220,8 +229,9 @@ jobs:
       - name: Matrix
         run: sh scripts/matrix.sh -j 2 --cc zig --san none,undefined --out matrix
 
+      # cancelled too: a job past its time limit still leaves its logs
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: matrix-zig
           path: matrix

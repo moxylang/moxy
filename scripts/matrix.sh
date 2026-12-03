@@ -17,7 +17,10 @@
 # --cc takes names (appleclang, clang, gcc, zig) or name=command, comma separated or
 # repeated; --opt O0,O2; --san none,address,undefined,thread; --suite
 # tests,std,examples; -j cells at once (default 4). Logs and summary.md go to --out
-# (default a temporary directory, printed at the end). A compiler that can't build
+# (default a temporary directory, printed at the end): per cell, the run's log
+# (tests.log, std.log), each failed test's output under logs/, and each example's
+# output under examples/. A test that runs past MOXY_TEST_TIMEOUT seconds (default
+# 60, 180 in sanitizer cells) fails as timed out. A compiler that can't build
 # and run a sanitized hello world gets "n/a" in that column rather than a failure.
 set -u
 moxy=$(cd "$(dirname "${MOXY:-./build/moxy}")" && pwd)/$(basename "${MOXY:-./build/moxy}")
@@ -52,7 +55,11 @@ if [ "${1:-}" = "--cell" ]; then
   # runtime/fault.h reports it as a panic)
   case $cmd in *zig\ cc*) sflags="$sflags -fno-sanitize=null" ;; esac
   export CC="$cmd" CFLAGS="-$opt -g -DMXY_DEBUG=1 $sflags" LDFLAGS="$sflags"
-  export MOXY_CACHE="$dir/cache" TMPDIR="$dir/tmp"
+  # each failed test's own stdout and stderr, kept as logs/<test>.out and .err
+  export MOXY_CACHE="$dir/cache" TMPDIR="$dir/tmp" MOXY_TEST_LOGS="$dir/logs"
+  # the flags above sanitize the tests without moxy test --sanitize, which would
+  # raise the time limit itself
+  [ "$san" = none ] || export MOXY_TEST_TIMEOUT="${MOXY_TEST_TIMEOUT:-180}"
   # leak detection where LeakSanitizer exists (not Apple clang's ASan)
   leaks=1
   [ "$(uname)" = Darwin ] && [ "$name" = appleclang ] && leaks=0
