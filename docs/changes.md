@@ -44,6 +44,9 @@
 - Building moxy needs libyaml's header from goose (`-Ilibs/goose/libs/libyaml/include`, added to the Makefile).
 
 - In a project with dependencies, `moxy test`, and `moxy build`, `moxy run` and scripts on a single file, include the dependencies' C `sources` and include paths, as the project build does. They used only the project's own, so a test that included a dependency with C sources (such as Moxy UI's `ui.mxy`) failed to link, and a single file that included one failed to find it.
+- A dependency's `cflags` and `ldflags` apply to the projects that depend on it, with relative `-I`, `-L` and `-F` paths and library files rebased onto the dependency's directory. A project used to repeat them, with paths into the dependency written by hand.
+- `prepare` under `build:` is a shell command run in the project's directory, with `MOXY` set to the running compiler, before the project or a project that depends on it builds, tests or builds a single file. It builds native libraries a package links, such as Moxy UI's Rust and scene archives, so `moxy add moxyui` followed by `moxy build` works with nothing built by hand. A failing `prepare` stops the build.
+- `moxy check` on a file in a project sees the project's `src/`, its include directories and its dependencies, as the build does. It found only files next to the one checked.
 - The fuzz oracle writes its cases under the real temporary path, so on macOS an invalid C error at a program line is classed `line` instead of `generated`.
 - `--gate-stress` is listed in `moxy --help` and the README, and works for `moxy test` in a project as well as on files.
 

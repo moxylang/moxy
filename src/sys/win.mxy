@@ -153,6 +153,12 @@ int sys_shell(const char *cmd) {
     return status;
 }
 
+int sys_shell_in(const char *dir, const char *cmd) {
+    return sys_shell(xfmt("cd /d %s && %s", sys_quote(dir), cmd));
+}
+
+int sys_setenv(const char *name, const char *value) { return _putenv_s(name, value); }
+
 char *sys_quote(const char *s) {
     Buf b = {0};
     buf_putc(&b, '"');

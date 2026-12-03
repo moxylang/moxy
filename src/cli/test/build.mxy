@@ -77,7 +77,10 @@ Outcome test_build(Build *b, char **why) {
     int threads = 0, ntests = 0;
     char *cflags = NULL, *ldflags = NULL;
     CcOpts cc = {0};
-    project_flags_for(b->dir, &cflags, &ldflags, &cc.includes, &cc.sources);
+    if (project_flags_for(b->dir, &cflags, &ldflags, &cc.includes, &cc.sources) < 0) {
+        *why = xstrdup("build.prepare failed");
+        return T_FAIL;
+    }
     StrList sources = cc.sources; /* the project's extra C sources, before the program's own */
     char *emit_manifest = NULL, *key = NULL, *names = NULL;
     int fresh = 0;

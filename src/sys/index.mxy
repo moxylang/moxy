@@ -31,6 +31,12 @@ int sys_spawnp(char **argv, char **env, const char *err_path);
 /* runs a command line through the platform shell; returns its exit status */
 int sys_shell(const char *cmd);
 
+/* sys_shell with `dir` as the working directory, which this process keeps */
+int sys_shell_in(const char *dir, const char *cmd);
+
+/* sets an environment variable for this process and the commands it runs */
+int sys_setenv(const char *name, const char *value);
+
 /* quotes one argument for sys_shell */
 char *sys_quote(const char *s);
 

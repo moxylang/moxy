@@ -9,6 +9,7 @@
 
 int project_flags_for(const char *dir, char **cflags, char **ldflags, StrList *includes, StrList *sources);
 const char *project_target_for(const char *dir);
+void project_paths_for(const char *dir);
 
 typedef struct {
     int release;
@@ -77,7 +78,7 @@ static int prepare_binary(const FileArgs *a, const char *out, const char *cpath,
     load_add_include_dir(dir);
     // before compiling: a project's dependencies are include paths too
     char *cflags = NULL, *ldflags = NULL;
-    project_flags_for(dir, &cflags, &ldflags, &cc->includes, &cc->sources);
+    if (project_flags_for(dir, &cflags, &ldflags, &cc->includes, &cc->sources) < 0) return 1;
     CompileOpts co = {a->lines, 0, cpath, 0, cycles_for(dir), 0, 0, 0};
     int threads = 0, has_main = 0;
     char *c = compile_to_c(a->file, &co, &threads, &has_main);
@@ -182,6 +183,7 @@ int cmd_check(int argc, char **argv) {
     int failed = 0;
     for (int i = 0; i < files.len; i++) {
         load_add_include_dir(path_dir(files.items[i]));
+        project_paths_for(path_dir(files.items[i]));
         if (check_file(files.items[i], mode)) failed++;
     }
     if (failed) fprintf(stderr, "%d file%s with errors\n", failed, failed == 1 ? "" : "s");

@@ -265,6 +265,7 @@ build:
   target: "x86_64-linux-musl" # optional; cross-compile (see the reference)
   cflags: "-Wall"
   ldflags: "-lsqlite3"
+  prepare: "make native"      # optional; run in this directory before a build
   includes:
     - "src"
   sources:
@@ -291,7 +292,7 @@ dependencies:
 | `moxy clean [--cache] [--dry-run]` | remove `build/`; `--cache` also empties `~/.cache/moxy`; `--dry-run` shows what would go and its size |
 | `moxy install [--prefix dir]`, `moxy task <name>` | housekeeping |
 
-A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). `moxy test`, and `moxy build` and `moxy run` on a single file in the project, compile and link the dependencies' C `sources` and include paths as the project build does; `cflags` and `ldflags` come from the project's own `moxy.yaml`, never a dependency's, so a project repeats what its dependencies need to link. Libraries build to `build/<mode>/lib<name>.a`, along with a C header (`<name>.h`) so plain C programs can call them too.
+A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). A dependency's C `sources`, include paths, `cflags` and `ldflags` go into the projects that depend on it, with relative paths in them (`-Lbuild/lib`, `-Igen`, `vendor/libz.a`) taken from the dependency's directory, so a project doesn't repeat what its dependencies need to link. `prepare` is a shell command for native libraries those flags name, such as a Rust or C archive: before a project builds, each dependency's `prepare` runs in the dependency's directory, then the project's own, with `MOXY` set to the running compiler. It runs on every build, test run and single-file build (once per command), so it should finish quickly when there is nothing to do, as `make` does. `moxy test`, and `moxy build` and `moxy run` on a single file in the project, use all of this as the project build does, and `moxy check` sees the dependencies' `.mxy` files. Libraries build to `build/<mode>/lib<name>.a`, along with a C header (`<name>.h`) so plain C programs can call them too.
 
 **Package index.** [github.com/moxylang/packages](https://github.com/moxylang/packages) is a git repository of YAML entries (`packages/<name>.yaml`), each pointing at a package's own repository and the exact commit of each version's tag; browse it at [packages.moxy.codes](https://packages.moxy.codes). Publishing is a pull request that `moxy publish` prepares: see [docs/guide/packages.md](docs/guide/packages.md). Set another index with `MOXY_INDEX` or `index:` under `build:` in `moxy.yaml`.
 
