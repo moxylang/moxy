@@ -67,7 +67,7 @@ static int prepare_binary(const FileArgs *a, const char *out, const char *cpath,
     stage_time(NULL);
     char *dir = path_dir(a->file);
     load_add_include_dir(dir);
-    CompileOpts co = {a->lines, 0, cpath, 0, cycles_for(dir), 0};
+    CompileOpts co = {a->lines, 0, cpath, 0, cycles_for(dir), 0, 0};
     int threads = 0, has_main = 0;
     char *c = compile_to_c(a->file, &co, &threads, &has_main);
     if (!c) return 1;
@@ -103,7 +103,7 @@ int cmd_emit(int argc, char **argv) {
         return 1;
     }
     load_add_include_dir(path_dir(a.file));
-    CompileOpts co = {a.lines, 0, a.output ? a.output : "moxy.c", a.explain, cycles_for(path_dir(a.file)), 0};
+    CompileOpts co = {a.lines, 0, a.output ? a.output : "moxy.c", a.explain, cycles_for(path_dir(a.file)), 0, 0};
     char *c = compile_to_c(a.file, &co, NULL, NULL);
     if (!c) return 1;
     if (a.explain & 1) fputs(own_report(), stderr);
@@ -116,11 +116,14 @@ int cmd_emit(int argc, char **argv) {
 int cmd_run_file(int argc, char **argv) {
     FileArgs a;
     if (parse_args(argc, argv, &a, 1) != 0) {
-        fprintf(stderr, "usage: moxy run [--release] [--sanitize] [--cycles] [--target triple] <file.mxy> [args...]\n");
+        fprintf(stderr, "usage: moxy run [--release] [--sanitize] [--cycles] [--target triple] <file.mxy|file.mxys> [args...]\n");
         return 1;
     }
     file_target(&a);
     if (a.target && target_check_runnable(a.target)) return 1;
+    int forced = !is_source(a.file) && script_shebang(a.file);
+    if (!a.target && (is_script(a.file) || forced))
+        return script_run(a.file, a.release, a.sanitize, forced, argc - a.rest, argv + a.rest);
     char *tmp = sys_temp_dir();
     if (!tmp) {
         fprintf(stderr, "moxy: cannot create a temporary directory\n");
@@ -163,7 +166,7 @@ int cmd_check(int argc, char **argv) {
     int mode = 0;
     for (int i = 0; i < argc; i++) {
         if (strcmp(argv[i], "--types") == 0) mode = LINT_TYPES;
-        else if (str_ends(argv[i], ".mxy")) vec_push(files, argv[i]);
+        else if (is_source(argv[i])) vec_push(files, argv[i]);
         else collect_mxy(argv[i], &files);
     }
     if (!argc) collect_mxy(".", &files);

@@ -131,6 +131,7 @@ test: all
 	sh tests/fmt/run.sh
 	sh tests/incremental/run.sh
 	sh tests/cache/run.sh
+	sh tests/script/run.sh
 	sh tests/packages/run.sh $(BIN)
 	MOXY=./$(BIN) sh tests/diag/run.sh
 	MOXY=./$(BIN) sh tests/cwarn/run.sh

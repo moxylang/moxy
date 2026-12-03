@@ -1,0 +1,5 @@
+print("starting")
+
+int main() {
+    return 0;
+}

@@ -1,0 +1,40 @@
+#include "cli/index.mxy"
+#include "cli/cache/index.mxy"
+
+/* MoxyScript: `moxy file.mxys args`, `moxy run file.mxys args`, or the file itself
+   through its #! line. The script compiles to a program kept in the per-user cache
+   under scripts/<key>, where the key covers the script's text, the compiler, the build
+   flags and the environment the C compiler reads, and the entry's `inputs` manifest
+   records the content hash of every file the build read (the script, the .mxy files it
+   includes, and the C headers they include with quotes). A run whose entry is still
+   fresh starts the program at once; otherwise it is built again, with tcc when one is
+   installed (cli/tcc.mxy), and the cache keeps the MOXY_SCRIPT_KEEP (default 32) most
+   recently used entries within MOXY_SCRIPT_CACHE_MB (default 64) megabytes. */
+
+typedef struct {
+    const char *file; /* as given: the program's args[0] */
+    char *dir;        /* the script's real directory: includes and moxy.yaml are found from here */
+    int release;
+    int sanitize;
+    int force;        /* a script without the .mxys extension (run through its #! line) */
+    char *cflags;
+    char *ldflags;
+    StrList includes;
+    StrList sources;
+    char *key;
+    char *entry;    /* the cache entry, or a temporary directory when there is no cache */
+    char *bin;      /* the program in it */
+    char *manifest; /* its inputs */
+} Script;
+
+/* key.mxy */
+char *script_key(const Script *s);
+void script_inputs(StrList *out);
+int script_alive(const char *entry);
+
+/* build.mxy */
+int script_build(Script *s);
+
+#include "key.mxy"
+#include "build.mxy"
+#include "run.mxy"

@@ -41,9 +41,12 @@ int cache_evict(const char *dir, int keep, long long max_bytes, int (*alive)(con
 long long cache_limit(const char *env, long long fallback);
 void cache_prune(const char *dir, const StrList *keep);
 
-/* the default caps; MOXY_PCH_KEEP and MOXY_TEST_CACHE_MB override them */
+/* the default caps; MOXY_PCH_KEEP, MOXY_TEST_CACHE_MB, MOXY_SCRIPT_KEEP and
+   MOXY_SCRIPT_CACHE_MB override them */
 #define CACHE_PCH_KEEP 8
 #define CACHE_TESTS_MB 256
+#define CACHE_SCRIPTS_KEEP 32
+#define CACHE_SCRIPTS_MB 64
 
 /* step.mxy */
 int cc_cached(const CcOpts *base, const char *manifest, int *ran);

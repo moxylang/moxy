@@ -6,7 +6,8 @@
      a NULL template)
    - every code has an entry in docs/errors.md (### Ennnn, the message, at least two
      code blocks); the entry's first ```c block, compiled, reports the code, and its
-     second ```c block compiles without errors and without the code
+     second ```c block compiles without errors and without the code (```mxys blocks
+     are compiled as scripts)
    - every code is expected by a test: an .err or .warn file under tests/, or a
      shell test there for what those can't express (lint, code generation, files)
 
@@ -354,7 +355,9 @@ static void check_entry(const Registry *reg, const char *code, const char *body,
         const char *nl = memchr(line, '\n', (size_t)(end - line));
         if (!nl) nl = end;
         if (strncmp(line, "```", 3) == 0 && line + 3 < nl) {
-            int is_c = nl - line == 4 && line[3] == 'c';
+            /* ```mxys: a script's example, compiled as one */
+            int script = nl - line == 7 && strncmp(line + 3, "mxys", 4) == 0;
+            int is_c = (nl - line == 4 && line[3] == 'c') || script;
             const char *start = nl + 1;
             const char *close = start;
             while (close < end && strncmp(close, "```", 3) != 0) {
@@ -363,7 +366,8 @@ static void check_entry(const Registry *reg, const char *code, const char *body,
             }
             fences++;
             if (is_c && cblocks < 2) {
-                char *out = compile_block(code, start, (size_t)(close - start), cblocks ? "fixed.mxy" : "example.mxy");
+                const char *name = cblocks ? (script ? "fixed.mxys" : "fixed.mxy") : (script ? "example.mxys" : "example.mxy");
+                char *out = compile_block(code, start, (size_t)(close - start), name);
                 if (!out) {
                     problem("cannot write a docs example to compile", code);
                 } else if (cblocks == 0 && !strstr(out, tag)) {

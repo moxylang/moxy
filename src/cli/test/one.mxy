@@ -13,7 +13,7 @@ static int run_capture(const char *bin, const char *out_path, const char *err_pa
 
 /* a test with a .err file must fail to compile with each listed message */
 static int expect_failure(const char *path, const char *errfile, const char *log, char **why) {
-    CompileOpts co = {0, 0, "x.c", 0, 0, 0};
+    CompileOpts co = {0, 0, "x.c", 0, 0, 0, 0};
     char *c = compile_captured(path, &co, NULL, NULL, log);
     char *got = file_read(log);
     char *want = file_read(errfile);
@@ -161,7 +161,7 @@ int run_tests(StrList *paths, StrList *sources, int sanitize, int release, const
     if (!paths->len && !sources->len) test_walk(".", 0, &files);
     test_parts(&files);
     if (!files.len) {
-        printf("no tests found (put them in tests/, name them *.test.mxy, or add test blocks)\n");
+        printf("no tests found (put them in tests/, name them *.test.mxy or *.test.mxys, or add test blocks)\n");
         return 0;
     }
     double start = sys_now_ms();

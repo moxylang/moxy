@@ -14,10 +14,10 @@ char *lf_only(char *s) {
     return s;
 }
 
-/* x.mxy -> x.out */
+/* x.mxy -> x.out, and x.mxys -> x.out */
 char *test_sibling(const char *path, const char *ext) {
-    size_t n = strlen(path);
-    return xfmt("%.*s%s", (int)(n - 4), path, ext);
+    size_t n = strlen(path) - (is_script(path) ? 5 : 4);
+    return xfmt("%.*s%s", (int)n, path, ext);
 }
 
 /* each line of `want` must appear somewhere in `got`; returns the first missing one */

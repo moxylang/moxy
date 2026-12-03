@@ -1,0 +1,63 @@
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+#include "load/index.mxy"
+
+/* everything but the sources' text that decides what program a script becomes */
+char *script_key(const Script *s) {
+    Buf extra = {0};
+    for (int i = 0; i < s->includes.len; i++) buf_fmt(&extra, "-I%s\n", s->includes.items[i]);
+    for (int i = 0; i < s->sources.len; i++) buf_fmt(&extra, "%s\n", s->sources.items[i]);
+    char *text = cache_hash_file(s->file);
+    char *mode = xfmt("%s%s%s%s%s", s->release ? "release" : "debug", s->sanitize ? " asan" : "",
+                      cycles_for(s->dir) ? " cycles" : "", gate_stress_on() ? " gatestress" : "", s->force ? " forced" : "");
+    char *parts[] = {MOXY_VERSION_STR, cache_exe_stamp(), text, s->dir, mode, s->cflags, s->ldflags,
+                     buf_take(&extra), load_dirs_key(), getenv("CC"), getenv("CFLAGS"), getenv("LDFLAGS"),
+                     getenv("MOXY_TCC"), getenv("MOXY_FAST")};
+    return cache_key(parts, (int)(sizeof(parts) / sizeof(parts[0])));
+}
+
+/* `#include "x.h"` lines of a source file, resolved next to it */
+static void quoted_headers(const char *path, StrList *out) {
+    char *text = file_read(path);
+    if (!text) return;
+    char *dir = path_dir(path);
+    for (const char *p = text; p && *p; p = strchr(p, '\n')) {
+        if (*p == '\n') p++;
+        while (*p == ' ' || *p == '\t') p++;
+        if (strncmp(p, "#include", 8) != 0) continue;
+        p += 8;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p != '"') continue;
+        const char *end = strchr(p + 1, '"');
+        const char *nl = strchr(p + 1, '\n');
+        if (!end || (nl && nl < end)) continue;
+        char *name = xstrndup(p + 1, (size_t)(end - p - 1));
+        char *full = path_join(dir, name);
+        if (!is_source(name) && file_exists(full)) vec_push(*out, path_real(full));
+        free(full);
+        free(name);
+    }
+    free(dir);
+    free(text);
+}
+
+/* the files the last compile read, by real path (a script runs from anywhere), the
+   script first, then the C headers they include with quotes */
+void script_inputs(StrList *out) {
+    StrList files = {0};
+    source_files(&files);
+    for (int i = 0; i < files.len; i++) vec_push(*out, path_real(files.items[i]));
+    int n = out->len;
+    for (int i = 0; i < n; i++) quoted_headers(out->items[i], out);
+}
+
+/* an entry stays while its script exists */
+int script_alive(const char *entry) {
+    Manifest m;
+    char *path = path_join(entry, "inputs");
+    int alive = !manifest_read(path, &m) || !m.files.len || file_exists(m.files.items[0]);
+    free(path);
+    return alive;
+}

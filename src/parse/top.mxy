@@ -255,6 +255,11 @@ static void parse_top_one(NodeList *out, const char *ns) {
         return;
     }
     int is_ref = 0, is_shared = 0;
+    int decl = (at_word("shared") && word_at(1, "ref")) || (at_word("ref") && peek_at(1)->kind == K_STRUCT) || moxy_enum_ahead();
+    if (!decl && !*ns && script_stmt_ahead()) {
+        script_add(parse_stmt(), current_cond());
+        return;
+    }
     if (at_word("shared") && word_at(1, "ref") && peek_at(2)->kind == K_STRUCT) {
         next();
         is_shared = 1;
@@ -273,6 +278,7 @@ static void parse_top_one(NodeList *out, const char *ns) {
         tparams_pop(scope);
         generic_fn_take();
     }
+    if (!*ns) script_take_vars(group, current_cond());
     for (int i = 0; i < group->list.len; i++) {
         Node *d = group->list.items[i];
         if (is_ref && d->kind == N_STRUCT) d->flags |= F_REF;
@@ -305,8 +311,10 @@ Node *parse_program(TokenVec toks) {
     generics_prescan();
     ifaces_prescan();
     Node *prog = node_new(N_BLOCK, toks.items[0].loc);
+    script_reset();
     parse_top_list(&prog->list, "", 0);
     if (conds.len) fail(peek()->loc, "unterminated #if block");
+    script_finish(prog);
     return prog;
 }
 

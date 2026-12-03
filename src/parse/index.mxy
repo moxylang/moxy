@@ -105,6 +105,7 @@ Node *parse_stmt(void);
 Node *parse_block(void);
 Node *parse_local_decls(void);
 Node *parse_arm_body(void);
+int stmt_ahead(void);
 
 /* top.mxy */
 Node *parse_decl_group(int top);
@@ -162,6 +163,14 @@ int parallel_ahead(void);
 int spawn_ahead(void);
 Node *parse_spawn(void);
 
+/* script.mxy: a script's top-level statements, gathered into main */
+void script_reset(void);
+int script_here(void);
+int script_stmt_ahead(void);
+void script_add(Node *stmt, const char *cond);
+int script_take_vars(Node *group, const char *cond);
+void script_finish(Node *prog);
+
 #include "alias.mxy"
 #include "expr.mxy"
 #include "pattern.mxy"
@@ -179,3 +188,4 @@ Node *parse_spawn(void);
 #include "select.mxy"
 #include "test.mxy"
 #include "actor.mxy"
+#include "script.mxy"

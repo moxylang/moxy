@@ -8,7 +8,7 @@
 #include "fmt/index.mxy"
 
 void collect_mxy(const char *dir, StrList *out) {
-    if (str_ends(dir, ".mxy") && file_exists(dir)) {
+    if (is_source(dir) && file_exists(dir)) {
         vec_push(*out, xstrdup(dir));
         return;
     }
@@ -30,7 +30,7 @@ void collect_mxy(const char *dir, StrList *out) {
         if (name[0] == '.' || strcmp(name, "build") == 0 || strcmp(name, "packages") == 0) continue;
         char *path = strcmp(dir, ".") == 0 ? xstrdup(name) : path_join(dir, name);
         if (dir_exists(path)) collect_mxy(path, out);
-        else if (str_ends(name, ".mxy")) vec_push(*out, path);
+        else if (is_source(name)) vec_push(*out, path);
     }
 }
 
