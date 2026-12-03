@@ -21,11 +21,16 @@ class Moxy < Formula
       resource("goose").stage(buildpath/"libs/goose")
     end
     system "make", "CC=#{ENV.cc}"
-    bin.install "build/moxy"
+    # the language server editors start; built by the moxy just made, with $CC
+    system "make", "-C", "tools/moxylsp", "MOXY=#{buildpath}/build/moxy"
+    bin.install "build/moxy", "tools/moxylsp/moxylsp"
   end
 
   test do
     (testpath/"hello.mxy").write("void main() { print(40 + 2); }\n")
     assert_equal "42\n", shell_output("#{bin}/moxy run #{testpath}/hello.mxy")
+
+    body = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}'
+    assert_match '"capabilities"', pipe_output(bin/"moxylsp", "Content-Length: #{body.bytesize}\r\n\r\n#{body}")
   end
 end

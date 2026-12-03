@@ -102,6 +102,8 @@ A new diagnostic needs a failure test: `tests/fail/<name>.mxy` with the expected
 | a runtime function | `runtime/*.h` as `MXY_FN` |
 | the formatter | `src/fmt/` |
 | docs | `docs/`; the site is built from it (`site/`) |
+| the language server | `tools/moxylsp/`; its test is `tools/moxylsp/tests/lsp.mxys` (`make -C tools/moxylsp test`) |
+| editor support (grammars, plugins, extensions) | the [moxylang/editors](https://github.com/moxylang/editors) repository |
 
 The longer version of this table is in [Adding things](docs/api/index.md#adding-things).
 

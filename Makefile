@@ -59,7 +59,7 @@ GOOSE_OBJS  = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/obj/goose/%.o) $(YAML_SRC:$(GOOS
 HGOOSE_LIB  = $(BUILD)/host/libgoose.a
 HGOOSE_OBJS = $(GOOSE_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o) $(YAML_SRC:$(GOOSE)/%.c=$(BUILD)/host/obj/%.o)
 
-.PHONY: all clean install uninstall test check-goose sanitize verify seed runtime bench budget soak playground playground-test site site-check windows fuzz
+.PHONY: all clean install uninstall lsp test check-goose sanitize verify seed runtime bench budget soak playground playground-test site site-check windows fuzz
 
 all: check-goose $(BIN)
 
@@ -246,12 +246,19 @@ site: $(BIN) $(PG)/moxy.wasm
 site-check:
 	./$(BIN) site/check/links.mxys
 
-install: all
+# moxylsp, the language server (tools/moxylsp), built by build/moxy
+LSP = tools/moxylsp/moxylsp$(EXE)
+
+lsp: all
+	$(MAKE) -C tools/moxylsp MOXY=$(CURDIR)/$(BIN)
+
+install: all lsp
 	install -d $(DESTDIR)$(PREFIX)/bin
 	install -m 755 $(BIN) $(DESTDIR)$(PREFIX)/bin/moxy$(EXE)
+	install -m 755 $(LSP) $(DESTDIR)$(PREFIX)/bin/moxylsp$(EXE)
 
 uninstall:
-	rm -f $(DESTDIR)$(PREFIX)/bin/moxy
+	rm -f $(DESTDIR)$(PREFIX)/bin/moxy$(EXE) $(DESTDIR)$(PREFIX)/bin/moxylsp$(EXE)
 
 clean:
 	rm -rf $(BUILD)

@@ -28,12 +28,14 @@ jobs:
           submodules: recursive
       - name: Build
         run: make -j4 CC=gcc && cp build/moxy moxy
+      - name: Build moxylsp
+        run: CC=gcc make -C tools/moxylsp && cp tools/moxylsp/moxylsp moxylsp
       - name: Test
-        run: ./moxy --version && ./moxy test tests
+        run: ./moxy --version && ./moxy test tests && CC=gcc make -C tools/moxylsp test
       - name: Package
         run: |
           mkdir -p dist
-          tar czf "dist/moxy-${{ needs.prepare.outputs.version }}-linux-amd64.tar.gz" moxy
+          tar czf "dist/moxy-${{ needs.prepare.outputs.version }}-linux-amd64.tar.gz" moxy moxylsp
       - uses: actions/upload-artifact@v4
         with:
           name: moxy-linux-amd64
@@ -50,10 +52,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
       - name: Build
         run: make -j4 CC=aarch64-linux-gnu-gcc AR=aarch64-linux-gnu-ar && cp build/moxy moxy
+      # build/moxy is an arm64 program; stage1 is the same compiler built for this
+      # host, so it writes moxylsp's C and the cross compiler builds it
+      - name: Build moxylsp
+        run: |
+          CC=aarch64-linux-gnu-gcc make -C tools/moxylsp MOXY=../../build/stage1/moxy
+          file tools/moxylsp/moxylsp | grep -q 'ARM aarch64'
+          cp tools/moxylsp/moxylsp moxylsp
       - name: Package
         run: |
           mkdir -p dist
-          tar czf "dist/moxy-${{ needs.prepare.outputs.version }}-linux-arm64.tar.gz" moxy
+          tar czf "dist/moxy-${{ needs.prepare.outputs.version }}-linux-arm64.tar.gz" moxy moxylsp
       - uses: actions/upload-artifact@v4
         with:
           name: moxy-linux-arm64
@@ -70,12 +79,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build
         run: make -j4 CC=musl-gcc LDFLAGS=-static && cp build/moxy moxy
+      - name: Build moxylsp
+        run: |
+          CC=musl-gcc LDFLAGS=-static make -C tools/moxylsp
+          file tools/moxylsp/moxylsp | grep -Eq 'statically linked|static-pie linked'
+          cp tools/moxylsp/moxylsp moxylsp
       - name: Smoke test
-        run: ./moxy --version
+        run: ./moxy --version && sh tools/moxylsp/tests/smoke.sh ./moxylsp
       - name: Package
         run: |
           mkdir -p dist
-          tar czf "dist/moxy-${{ needs.prepare.outputs.version }}-linux-amd64-static.tar.gz" moxy
+          tar czf "dist/moxy-${{ needs.prepare.outputs.version }}-linux-amd64-static.tar.gz" moxy moxylsp
       - uses: actions/upload-artifact@v4
         with:
           name: moxy-linux-amd64-static
@@ -90,10 +104,18 @@ jobs:
           submodules: recursive
       - name: Build
         run: make -j4 CFLAGS="-O2 -target x86_64-apple-macos12" LDFLAGS="-target x86_64-apple-macos12" && cp build/moxy moxy
+      # the runner is arm64: stage1, the same compiler built for the host, writes
+      # moxylsp's C, and moxy passes CFLAGS and LDFLAGS on to cc
+      - name: Build moxylsp
+        run: |
+          CFLAGS="-target x86_64-apple-macos12" LDFLAGS="-target x86_64-apple-macos12" \
+            make -C tools/moxylsp MOXY=../../build/stage1/moxy
+          [ "$(lipo -archs tools/moxylsp/moxylsp)" = x86_64 ]
+          cp tools/moxylsp/moxylsp moxylsp
       - name: Package
         run: |
           mkdir -p dist
-          tar czf "dist/moxy-${{ needs.prepare.outputs.version }}-darwin-amd64.tar.gz" moxy
+          tar czf "dist/moxy-${{ needs.prepare.outputs.version }}-darwin-amd64.tar.gz" moxy moxylsp
       - uses: actions/upload-artifact@v4
         with:
           name: moxy-darwin-amd64
@@ -108,12 +130,14 @@ jobs:
           submodules: recursive
       - name: Build
         run: make -j4 && cp build/moxy moxy
+      - name: Build moxylsp
+        run: make -C tools/moxylsp && cp tools/moxylsp/moxylsp moxylsp
       - name: Test
-        run: ./moxy --version && ./moxy test tests
+        run: ./moxy --version && ./moxy test tests && make -C tools/moxylsp test
       - name: Package
         run: |
           mkdir -p dist
-          tar czf "dist/moxy-${{ needs.prepare.outputs.version }}-darwin-arm64.tar.gz" moxy
+          tar czf "dist/moxy-${{ needs.prepare.outputs.version }}-darwin-arm64.tar.gz" moxy moxylsp
       - uses: actions/upload-artifact@v4
         with:
           name: moxy-darwin-arm64
@@ -148,7 +172,7 @@ jobs:
           PKG="moxy_${VERSION}_${ARCH}"
           mkdir -p "${PKG}/DEBIAN" "${PKG}/usr/bin"
           tar xzf "dist/moxy-${VERSION}-${TARGET}.tar.gz" -C "${PKG}/usr/bin/"
-          chmod 755 "${PKG}/usr/bin/moxy"
+          chmod 755 "${PKG}/usr/bin/moxy" "${PKG}/usr/bin/moxylsp"
 
           cat > "${PKG}/DEBIAN/control" <<CTRL
           Package: moxy
@@ -161,7 +185,8 @@ jobs:
           Description: Moxy programming language
            Moxy is C with modern conveniences: strings, lists, maps, tagged enums,
            match, Result, closures and automatic reference-counted memory
-           management. Compiles .mxy source files to portable C11.
+           management. Compiles .mxy source files to portable C11. Includes
+           moxylsp, the Moxy language server.
           CTRL
 
           sed -i 's/^          //' "${PKG}/DEBIAN/control"
@@ -192,7 +217,7 @@ jobs:
         run: |
           mkdir -p rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
           tar xzf "dist/moxy-${VERSION}-linux-amd64.tar.gz"
-          cp moxy rpmbuild/SOURCES/
+          cp moxy moxylsp rpmbuild/SOURCES/
 
           cat > rpmbuild/SPECS/moxy.spec <<'SPEC'
           Name:           moxy
@@ -205,14 +230,17 @@ jobs:
           %description
           Moxy is C with modern conveniences: strings, lists, maps, tagged enums,
           match, Result, closures and automatic reference-counted memory
-          management. Compiles .mxy source files to portable C11.
+          management. Compiles .mxy source files to portable C11. Includes
+          moxylsp, the Moxy language server.
 
           %install
           mkdir -p %{buildroot}%{_bindir}
           install -m 755 %{_sourcedir}/moxy %{buildroot}%{_bindir}/moxy
+          install -m 755 %{_sourcedir}/moxylsp %{buildroot}%{_bindir}/moxylsp
 
           %files
           %{_bindir}/moxy
+          %{_bindir}/moxylsp
           SPEC
 
           sed -i 's/^          //' rpmbuild/SPECS/moxy.spec
@@ -265,11 +293,13 @@ jobs:
           build() {
             cd "${pkgname}-${pkgver}"
             make
+            make -C tools/moxylsp MOXY=../../build/moxy
           }
 
           package() {
             cd "${pkgname}-${pkgver}"
             install -Dm755 build/moxy "${pkgdir}/usr/bin/moxy"
+            install -Dm755 tools/moxylsp/moxylsp "${pkgdir}/usr/bin/moxylsp"
           }
           EOF
 
@@ -343,15 +373,18 @@ jobs:
 
           tar xzf "${TMPDIR}/${TARBALL}" -C "${TMPDIR}"
 
-          if [ -w "${INSTALL_DIR}" ]; then
-            cp "${TMPDIR}/moxy" "${INSTALL_DIR}/moxy"
-          else
+          # moxy and moxylsp, the language server editors start
+          SUDO=""
+          if [ ! -w "${INSTALL_DIR}" ]; then
             echo "Installing to ${INSTALL_DIR} (requires sudo)..."
-            sudo cp "${TMPDIR}/moxy" "${INSTALL_DIR}/moxy"
+            SUDO="sudo"
           fi
-
-          chmod +x "${INSTALL_DIR}/moxy"
-          echo "moxy v${VERSION} installed to ${INSTALL_DIR}/moxy"
+          for BIN in moxy moxylsp; do
+            [ -f "${TMPDIR}/${BIN}" ] || continue
+            ${SUDO} cp "${TMPDIR}/${BIN}" "${INSTALL_DIR}/${BIN}"
+            ${SUDO} chmod +x "${INSTALL_DIR}/${BIN}"
+            echo "${BIN} v${VERSION} installed to ${INSTALL_DIR}/${BIN}"
+          done
           SCRIPT
 
           sed -i "s/_VERSION_/${VERSION}/g" dist/install.sh
