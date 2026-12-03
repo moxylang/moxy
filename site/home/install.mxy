@@ -7,7 +7,7 @@ namespace home {
         string gh = site::github();
         string release = "# macOS and Linux: the release binary\ncurl -fsSL \(gh)/releases/latest/download/install.sh \\\n  | sh\n\n# Homebrew\nbrew tap moxylang/moxy https://github.com/moxylang/moxy\nbrew install moxy";
         string source = "git clone --recursive \(gh).git\ncd moxy\nmake           # needs only cc and make\nmake test\nmake install   # or PREFIX=~/.local";
-        string first = "moxy run hello.mxy    # build and run\nmoxy hello.mxy        # print the C\nmoxy new app          # a project\ncd app && moxy test";
+        string first = "moxy run hello.mxy    # build and run\nmoxy build hello.mxy  # a native binary\nmoxy new app          # a project\ncd app && moxy test";
         return "<section class=\"install\" id=\"install\" aria-labelledby=\"install-title\">\n"
             "<div class=\"wrap\">\n"
             "<h2 id=\"install-title\">Install</h2>\n"

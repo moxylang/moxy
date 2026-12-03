@@ -16,7 +16,7 @@ namespace home {
         util::write(c, "/index.html", layout::shell(c, a, layout::Shell{
             .path = "/",
             .title = "Giving C Super Powers",
-            .description = "Moxy is C11 with strings, lists, maps, match, Result, closures and automatic memory management. It compiles to readable C, one file at a time.",
+            .description = "Moxy is C11 with strings, lists, maps, match, Result, closures and automatic memory management. A strict superset of C: adopt it one file at a time.",
             .section = "home",
             .body_class = "home",
             .main = main,

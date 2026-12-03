@@ -2,7 +2,7 @@
 
 Giving C Super Powers.
 
-Moxy is C with the conveniences you reach for every day: real strings, growable lists, hash maps, tagged enums with `match`, `Result` errors, closures, futures, namespaces, and automatic memory management. It compiles to plain, readable C11, and ordinary C code works unchanged inside a `.mxy` file. A few compiler extensions don't parse; [Working with C](docs/book/reference.md#working-with-c) lists them.
+Moxy is C with the conveniences you reach for every day: real strings, growable lists, hash maps, tagged enums with `match`, `Result` errors, closures, futures, namespaces, and automatic memory management. It is a superset of C11: ordinary C code works unchanged inside a `.mxy` file, C libraries and headers work as they are, and it builds with the C compiler you already use. A few compiler extensions don't parse; [Working with C](docs/book/reference.md#working-with-c) lists them.
 
 ```c
 #include "std/io.mxy"
@@ -57,8 +57,6 @@ C is fast, portable and everywhere, but daily work in it means hand-rolled dynam
 | `actor Cache { ... }` | a mutex around every shared field |
 | `parallel for`, `xs.par_map(f)`, `spawn { }` | a thread pool, work splitting and joins |
 | `defer fclose(f);` | `goto cleanup` |
-
-The generated C is clean enough to read and debug, and `moxy emit file.mxy` shows it.
 
 ## Install
 

@@ -1,6 +1,6 @@
 // The memory model in one paragraph, what it doesn't check, and the
 // compiler's own account of what it removed from a real function.
-#include "emit.mxy"
+#include "sample.mxy"
 #include "panel.mxy"
 
 namespace home {
@@ -16,7 +16,7 @@ namespace home {
     }
 
     string memory(site::Config c) {
-        Sample s = emit(c, "owned");
+        Sample s = sample(c, "owned");
         string src = panel(Panel{ .label = "owned.mxy", .lang = "mxy", .code = s.source, .cls = "src" });
         string why = panel(Panel{ .label = cmd("moxy emit --explain-ownership owned.mxy"), .lang = "text", .code = explain(c), .out = true });
         return "<section class=\"memory\" aria-labelledby=\"memory-title\">\n"

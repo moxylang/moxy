@@ -21,14 +21,12 @@
 
 .exhibit { margin-top: 40px; }
 .exhibit-cmd { margin: 0 0 10px; }
-.pair { display: grid; gap: 12px; }
+.pair { display: grid; gap: 12px; max-width: 860px; }
 .pair .panel { margin: 0; }
 .gen pre { max-height: 460px; overflow: auto; }
-.exhibit-note { margin: 14px 0 0; color: var(--dim); font-size: 14px; }
-.pair-side { display: grid; align-content: start; gap: 0; min-width: 0; }
 
-/* the one entrance: the headline settles, the source appears, then the C
-   prints top to bottom in line-sized steps, like a printer */
+/* the one entrance: the headline settles, the source appears, then its
+   output prints top to bottom in line-sized steps, like a printer */
 @keyframes settle { from { opacity: 0; transform: translateY(10px); } }
 @keyframes print { from { clip-path: inset(0 0 100% 0); } }
 .hero h1 { animation: settle 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
@@ -113,7 +111,6 @@
   .hero { padding-top: 64px !important; }
   .hero-text { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: end; column-gap: 56px; }
   .hero-text > .label { grid-column: 1 / -1; }
-  .pair { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); align-items: stretch; }
   .facts dl { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .facts dl > div { border-bottom: 0; padding: 28px 0; }
   .tour-grid { grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); align-items: start; column-gap: 48px; }

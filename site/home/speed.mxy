@@ -30,7 +30,7 @@ namespace home {
             "<p><a href=\"/benchmarks/\">All four languages, memory, and the reasons for each gap</a></p>\n"
             "</div>\n"
             "<figure class=\"panel out bars\">\n"
-            "<figcaption class=\"panel-head\"><span class=\"label path\"><b>$</b> bun bench/run.ts --langs moxy,c,rust,zig --runs 21</span><span class=\"label\">time vs C</span></figcaption>\n"
+            "<figcaption class=\"panel-head\"><span class=\"label path\"><b>$</b> moxy bench/run.mxys --langs moxy,c,rust,zig --runs 21</span><span class=\"label\">time vs C</span></figcaption>\n"
             "<div class=\"bar-rows\">\n"
             "\(bars.join("\n"))\n"
             "</div>\n"

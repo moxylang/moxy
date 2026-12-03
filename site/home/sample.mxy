@@ -1,0 +1,20 @@
+// The home page's samples: each file as written, and what it prints when the
+// compiler runs it while the site is built. Nothing here is hand-written output.
+#include "../markdown/escape.mxy"
+#include "run.mxy"
+
+namespace home {
+    struct Sample {
+        string name; // shapes, for samples/shapes.mxy
+        string source; // the whole file
+        string out; // what `moxy run` printed
+    }
+
+    Sample sample(site::Config c, string name) {
+        string dir = path_join(c.here, "home/samples");
+        string file = "\(name).mxy";
+        string src = fs::read_text(path_join(dir, file)).unwrap();
+        string out = run(c, ["run", file], dir).out;
+        return Sample{ .name = name, .source = md::trim_end(src), .out = md::trim_end(out) };
+    }
+}

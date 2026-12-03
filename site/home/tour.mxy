@@ -1,6 +1,6 @@
 // What you stop writing: the README's table of C busywork and its Moxy
-// replacement, beside four compiled examples.
-#include "emit.mxy"
+// replacement, beside four examples and what they print.
+#include "sample.mxy"
 #include "panel.mxy"
 
 namespace home {
@@ -23,12 +23,12 @@ namespace home {
         string buttons = "";
         string[] panels = [];
         for i in 0..tabs.len {
-            Sample s = emit(c, tabs[i][0]);
+            Sample s = sample(c, tabs[i][0]);
             string title = tabs[i][1];
             buttons += "<button role=\"tab\" type=\"button\" id=\"tab-\(s.name)\" aria-controls=\"ex-\(s.name)\" aria-selected=\"" + (i == 0 ? "true" : "false") + "\">\(title)</button>";
             panels.push("<div class=\"example\" id=\"ex-\(s.name)\" role=\"tabpanel\" aria-labelledby=\"tab-\(s.name)\">\n<h3 class=\"example-title\">\(title)</h3>\n"
                 + panel(Panel{ .label = "\(s.name).mxy", .lang = "mxy", .code = s.source, .cls = "src" }) + "\n"
-                + panel(Panel{ .label = cmd("moxy emit \(s.name).mxy"), .meta = "excerpt", .lang = "c", .code = s.c, .out = true, .cls = "gen" }) + "\n</div>");
+                + panel(Panel{ .label = cmd("moxy run \(s.name).mxy"), .lang = "text", .code = s.out, .out = true, .cls = "gen" }) + "\n</div>");
         }
         return "<section class=\"tour\" aria-labelledby=\"tour-title\">\n"
             "<div class=\"wrap\">\n"
@@ -47,7 +47,7 @@ namespace home {
             "\(panels.join("\n"))\n"
             "</div>\n"
             "</div>\n"
-            "<p class=\"more\">Every feature, with the C each one becomes: the <a href=\"/docs/book/reference.html\">language reference</a>. Learning from zero: the <a href=\"/docs/tutorial/start.html\">tutorial</a>.</p>\n"
+            "<p class=\"more\">Every feature: the <a href=\"/docs/book/reference.html\">language reference</a>. Learning from zero: the <a href=\"/docs/tutorial/start.html\">tutorial</a>.</p>\n"
             "</div>\n"
             "</section>";
     }
