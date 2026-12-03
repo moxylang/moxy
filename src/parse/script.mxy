@@ -23,6 +23,10 @@ static int script_here_at(Node *n) { return lex_script_file >= 0 && n->loc.file 
 /* `T name(...) {` or `T *name(...);` with a return type the parser doesn't know (a C
    typedef): a function, not the expression it would read as */
 static int script_function_ahead(void) {
+    /* `return f();`, `for x in f() {` and `defer f();` read the same way */
+    TokKind first = peek()->kind;
+    if (first == K_RETURN || first == K_FOR || first == K_GOTO || first == K_CASE) return 0;
+    if (at_word("defer") || at_word("await") || at_word("match")) return 0;
     int i = 0;
     for (;; i++) {
         TokKind k = peek_at(i)->kind;

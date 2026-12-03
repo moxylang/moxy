@@ -15,3 +15,10 @@ print("hello, \(name)")
 test "squares" {
     assert(squares(3).len == 3);
 }
+
+// statements that start like a function declaration: `word word name(...) {`
+for s in squares(2) { print("for \(s)") }
+defer print("deferred");
+return exit_code();
+
+int exit_code() { return 0; }
