@@ -80,7 +80,12 @@ step build
 # moxy clean: reports sizes, removes build/, leaves the user cache alone without --cache
 step clean --dry-run
 echo "$out" | grep -q "build output" || fail "dry run should list build/"
-echo "$out" | grep -q "kept; moxy clean --cache" || fail "dry run should show the cache size"
+# the user cache is listed when there is one; nothing above fills it without precompiled runtimes
+if [ -d "$MOXY_CACHE" ]; then
+  echo "$out" | grep -q "kept; moxy clean --cache" || fail "dry run should show the cache size"
+elif echo "$out" | grep -q "kept; moxy clean --cache"; then
+  fail "dry run listed a cache that isn't there"
+fi
 [ -d build ] || fail "a dry run removed build/"
 step clean
 [ ! -d build ] || fail "clean should remove build/"
