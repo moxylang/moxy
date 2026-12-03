@@ -1,0 +1,5 @@
+// '?' at file scope on a C call of unknown type skipped the check and crashed
+// the code generator (found by libFuzzer)
+int y = find(1)?;
+
+void main() {}

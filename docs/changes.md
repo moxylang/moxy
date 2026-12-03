@@ -41,6 +41,7 @@
 - `moxy emit` and `moxy build` take their options after the file as well as before it: `moxy emit f.mxy --explain-ownership` was silently ignored. An argument after the file that isn't an option is an error instead of being dropped.
 - `string(x)` of a C value Moxy can't see the type of, such as `string(getenv("X"))`, gives a null string for a null `char *`, as `string(p)` on a `char *` variable and assigning the pointer already did. It gave `"(null)"`.
 - The 0.4 migration warnings are errors, as 0.4 announced: a non-optional `ref struct` that may be null is E0910 (was W0204) or E0911 (was W0205), reaching through a `weak T` field without a check is E0530 (was W0207, which compiled the read as `!`), and a bare variant of an enum without payloads is E0651 (was W0209). Each keeps its fix as a help line, and the language server's quick fixes (make it optional, unwrap with `!`, name the variant) still apply. The W codes are retired; `moxy explain` points from each to its error. See Upgrading below.
+- `?` in a global's initializer on a C call whose type Moxy can't see (`int y = find(1)?;`) is error E0644, as it was for any other operand; the compiler crashed there before.
 
 ### Tools
 

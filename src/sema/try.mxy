@@ -68,6 +68,12 @@ static void convert_err(Node *n, Type *e, Type *f, Type *ret) {
 Type *try_typed(Node *n, Type *t) {
     n->builtin = 1;
     Type *u = type_unqual(t);
+    /* a global's initializer runs in a context with no function; checked first, as
+       an operand of unknown C type skips the rest and would reach the generator */
+    if (!cur_fn || !cur_fn->node) {
+        diag_error(n->loc, "'?' returns from a function; it can only be used inside one");
+        return type_is_unknownish(u) || (u->kind != TY_RESULT && u->kind != TY_OPT) ? ty_unknown : u->base;
+    }
     if (type_is_unknownish(u)) return ty_unknown;
     if (u->kind != TY_RESULT && u->kind != TY_OPT) {
         char *s = type_str(t);
@@ -76,11 +82,6 @@ Type *try_typed(Node *n, Type *t) {
         return t;
     }
     Type *val = u->base;
-    /* a global's initializer runs in a context with no function */
-    if (!cur_fn || !cur_fn->node) {
-        diag_error(n->loc, "'?' returns from a function; it can only be used inside one");
-        return val;
-    }
     if (cur_fn->in_defer) {
         diag_error(n->loc, "'?' can't return from inside defer");
         return val;
