@@ -38,6 +38,7 @@
 
 ### Tools
 
+- In a project with dependencies, `moxy test`, and `moxy build`, `moxy run` and scripts on a single file, include the dependencies' C `sources` and include paths, as the project build does. They used only the project's own, so a test that included a dependency with C sources (such as Moxy UI's `ui.mxy`) failed to link, and a single file that included one failed to find it.
 - The fuzz oracle writes its cases under the real temporary path, so on macOS an invalid C error at a program line is classed `line` instead of `generated`.
 - `--gate-stress` is listed in `moxy --help` and the README, and works for `moxy test` in a project as well as on files.
 

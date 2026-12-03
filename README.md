@@ -291,7 +291,7 @@ dependencies:
 | `moxy clean [--cache] [--dry-run]` | remove `build/`; `--cache` also empties `~/.cache/moxy`; `--dry-run` shows what would go and its size |
 | `moxy install [--prefix dir]`, `moxy task <name>` | housekeeping |
 
-A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). Libraries build to `build/<mode>/lib<name>.a`, along with a C header (`<name>.h`) so plain C programs can call them too.
+A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). `moxy test`, and `moxy build` and `moxy run` on a single file in the project, compile and link the dependencies' C `sources` and include paths as the project build does; `cflags` and `ldflags` come from the project's own `moxy.yaml`, never a dependency's, so a project repeats what its dependencies need to link. Libraries build to `build/<mode>/lib<name>.a`, along with a C header (`<name>.h`) so plain C programs can call them too.
 
 **Package index.** The index is a git repository of JSON entries (`packages/<name>.json`) pointing at each package's own repository and tags; see [docs/design/packages.md](docs/design/packages.md). Set another one with `MOXY_INDEX` or `index:` under `build:` in `moxy.yaml`. The default, `github.com/moxylang/index`, has not been created yet, so for now `moxy search` and `moxy add <name>` need `MOXY_INDEX` to point at an index you host.
 

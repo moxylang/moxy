@@ -95,14 +95,18 @@ static void split_flags(const char *flags, StrList *out_includes, Buf *rest) {
     free(copy);
 }
 
-static void add_dep_paths(const Config *cfg, const char *pkg_dir) {
+/* each dependency (and its src) as an include directory; `root` is where the project's
+   moxy.yaml is, NULL for the current directory */
+static void add_dep_paths(const Config *cfg, const char *root, const char *pkg_dir) {
     for (int i = 0; i < cfg->dep_count; i++) {
         char base[1024];
         build_dep_base(&cfg->deps[i], pkg_dir, base, sizeof(base));
-        char *src = path_join(base, "src");
+        char *dep = path_join(root, base);
+        char *src = path_join(dep, "src");
         if (dir_exists(src)) load_add_include_dir(src);
-        load_add_include_dir(base);
+        load_add_include_dir(dep);
         free(src);
+        free(dep);
     }
 }
 
@@ -214,7 +218,7 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
 
     load_add_include_dir(cfg->src_dir[0] ? cfg->src_dir : "src");
     for (int i = 0; i < cfg->include_count; i++) load_add_include_dir(cfg->includes[i]);
-    add_dep_paths(cfg, pkg_dir);
+    add_dep_paths(cfg, NULL, pkg_dir);
 
     char *cpath = xfmt("%s/%s.c", gen_dir, cfg->name);
     char flags[4096];
@@ -381,7 +385,7 @@ static int on_test(const Config *cfg, int release, const char *build_dir, const 
     const char *src = cfg->src_dir[0] ? cfg->src_dir : "src";
     load_add_include_dir(src);
     for (int i = 0; i < cfg->include_count; i++) load_add_include_dir(cfg->includes[i]);
-    add_dep_paths(cfg, pkg_dir);
+    add_dep_paths(cfg, NULL, pkg_dir);
     StrList paths = {0}, sources = {0};
     if (dir_exists(test_dir)) vec_push(paths, (char *)test_dir);
     if (dir_exists(src)) vec_push(sources, (char *)src);
@@ -418,7 +422,35 @@ static char *conf_near(const char *dir, Config *cfg) {
     return root;
 }
 
-/* compiler flags for single-file commands next to a moxy.yaml */
+/* what the project build takes from its dependencies, for a project at `root` seen from
+   the current directory: their include flags, their C sources and their directories as
+   include paths */
+static void dep_flags_for(const Config *cfg, const char *root, StrList *includes, Buf *rest, StrList *sources) {
+    if (cfg->dep_count == 0) return;
+    add_dep_paths(cfg, root, fw.pkg_dir);
+    Config *deps = xmalloc(sizeof(Config));
+    *deps = *cfg;
+    deps->include_count = 0;
+    for (int i = 0; i < cfg->dep_count; i++) {
+        char base[1024];
+        build_dep_base(&cfg->deps[i], fw.pkg_dir, base, sizeof(base));
+        char *dep = path_join(root, base);
+        snprintf(deps->deps[i].path, sizeof(deps->deps[i].path), "%s", dep);
+        free(dep);
+    }
+    char flags[4096];
+    build_include_flags(deps, "", MOXY_CONFIG, flags, sizeof(flags), &fw);
+    split_flags(flags, includes, rest);
+    static char files[256][512];
+    int n = 0;
+    build_collect_pkg_sources(deps, "", MOXY_CONFIG, files, 256, &n, &fw);
+    for (int i = 0; i < n; i++)
+        if (native_source(files[i])) vec_push(*sources, xstrdup(files[i]));
+    free(deps);
+}
+
+/* compiler flags for single-file commands and tests next to a moxy.yaml: the project's
+   own and its dependencies', as the project build uses them */
 int project_flags_for(const char *dir, char **cflags, char **ldflags, StrList *includes, StrList *sources) {
     Config cfg;
     char *root = conf_near(dir, &cfg);
@@ -426,11 +458,14 @@ int project_flags_for(const char *dir, char **cflags, char **ldflags, StrList *i
     MoxyConf *m = (MoxyConf *)fw.custom_data;
     Buf rest = {0};
     split_flags(m->cflags, includes, &rest);
-    *cflags = buf_take(&rest);
     *ldflags = xstrdup(m->ldflags);
     for (int i = 0; i < cfg.source_count; i++)
         if (native_source(cfg.sources[i])) vec_push(*sources, path_join(root, cfg.sources[i]));
     for (int i = 0; i < cfg.include_count; i++) vec_push(*includes, path_join(root, cfg.includes[i]));
+    dep_flags_for(&cfg, root, includes, &rest, sources);
+    *cflags = buf_take(&rest);
+    // reading the dependencies' moxy.yaml left their settings in fw
+    if (cfg.dep_count > 0) conf_near(dir, &cfg);
     return 1;
 }
 
