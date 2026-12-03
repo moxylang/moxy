@@ -1,0 +1,64 @@
+// LSP positions (line, UTF-16 column) and byte offsets
+
+struct Pos {
+    int line;
+    int ch;
+}
+
+// UTF-16 units of the UTF-8 sequence led by byte c; its length in bytes goes to *adv
+int u16_units(int c, int *adv) {
+    if (c < 0x80) {
+        *adv = 1;
+        return 1;
+    }
+    if (c < 0xE0) {
+        *adv = 2;
+        return 1;
+    }
+    if (c < 0xF0) {
+        *adv = 3;
+        return 1;
+    }
+    *adv = 4;
+    return 2;
+}
+
+int scan_offset(Scan s, int line, int ch) {
+    if (line < 0) return 0;
+    if (line >= s.lines.len) return s.len;
+    int o = s.lines[line];
+    int units = 0;
+    while (o < s.len && s.text[o] != '\n' && units < ch) {
+        int adv = 0;
+        units += u16_units((int)(u8)s.text[o], &adv);
+        o += adv;
+    }
+    return o > s.len ? s.len : o;
+}
+
+Pos scan_position(Scan s, int offset) {
+    int lo = 0;
+    int hi = (int)s.lines.len - 1;
+    while (lo < hi) {
+        int mid = (lo + hi + 1) / 2;
+        if (s.lines[mid] <= offset) lo = mid;
+        else hi = mid - 1;
+    }
+    int units = 0;
+    int o = s.lines[lo];
+    while (o < offset && o < s.len) {
+        int adv = 0;
+        units += u16_units((int)(u8)s.text[o], &adv);
+        o += adv;
+    }
+    return Pos{ .line = lo, .ch = units };
+}
+
+Json json_pos(Scan s, int offset) {
+    Pos p = scan_position(s, offset);
+    return Json::Obj({ "line": Json::Int(p.line), "character": Json::Int(p.ch) });
+}
+
+Json json_range(Scan s, int a, int b) { return Json::Obj({ "start": json_pos(s, a), "end": json_pos(s, b) }); }
+
+Json json_tok_range(Scan s, int tok) { return json_range(s, s.toks[tok].start, s.toks[tok].end); }

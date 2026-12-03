@@ -1,0 +1,50 @@
+// go to definition, and hover text for names the server knows
+
+// every field or method declared with the target's name
+Json[] member_decls(Target t) {
+    string want = tok_text(def_scan(t), t.def.tok);
+    Json[] out = [];
+    for unit in t.us.u {
+        for d in unit.sc.decls {
+            if (!member_kind(d.kind) || tok_text(unit.sc, d.tok) != want) continue;
+            out.push(location(unit.path, json_tok_range(unit.sc, d.tok)));
+        }
+    }
+    return out;
+}
+
+Json nav_definition(string uri, int line, int ch) {
+    Target t = target_open(uri, line, ch);
+    if (!target_found(t)) return Json::Null;
+    if (t.def.member && t.def.ambiguous) return Json::Arr(member_decls(t));
+    return location(t.us.u[t.def.unit].path, json_tok_range(def_scan(t), t.def.tok));
+}
+
+string kind_word(DeclKind k) {
+    match k {
+        DeclKind::Type => return "type",
+        DeclKind::Func => return "function",
+        DeclKind::Method => return "method",
+        DeclKind::Var => return "variable",
+        DeclKind::Variant => return "variant",
+        DeclKind::Macro => return "macro",
+        DeclKind::Field => return "field",
+        DeclKind::Ns => return "namespace",
+        DeclKind::Param => return "parameter",
+        DeclKind::Local => return "local",
+    }
+}
+
+// the declaring source line (up to 300 bytes)
+string? nav_hover(string uri, int line, int ch) {
+    Target t = target_open(uri, line, ch);
+    if (!target_found(t)) return null;
+    Scan d = def_scan(t);
+    Pos p = scan_position(d, d.toks[t.def.tok].start);
+    int a = d.lines[p.line];
+    int b = a;
+    while (b < d.len && d.text[b] != '\n') b++;
+    while (a < b && (d.text[a] == ' ' || d.text[a] == '\t')) a++;
+    if (b - a > 300) b = a + 300;
+    return "*\(kind_word(t.def.kind))*\n\n```c\n\(d.text.slice(a, b))\n```";
+}

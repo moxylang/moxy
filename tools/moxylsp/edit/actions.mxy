@@ -1,0 +1,88 @@
+// quick fixes for the mechanical `help:` suggestions in a diagnostic's message
+
+Json action(string uri, string title, Json diag, Json edit) {
+    Json changes = Json::Obj({ uri: Json::Arr([edit]) });
+    return Json::Obj({ "title": Json::Str(title), "kind": Json::Str("quickfix"), "diagnostics": Json::Arr([diag]), "edit": Json::Obj({ "changes": changes }) });
+}
+
+bool is_word(string t) {
+    if (t.len == 0) return false;
+    for c in t {
+        if (!is_word_char(c)) return false;
+    }
+    return true;
+}
+
+// the fixes one diagnostic offers; [a, b) is its range in bytes
+Json[] fixes(string uri, Scan s, Json d, string help, int a, int b) {
+    string text = s.text;
+    if (help.starts_with("add ';' at the end")) return [action(uri, "Add ';'", d, text_edit(s, a, a, ";"))];
+    if (help.starts_with("unclosed '") && help.contains("add '")) {
+        string q = help.slice(help.find("add '") + 5, help.len);
+        string c = q.len > 0 ? q.slice(0, 1) : "";
+        string title = c.len > 0 ? "Add '\(c)'" : "Add '";
+        return [action(uri, title, d, text_edit(s, a, a, c))];
+    }
+    if (help.starts_with("did you mean '")) {
+        string n = help.slice(14, help.len);
+        long e = n.find("'");
+        if (e < 0 || b < a || !is_word(text.slice(a, b))) return [];
+        string name = clip(n.slice(0, e), 127);
+        return [action(uri, clip("Change to '\(name)'", 159), d, text_edit(s, a, b, name))];
+    }
+    if (help.starts_with("make it weak: ")) {
+        // a strong reference cycle: qualify the field's declaration
+        int start = a;
+        while (start > 0 && !";{}\n".contains(text.slice(start - 1, start))) start--;
+        while (start < a && (text[start] == ' ' || text[start] == '\t')) start++;
+        return [action(uri, "Make the field weak", d, text_edit(s, start, start, "weak ")), action(uri, "Keep the field strong", d, text_edit(s, start, start, "strong "))];
+    }
+    if (help.starts_with("or unwrap it with '!' to keep this check: ")) {
+        // a member reached through a weak field: `!` before the '.' that reaches it
+        if (a == 0 || text[a - 1] != '.') return [];
+        return [action(uri, "Unwrap with '!'", d, text_edit(s, a - 1, a - 1, "!"))];
+    }
+    if (help.starts_with("make it optional: ")) {
+        // a non-optional ref struct that may be null: `?` after the declared type,
+        // which ends where the blanks before the name begin
+        int at = a;
+        while (at > 0 && (text[at - 1] == ' ' || text[at - 1] == '\t')) at--;
+        if (at == a || at == 0 || text[at - 1] == '?') return [];
+        return [action(uri, "Make it optional", d, text_edit(s, at, at, "?"))];
+    }
+    if (help.starts_with("convert with string(value)")) {
+        int e = b;
+        while (e < s.len && (text[e] == ' ' || text[e] == '\t')) e++;
+        bool single = b > a && !text.slice(a, b).contains(" ");
+        int next = byte_at(text, e);
+        if (!single || !(next == ';' || next == ',' || next == ')')) return [];
+        return [action(uri, "Wrap in string(...)", d, text_edit(s, a, b, "string(\(text.slice(a, b)))"))];
+    }
+    return [];
+}
+
+// [start, end) of an LSP range in bytes, or null when it has no start or end
+int[]? range_offsets(Scan s, Json? range) {
+    Json? st = jget(range, "start");
+    Json? en = jget(range, "end");
+    if (st == null || en == null) return null;
+    int a = scan_offset(s, jint(jget(st, "line")), jint(jget(st, "character")));
+    int b = scan_offset(s, jint(jget(en, "line")), jint(jget(en, "character")));
+    return [a, b];
+}
+
+Json edit_actions(string uri, string content, Json? diagnostics) {
+    Json[] out = [];
+    Json[]? list = diagnostics?.as_arr();
+    if (list == null) return Json::Arr(out);
+    Scan s = scan_new(content);
+    for d in list {
+        string? msg = jstr(d.get("message"));
+        int[]? ab = range_offsets(s, d.get("range"));
+        if (msg == null || ab == null) continue;
+        long h = msg.find("\nhelp: ");
+        if (h < 0) continue;
+        out += fixes(uri, s, d, msg.slice(h + 7, msg.len), ab[0], ab[1]);
+    }
+    return Json::Arr(out);
+}

@@ -1,0 +1,223 @@
+// declarations inside a declarator list, a parameter list or a function body
+
+// tokens [a, b) can spell a type: names, pointers, generics, arrays, fn(...) -> R
+bool type_like(Scan s, int a, int b) {
+    int depth = 0;
+    bool saw_id = false;
+    bool saw_fn = false;
+    for (int k = a; k < b; k++) {
+        TokKind kind = s.toks[k].kind;
+        if (kind == TokKind::Ident) {
+            saw_id = true;
+            if (tok_eq(s, k, "fn")) saw_fn = true;
+            continue;
+        }
+        if (kind == TokKind::Number) {
+            if (depth == 0) return false;
+            continue;
+        }
+        if (kind != TokKind::Punct) return false;
+        if (tok_is(s, k, "<") || tok_is(s, k, "[")) {
+            depth++;
+            continue;
+        }
+        if (tok_is(s, k, ">") || tok_is(s, k, "]")) {
+            if (depth > 0) depth--;
+            continue;
+        }
+        if (tok_is(s, k, "*") || tok_is(s, k, "?") || tok_is(s, k, "::") || tok_is(s, k, "&")) continue;
+        if (tok_is(s, k, ",")) {
+            if (depth > 0 || saw_fn) continue;
+            return false;
+        }
+        if (saw_fn && (tok_is(s, k, "(") || tok_is(s, k, ")") || tok_is(s, k, "->"))) continue;
+        return false;
+    }
+    return saw_id && depth == 0 && b > a;
+}
+
+bool declarator_end(Scan s, int t, int e) {
+    if (t + 1 >= e) return true;
+    return tok_is(s, t + 1, "=") || tok_is(s, t + 1, ",") || tok_is(s, t + 1, ";") || tok_is(s, t + 1, "[");
+}
+
+// declarators in the statement tokens [a, e): `T name`, `T a = 1, *b`, ...
+// scoped: each name's scope starts at itself and ends at `to` (else file wide)
+void decl_scan(Scan s, int a, int e, DeclKind kind, bool scoped, int to, bool single) {
+    int j = a;
+    for (; j < e; j++) {
+        if (!is_id(s, j) || reserved_tok(s, j)) continue;
+        if (j > a && declarator_end(s, j, e) && type_like(s, a, j)) break;
+        if (j > a && !is_id(s, j - 1) && !tok_is(s, j - 1, "*") && !tok_is(s, j - 1, ">") && !tok_is(s, j - 1, "]") && !tok_is(s, j - 1, "?")) return;
+    }
+    if (j >= e) return;
+    while (true) {
+        decl_add(s, j, kind, scoped ? j : -1, to, false);
+        if (single) return;
+        int k = j + 1;
+        for (; k < e; k++) {
+            if (tok_is(s, k, "(") || tok_is(s, k, "[") || tok_is(s, k, "{")) {
+                k = skip_pair(s, k) - 1;
+                continue;
+            }
+            if (tok_is(s, k, ",")) break;
+        }
+        if (k >= e) return;
+        k++;
+        while (k < e && tok_is(s, k, "*")) k++;
+        if (k < e && is_id(s, k) && !reserved_tok(s, k) && declarator_end(s, k, e)) j = k;
+        else return;
+    }
+}
+
+// last token of a `=>` arm or lambda body that starts at token k
+int body_end(Scan s, int k) {
+    if (tok_is(s, k, "{") && s.pair[k] >= 0) return s.pair[k];
+    for (int m = k; m < ntoks(s); m++) {
+        if (tok_is(s, m, "(") || tok_is(s, m, "[") || tok_is(s, m, "{")) {
+            m = skip_pair(s, m) - 1;
+            continue;
+        }
+        if (tok_is(s, m, ")") || tok_is(s, m, "]") || tok_is(s, m, "}")) return m - 1;
+        if (tok_is(s, m, ",") || tok_is(s, m, ";")) return m - 1;
+    }
+    return ntoks(s) - 1;
+}
+
+// comma separated parameters in (open, close)
+void params(Scan s, int open, int close, int to) {
+    int a = open + 1;
+    int angle = 0;
+    for (int k = open + 1; k <= close; k++) {
+        if (k < close && (tok_is(s, k, "(") || tok_is(s, k, "[") || tok_is(s, k, "{"))) {
+            k = skip_pair(s, k) - 1;
+            continue;
+        }
+        if (tok_is(s, k, "<") && is_id(s, k - 1)) angle++;
+        else if (tok_is(s, k, ">") && angle > 0) angle--;
+        if (k == close || (tok_is(s, k, ",") && angle == 0)) {
+            if (k - a == 1 && is_id(s, a) && !reserved_tok(s, a)) decl_add(s, a, DeclKind::Param, a, to, false);
+            else if (k - a >= 2) decl_scan(s, a, k, DeclKind::Param, true, to, true);
+            a = k + 1;
+        }
+    }
+}
+
+// names a call-like pattern binds: `Variant(a, b) => ...`
+void bindings(Scan s, int open, int close, int to) {
+    for (int k = open + 1; k < close; k++) {
+        if (!is_id(s, k) || reserved_tok(s, k) || tok_eq(s, k, "_")) continue;
+        if ((tok_is(s, k - 1, "(") || tok_is(s, k - 1, ",")) && (tok_is(s, k + 1, ",") || tok_is(s, k + 1, ")"))) decl_add(s, k, DeclKind::Local, k, to, false);
+    }
+}
+
+// the '{' of the block holding token k, or -1 when k is inside parentheses
+int enclosing_brace(Scan s, int k) {
+    for (int m = k - 1; m >= 0; m--) {
+        if ((tok_is(s, m, ")") || tok_is(s, m, "]") || tok_is(s, m, "}")) && s.pair[m] >= 0) m = s.pair[m];
+        else if (tok_is(s, m, "{")) return m;
+        else if (tok_is(s, m, "(") || tok_is(s, m, "[")) return -1;
+    }
+    return -1;
+}
+
+// the '{' opens a match's arms: `match x {`
+bool match_brace(Scan s, int open) {
+    for (int m = open - 1; m >= 0; m--) {
+        if (tok_is(s, m, ";") || tok_is(s, m, "{") || tok_is(s, m, "}") || tok_is(s, m, "=>")) return false;
+        if ((tok_is(s, m, ")") || tok_is(s, m, "]")) && s.pair[m] >= 0) m = s.pair[m];
+        else if (tok_is(s, m, "match")) return true;
+    }
+    return false;
+}
+
+// where the pattern ending at the arm's '=>' starts: after the arm before it
+int arm_start(Scan s, int arrow, int open) {
+    for (int m = arrow - 1; m > open; m--) {
+        if ((tok_is(s, m, ")") || tok_is(s, m, "]")) && s.pair[m] >= 0) {
+            m = s.pair[m];
+        } else if (tok_is(s, m, "}") && s.pair[m] >= 0) {
+            // Point{ ... } belongs to the pattern; any other block ended the arm before
+            if (!is_id(s, s.pair[m] - 1)) return m + 1;
+            m = s.pair[m];
+        } else if (tok_is(s, m, ",") || tok_is(s, m, ";")) {
+            return m + 1;
+        }
+    }
+    return open + 1;
+}
+
+// names a match pattern binds: lowercase names that are not called, qualified,
+// a field after '.', or inside the guard
+void pattern_bindings(Scan s, int from, int arrow, int to) {
+    for (int k = from; k < arrow; k++) {
+        if (tok_is(s, k, "if")) return;
+        if (!is_id(s, k) || reserved_tok(s, k) || tok_eq(s, k, "_")) continue;
+        char c = s.text[s.toks[k].start];
+        if (!(c >= 'a' && c <= 'z') && c != '_') continue;
+        if (tok_is(s, k + 1, "(") || tok_is(s, k + 1, "::") || tok_is(s, k + 1, "{") || tok_is(s, k + 1, ".")) continue;
+        if (tok_is(s, k - 1, "::") || tok_is(s, k - 1, ".")) continue;
+        decl_add(s, k, DeclKind::Local, k, to, false);
+    }
+}
+
+// match arms and lambdas in tokens [a, b]
+void arrows(Scan s, int a, int b) {
+    for (int k = a; k <= b && k < ntoks(s); k++) {
+        if (!tok_is(s, k, "=>")) continue;
+        int to = body_end(s, k + 1);
+        int open = enclosing_brace(s, k);
+        if (open >= 0 && match_brace(s, open)) {
+            pattern_bindings(s, arm_start(s, k, open), k, to);
+            continue;
+        }
+        if (!tok_is(s, k - 1, ")") || s.pair[k - 1] < 0) continue;
+        int po = s.pair[k - 1];
+        if (is_id(s, po - 1) && !reserved_tok(s, po - 1)) bindings(s, po, k - 1, to);
+        else params(s, po, k - 1, to);
+    }
+}
+
+static string[] skip_words = ["else", "do"];
+static string[] no_decl_words = ["return", "goto", "using", "defer", "case", "default", "break", "continue", "typedef", "if", "while", "switch", "match", "sizeof", "await"];
+
+// one statement [a, e) of a block that ends at block_end
+void segment(Scan s, int a, int e, int block_end) {
+    while (a < e && word_in(s, a, skip_words)) a++;
+    if (a >= e) return;
+    if (tok_eq(s, a, "for")) {
+        if (tok_is(s, a + 1, "(") && s.pair[a + 1] >= 0) {
+            int c = s.pair[a + 1];
+            int to = tok_is(s, c + 1, "{") && s.pair[c + 1] >= 0 ? s.pair[c + 1] : block_end;
+            decl_scan(s, a + 2, e, DeclKind::Local, true, to, false);
+        } else if (is_id(s, a + 1)) {
+            int at_in = a + 1;
+            while (at_in < e && !tok_eq(s, at_in, "in")) at_in++;
+            if (at_in >= e) return;
+            int to = tok_is(s, e, "{") && s.pair[e] >= 0 ? s.pair[e] : block_end;
+            for (int k = a + 1; k < at_in; k++) {
+                if (is_id(s, k) && !reserved_tok(s, k)) decl_add(s, k, DeclKind::Local, k, to, false);
+            }
+        }
+        return;
+    }
+    if (word_in(s, a, no_decl_words)) return;
+    decl_scan(s, a, e, DeclKind::Local, true, block_end, false);
+}
+
+// the statements of a function body (open, close)
+void body(Scan s, int open, int close) {
+    int[] stack = [open];
+    int a = open + 1;
+    for (int k = open + 1; k < close; k++) {
+        bool brace = tok_is(s, k, "{");
+        bool end = tok_is(s, k, "}");
+        if (!brace && !end && !tok_is(s, k, ";")) continue;
+        int top = stack.last();
+        segment(s, a, k, s.pair[top] >= 0 ? s.pair[top] : close);
+        if (brace) stack.push(k);
+        else if (end && stack.len > 1) stack.pop();
+        a = k + 1;
+    }
+    arrows(s, open, close);
+}

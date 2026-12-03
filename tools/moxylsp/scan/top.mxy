@@ -1,0 +1,185 @@
+// declarations at file scope and inside namespaces, impls, interfaces and actors
+
+int name_before_paren(Scan s, int p) {
+    int n = p - 1;
+    if (tok_is(s, n, ">")) {
+        int depth = 0;
+        for (; n >= 0; n--) {
+            if (tok_is(s, n, ">")) {
+                depth++;
+            } else if (tok_is(s, n, "<")) {
+                depth--;
+                if (depth == 0) break;
+            }
+        }
+        n--;
+    }
+    return n;
+}
+
+void enum_body(Scan s, int open, int close) {
+    bool want = true;
+    for (int k = open + 1; k < close; k++) {
+        if (tok_is(s, k, "(") || tok_is(s, k, "{") || tok_is(s, k, "[")) {
+            k = skip_pair(s, k) - 1;
+            continue;
+        }
+        if (tok_is(s, k, ",")) {
+            want = true;
+            continue;
+        }
+        if (want && is_id(s, k)) decl_add(s, k, DeclKind::Variant, -1, -1, false);
+        want = false;
+    }
+}
+
+void field_body(Scan s, int open, int close) {
+    int a = open + 1;
+    for (int k = open + 1; k <= close; k++) {
+        if (k < close && (tok_is(s, k, "(") || tok_is(s, k, "["))) {
+            k = skip_pair(s, k) - 1;
+            continue;
+        }
+        if (k == close || tok_is(s, k, ";") || tok_is(s, k, "{") || tok_is(s, k, "}")) {
+            if (k > a) decl_scan(s, a, k, DeclKind::Field, false, -1, false);
+            a = k + 1;
+        }
+    }
+}
+
+// `struct T { ... }`, `enum E { ... }` and what follows the brace: `} name;`, or a typedef's name.
+// Returns the token after the declaration, or -1 when the brace ended it without a `;`
+int compound(Scan s, int j, int end, int kw, bool is_typedef) {
+    if (is_id(s, kw + 1) && !reserved_tok(s, kw + 1)) decl_add(s, kw + 1, DeclKind::Type, -1, -1, true);
+    if (tok_eq(s, kw, "enum")) enum_body(s, j, s.pair[j]);
+    else field_body(s, j, s.pair[j]);
+    int close = s.pair[j];
+    int k = close + 1;
+    while (tok_is(s, k, "*")) k++;
+    // `} name;` declares variables; a bare `}` ends the declaration (the `;` is optional)
+    bool tail = is_typedef || tok_is(s, close + 1, ";") || (is_id(s, k) && (tok_is(s, k + 1, ";") || tok_is(s, k + 1, ",") || tok_is(s, k + 1, "=") || tok_is(s, k + 1, "[")));
+    if (!tail) return -1;
+    int semi = close + 1;
+    while (semi < end && !tok_is(s, semi, ";")) semi++;
+    if (is_typedef) {
+        int n = semi - 1;
+        while (n > close && !is_id(s, n)) n--;
+        if (n > close) decl_add(s, n, DeclKind::Type, -1, -1, true);
+    } else {
+        for (int m = close + 1; m < semi; m++) {
+            if (is_id(s, m) && (tok_is(s, m + 1, ",") || tok_is(s, m + 1, ";") || tok_is(s, m + 1, "="))) decl_add(s, m, DeclKind::Var, -1, -1, false);
+        }
+    }
+    return semi + 1;
+}
+
+static string[] boxes = ["namespace", "interface", "impl", "extern"];
+
+// container: 0 file scope, 1 a namespace or extern block, 2 an impl or
+// interface (functions are methods), 3 an actor (and declarations are fields)
+void toplevel(Scan s, int i, int end, int container) {
+    while (i < end) {
+        if (tok_is(s, i, ";")) {
+            i++;
+            continue;
+        }
+        if (tok_is(s, i, "@")) {
+            if (tok_eq(s, i + 1, "type") && is_id(s, i + 2)) decl_add(s, i + 2, DeclKind::Type, -1, -1, false);
+            while (i < end && !tok_is(s, i, ";")) i++;
+            continue;
+        }
+        if (word_in(s, i, boxes)) {
+            int j = i + 1;
+            while (j < end && !tok_is(s, j, "{") && !tok_is(s, j, ";")) j++;
+            if (j < end && tok_is(s, j, "{") && s.pair[j] >= 0) {
+                int inner = 1;
+                if (tok_eq(s, i, "namespace") && is_id(s, i + 1)) decl_add(s, i + 1, DeclKind::Ns, -1, -1, false);
+                if (tok_eq(s, i, "interface") && is_id(s, i + 1)) {
+                    decl_add(s, i + 1, DeclKind::Type, -1, -1, false);
+                    inner = 2;
+                }
+                if (tok_eq(s, i, "impl")) inner = 2;
+                toplevel(s, j + 1, s.pair[j], inner);
+                i = s.pair[j] + 1;
+                continue;
+            }
+        }
+        if (tok_eq(s, i, "using")) {
+            while (i < end && !tok_is(s, i, ";")) i++;
+            continue;
+        }
+        // actor Name { fields; methods }: its members, with methods as in an impl
+        if (container == 0 && tok_eq(s, i, "actor") && is_id(s, i + 1) && tok_is(s, i + 2, "{") && s.pair[i + 2] >= 0) {
+            decl_add(s, i + 1, DeclKind::Type, -1, -1, true);
+            toplevel(s, i + 3, s.pair[i + 2], 3);
+            i = s.pair[i + 2] + 1;
+            continue;
+        }
+        int j = i;
+        bool seen_eq = false;
+        int paren = -1;
+        while (j < end) {
+            if (tok_is(s, j, "(")) {
+                if (paren < 0 && !seen_eq) paren = j;
+                j = skip_pair(s, j);
+                continue;
+            }
+            if (tok_is(s, j, "[")) {
+                j = skip_pair(s, j);
+                continue;
+            }
+            if (tok_is(s, j, "=")) seen_eq = true;
+            if (tok_is(s, j, ";")) break;
+            if (tok_is(s, j, "{")) {
+                if (seen_eq) {
+                    j = skip_pair(s, j);
+                    continue;
+                }
+                break;
+            }
+            j++;
+        }
+        if (j > end) j = end;
+        bool is_typedef = tok_eq(s, i, "typedef");
+        int kw = -1;
+        for (int k = i; k < j && kw < 0; k++) {
+            if (tok_eq(s, k, "enum") || tok_eq(s, k, "struct") || tok_eq(s, k, "union")) kw = k;
+        }
+        if (j < end && tok_is(s, j, "{") && kw >= 0 && paren < 0 && s.pair[j] >= 0) {
+            int next = compound(s, j, end, kw, is_typedef);
+            i = next < 0 ? s.pair[j] + 1 : next;
+            continue;
+        }
+        if (paren >= 0 && !is_typedef) {
+            int n = name_before_paren(s, paren);
+            bool def = j < end && tok_is(s, j, "{") && s.pair[j] >= 0;
+            if (n > i && is_id(s, n) && !reserved_tok(s, n)) {
+                decl_add(s, n, container >= 2 ? DeclKind::Method : DeclKind::Func, -1, -1, def);
+                if (s.pair[paren] >= 0) params(s, paren, s.pair[paren], def ? s.pair[j] : -1);
+                if (def) body(s, j, s.pair[j]);
+            }
+            i = def ? s.pair[j] + 1 : j + 1;
+            continue;
+        }
+        if (is_typedef) {
+            int n = -1;
+            for (int k = i; k < j; k++) {
+                if (tok_is(s, k, "(") && tok_is(s, k + 1, "*") && is_id(s, k + 2)) n = k + 2;
+            }
+            if (n < 0) {
+                for (int k = j - 1; k > i; k--) {
+                    if (is_id(s, k)) {
+                        n = k;
+                        break;
+                    }
+                }
+            }
+            if (n >= 0) decl_add(s, n, DeclKind::Type, -1, -1, true);
+        } else if (kw >= 0 && is_id(s, kw + 1) && kw + 2 >= j) {
+            decl_add(s, kw + 1, DeclKind::Type, -1, -1, false);
+        } else {
+            decl_scan(s, i, j, container == 3 ? DeclKind::Field : DeclKind::Var, false, -1, false);
+        }
+        i = j + 1;
+    }
+}

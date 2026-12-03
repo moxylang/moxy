@@ -1,0 +1,46 @@
+// navigation requests: definition, references, rename, prepareRename
+
+// the document uri and cursor position of a textDocument/position request
+struct Cursor {
+    string uri;
+    int line;
+    int col;
+}
+
+Cursor? cursor_of(Json? params) {
+    Json? td = jget(params, "textDocument");
+    Json? pos = jget(params, "position");
+    if (td == null || pos == null) return null;
+    string? uri = jstr(jget(td, "uri"));
+    if (uri == null) return null;
+    return Cursor{ .uri = uri, .line = jint(jget(pos, "line")), .col = jint(jget(pos, "character")) };
+}
+
+Json handle_definition(Json? id, Json? params) {
+    Cursor? c = cursor_of(params);
+    if (c == null) return make_response(id, Json::Null);
+    return make_response(id, nav_definition(c.uri, c.line, c.col));
+}
+
+Json handle_references(Json? id, Json? params) {
+    Cursor? c = cursor_of(params);
+    if (c == null) return make_response(id, Json::Null);
+    bool with_decl = jbool(jget(jget(params, "context"), "includeDeclaration"));
+    return make_response(id, nav_references(c.uri, c.line, c.col, with_decl));
+}
+
+Json handle_prepare_rename(Json? id, Json? params) {
+    Cursor? c = cursor_of(params);
+    if (c == null) return make_response(id, Json::Null);
+    Json? r = nav_prepare_rename(c.uri, c.line, c.col);
+    if (r == null) return make_error(id, -32602, nav_error());
+    return make_response(id, r);
+}
+
+Json handle_rename(Json? id, Json? params) {
+    Cursor? c = cursor_of(params);
+    if (c == null) return make_response(id, Json::Null);
+    Json? r = nav_rename(c.uri, c.line, c.col, jstr(jget(params, "newName")));
+    if (r == null) return make_error(id, -32602, nav_error());
+    return make_response(id, r);
+}

@@ -1,0 +1,48 @@
+// textDocument/hover: built-in words have fixed text; other names show their
+// declaring line (nav/define.mxy)
+
+string? hover_doc(string word) {
+    if (word == "string") return "**string** — immutable, reference-counted text; passes to C as `const char*`";
+    if (word == "int") return "**int** — 32-bit integer";
+    if (word == "float") return "**float** — 32-bit floating point";
+    if (word == "double") return "**double** — 64-bit floating point";
+    if (word == "char") return "**char** — 8-bit character";
+    if (word == "bool") return "**bool** — boolean (`true` / `false`)";
+    if (word == "void") return "**void** — no return value";
+    if (word == "Result") return "**Result\\<T\\>** — tagged union: `Ok(T)` or `Err(string)`";
+    if (word == "map") return "**map[K,V]** — hash map with insertion order: `m[k]`, `.get_or()`, `.has()`, `.remove()`, `.len`";
+    if (word == "Future") return "**Future\\<T\\>** — an async call, or a task on the pool; resolve with `await`";
+    if (word == "async") return "`async T f()` — runs on the calling thread until it waits; the call returns a Future<T>";
+    if (word == "actor") return "`actor Name { fields; methods }` — one message at a time; from outside a void method returns at once, any other a Future";
+    if (word == "parallel") return "`parallel for i in 0..n { }` — iterations run in chunks across the pool; write results by index";
+    if (word == "spawn") return "`spawn { ... }` — runs the block on the pool; returns a Future of its value";
+    if (word == "print") return "`print(a, b, ...)` — prints values of any type, separated by spaces";
+    if (word == "assert") return "`assert(expr)` — exits with error on failure";
+    if (word == "Ok") return "`Ok(value)` — construct a successful Result";
+    if (word == "Err") return "`Err(message)` — construct an error Result";
+    if (word == "await") return "`await expr` — wait for a Future to resolve";
+    if (word == "match") return "`match expr { Pattern => body, ... }` — pattern matching";
+    if (word == "enum") return "Define an enum: `enum Name { Variant(fields), ... }`";
+    if (word == "for") return "`for item in list { }` / `for i, x in list { }` / `for i in 0..n { }`";
+    if (word == "ref") return "`ref struct T { }` — shared, reference-counted object";
+    if (word == "weak") return "`weak T field;` — reference that does not keep the object alive";
+    if (word == "defer") return "`defer stmt;` — runs when the scope ends";
+    if (word == "fn") return "`fn(A, B) -> R` — closure type";
+    return null;
+}
+
+Json handle_hover(Json? id, Json? params) {
+    Json? td = jget(params, "textDocument");
+    Json? pos = jget(params, "position");
+    if (td == null || pos == null) return make_response(id, Json::Null);
+    string? uri = jstr(jget(td, "uri"));
+    int line = jint(jget(pos, "line"));
+    int col = jint(jget(pos, "character"));
+    string? content = uri == null ? null : doc_content(uri);
+    if (uri == null || content == null) return make_response(id, Json::Null);
+    string? doc = hover_doc(word_at_pos(content, line, col));
+    if (doc == null) doc = nav_hover(uri, line, col);
+    if (doc == null) return make_response(id, Json::Null);
+    Json contents = Json::Obj({ "kind": Json::Str("markdown"), "value": Json::Str(doc) });
+    return make_response(id, Json::Obj({ "contents": contents }));
+}

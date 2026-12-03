@@ -1,52 +1,31 @@
-// Moxy Language Server
-// A language server for .mxy files, written in Moxy
+// Moxy Language Server: LSP over stdio for .mxy and .mxys files. Anything that
+// needs types comes from the compiler (MOXY_PATH, or `moxy` on the PATH).
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include "json.h"
-#include "nav.h"
-#include "edit.h"
-#include "check.h"
+#include "std/process.mxy"
 
+#include "rpc.mxy"
+#include "docs.mxy"
+#include "scan/index.mxy"
+#include "outline.mxy"
+#include "complete.mxy"
+#include "hover.mxy"
+#include "proc.mxy"
+#include "check.mxy"
+#include "nav/index.mxy"
+#include "edit/index.mxy"
 #include "lsp.mxy"
 
 void main() {
-    string moxy_path = getenv("MOXY_PATH");
-    if (moxy_path == NULL) moxy_path = "moxy";
-    lsp_set_moxy(moxy_path);
-
-    char header[256];
-    int content_length = 0;
-
-    while (fgets(header, 256, stdin) != NULL) {
-        // parse Content-Length
-        if (strncmp(header, "Content-Length:", 15) == 0)
-            content_length = atoi(header + 15);
-
-        // empty line signals end of headers
-        if (header[0] == '\r' || header[0] == '\n') {
-            if (content_length <= 0) continue;
-
-            // read body
-            char *body = malloc(content_length + 1);
-            fread(body, 1, content_length, stdin);
-            body[content_length] = '\0';
-
-            // parse, handle, respond
-            JsonNode *msg = json_parse(body);
-            free(body);
-
-            JsonNode *resp = lsp_handle(msg);
-            if (resp != NULL) {
-                jrpc_send(resp);
-                json_free(resp);
+    lsp_set_moxy(process::env_get("MOXY_PATH") ?? "moxy");
+    while (true) {
+        string? body = read_message();
+        if (body == null) return;
+        match json_parse(body) {
+            Ok(msg) => {
+                Json? resp = lsp_handle(msg);
+                if (resp != null) send(resp);
             }
-
-            json_free(msg);
-            content_length = 0;
-
-            if (lsp_exiting() == 1) return;
+            Err(e) => {}
         }
     }
 }

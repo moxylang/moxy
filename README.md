@@ -356,7 +356,7 @@ error[E0805]: match is not exhaustive; missing Color::Blue
 
 ### Editor support
 
-**Language server.** `tools/moxylsp` speaks LSP over stdio and uses the compiler for everything that needs types. It provides:
+**Language server.** `tools/moxylsp` speaks LSP over stdio and uses the compiler for everything that needs types. It is a Moxy program (std/json for the protocol, std/process to run the compiler), and provides:
 
 - diagnostics (errors and warnings with their codes, notes as related information, and the compiler's `help:` line)
 - hover, completion and document symbols
@@ -369,9 +369,12 @@ Build it with the `moxy` you're using and put it on your `PATH`; `MOXY_PATH` tel
 
 ```sh
 make -C tools/moxylsp MOXY=moxy        # or MOXY=../../build/moxy from a source checkout
+                                       # (the same as: moxy build --release tools/moxylsp/moxylsp.mxy -o moxylsp)
 cp tools/moxylsp/moxylsp ~/.local/bin/
-make -C tools/moxylsp test             # drives the server over stdio with JSON-RPC (needs bun)
+make -C tools/moxylsp test             # drives the server over stdio with JSON-RPC (tests/lsp.mxys)
 ```
+
+Its sources: `moxylsp.mxy` reads messages and `lsp.mxy` dispatches them; `scan/` is the lexical model behind navigation (tokens, declarations and their scopes, `#include`d files, name lookup); `nav/` is definition, references, rename and hover; `check.mxy` turns `moxy check` output into diagnostics, and `edit/` is formatting, inlay hints and quick fixes.
 
 **VS Code.** `tools/editors/vscode` is an extension with a TextMate grammar (C plus Moxy keywords and `\(...)` interpolation), language configuration and a client for `moxylsp`. Package it with `bun install && bun run package` and install the `.vsix`; see [its README](tools/editors/vscode/README.md).
 

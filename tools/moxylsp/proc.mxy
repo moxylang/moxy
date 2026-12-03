@@ -1,0 +1,52 @@
+// running the compiler on a buffer: the buffer is written to a file beside its
+// own (so its includes resolve), and the compiler is started without a shell
+
+#include "std/fs.mxy"
+#include "std/process.mxy"
+
+static int tmp_seq = 0;
+
+string tmp_name(string dir, string prefix, string ext) {
+    string name = "\(dir)/\(prefix)\(process::id())_\(tmp_seq).\(ext)";
+    tmp_seq++;
+    return name;
+}
+
+// the buffer, written beside its file under a name of the same kind (a .mxys
+// buffer is checked as a script), or in /tmp; null when neither can be written
+string? proc_tmp(string uri, string content) {
+    string ext = uri.len > 5 && uri.ends_with(".mxys") ? "mxys" : "mxy";
+    if (uri.starts_with("file://")) {
+        string p = uri_path(uri);
+        long slash = last_byte(p, '/');
+        if (slash >= 0) {
+            string path = tmp_name(p.slice(0, slash), ".moxylsp", ext);
+            if (fs::write_text(path, content).is_ok()) return path;
+        }
+    }
+    string path = tmp_name("/tmp", "moxylsp", ext);
+    if (fs::write_text(path, content).is_ok()) return path;
+    return null;
+}
+
+void proc_drop(string path) { fs::remove(path); }
+
+// what the compiler printed, and whether it exited 0; `merged` sends its
+// stderr into the same stream as stdout, otherwise stderr is dropped
+struct Ran {
+    string out;
+    bool ok;
+}
+
+Ran run_moxy(string moxy, string[] args, bool merged, bool plain) {
+    process::Command c = process::Command::new(moxy).args(args);
+    c = c.stderr_is(merged ? process::Stdio::ToStdout : process::Stdio::Null);
+    if (plain) c = c.setenv("NO_COLOR", "1");
+    match c.output() {
+        Ok(o) => return Ran{ .out = o.out, .ok = o.status.success() },
+        Err(e) => return Ran{ .out = "", .ok = false },
+    }
+}
+
+// `moxy check` on a file, its errors and warnings without color
+string moxy_check(string moxy, string path) { return run_moxy(moxy, ["check", path], true, true).out; }

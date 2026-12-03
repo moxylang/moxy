@@ -1,0 +1,38 @@
+// edit requests: formatting, inlay hints, code actions
+
+// the text of the request's document, if it is open
+string? request_doc(Json? params) {
+    string? uri = jstr(jget(jget(params, "textDocument"), "uri"));
+    if (uri == null) return null;
+    return doc_content(uri);
+}
+
+Json handle_formatting(Json? id, Json? params) {
+    string? uri = jstr(jget(jget(params, "textDocument"), "uri"));
+    string? content = request_doc(params);
+    if (uri == null || content == null) return make_response(id, Json::Null);
+    Json? edits = edit_format(uri, content, moxy_bin);
+    if (edits == null) return make_error(id, -32803, edit_error());
+    return make_response(id, edits);
+}
+
+Json handle_inlay(Json? id, Json? params) {
+    string? uri = jstr(jget(jget(params, "textDocument"), "uri"));
+    string? content = request_doc(params);
+    if (uri == null || content == null) return make_response(id, Json::Arr([]));
+    int first = 0;
+    int last = 1000000000;
+    Json? range = jget(params, "range");
+    if (range != null) {
+        first = jint(jget(jget(range, "start"), "line"));
+        last = jint(jget(jget(range, "end"), "line"));
+    }
+    return make_response(id, edit_inlay(uri, content, moxy_bin, first, last));
+}
+
+Json handle_code_action(Json? id, Json? params) {
+    string? uri = jstr(jget(jget(params, "textDocument"), "uri"));
+    string? content = request_doc(params);
+    if (uri == null || content == null) return make_response(id, Json::Arr([]));
+    return make_response(id, edit_actions(uri, content, jget(jget(params, "context"), "diagnostics")));
+}

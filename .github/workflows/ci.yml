@@ -47,6 +47,9 @@ jobs:
             ./build/moxy run "$f" > /dev/null
           done
 
+      - name: Language server (built with build/moxy, driven over stdio)
+        run: make -C tools/moxylsp test
+
       - name: Formatting
         run: ./build/moxy fmt --check tests examples std tools bench src
 

@@ -1,0 +1,70 @@
+// textDocument/completion: keywords (kind 14), types (22, Struct), builtins and std
+// functions (3, Function; 4, Constructor). The list is the same everywhere.
+
+Json item(string label, int kind) { return Json::Obj({ "label": Json::Str(label), "kind": Json::Int(kind) }); }
+
+Json item_doc(string label, int kind, string doc) {
+    Json docs = Json::Obj({ "kind": Json::Str("markdown"), "value": Json::Str(doc) });
+    return Json::Obj({ "label": Json::Str(label), "kind": Json::Int(kind), "documentation": docs });
+}
+
+Json handle_completion(Json? id) {
+    Json[] items = [
+        item("if", 14),
+        item("else", 14),
+        item("for", 14),
+        item("while", 14),
+        item("return", 14),
+        item("match", 14),
+        item("test", 14),
+        item("enum", 14),
+        item("struct", 14),
+        item("static", 14),
+        item("const", 14),
+        item("extern", 14),
+        item("typedef", 14),
+        item("break", 14),
+        item("continue", 14),
+        item("switch", 14),
+        item("case", 14),
+        item("default", 14),
+        item("in", 14),
+        item("int", 22),
+        item("float", 22),
+        item("double", 22),
+        item("char", 22),
+        item("bool", 22),
+        item("string", 22),
+        item("void", 22),
+        item("long", 22),
+        item("short", 22),
+        item("unsigned", 22),
+        item("Result", 22),
+        item("map", 22),
+        item("Future", 22),
+        item_doc("print", 3, "`print(expr)` — auto-format print"),
+        item_doc("assert", 3, "`assert(expr)` — runtime assertion"),
+        item_doc("Ok", 4, "`Ok(value)` — successful Result"),
+        item_doc("Err", 4, "`Err(msg)` — error Result"),
+        item_doc("await", 14, "`await expr` — resolve a Future"),
+        item_doc("async", 14, "`async T f()` — runs on the calling thread; the call returns a Future<T>"),
+        item_doc("actor", 14, "`actor Name { fields; methods }` — state served one message at a time on the pool"),
+        item_doc("parallel", 14, "`parallel for i in 0..n { }` — the loop's iterations split across the pool"),
+        item_doc("spawn", 14, "`spawn { ... }` — runs the block on the pool; returns a Future of its value"),
+        item("str_len", 3),
+        item("str_eq", 3),
+        item("str_contains", 3),
+        item("str_starts_with", 3),
+        item("str_ends_with", 3),
+        item("abs_int", 3),
+        item("min_int", 3),
+        item("max_int", 3),
+        item("clamp_int", 3),
+        item("eprintln", 3),
+        item("readln", 3),
+        item("panic", 3),
+        item("todo", 3),
+        item("unreachable", 3)
+    ];
+    return make_response(id, Json::Obj({ "isIncomplete": Json::Bool(false), "items": Json::Arr(items) }));
+}

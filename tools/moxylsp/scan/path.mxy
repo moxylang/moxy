@@ -1,0 +1,88 @@
+// file:// URIs and paths. Paths are compared after lexical normalisation, so one
+// file has one name.
+
+int hex_value(int c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+// the index of the last byte c in s, or -1
+long last_byte(string s, char c) {
+    for (long i = s.len - 1; i >= 0; i--) {
+        if (s[i] == c) return i;
+    }
+    return -1;
+}
+
+// the last component of a path
+string base_name(string path) { return path.slice(last_byte(path, '/') + 1, path.len); }
+
+string uri_path(string uri) {
+    string p = uri.starts_with("file://") ? uri.slice(7, uri.len) : uri;
+    if (!p.contains("%")) return p;
+    string out = "";
+    long start = 0;
+    for (long i = 0; i < p.len; i++) {
+        int hi = hex_value(byte_at(p, i + 1));
+        int lo = hex_value(byte_at(p, i + 2));
+        if (p[i] != '%' || hi < 0 || lo < 0) continue;
+        out += p.slice(start, i) + string((char)(hi * 16 + lo));
+        i += 2;
+        start = i + 1;
+    }
+    return out + p.slice(start, p.len);
+}
+
+string path_uri(string path) {
+    string digits = "0123456789ABCDEF";
+    string out = "file://";
+    long start = 0;
+    for i in 0..path.len {
+        int c = (int)(u8)path[i];
+        if (is_alnum(c) || c == '/' || c == '-' || c == '.' || c == '_' || c == '~') continue;
+        out += path.slice(start, i) + "%" + string(digits[c >> 4]) + string(digits[c & 15]);
+        start = i + 1;
+    }
+    return out + path.slice(start, path.len);
+}
+
+// already normal: absolute, with no empty, . or .. component and no trailing /
+bool is_canon(string path) {
+    if (path == "/") return true;
+    if (byte_at(path, 0) != '/' || path.ends_with("/")) return false;
+    for i in 0..path.len {
+        if (path[i] != '/') continue;
+        int next = byte_at(path, i + 1);
+        if (next == '/') return false;
+        if (next == '.' && (byte_at(path, i + 2) == '/' || byte_at(path, i + 2) == 0)) return false;
+        if (next == '.' && byte_at(path, i + 2) == '.' && (byte_at(path, i + 3) == '/' || byte_at(path, i + 3) == 0)) return false;
+    }
+    return true;
+}
+
+// lexical normalisation: collapse //, . and ..
+string path_canon(string path) {
+    if (is_canon(path)) return path;
+    string[] parts = [];
+    for part in path.split("/") {
+        if (part == "" || part == ".") continue;
+        if (part == "..") {
+            if (parts.len > 0) parts.pop();
+            continue;
+        }
+        parts.push(part);
+    }
+    if (parts.len == 0) return "/";
+    return "/" + parts.join("/");
+}
+
+// the uri of the open document with this path, if one is open
+string? doc_uri_for_path(string path) {
+    string cp = path_canon(path);
+    for d in open_docs {
+        if (path_canon(uri_path(d.uri)) == cp) return d.uri;
+    }
+    return null;
+}

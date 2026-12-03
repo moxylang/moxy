@@ -1,0 +1,33 @@
+// the name under the cursor and the declaration it resolves to
+
+struct Target {
+    Units us;
+    int unit;
+    int tok;
+    Def def;
+}
+
+// the identifier under the cursor, also when the cursor sits just past it;
+// def.unit is -1 when there is none or it resolves to nothing
+Target target_open(string uri, int line, int ch) {
+    Target t = Target{ .us = units_new(), .unit = -1, .tok = -1, .def = no_def() };
+    t.unit = units_load(t.us, uri_path(uri));
+    if (t.unit < 0) return t;
+    Scan s = t.us.u[t.unit].sc;
+    int off = scan_offset(s, line, ch);
+    int tok = tok_at(s, off);
+    if ((tok < 0 || s.toks[tok].kind != TokKind::Ident) && off > 0) tok = tok_at(s, off - 1);
+    if (tok < 0 || s.toks[tok].kind != TokKind::Ident) return t;
+    t.tok = tok;
+    t.def = scan_resolve(t.us, t.unit, tok);
+    return t;
+}
+
+bool target_found(Target t) { return t.def.unit >= 0; }
+
+Scan def_scan(Target t) { return t.us.u[t.def.unit].sc; }
+
+// an open document keeps the uri the client gave it; any other file gets a file:// uri
+string uri_for(string path) { return doc_uri_for_path(path) ?? path_uri(path); }
+
+Json location(string path, Json range) { return Json::Obj({ "uri": Json::Str(uri_for(path)), "range": range }); }
