@@ -6,7 +6,7 @@
      /* formats that map exactly */
 -    printf("plain line\n");
 -    printf("%d\n", n);
--    printf("n=%d big=%ld u=%u\n", n, big, u);
+-    printf("n=%d big=%lld u=%u\n", n, big, u);
 -    printf("char %c, name %s, word %s\n", c, name, word);
 -    printf("100%% sure, level %d\n", level);
 -    printf("next %d\n", next());

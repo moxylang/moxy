@@ -1,5 +1,6 @@
 // std/process: spawn, pipes, exit codes and signals, environment, cwd, redirection, kill
-// (POSIX tools: sh, cat, sort, env, pwd, sleep, echo)
+// (POSIX tools: sh, cat, sort, env, pwd, sleep, echo; on Windows, MSYS2's). Signals are
+// POSIX only: what they decide is asserted per platform and printed only as success()
 #include "std/process.mxy"
 #include "std/fs.mxy"
 
@@ -12,7 +13,10 @@ void main() {
     // exit codes and signals
     print(process::Command::new("sh").arg("-c").arg("exit 3").status().unwrap());
     process::ExitStatus k = process::Command::new("sh").arg("-c").arg("kill -9 $$").status().unwrap();
-    print(k, k.success(), k.shell_code());
+    print(k.success());
+#ifndef _WIN32
+    assert("\(k)" == "signal 9" && k.signal == 9 && k.shell_code() == 137);
+#endif
 
     // stdout and stderr stay apart; ToStdout merges them
     process::Command both = process::Command::new("sh").arg("-c").arg("echo out; echo err 1>&2");
@@ -33,8 +37,12 @@ void main() {
     process::Output e2 = process::Command::new("sh").arg("-c").arg("echo [$MOXY_PARENT_VAR]").output().unwrap();
     process::Output e3 = process::Command::new("sh").arg("-c").arg("echo [$MOXY_PARENT_VAR]").unsetenv("MOXY_PARENT_VAR").output().unwrap();
     print(e2.out, e3.out);
-    process::Output e4 = process::Command::new("/usr/bin/env").clear_env().setenv("ONLY", "x").output().unwrap();
+    process::Output e4 = process::Command::new("sh").arg("-c").arg("echo [$ONLY][$MOXY_PARENT_VAR]").clear_env().setenv("ONLY", "x").output().unwrap();
     print(e4.out);
+#ifndef _WIN32
+    // nothing but what was set
+    assert(process::Command::new("/usr/bin/env").clear_env().setenv("ONLY", "x").output().unwrap().out == "ONLY=x\n");
+#endif
 
     // working directory
     string dir = fs::make_temp_dir("moxyproc").unwrap();
@@ -76,10 +84,17 @@ void main() {
     print(sl.try_wait().unwrap() == null, sl.id() > 0);
     sl.kill().unwrap();
     process::ExitStatus ks = sl.wait().unwrap();
-    print(ks, sl.try_wait().unwrap() != null);
+    print(ks.success(), sl.try_wait().unwrap() != null);
     process::Child tm = process::Command::new("sleep").arg("30").spawn().unwrap();
     tm.terminate().unwrap();
-    print(tm.wait().unwrap());
+    process::ExitStatus ts = tm.wait().unwrap();
+    print(ts.success());
+#ifdef _WIN32
+    // TerminateProcess, with exit code 1, for both
+    assert(ks.code == 1 && ks.signal == 0 && ts.code == 1);
+#else
+    assert(ks.signal == 9 && ts.signal == 15 && "\(ts)" == "signal 15");
+#endif
 
     // a program that is not there, a stream that is not piped
     Result<process::Output, IoError> bad = process::Command::new("moxy-no-such-program").output();

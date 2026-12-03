@@ -87,7 +87,7 @@ MXY_FN int mxy_run_command(const char *cmd) {
     mxy_buf_printf(&line, "\"%s\"", cmd ? cmd : "");
     fflush(stdout);
     fflush(stderr);
-    intptr_t rc = _spawnl(_P_WAIT, shell, "cmd.exe", "/d", "/s", "/c", line.data, (char *)NULL);
+    intptr_t rc = _spawnl(0 /* _P_WAIT */, shell, "cmd.exe", "/d", "/s", "/c", line.data, (char *)NULL);
     free(line.data);
     return rc < 0 ? -1 : (int)rc;
 #else

@@ -7,8 +7,8 @@ struct Point {
 int main() {
     int[] xs = [];
     for i in 0..100000 { xs.push(i); }
-    long[] sq = xs.par_map((int x) => (long)x * x);
-    long sum = 0;
+    long long[] sq = xs.par_map((int x) => (long long)x * x);
+    long long sum = 0;
     for v in sq { sum += v; }
     print(sq.len(), sq[99999], sum);
 

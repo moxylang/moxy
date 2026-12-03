@@ -2,6 +2,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* the null device: NUL on Windows */
+#ifdef _WIN32
+#define NULL_DEVICE "NUL"
+#else
+#define NULL_DEVICE "/dev/null"
+#endif
+
 /* every exit goes through one cleanup label: becomes defer */
 static int load(const char *name, int fail_at) {
     int rc = -1;
@@ -11,7 +18,7 @@ static int load(const char *name, int fail_at) {
     buf = malloc(64);
     if (!buf) goto cleanup;
     if (fail_at == 1) goto cleanup;
-    f = fopen("/dev/null", "r");
+    f = fopen(NULL_DEVICE, "r");
     if (!f) goto cleanup;
     if (fail_at == 2) {
         fputs("failing late\n", stdout);

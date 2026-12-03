@@ -1,10 +1,12 @@
 // integers format without printf; interpolations start in a stack buffer and spill to the heap
 #include <limits.h>
+#include <stdint.h>
 
 void main() {
-    long lo = LONG_MIN;
-    long hi = LONG_MAX;
-    unsigned long uhi = ULONG_MAX;
+    // int64_t is long on 64-bit POSIX and long long on Windows, where long is 32 bits
+    int64_t lo = INT64_MIN;
+    int64_t hi = INT64_MAX;
+    uint64_t uhi = UINT64_MAX;
     int imin = INT_MIN;
     unsigned u = UINT_MAX;
     short s = -32768;

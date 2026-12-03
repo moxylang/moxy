@@ -9,9 +9,12 @@
 // `path` is the path (or program name) the failed call was given. `Other` keeps the
 // system error code (errno, or the Win32 error code) and its message.
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32
+#include <sys/stat.h>
+
 unsigned long GetLastError(void);
 
 // an errno value for a Win32 error code
@@ -24,6 +27,28 @@ int std_win_errno(unsigned long e) {
     if (e == 87) return EINVAL;
     if (e == 193 || e == 216) return ENOEXEC;
     return EIO;
+}
+
+// Windows says ENOENT when a directory along the path is a file, where POSIX says
+// ENOTDIR: the nearest ancestor that exists tells the two apart
+int std_win_enoent(const char *path) {
+    size_t n = strlen(path);
+    char *p = (char *)malloc(n + 1);
+    if (!p) return ENOENT;
+    memcpy(p, path, n + 1);
+    int code = ENOENT;
+    while (n > 0) {
+        n--;
+        if (p[n] != '/' && p[n] != '\\') continue;
+        p[n] = 0;
+        struct _stat64 st;
+        if (n > 0 && _stat64(p, &st) == 0) {
+            if ((st.st_mode & _S_IFMT) != _S_IFDIR) code = ENOTDIR;
+            break;
+        }
+    }
+    free(p);
+    return code;
 }
 #endif
 
@@ -53,6 +78,9 @@ impl Format for IoError {
 
 // the IoError for an errno value; `path` names what the call was working on
 IoError io_error(int code, string path) {
+#ifdef _WIN32
+    if (code == ENOENT) { code = std_win_enoent(path); }
+#endif
     if (code == ENOENT) { return IoError::NotFound(path); }
     if (code == EACCES || code == EPERM || code == EROFS) { return IoError::Permission(path); }
     if (code == EEXIST) { return IoError::Exists(path); }

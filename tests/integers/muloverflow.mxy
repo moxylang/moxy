@@ -1,4 +1,4 @@
-long square(long x) { return x * x; }
+long long square(long long x) { return x * x; }
 
 void main() {
     print(square(3037000499));

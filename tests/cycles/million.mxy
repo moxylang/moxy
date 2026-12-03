@@ -5,7 +5,7 @@ ref struct A { int id; B? b; }
 ref struct B { int id; strong A? a; }
 
 void main() {
-    long sum = 0;
+    long long sum = 0;
     for i in 0..1000000 {
         A a = A{ .id = i };
         B b = B{ .id = i, .a = a };
