@@ -212,7 +212,7 @@ Moxy should stay small on disk: no cache grows with the number of builds, and on
 
 | Location | Contents | Cap | Enforced in |
 |---|---|---|---|
-| `~/.cache/moxy/pch/<key>` | precompiled runtime, ~2 MB per runtime/compiler/flag set | 8 most recently used (`MOXY_PCH_KEEP`) | `pch.mxy`, after building a new entry |
+| `~/.cache/moxy/pch/<key>` | precompiled runtime, ~2 MB per runtime/compiler/flag set (clang only; other compilers get a `skip` marker) | 8 most recently used (`MOXY_PCH_KEEP`) | `pch.mxy`, after building a new entry |
 | `build/<mode>/cache/tests/<hash>` | one project test's C and binary, ~200 KB | tests that still exist, then 256 MB LRU (`MOXY_TEST_CACHE_MB`) | `test.mxy`, after a run |
 | `build/gen`, `build/<mode>/cache`, `build/<mode>/obj` | the project's generated C, step records, objects | the current configuration's files | `project.mxy`, after a build that did work |
 | `~/.cache/moxy/xcrun*`, `index*` | compiler lookup, package index clones | one per compiler name, one per index URL | — |

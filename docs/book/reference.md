@@ -1696,7 +1696,7 @@ Moxy keeps its footprint small and bounded: every cache it writes has a cap, and
 |---|---|---|
 | `build/` in a project | generated C, objects, binaries, step records, one directory per build mode and `--target` | what the current configuration produces; stale files are pruned after each build that did work |
 | `build/<mode>/cache/tests` | each project test's C and binary, about 200 KB per test | tests that still exist, then 256 MB, least recently used first (`MOXY_TEST_CACHE_MB`) |
-| `~/.cache/moxy/pch` | precompiled runtimes for debug builds, about 2 MB each | the 8 most recently used (`MOXY_PCH_KEEP`) |
+| `~/.cache/moxy/pch` | precompiled runtimes for debug builds with clang, about 2 MB each (gcc gains too little from one, so it gets a marker of a few bytes) | the 8 most recently used (`MOXY_PCH_KEEP`) |
 | `~/.cache/moxy/xcrun*` | the macOS compiler lookup | one line per compiler name |
 | `~/.cache/moxy/index*` | a shallow clone of each package index used | one per index URL |
 | `$TMPDIR/moxy<pid>.*` | scratch for `moxy run`, single-file `build` and `test` | removed when the command ends, including on errors and on SIGINT, SIGTERM or SIGHUP; one left by a killed or crashed process is removed the next time a precompiled runtime is built, or by `moxy clean --cache` |

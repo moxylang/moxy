@@ -167,7 +167,7 @@ Run-time behavior:
 - Tests in source: `test "name" { ... }` blocks at file scope, run by `moxy test` one process per block (a failed assert, panic, crash or leak fails only that block, reported by name with its message and location), and left out of `build`, `run` and `emit`. `test` stays an ordinary identifier everywhere else.
 - Doc examples: ```` ```moxy ```` fences in `///` and `/** */` comments are shown by `moxy doc` and compiled and run by `moxy test`, with optional `// prints:` output checks; ```` ```moxy norun ```` only compiles. The standard library's examples run in CI.
 - `moxy test` in a project also covers `src/` files with test blocks or doc examples; `--filter text` picks tests by name. The project test cache covers both.
-- Bounded caches: precompiled runtimes keep the 8 most recently used (`MOXY_PCH_KEEP`), the project test cache drops deleted tests and caps at 256 MB, temporary directories are removed on exit, on signals and when their process is gone. `moxy clean --cache` and `--dry-run`.
+- Bounded caches: precompiled runtimes (clang only: gcc's are 9 to 11 MB and save 6%) keep the 8 most recently used (`MOXY_PCH_KEEP`), the project test cache drops deleted tests and caps at 256 MB, temporary directories are removed on exit, on signals and when their process is gone. `moxy clean --cache` and `--dry-run`.
 - `moxy fmt` handles continuation lines that start with an operator, cast chains on `&x`, `return []` and `for x in [..]`; the whole tree is formatted and CI checks it.
 - The debugger formatters show optionals as `Some(v)`/`None`.
 - The compiler compiles itself in about 60 ms again, and CI checks the budget.

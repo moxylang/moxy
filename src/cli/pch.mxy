@@ -15,6 +15,11 @@
    and the prefix itself, and compile only the rest of the file against it. The header
    is named prefix.h.gch, which both clang and gcc pick up for `-include prefix.h`.
 
+   Only clang gets one. Measured on the runtime prefix, clang's is 1.7 MB and cuts a
+   debug compile from 47 to 16 ms; gcc's is 9 to 11 MB and saves 6%, which is not
+   worth the disk. A compiler that is not clang gets an entry holding only a `skip`
+   marker, so finding that out costs one probe compile per compiler and flag set.
+
    Each runtime, compiler and flag set makes its own entry of about 2 MB, so the cache
    keeps the MOXY_PCH_KEEP (default 8) most recently used and evicts the rest whenever
    it builds a new one (cache/evict.mxy). A hit only touches the entry's directory:
@@ -47,6 +52,19 @@ static void pch_trim(const char *root) {
     free(dir);
 }
 
+/* whether `base` is clang: a probe that only clang compiles */
+static int pch_clang(const Cmd *base, const char *dir) {
+    char *probe = xfmt("%s/probe%d.c", dir, (int)getpid());
+    if (file_write(probe, "#ifndef __clang__\n#error not clang\n#endif\ntypedef int moxy_probe;\n") != 0) return 0;
+    Cmd c = { { 0 }, { 0 } };
+    cmd_copy(base, &c);
+    vec_push(c.argv, "-fsyntax-only");
+    vec_push(c.argv, probe);
+    int rc = spawn_wait(&c, sys_null());
+    unlink(probe);
+    return rc == 0;
+}
+
 /* the header to pass with -include, building its precompiled form if needed; NULL
    when the compiler can't build one */
 char *pch_header(const Cmd *base, const char *prefix, size_t n) {
@@ -55,14 +73,19 @@ char *pch_header(const Cmd *base, const char *prefix, size_t n) {
     char *dir = xfmt("%s/pch/%016llx", root, (unsigned long long)pch_key(base, prefix, n));
     char *hdr = path_join(dir, "prefix.h");
     char *pch = path_join(dir, "prefix.h.gch");
-    if (file_exists(pch)) {
+    char *skip = path_join(dir, "skip");
+    if (file_exists(pch) || file_exists(skip)) {
         cache_touch(dir);
-        return hdr;
+        return file_exists(pch) ? hdr : NULL;
     }
     if (dir_make(dir) != 0) return NULL;
+    if (!pch_clang(base, dir)) {
+        if (file_write(skip, "") == 0) pch_trim(root);
+        return NULL;
+    }
     if (pch_write_once(hdr, xstrndup(prefix, n)) != 0) return NULL;
     char *tmp = xfmt("%s.%d", pch, (int)getpid());
-    Cmd c = {{0}, {0}};
+    Cmd c = { { 0 }, { 0 } };
     cmd_copy(base, &c);
     vec_push(c.argv, "-x");
     vec_push(c.argv, "c-header");
