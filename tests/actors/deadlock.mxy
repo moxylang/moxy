@@ -35,7 +35,7 @@ actor Selfish {
 
 int main() {
     // the failed messages' frames are abandoned, and what they held leaks
-    setenv("MOXY_LEAKS", "0", 1);
+    putenv("MOXY_LEAKS=0"); // putenv: the C runtime on Windows has no setenv
     Front f = Front{};
     Back b = Back{};
     f.meet(b);

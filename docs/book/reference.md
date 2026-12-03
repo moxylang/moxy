@@ -33,6 +33,8 @@ Memory management has its own chapter: [memory.md](memory.md).
 
 **Reserved names**: names starting with `mxy_` belong to the runtime. A program can't define or declare a function or a global with one, or put one inside a namespace named that way; that is a compile error. An `extern` declaration of a runtime function is allowed. Moxy's own library keeps its private helpers under `std_`.
 
+**C library names**: the runtime includes the C standard headers (`<stdio.h>`, `<stdlib.h>`, `<string.h>` and the like), so a program can't define its own function with the name of one of theirs and a different type, as in C. On POSIX it also includes `<unistd.h>`, which declares `read`, `write`, `close`, `sleep` and others; the runtime itself calls `write`, and in programs with threads `read` and `pipe`, so those names stay the C library's. On Windows it declares only the three C runtime functions it calls (`_write`, `_beginthreadex`, `_spawnl`), so `open`, `read`, `write`, `close` and the rest are free there. `std/fs`, `std/process` and `std/net` include their platform's headers, and with them these names.
+
 **Contextual words**: `match`, `in`, `defer`, `await`, `namespace`, `using`, `ref`, `weak`, `unowned`, `strong`, `fn`, `map`, `Result`, `Future`, `chan`, `select`, `Ok`, `Err`, `Some`, `None`, `impl`, `interface`, `dyn`, `self` and `Self` have meaning only in their own syntax. They remain valid identifiers elsewhere, so C code that uses `map`, `in` or `match` as variable names keeps compiling.
 
 **Literals**
@@ -1962,7 +1964,7 @@ fs::remove_all("out")?;
 #include "std/process.mxy"
 ```
 
-Programs are started directly, never through a shell, so arguments reach the program as given. POSIX uses `posix_spawn`; Windows uses `CreateProcess` with the command line quoted for the Microsoft C runtime (a program that parses its own command line differently, such as a `.bat` file run through `cmd.exe`, may see arguments differently). The Windows side is compile-checked only; it has not been run.
+Programs are started directly, never through a shell, so arguments reach the program as given. POSIX uses `posix_spawn`; Windows uses `CreateProcess` with the command line quoted for the Microsoft C runtime (a program that parses its own command line differently, such as a `.bat` file run through `cmd.exe`, may see arguments differently). CI runs its tests on Windows with MSYS2's tools as the child programs.
 
 ```c
 process::Output o = process::Command::new("git").arg("status").arg("--short").output()?;

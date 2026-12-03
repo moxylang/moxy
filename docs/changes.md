@@ -104,7 +104,7 @@ Run-time behavior:
 - `parallel for i in a..b { ... }`, `xs.par_map(f)` and `spawn { ... }` on the pool. A parallel body reads what it captures (crossing rules) and writes results only as `out[i] = ...` into a list from before the loop, by its loop variable. Loops under about 50 µs run on the calling thread alone. A panic in a body stops the loop and is raised in the caller with the loop's place; cancellation stops it between chunks. `parallel` and `spawn` are contextual.
 
 - Reference counts are plain (non-atomic) until a value crosses threads through a future, a channel or a lock; only then is it marked shared and counted atomically. A plain `ref struct` can't cross threads; declare it `shared ref struct`.
-- Waiting tasks park on fibers instead of blocking a pool worker. `std/net` and `std/http` sockets wait on the pool's event loop (kqueue, epoll; WSAPoll on Windows, untested).
+- Waiting tasks park on fibers instead of blocking a pool worker. `std/net` and `std/http` sockets wait on the pool's event loop (kqueue, epoll; WSAPoll on Windows).
 - Futures run on a work-stealing pool sized to the CPU count (`MOXY_THREADS` overrides) instead of one OS thread each.
 - `chan<T>` (buffered or unbuffered) with `send`, `recv` (returns `T?`), `close` and `for v in c`; `select` with send, receive, `timeout(ms)` and `default` arms.
 - Dropping the last handle to a `Future` cancels it; `cancelled()`, `await`, channel operations and `select` observe it. **Behavior change:** a future that is never awaited no longer keeps running after its handle goes away.
@@ -123,6 +123,7 @@ Run-time behavior:
 - `std/fs`, `std/path` and `std/process` with a typed `IoError`; `std/json` with reflection-derived mapping; `std/sync` (`Mutex<T>`, `RwLock<T>`, `Atomic<T>`, `Once`, `WaitGroup`); `Set`, `Deque`, `Heap` and `OrderedMap`.
 - `std/hash` (wyhash, SipHash-1-3, FNV-1a, a `Hasher`), `std/rand` (seedable PRNG, unbiased ranges, shuffle, choice, OS entropy), `std/fmt` (fixed and precision formatting, separators, hex/bin/oct, padding), and a fuller `std/time` (`Duration`, `Instant`, dates and times, ISO 8601, unix timestamps).
 - Fixed: `fs::read_text` leaked the whole file on every call: the runtime's string was copied and the original never released.
+- Fixed on Windows: `UdpSocket::recv` and `recv_from` failed with `WSAEMSGSIZE` on a datagram longer than the buffer; they return its start, as on POSIX. `std/fs` errors for a path through a file are `NotDir`, as on POSIX, where Windows said `NotFound`.
 
 ### Memory and runtime
 
@@ -154,6 +155,7 @@ Run-time behavior:
 - `s = s + x` and `s += x` append in place when the string isn't shared: 100,000 single-character appends take about 1 ms instead of 225 ms.
 - `ref struct` objects use a 16-byte header instead of 40 (binary-trees peak memory: 35.5 MB to 18.7 MB).
 - Fixed: `-DMXY_DEBUG=1` on an optimized build kept the leak report and the other debug checks but dropped the integer overflow and division checks; they now follow `MXY_DEBUG` too.
+- Fixed on Windows: the runtime included `<io.h>` and `<process.h>` in every program, so a function of the program's own named `open`, `read`, `write` or `close` didn't compile. It declares the three C runtime functions it calls instead.
 
 ### Tooling
 
@@ -171,7 +173,7 @@ Run-time behavior:
 - The compiler compiles itself in about 60 ms again, and CI checks the budget.
 - docs/benchmarks.md: every benchmark in C, Moxy, Rust and Zig.
 - `moxy fix`: previews mechanical modernizations of C in `.mxy` files as a diff (goto cleanup to `defer`, realloc-grown arrays to `T[]`, `strcpy`/`sprintf` buffers to `string`, simple `printf` to `print`), applying them with `--write` only when the program provably behaves the same.
-- `--target <triple>` for `build`, `run` and `test`, and `build.target` in moxy.yaml, using `zig cc` when no compiler is configured. Windows support in the runtime (MinGW-w64 and zig cc); `make windows` cross-builds `moxy.exe`. Not yet run on Windows.
+- `--target <triple>` for `build`, `run` and `test`, and `build.target` in moxy.yaml, using `zig cc` when no compiler is configured. Windows support in the runtime (MinGW-w64 and zig cc); `make windows` cross-builds `moxy.exe`. CI builds the compiler on Windows (MSYS2, UCRT64 gcc) and runs the test suite there.
 - Faster debug builds: no shell, a cached precompiled runtime header, and tcc for `moxy run` when it's installed.
 - `moxy test` supports `.stderr` files listing lines the program's stderr must contain.
 - `moxy doc`: HTML or Markdown API docs from `///` and `/** */` comments.

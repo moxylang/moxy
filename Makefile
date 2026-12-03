@@ -30,6 +30,7 @@ YAML_WIN  = -DYAML_DECLARE_STATIC
 ifeq ($(OS),Windows_NT)
 EXE       = .exe
 GOOSE_OS  = $(GOOSE_WIN)
+GOOSE_DEP = compat/win/goose.h
 YAML_OS   = $(YAML_WIN)
 endif
 
@@ -94,7 +95,7 @@ $(BUILD)/obj/goose/libs/%.o: $(GOOSE)/libs/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -w $(YAML_DEFS) $(YAML_OS) -I$(GOOSE)/libs/libyaml/include -I$(GOOSE)/libs/libyaml/src -c $< -o $@
 
-$(BUILD)/obj/goose/%.o: $(GOOSE)/%.c
+$(BUILD)/obj/goose/%.o: $(GOOSE)/%.c $(GOOSE_DEP)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -std=c11 -w $(GOOSE_OS) -I$(GOOSE)/src -I$(GOOSE)/libs/libyaml/include -c $< -o $@
 
@@ -102,7 +103,7 @@ $(BUILD)/host/obj/libs/%.o: $(GOOSE)/libs/%.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOST_CFLAGS) -w $(YAML_DEFS) $(YAML_OS) -I$(GOOSE)/libs/libyaml/include -I$(GOOSE)/libs/libyaml/src -c $< -o $@
 
-$(BUILD)/host/obj/%.o: $(GOOSE)/%.c
+$(BUILD)/host/obj/%.o: $(GOOSE)/%.c $(GOOSE_DEP)
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOST_CFLAGS) -std=c11 -w $(GOOSE_OS) -I$(GOOSE)/src -I$(GOOSE)/libs/libyaml/include -c $< -o $@
 
@@ -178,7 +179,7 @@ $(WIN)/obj/libs/%.o: $(GOOSE)/libs/%.c
 	@mkdir -p $(dir $@)
 	$(WINCC) $(CFLAGS) -w $(YAML_DEFS) $(YAML_WIN) -I$(GOOSE)/libs/libyaml/include -I$(GOOSE)/libs/libyaml/src -c $< -o $@
 
-$(WIN)/obj/%.o: $(GOOSE)/%.c
+$(WIN)/obj/%.o: $(GOOSE)/%.c compat/win/goose.h
 	@mkdir -p $(dir $@)
 	$(WINCC) $(CFLAGS) -std=c11 -w $(GOOSE_WIN) -I$(GOOSE)/src -I$(GOOSE)/libs/libyaml/include -c $< -o $@
 

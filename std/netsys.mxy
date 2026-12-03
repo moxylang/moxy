@@ -60,6 +60,10 @@ bool std_net_pending(int e) { return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS 
 // accept: the connection went away before it was taken; take the next one
 bool std_net_aborted(int e) { return e == WSAECONNRESET || e == WSAECONNABORTED; }
 
+// recvfrom: the datagram was longer than the buffer, which holds its start; POSIX
+// cuts the datagram without an error
+bool std_net_truncated(int e) { return e == WSAEMSGSIZE; }
+
 // the pending error of a socket (a non-blocking connect's outcome)
 int std_net_sockerr(long long fd) {
     int err = 0;
@@ -96,6 +100,11 @@ bool std_net_again(int e) { return e == EAGAIN || e == EWOULDBLOCK || e == EINTR
 bool std_net_pending(int e) { return e == EINPROGRESS || e == EINTR || e == EALREADY; }
 
 bool std_net_aborted(int e) { return e == ECONNABORTED || e == EPROTO; }
+
+bool std_net_truncated(int e) {
+    (void)e;
+    return false;
+}
 
 int std_net_sockerr(long long fd) {
     int err = 0;

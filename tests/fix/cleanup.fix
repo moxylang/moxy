@@ -1,6 +1,6 @@
 --- a/cleanup.mxy
 +++ b/cleanup.mxy
-@@ -7,44 +7,45 @@
+@@ -14,44 +14,45 @@
      int rc = -1;
      char *buf = NULL;
      FILE *f = NULL;
@@ -15,7 +15,7 @@
 -    if (fail_at == 1) goto cleanup;
 +    if (!buf) return rc;
 +    if (fail_at == 1) return rc;
-     f = fopen("/dev/null", "r");
+     f = fopen(NULL_DEVICE, "r");
 -    if (!f) goto cleanup;
 +    if (!f) return rc;
      if (fail_at == 2) {
@@ -60,7 +60,7 @@
      return r;
  }
  
-@@ -91,15 +92,15 @@
+@@ -98,15 +99,15 @@
  /* a jump over code rather than to cleanup: suggestion only */
  static void skip(int n) {
      if (n) goto later;
@@ -80,7 +80,7 @@
      report(4);
      report(-1);
      report(12);
-cleanup.mxy:56:17: suggestion: 'goto free_a' could become 'defer', but the function has 2 labels; defer replaces a single cleanup label
-cleanup.mxy:71:18: suggestion: 'goto cleanup' could become 'defer', but this return leaves without running the code after 'cleanup'
-cleanup.mxy:88:5: suggestion: 'goto cleanup' could become 'defer', but the cleanup code uses 'rc', which is returned
-cleanup.mxy:97:5: suggestion: 'goto later' could become 'defer', but the code after 'later' isn't cleanup code (it has declarations, or statements other than calls, assignments, ifs and loops)
+cleanup.mxy:63:17: suggestion: 'goto free_a' could become 'defer', but the function has 2 labels; defer replaces a single cleanup label
+cleanup.mxy:78:18: suggestion: 'goto cleanup' could become 'defer', but this return leaves without running the code after 'cleanup'
+cleanup.mxy:95:5: suggestion: 'goto cleanup' could become 'defer', but the cleanup code uses 'rc', which is returned
+cleanup.mxy:104:5: suggestion: 'goto later' could become 'defer', but the code after 'later' isn't cleanup code (it has declarations, or statements other than calls, assignments, ifs and loops)

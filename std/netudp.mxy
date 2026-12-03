@@ -86,6 +86,7 @@ impl UdpSocket {
             struct sockaddr_storage ss;
             socklen_t slen = sizeof(ss);
             long n = (long)recvfrom(self.fd, buf, max, 0, (struct sockaddr *)&ss, &slen);
+            if (n < 0 && std_net_truncated(std_net_errno())) { n = max; }
             if (n >= 0) {
                 return Ok(Datagram{ .data = mxy_str_fromn(buf, n), .from = std_sa_read((const struct sockaddr *)&ss) });
             }

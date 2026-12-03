@@ -97,7 +97,7 @@ lacks "--moxy-test"
 lacks "two and two"
 "$moxy" build mixed.mxy -o mixed > /dev/null 2>&1 || fail "build failed"
 out=$(./mixed --moxy-test 0 2>&1) || fail "the built program should not run tests"
-[ "$out" = "main ran" ] || fail "the built program ran something other than its main"
+[ "$(printf '%s' "$out" | tr -d '\r')" = "main ran" ] || fail "the built program ran something other than its main"
 
 # moxy check type-checks the blocks, so editors see their errors
 printf 'int one() { return 1; }\ntest "typo" {\n    string s = one();\n}\n' > typo.mxy

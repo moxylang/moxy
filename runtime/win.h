@@ -3,12 +3,17 @@
    DELETE, ERROR, IN, OUT, ...) would collide with ordinary Moxy names. The
    declarations match the SDK's exactly, so a program that includes
    <windows.h> itself still compiles (mingw-w64 declares the SRW lock
-   functions without dllimport, so they are declared that way here too). */
+   functions without dllimport, so they are declared that way here too).
+   The three C runtime functions it calls are declared the same way: <io.h> and
+   <process.h> would also declare open, read, write, close, access, getpid and
+   the like, and a program could not use those names for its own functions. */
 #ifdef _WIN32
-#include <io.h>
-#include <process.h>
-
 #define MXY_WINIMPORT __declspec(dllimport)
+
+MXY_WINIMPORT int __cdecl _write(int fd, const void *buf, unsigned int n);
+MXY_WINIMPORT uintptr_t __cdecl _beginthreadex(void *security, unsigned stack, unsigned(__stdcall *start)(void *),
+                                               void *arg, unsigned flags, unsigned *id);
+MXY_WINIMPORT intptr_t __cdecl _spawnl(int mode, const char *path, const char *arg, ...);
 
 struct _RTL_SRWLOCK;
 struct _RTL_CONDITION_VARIABLE;

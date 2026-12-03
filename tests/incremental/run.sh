@@ -22,7 +22,7 @@ printf '#include "../src/value.h"\nvoid main() { assert(VALUE == 5); }\n' > test
 
 step build
 echo "$out" | grep -q Compiling || fail "first build should compile"
-test "$("./build/debug/demo")" = "v=5" || fail "wrong output"
+test "$("./build/debug/demo" | tr -d '\r')" = "v=5" || fail "wrong output"
 
 step build
 echo "$out" | grep -q Fresh || fail "second build should be fresh"
@@ -42,7 +42,7 @@ printf '#define VALUE 6\n' > src/value.h
 step build
 echo "$out" | grep -q Finished || fail "a changed header should rebuild"
 echo "$out" | grep -q Compiling && fail "a changed header should not re-emit"
-test "$("./build/debug/demo")" = "v=6" || fail "header change not picked up"
+test "$("./build/debug/demo" | tr -d '\r')" = "v=6" || fail "header change not picked up"
 
 step build --release
 echo "$out" | grep -q Compiling || fail "release has its own cache"

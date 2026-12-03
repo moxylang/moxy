@@ -100,9 +100,12 @@ jobs:
         with:
           msystem: UCRT64
           update: true
+          # git and perl: tests/packages/run.sh publishes to a local index
           install: >-
             make
             diffutils
+            git
+            perl
             mingw-w64-ucrt-x86_64-gcc
 
       - name: Build

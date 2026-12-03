@@ -11,6 +11,9 @@ string kind(fs::FileKind k) {
     }
 }
 
+// joined paths use \ on Windows; the expected output uses /
+string slashes(string p) { return p.replace("\\", "/"); }
+
 string tag(IoError e) {
     match e {
         NotFound(p) => return "NotFound",
@@ -46,7 +49,7 @@ Result<void, IoError> run(string root) {
 
     // walk: everything, then depth-limited, then filtered
     fs::DirEntry[] all = fs::walk_all(a)?;
-    for e in all { print(e.depth, e.path.slice(root.len, e.path.len), kind(e.kind)); }
+    for e in all { print(e.depth, slashes(e.path.slice(root.len, e.path.len)), kind(e.kind)); }
     print(fs::walk(a, 1, (fs::DirEntry e) => true)?.len);
     fs::DirEntry[] md = fs::walk(a, -1, (fs::DirEntry e) => e.kind == fs::FileKind::Dir || e.name.ends_with(".md"))?;
     for e in md { print(e.name); }
@@ -106,7 +109,7 @@ void main() {
     // working directory
     string cwd = fs::current_dir().unwrap();
     fs::set_current_dir(root).unwrap();
-    print(fs::is_dir("a"), fs::absolute("a/../a/b").unwrap().ends_with("/a/b"));
+    print(fs::is_dir("a"), slashes(fs::absolute("a/../a/b").unwrap()).ends_with("/a/b"));
     fs::set_current_dir(cwd).unwrap();
     print(fs::current_dir().unwrap() == cwd);
 

@@ -6,7 +6,9 @@ moxy=${MOXY:-./build/moxy}
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 
-$moxy doc tests/doc/sample.mxy --format md > "$out/got.md"
+# stdout is in text mode on Windows: \r\n line endings
+$moxy doc tests/doc/sample.mxy --format md > "$out/raw.md"
+tr -d '\r' < "$out/raw.md" > "$out/got.md"
 if ! diff -u tests/doc/sample.md "$out/got.md"; then
   echo "doc: markdown output differs from tests/doc/sample.md" >&2
   exit 1
