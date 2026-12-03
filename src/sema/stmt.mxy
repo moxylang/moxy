@@ -48,6 +48,29 @@ static void report_inferred(Node *n, Type *t) {
     free(s);
 }
 
+/* which #if branch of the function a local is declared in: every #if, #elif and
+   #else opens a new region and #endif goes back to the enclosing one, so two locals
+   in one region are both compiled whenever either is */
+static int pp_region;
+static int pp_next;
+static int pp_stack[64];
+static int pp_depth;
+
+static void directive_region(Node *n) {
+    const char *p = n->text;
+    while (*p == '#' || *p == ' ' || *p == '\t') p++;
+    if (str_starts(p, "if")) {
+        if (pp_depth < 64) pp_stack[pp_depth] = pp_region;
+        pp_depth++;
+        pp_region = ++pp_next;
+    } else if (str_starts(p, "el")) {
+        pp_region = ++pp_next;
+    } else if (str_starts(p, "endif") && pp_depth > 0) {
+        pp_depth--;
+        pp_region = pp_depth < 64 ? pp_stack[pp_depth] : ++pp_next;
+    }
+}
+
 static void local_var(Node *n) {
     Type *t;
     Type *init = NULL;
@@ -90,7 +113,13 @@ static void local_var(Node *n) {
         diag_error(n->loc, "static locals of managed types need a literal or null initializer");
     if (type_is_managed(t) || (u->kind == TY_ARRAY && type_is_managed(u->base))) cur_fn->has_cleanup = 1;
     warn_shadow(n->name, n->loc);
+    /* C rejects a second definition in one block; two extern declarations are fine,
+       and so are two in different #if branches, which can't both be compiled */
+    Sym *o = scope_get(cur_scope, n->name);
+    if (o && (o->param || o->region == pp_region) && !((n->flags & F_EXTERN) && o->decl && (o->decl->flags & F_EXTERN)))
+        diag_error(n->loc, "'%s' is already declared", n->name);
     Sym *s = sym_new(S_VAR, n->name, n->loc);
+    s->region = pp_region;
     s->type = t;
     s->decl = n;
     s->owner = cur_fn;
@@ -539,6 +568,9 @@ static void check_stmt_in(Node *n) {
         break;
     case N_STATICIF:
         check_static_if(n);
+        break;
+    case N_DIRECTIVE:
+        directive_region(n);
         break;
     default:
         break;

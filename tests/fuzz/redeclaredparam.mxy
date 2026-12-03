@@ -1,0 +1,7 @@
+// a local with a parameter's name shares the parameter's block in C
+int twice(int x) {
+    int x = 2;
+    return x;
+}
+
+void main() {}
