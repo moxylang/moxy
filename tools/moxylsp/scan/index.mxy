@@ -1,0 +1,13 @@
+// the lexical model of .mxy sources and name lookup over it
+#include "std/fs.mxy"
+#include "std/json.mxy"
+
+#include "../docs.mxy"
+#include "model.mxy"
+#include "pos.mxy"
+#include "lex.mxy"
+#include "decl.mxy"
+#include "top.mxy"
+#include "path.mxy"
+#include "unit.mxy"
+#include "resolve.mxy"

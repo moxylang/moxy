@@ -1,0 +1,571 @@
+#!/usr/bin/env moxy
+// Drives moxylsp over stdio with JSON-RPC and checks the responses.
+// Run from tools/moxylsp after `make`:  moxy tests/lsp.mxys  (or make test)
+// LSP_SERVER and MOXY_PATH choose the server and the compiler it runs.
+#include "std/fs.mxy"
+#include "std/json.mxy"
+#include "std/path.mxy"
+#include "std/process.mxy"
+
+// ---- client ----
+
+ref struct Client {
+    process::Child child;
+    string buf;
+    Json[] notes;
+    int next_id;
+}
+
+void send(Client c, Json msg) {
+    string body = json_emit(msg);
+    c.child.write("Content-Length: \(body.len)\r\n\r\n" + body).unwrap();
+}
+
+// the next message from the server, or null when its output ends
+Json? next_msg(Client c) {
+    while (true) {
+        long end = c.buf.find("\r\n\r\n");
+        if (end >= 0) {
+            string head = c.buf.slice(0, end);
+            long at = head.find("Content-Length: ");
+            if (at < 0) panic("bad frame: \(head)");
+            long len = head.slice(at + 16, head.len).trim().to_int().unwrap();
+            if (c.buf.len >= end + 4 + len) {
+                string body = c.buf.slice(end + 4, end + 4 + len);
+                c.buf = c.buf.slice(end + 4 + len, c.buf.len);
+                return json_parse(body).unwrap();
+            }
+        }
+        string? chunk = c.child.read_out_chunk().unwrap();
+        if (chunk == null) return null;
+        c.buf += chunk;
+    }
+}
+
+// the next message, which must come
+Json next_of(Client c, string waiting) {
+    Json? m = next_msg(c);
+    if (m == null) panic("the server ended while waiting for \(waiting)");
+    return m;
+}
+
+Json request(Client c, string method, Json params) {
+    int id = c.next_id;
+    c.next_id++;
+    send(c, Json::Obj({ "jsonrpc": Json::Str("2.0"), "id": Json::Int(id), "method": Json::Str(method), "params": params }));
+    while (true) {
+        Json m = next_of(c, method);
+        if (m.has("method")) c.notes.push(m);
+        else if (m.has("id") && num(m.get("id")) == id) return m;
+    }
+}
+
+void notify(Client c, string method, Json params) { send(c, Json::Obj({ "jsonrpc": Json::Str("2.0"), "method": Json::Str(method), "params": params })); }
+
+// the diagnostics published for uri since note `after`
+Json diagnostics_for(Client c, string uri, long after) {
+    while (true) {
+        for (long k = c.notes.len - 1; k >= after; k--) {
+            Json n = c.notes[k];
+            Json p = g(n, "params");
+            if (text(n.get("method")) == "textDocument/publishDiagnostics" && text(p.get("uri")) == uri) return g(p, "diagnostics");
+        }
+        Json m = next_of(c, "diagnostics for \(uri)");
+        if (m.has("method")) c.notes.push(m);
+    }
+}
+
+// ---- json ----
+
+Json g(Json? j, string key) {
+    if (j == null) return Json::Null;
+    return j.get(key) ?? Json::Null;
+}
+
+Json at_index(Json j, long i) { return j.at(i) ?? Json::Null; }
+
+long num(Json? j) {
+    if (j == null) return -1;
+    return j.as_int() ?? -1;
+}
+
+string text(Json? j) {
+    if (j == null) return "";
+    return j.as_str() ?? "";
+}
+
+Json[] items(Json j) { return j.as_arr() ?? []; }
+
+Json ints(long[] xs) {
+    Json[] out = [];
+    for x in xs { out.push(Json::Int(x)); }
+    return Json::Arr(out);
+}
+
+Json strs(string[] xs) {
+    Json[] out = [];
+    for x in xs { out.push(Json::Str(x)); }
+    return Json::Arr(out);
+}
+
+Json pos(long line, long ch) { return Json::Obj({ "line": Json::Int(line), "character": Json::Int(ch) }); }
+
+Json doc_id(string uri) { return Json::Obj({ "uri": Json::Str(uri) }); }
+
+Json at_pos(string uri, Json p) { return Json::Obj({ "textDocument": doc_id(uri), "position": p }); }
+
+// ---- checks ----
+
+static int checks = 0;
+static int failures = 0;
+
+void ok(bool cond, string what, Json detail) {
+    checks++;
+    if (cond) return;
+    failures++;
+    if (detail.is_null()) print("FAIL \(what)");
+    else print("FAIL \(what)\n     \(detail)");
+}
+
+void eq(Json got, Json want, string what) { ok(json_emit(got) == json_emit(want), what, Json::Obj({ "got": got, "want": want })); }
+
+// ---- positions: lines and UTF-16 columns, as the protocol counts them ----
+
+long utf16_len(string s) {
+    long n = 0;
+    for c in s {
+        int b = (int)(u8)c;
+        if ((b & 0xC0) == 0x80) continue;
+        n += b >= 0xF0 ? 2 : 1;
+    }
+    return n;
+}
+
+long offset_of(string src, Json p) {
+    string[] lines = src.split("\n");
+    long off = 0;
+    for i in 0..num(p.get("line")) { off += lines[i].len + 1; }
+    long units = 0;
+    long want = num(p.get("character"));
+    while (units < want && off < src.len) {
+        int b = (int)(u8)src[off];
+        units += b >= 0xF0 ? 2 : 1;
+        off += b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4;
+    }
+    return off;
+}
+
+string apply_edits(string src, Json edits) {
+    // last edit first, so earlier offsets stay good
+    Json[] sorted = items(edits);
+    for i in 1..sorted.len {
+        for (long k = i; k > 0 && offset_of(src, g(g(sorted[k - 1], "range"), "start")) < offset_of(src, g(g(sorted[k], "range"), "start")); k--) {
+            Json t = sorted[k];
+            sorted[k] = sorted[k - 1];
+            sorted[k - 1] = t;
+        }
+    }
+    string out = src;
+    for e in sorted {
+        long a = offset_of(src, g(g(e, "range"), "start"));
+        long b = offset_of(src, g(g(e, "range"), "end"));
+        out = out.slice(0, a) + text(e.get("newText")) + out.slice(b, out.len);
+    }
+    return out;
+}
+
+// the position of the nth (0-based) occurrence of needle, `into` bytes into it
+Json at(string src, string needle, int nth, int into) {
+    long idx = -1;
+    for i in 0..=nth {
+        long f = src.slice(idx + 1, src.len).find(needle);
+        if (f < 0) panic("no \(needle) #\(nth)");
+        idx = idx + 1 + f;
+    }
+    string before = src.slice(0, idx + into);
+    long nl = -1;
+    long line = 0;
+    for i, c in before {
+        if (c == '\n') {
+            nl = i;
+            line++;
+        }
+    }
+    return pos(line, utf16_len(before.slice(nl + 1, before.len)));
+}
+
+Json at0(string src, string needle) { return at(src, needle, 0, 0); }
+
+long line_of(Json j) { return num(g(g(j, "range"), "start").get("line")); }
+
+Json start_of(Json j) { return g(g(j, "range"), "start"); }
+
+Json lines_of(Json list) {
+    long[] out = [];
+    for l in items(list) { out.push(line_of(l)); }
+    return ints(out);
+}
+
+// the result's line of text n
+string line_at(string src, long n) { return src.split("\n")[n]; }
+
+struct Opened {
+    string uri;
+    Json diags;
+}
+
+Opened open_doc(Client c, string path, string src) {
+    fs::write_text(path, src).unwrap();
+    long mark = c.notes.len;
+    string uri = "file://" + path;
+    notify(c, "textDocument/didOpen", Json::Obj({ "textDocument": Json::Obj({ "uri": Json::Str(uri), "languageId": Json::Str("moxy"), "version": Json::Int(1), "text": Json::Str(src) }) }));
+    return Opened{ .uri = uri, .diags = diagnostics_for(c, uri, mark) };
+}
+
+Json change(Client c, string uri, string src) {
+    long mark = c.notes.len;
+    notify(c, "textDocument/didChange", Json::Obj({ "textDocument": Json::Obj({ "uri": Json::Str(uri), "version": Json::Int(2) }), "contentChanges": Json::Arr([Json::Obj({ "text": Json::Str(src) })]) }));
+    return diagnostics_for(c, uri, mark);
+}
+
+Json result(Client c, string method, Json params) { return g(request(c, method, params), "result"); }
+
+Json def(Client c, string uri, Json p) { return result(c, "textDocument/definition", at_pos(uri, p)); }
+
+Json refs(Client c, string uri, Json p, bool with_decl) {
+    return result(c, "textDocument/references", Json::Obj({ "textDocument": doc_id(uri), "position": p, "context": Json::Obj({ "includeDeclaration": Json::Bool(with_decl) }) }));
+}
+
+Json rename_at(Client c, string uri, Json p, string name) { return request(c, "textDocument/rename", Json::Obj({ "textDocument": doc_id(uri), "position": p, "newName": Json::Str(name) })); }
+
+Json actions(Client c, string uri, Json diag) {
+    return result(c, "textDocument/codeAction", Json::Obj({ "textDocument": doc_id(uri), "range": g(diag, "range"), "context": Json::Obj({ "diagnostics": Json::Arr([diag]) }) }));
+}
+
+Json titles(Json acts) {
+    string[] out = [];
+    for a in items(acts) { out.push(text(a.get("title"))); }
+    return strs(out);
+}
+
+// the edits an action makes to uri
+Json action_edits(Json act, string uri) { return g(g(g(act, "edit"), "changes"), uri); }
+
+// the first diagnostic whose message contains `part`
+Json find_diag(Json diags, string part) {
+    for d in items(diags) {
+        if (text(d.get("message")).contains(part)) return d;
+    }
+    return Json::Null;
+}
+
+// ---- fixtures ----
+
+string header_src = "struct Shape {\n    int sides;\n    string name;\n}\n\nint twice(int n) {\n    return n * 2;\n}\n";
+
+string[] main_lines = [
+    "#include \"shapes.mxy\"",
+    "",
+    "enum Color { Red, Green, Blue(int shade) }",
+    "",
+    "int add(int a, int b) {",
+    "    int total = a + b;",
+    "    return total;",
+    "}",
+    "",
+    "int count = 7;",
+    "",
+    "void main() {",
+    "    int total = add(1, 2);",
+    "    auto label = \"total \\(total)\";",
+    "    auto items = [1, 2, 3];",
+    "    for item in items {",
+    "        int total = item * 2;",
+    "        print(total);",
+    "    }",
+    "    Shape s = Shape{ .sides = 3, .name = \"tri\" };",
+    "    print(s.sides, twice(count), label);",
+    "    Color c = Color::Blue(2);",
+    "    match c {",
+    "        Blue(shade) => print(shade),",
+    "        _ => print(0)",
+    "    }",
+    "    auto sq = (int v) => v * v;",
+    "    print(sq(add(total, 1)));",
+    "    match sq(3) {",
+    "        big if big > 9 => print(big),",
+    "        _ => print(0)",
+    "    }",
+    "    match s {",
+    "        Shape{ .sides = 3, .name = nm } if nm != \"\" => print(nm),",
+    "        _ => print(1)",
+    "    }",
+    "}"
+];
+string main_src = main_lines.join("\n") + "\n";
+
+// ---- run ----
+
+string here = path_parent(fs::absolute(args[0]).unwrap()) ?? ".";
+string server = process::env_get("LSP_SERVER") ?? path_join(here, "../moxylsp");
+string moxy = process::env_get("MOXY_PATH") ?? path_join(here, "../../../build/moxy");
+if (!fs::is_file(server)) panic("build the server first: \(server)");
+// a bare name is looked up on the PATH; a path is made absolute for the server
+if (moxy.contains("/")) {
+    if (!fs::is_file(moxy)) panic("moxy compiler not found: \(moxy)");
+    moxy = fs::absolute(moxy).unwrap();
+}
+string dir = fs::make_temp_dir("moxylsp").unwrap();
+defer fs::remove_all(dir);
+
+process::Child child = process::Command::new(server).setenv("MOXY_PATH", moxy).pipe_in().pipe_out().spawn().unwrap();
+Client c = Client{ .child = child, .buf = "", .notes = [], .next_id = 1 };
+string shapes_uri = "file://" + path_join(dir, "shapes.mxy");
+
+Json init = result(c, "initialize", Json::Obj({ "processId": Json::Null, "rootUri": Json::Str("file://" + dir), "capabilities": Json::Obj({}) }));
+for cap in ["definitionProvider", "referencesProvider", "renameProvider", "documentFormattingProvider", "inlayHintProvider", "codeActionProvider", "hoverProvider"] {
+    Json v = g(g(init, "capabilities"), cap);
+    ok(!v.is_null() && v != Json::Bool(false), "capability \(cap)", Json::Null);
+}
+notify(c, "initialized", Json::Obj({}));
+
+fs::write_text(path_join(dir, "shapes.mxy"), header_src).unwrap();
+Opened doc = open_doc(c, path_join(dir, "main.mxy"), main_src);
+Json[] errors = [];
+for d in items(doc.diags) {
+    if (num(d.get("severity")) == 1) errors.push(d);
+}
+eq(Json::Arr(errors), Json::Arr([]), "sample program has no errors");
+
+// ---- definition ----
+
+Json r = def(c, doc.uri, at0(main_src, "add(1"));
+eq(Json::Arr([g(r, "uri"), Json::Int(line_of(r))]), Json::Arr([Json::Str(doc.uri), Json::Int(4)]), "definition of a function call");
+r = def(c, doc.uri, at0(main_src, "total;"));
+eq(start_of(r), pos(5, 8), "definition of a local in the same function");
+r = def(c, doc.uri, at0(main_src, "a + b"));
+eq(start_of(r), pos(4, 12), "definition of a parameter");
+r = def(c, doc.uri, at(main_src, "print(total)", 0, 6));
+eq(start_of(r), pos(16, 12), "inner declaration shadows the outer one");
+r = def(c, doc.uri, at0(main_src, "total)"));
+eq(start_of(r), pos(12, 8), "outer local is found again after the inner block ends");
+r = def(c, doc.uri, at0(main_src, "twice(count)"));
+eq(Json::Arr([g(r, "uri"), Json::Int(line_of(r))]), Json::Arr([Json::Str(shapes_uri), Json::Int(5)]), "definition across #include");
+r = def(c, doc.uri, at0(main_src, "Shape{"));
+eq(Json::Arr([g(r, "uri"), Json::Int(line_of(r))]), Json::Arr([Json::Str(shapes_uri), Json::Int(0)]), "type defined in an included file");
+r = def(c, doc.uri, at(main_src, ".sides", 1, 1));
+eq(Json::Arr([g(r, "uri"), start_of(r)]), Json::Arr([Json::Str(shapes_uri), pos(1, 8)]), "field through member access");
+r = def(c, doc.uri, at0(main_src, "Blue(shade)"));
+eq(Json::Int(line_of(r)), Json::Int(2), "enum variant in a match arm");
+r = def(c, doc.uri, at(main_src, "shade)", 1, 0));
+eq(start_of(r), pos(23, 13), "match binding");
+r = def(c, doc.uri, at0(main_src, "big)"));
+eq(start_of(r), pos(29, 8), "match binding with a guard");
+r = def(c, doc.uri, at0(main_src, "big >"));
+eq(start_of(r), pos(29, 8), "binding read in the guard");
+r = def(c, doc.uri, at0(main_src, "nm)"));
+eq(start_of(r), pos(33, 35), "binding in a struct pattern");
+r = def(c, doc.uri, at(main_src, "v * v", 0, 4));
+eq(start_of(r), pos(26, 19), "lambda parameter");
+r = def(c, doc.uri, at0(main_src, "total)\";"));
+eq(Json::Int(line_of(r)), Json::Int(12), "name inside string interpolation");
+r = def(c, doc.uri, at0(main_src, "print("));
+eq(r, Json::Null, "unknown (builtin) name has no definition");
+
+// ---- references ----
+
+Json list = refs(c, doc.uri, at0(main_src, "add(int"), true);
+eq(lines_of(list), ints([4, 12, 27]), "references of a function");
+list = refs(c, doc.uri, at0(main_src, "add(int"), false);
+eq(lines_of(list), ints([12, 27]), "references without the declaration");
+list = refs(c, doc.uri, at0(main_src, "total = a"), true);
+eq(lines_of(list), ints([5, 6]), "references stay inside the function scope");
+list = refs(c, doc.uri, at(main_src, "int total = item", 0, 4), true);
+eq(lines_of(list), ints([16, 17]), "shadowing local has its own references");
+list = refs(c, doc.uri, at(main_src, "count", 0, 1), true);
+eq(Json::Int(items(list).len), Json::Int(2), "global variable references");
+list = refs(c, shapes_uri, at(header_src, "twice(int", 0, 1), true);
+bool reached = false;
+for l in items(list) {
+    if (text(l.get("uri")) == doc.uri) reached = true;
+}
+ok(reached, "references from a header reach the open document that uses it", list);
+
+// ---- rename ----
+
+Json pr = result(c, "textDocument/prepareRename", at_pos(doc.uri, at(main_src, "add(1", 0, 1)));
+eq(Json::Arr([g(pr, "placeholder"), Json::Int(line_of(pr))]), Json::Arr([Json::Str("add"), Json::Int(12)]), "prepareRename");
+
+Json rn = g(rename_at(c, doc.uri, at0(main_src, "total = a"), "sum"), "result");
+string renamed = apply_edits(main_src, g(g(rn, "changes"), doc.uri));
+ok(renamed.contains("int sum = a + b;") && renamed.contains("return sum;"), "rename a local", strs(renamed.split("\n").slice(4, 8)));
+ok(renamed.contains("int total = add(1, 2);") && renamed.contains("int total = item * 2;"), "rename leaves other scopes alone", Json::Null);
+
+rn = g(rename_at(c, doc.uri, at(main_src, "add(int", 0, 1), "plus"), "result");
+renamed = apply_edits(main_src, g(g(rn, "changes"), doc.uri));
+eq(Json::Int(renamed.split("plus").len - 1), Json::Int(3), "rename a function everywhere in the file");
+
+rn = g(rename_at(c, doc.uri, at0(main_src, "twice(count"), "doubled"), "result");
+string[] files = g(rn, "changes").keys();
+files.sort();
+string[] want_files = [doc.uri, shapes_uri];
+want_files.sort();
+eq(strs(files), strs(want_files), "rename edits the included file too");
+
+Json bad = rename_at(c, doc.uri, at0(main_src, "add(1"), "not valid");
+ok(bad.has("error"), "rename to an invalid name is an error", bad);
+bad = rename_at(c, doc.uri, at0(main_src, "add(1"), "while");
+ok(bad.has("error"), "rename to a keyword is an error", bad);
+bad = request(c, "textDocument/prepareRename", at_pos(doc.uri, at0(main_src, "print(")));
+ok(bad.has("error"), "prepareRename on a builtin is an error", bad);
+
+// ---- hover on a user symbol ----
+
+Json hv = result(c, "textDocument/hover", at_pos(doc.uri, at(main_src, "add(1", 0, 1)));
+ok(text(g(g(hv, "contents"), "value")).contains("int add(int a, int b)"), "hover shows the declaration", hv);
+hv = result(c, "textDocument/hover", at_pos(doc.uri, at(main_src, "int add", 0, 1)));
+ok(text(g(g(hv, "contents"), "value")).contains("32-bit"), "builtin hover still works", hv);
+
+// ---- inlay hints ----
+
+Json hints = result(c, "textDocument/inlayHint", Json::Obj({ "textDocument": doc_id(doc.uri), "range": Json::Obj({ "start": pos(0, 0), "end": pos(40, 0) }) }));
+Json[] labels = [];
+for h in items(hints) { labels.push(Json::Arr([g(g(h, "position"), "line"), g(g(h, "position"), "character"), g(h, "label")])); }
+eq(Json::Arr(labels), Json::Arr([Json::Arr([Json::Int(13), Json::Int(14), Json::Str(": string")]), Json::Arr([Json::Int(14), Json::Int(14), Json::Str(": int[]")]), Json::Arr([Json::Int(26), Json::Int(11), Json::Str(": fn(int) -> int")])]), "inlay hints for auto");
+Json narrow = result(c, "textDocument/inlayHint", Json::Obj({ "textDocument": doc_id(doc.uri), "range": Json::Obj({ "start": pos(14, 0), "end": pos(14, 80) }) }));
+eq(Json::Int(items(narrow).len), Json::Int(1), "inlay hints respect the requested range");
+
+// ---- formatting ----
+
+Json fmt_opts = Json::Obj({ "tabSize": Json::Int(4), "insertSpaces": Json::Bool(true) });
+string ugly = "void main() {\nint x=1;\n    if (x>0) {\n  print(x);\n        }\n}\n";
+Opened fdoc = open_doc(c, path_join(dir, "ugly.mxy"), ugly);
+Json fm = result(c, "textDocument/formatting", Json::Obj({ "textDocument": doc_id(fdoc.uri), "options": fmt_opts }));
+eq(Json::Str(apply_edits(ugly, fm)), Json::Str("void main() {\n    int x = 1;\n    if (x > 0) {\n        print(x);\n    }\n}\n"), "formatting applies the compiler's formatter");
+Json again = result(c, "textDocument/formatting", Json::Obj({ "textDocument": doc_id(fdoc.uri), "options": Json::Obj({}) }));
+ok(again.as_arr() != null && apply_edits(ugly, again).starts_with("void main() {\n    int x"), "formatting is repeatable", Json::Null);
+
+notify(c, "textDocument/didChange", Json::Obj({ "textDocument": Json::Obj({ "uri": Json::Str(fdoc.uri), "version": Json::Int(2) }), "contentChanges": Json::Arr([Json::Obj({ "text": Json::Str("void main( {\n") })]) }));
+Json broken = request(c, "textDocument/formatting", Json::Obj({ "textDocument": doc_id(fdoc.uri), "options": Json::Obj({}) }));
+ok(broken.has("error"), "formatting refuses source with a syntax error", broken);
+
+Opened clean = open_doc(c, path_join(dir, "clean.mxy"), "void main() {\n    int x = 1;\n    print(x);\n}\n");
+eq(result(c, "textDocument/formatting", Json::Obj({ "textDocument": doc_id(clean.uri), "options": Json::Obj({}) })), Json::Arr([]), "already formatted source needs no edits");
+
+// ---- diagnostics and code actions ----
+
+// a .mxys buffer is checked as a script: top-level statements are fine, errors keep their lines
+Opened scdoc = open_doc(c, path_join(dir, "tool.mxys"), "#!/usr/bin/env moxy\nprint(\"hi\")\nint n = \"x\";\n");
+ok(items(scdoc.diags).len == 1 && line_of(at_index(scdoc.diags, 0)) == 2, "a script's error is on its own line", scdoc.diags);
+eq(g(at_index(scdoc.diags, 0), "code"), Json::Str("E0403"), "a script's diagnostic carries its code");
+
+string semi = "void main() {\n    int y = 1 + 2\n    print(y);\n}\n";
+Opened sdoc = open_doc(c, path_join(dir, "semi.mxy"), semi);
+Json sd = at_index(sdoc.diags, 0);
+ok(items(sdoc.diags).len == 1 && num(sd.get("severity")) == 1, "syntax error is one diagnostic", sdoc.diags);
+ok(text(sd.get("message")).contains("help: add ';'"), "the compiler's help line is kept in the message", sd);
+eq(g(sd, "code"), Json::Str("E0224"), "the diagnostic carries its code");
+ok(text(g(g(sd, "codeDescription"), "href")).ends_with("docs/errors.md#e0224"), "the code links to its docs entry", sd);
+ok(!text(sd.get("message")).contains("E0224"), "the code is not repeated in the message", sd);
+Json acts = actions(c, sdoc.uri, sd);
+eq(titles(acts), strs(["Add ';'"]), "code action for a missing semicolon");
+string fixed = apply_edits(semi, action_edits(at_index(acts, 0), sdoc.uri));
+eq(Json::Str(fixed), Json::Str("void main() {\n    int y = 1 + 2;\n    print(y);\n}\n"), "the semicolon is inserted after the statement");
+eq(change(c, sdoc.uri, fixed), Json::Arr([]), "the fixed file is clean");
+
+string paren = "void main() {\n    print(1 + 2;\n}\n";
+Opened pdoc = open_doc(c, path_join(dir, "paren.mxy"), paren);
+Json pacts = actions(c, pdoc.uri, at_index(pdoc.diags, 0));
+eq(titles(pacts), strs(["Add ')'"]), "code action for an unclosed parenthesis");
+eq(Json::Str(apply_edits(paren, action_edits(at_index(pacts, 0), pdoc.uri))), Json::Str("void main() {\n    print(1 + 2);\n}\n"), "the parenthesis is closed before the semicolon");
+
+string conv = "void main() {\n    int count = 1;\n    string s = count;\n    print(s);\n}\n";
+Opened cdoc = open_doc(c, path_join(dir, "conv.mxy"), conv);
+Json cacts = actions(c, cdoc.uri, at_index(cdoc.diags, 0));
+eq(titles(cacts), strs(["Wrap in string(...)"]), "code action for a type mismatch");
+eq(Json::Str(line_at(apply_edits(conv, action_edits(at_index(cacts, 0), cdoc.uri)), 2)), Json::Str("    string s = string(count);"), "the value is wrapped");
+
+string typo = "void main() {\n    int counter = 1;\n    print(counte);\n}\n";
+Opened tdoc = open_doc(c, path_join(dir, "typo.mxy"), typo);
+Json warn = find_diag(tdoc.diags, "did you mean");
+ok(!warn.is_null() && num(warn.get("severity")) == 2, "a warning with a did-you-mean help", tdoc.diags);
+if (!warn.is_null()) {
+    Json tacts = actions(c, tdoc.uri, warn);
+    eq(titles(tacts), strs(["Change to 'counter'"]), "code action for a misspelled name");
+    eq(Json::Str(line_at(apply_edits(typo, action_edits(at_index(tacts, 0), tdoc.uri)), 2)), Json::Str("    print(counter);"), "the name is replaced");
+}
+
+// actors: a clean file has no diagnostics; a field read from outside is an error
+string actor = "actor Counter {\n    long n;\n    long get() { return self.n; }\n}\nvoid main() {\n    Counter c = Counter{};\n    print(await c.get());\n}\n";
+Opened adoc = open_doc(c, path_join(dir, "actor.mxy"), actor);
+eq(adoc.diags, Json::Arr([]), "an actor program is clean");
+Json adef = def(c, adoc.uri, at(actor, "get()", 1, 1));
+ok(line_of(adef) == 2, "go to an actor's method from a message", adef);
+Json afield = change(c, adoc.uri, actor.replace("await c.get()", "c.n"));
+bool outside = false;
+for d in items(afield) {
+    if (num(d.get("severity")) == 1 && text(d.get("message")).contains("reached only by its own methods")) outside = true;
+}
+ok(outside, "reading an actor's field from outside is an error", afield);
+
+string ring = "ref struct Dir {\n    Dir[] subdirs;\n    Dir up;\n}\nvoid main() {}\n";
+Opened rdoc = open_doc(c, path_join(dir, "ring.mxy"), ring);
+Json cycle = find_diag(rdoc.diags, "strong reference cycle");
+ok(!cycle.is_null() && num(cycle.get("severity")) == 2, "a warning for a strong reference cycle", rdoc.diags);
+if (!cycle.is_null()) {
+    Json racts = actions(c, rdoc.uri, cycle);
+    eq(titles(racts), strs(["Make the field weak", "Keep the field strong"]), "code actions for a cycle");
+    eq(Json::Str(line_at(apply_edits(ring, action_edits(at_index(racts, 0), rdoc.uri)), 2)), Json::Str("    weak Dir up;"), "the field becomes weak");
+}
+
+string nul = "ref struct Node { string name; }\nvoid main() {\n    Node n = null;\n    print(n == null);\n}\n";
+Opened ndoc = open_doc(c, path_join(dir, "nul.mxy"), nul);
+Json maybe = find_diag(ndoc.diags, "may be null");
+ok(!maybe.is_null() && num(maybe.get("severity")) == 2, "a warning for a non-optional ref struct that may be null", ndoc.diags);
+if (!maybe.is_null()) {
+    Json nacts = actions(c, ndoc.uri, maybe);
+    eq(titles(nacts), strs(["Make it optional"]), "code action for a ref struct that may be null");
+    eq(Json::Str(line_at(apply_edits(nul, action_edits(at_index(nacts, 0), ndoc.uri)), 2)), Json::Str("    Node? n = null;"), "the declaration becomes optional");
+}
+
+string weak = "ref struct App { bool stopping; }\nref struct Win { weak App app; }\nvoid show(Win w) {\n    print(w.app.stopping);\n}\nvoid main() {}\n";
+Opened wdoc = open_doc(c, path_join(dir, "weak.mxy"), weak);
+Json through = find_diag(wdoc.diags, "weak field 'app' may be null");
+ok(!through.is_null() && num(through.get("severity")) == 2, "a warning for reaching through a weak field", wdoc.diags);
+if (!through.is_null()) {
+    Json wacts = actions(c, wdoc.uri, through);
+    eq(titles(wacts), strs(["Unwrap with '!'"]), "code action for a read through a weak field");
+    eq(Json::Str(line_at(apply_edits(weak, action_edits(at_index(wacts, 0), wdoc.uri)), 3)), Json::Str("    print(w.app!.stopping);"), "the weak read is unwrapped");
+}
+
+Json none = result(c, "textDocument/codeAction", Json::Obj({ "textDocument": doc_id(clean.uri), "range": Json::Obj({ "start": pos(0, 0), "end": pos(0, 1) }), "context": Json::Obj({ "diagnostics": Json::Arr([]) }) }));
+eq(none, Json::Arr([]), "no code actions without diagnostics");
+
+// ---- test blocks: listed as symbols, checked like functions ----
+
+Opened bdoc = open_doc(c, path_join(dir, "blocks.mxy"), "int test(int x) { return x; }\n\ntest \"adds (one)\" {\n    string s = test(1);\n}\n");
+bool inside = false;
+for d in items(bdoc.diags) {
+    if (line_of(d) == 3) inside = true;
+}
+ok(inside, "an error inside a test block", bdoc.diags);
+Json bsyms = result(c, "textDocument/documentSymbol", Json::Obj({ "textDocument": doc_id(bdoc.uri) }));
+string[] names = [];
+for s in items(bsyms) { names.push(text(s.get("name"))); }
+eq(strs(names), strs(["test", "test \"adds (one)\""]), "a test block is a symbol");
+
+// ---- unicode positions are UTF-16 ----
+
+string uni = "void main() {\n    string s = \"héllo 🙂\";\n    int zed = 1;\n    print(s, zed);\n}\n";
+Opened udoc = open_doc(c, path_join(dir, "uni.mxy"), uni);
+eq(start_of(def(c, udoc.uri, at0(uni, "zed);"))), pos(2, 8), "definition on a line after multi-byte text");
+eq(Json::Int(items(refs(c, udoc.uri, pos(3, 14), true)).len), Json::Int(2), "references with UTF-16 columns");
+
+// ---- shutdown ----
+
+eq(g(request(c, "shutdown", Json::Null), "result"), Json::Null, "shutdown");
+notify(c, "exit", Json::Null);
+child.wait();
+
+print("\(checks - failures)/\(checks) checks passed");
+if (failures > 0) return 1;

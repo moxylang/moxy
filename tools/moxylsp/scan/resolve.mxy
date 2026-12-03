@@ -1,0 +1,92 @@
+// name resolution over units: which declaration a name token means
+
+// unit is -1 when nothing was found
+struct Def {
+    int unit;
+    int tok;
+    DeclKind kind;
+    bool member; // resolved by member name only (fields, methods)
+    bool ambiguous; // member name declared more than once
+}
+
+Def no_def() { return Def{ .unit = -1, .tok = -1, .kind = DeclKind::Local, .member = false, .ambiguous = false }; }
+
+Def def_at(int unit, int tok, DeclKind kind, bool member) { return Def{ .unit = unit, .tok = tok, .kind = kind, .member = member, .ambiguous = false }; }
+
+bool member_kind(DeclKind k) { return k == DeclKind::Field || k == DeclKind::Method; }
+
+bool local_kind(DeclKind k) { return k == DeclKind::Local || k == DeclKind::Param; }
+
+// a field or method name: every member declaration of that name, preferring one in this unit
+Def resolve_member(Units us, int ui, int tok) {
+    Scan s = us.u[ui].sc;
+    Def d = no_def();
+    int count = 0;
+    for u, unit in us.u {
+        for decl in unit.sc.decls {
+            if (!member_kind(decl.kind) || !same_name(s, tok, unit.sc, decl.tok)) continue;
+            if (count == 0 || (u == ui && d.unit != ui)) d = def_at((int)u, decl.tok, decl.kind, true);
+            count++;
+        }
+    }
+    d.ambiguous = count > 1;
+    return d;
+}
+
+// the innermost local or parameter in scope at tok, or -1
+int resolve_local(Scan s, int tok) {
+    int best = -1;
+    for i, d in s.decls {
+        if (!local_kind(d.kind) || d.tok > tok) continue;
+        if (d.from > tok || d.to < tok || !same_name(s, tok, s, d.tok)) continue;
+        if (best < 0 || d.tok > s.decls[best].tok) best = (int)i;
+    }
+    return best;
+}
+
+// a file wide name: the first declaration, or the first with a body, searching
+// this unit first and then the ones after it
+Def resolve_global(Units us, int ui, int tok, bool scoped) {
+    Scan s = us.u[ui].sc;
+    Def found = no_def();
+    bool found_body = false;
+    int n = (int)us.u.len;
+    for k in 0..n {
+        int u = ((int)k + ui) % n;
+        Scan t = us.u[u].sc;
+        for d in t.decls {
+            if (local_kind(d.kind) || d.kind == DeclKind::Field) continue;
+            if (d.kind == DeclKind::Method && !scoped) continue;
+            if (!same_name(s, tok, t, d.tok)) continue;
+            if (found.unit < 0 || (d.has_body && !found_body)) {
+                found = def_at(u, d.tok, d.kind, false);
+                found_body = d.has_body;
+            }
+        }
+        if (found.unit >= 0 && found_body) break;
+    }
+    return found;
+}
+
+Def scan_resolve(Units us, int ui, int tok) {
+    Scan s = us.u[ui].sc;
+    if (!is_id(s, tok) || reserved_tok(s, tok)) return no_def();
+    bool member = tok_is(s, tok - 1, ".") || tok_is(s, tok - 1, "->") || tok_is(s, tok - 1, "?.");
+    bool scoped = tok_is(s, tok - 1, "::");
+    int own = decl_of_tok(s, tok);
+    if (own >= 0 && !member_kind(s.decls[own].kind)) return def_at(ui, tok, s.decls[own].kind, false);
+    if (member || own >= 0) return resolve_member(us, ui, tok);
+    if (!scoped) {
+        int best = resolve_local(s, tok);
+        if (best >= 0) return def_at(ui, s.decls[best].tok, s.decls[best].kind, false);
+    }
+    return resolve_global(us, ui, tok, scoped);
+}
+
+bool def_same(Units us, Def a, Units bs, Def b) {
+    if (a.unit < 0 || b.unit < 0) return false;
+    Scan sa = us.u[a.unit].sc;
+    Scan sb = bs.u[b.unit].sc;
+    if (a.member || b.member) return a.member && b.member && same_name(sa, a.tok, sb, b.tok);
+    return us.u[a.unit].path == bs.u[b.unit].path && sa.toks[a.tok].start == sb.toks[b.tok].start;
+}

@@ -1,0 +1,185 @@
+// diagnostics: `moxy check` on the buffer, its report read back into LSP
+// diagnostics. A note becomes related information on the diagnostic before it.
+
+// one diagnostic of the report, as it is read
+struct Rec {
+    bool open;
+    int severity;
+    string code; // E0412, or empty
+    string msg;
+    string help;
+    int line;
+    int col;
+    int span;
+    bool here; // the location is in the checked file
+    bool has_loc;
+}
+
+struct Diag {
+    Json range;
+    int severity;
+    string code;
+    string message;
+    Json[] related;
+}
+
+Rec rec_new() { return Rec{ .open = false, .severity = 0, .code = "", .msg = "", .help = "", .line = 0, .col = 0, .span = 0, .here = false, .has_loc = false }; }
+
+// the first n bytes of s, as the C server's fixed buffers kept it
+string clip(string s, long n) { return s.len > n ? s.slice(0, n) : s; }
+
+// "error[E0412]: ...", "warning: ...", "note: ...": the severity (0 if the line is
+// not a diagnostic header) and the code in brackets, if any
+struct Head {
+    int sev;
+    string code;
+}
+
+Head header(string line) {
+    Head none = Head{ .sev = 0, .code = "" };
+    string[] kinds = ["error", "warning", "note"];
+    for k, kind in kinds {
+        if (!line.starts_with(kind)) continue;
+        long p = kind.len;
+        string code = "";
+        if (byte_at(line, p) == '[') {
+            long end = line.slice(p, line.len).find("]");
+            if (end < 0 || end - 1 >= 8) return none;
+            code = line.slice(p + 1, p + end);
+            p += end + 1;
+        }
+        if (!line.slice(p, line.len).starts_with(": ")) return none;
+        return Head{ .sev = (int)k + 1, .code = code };
+    }
+    return none;
+}
+
+Json range_at(Scan s, int line, int col, int span) {
+    int a = scan_offset(s, line, 0) + (col > 0 ? col : 0);
+    int b = a + (span > 0 ? span : 1);
+    if (line < s.lines.len) {
+        int eol = s.lines[line];
+        while (eol < s.len && s.text[eol] != '\n') eol++;
+        if (a > eol) a = eol;
+        if (b > eol) b = eol;
+    }
+    if (b < a) b = a;
+    return json_range(s, a, b);
+}
+
+// the record with the location of "  --> path:line:col"
+Rec parse_loc(string loc, Rec r, string tmp_base) {
+    long i = 0;
+    while (byte_at(loc, i) == ' ') i++;
+    string rest = loc.slice(i, loc.len);
+    long c2 = last_byte(rest, ':');
+    if (c2 < 0) return r;
+    int col = lead_int(rest.slice(c2 + 1, rest.len));
+    rest = rest.slice(0, c2);
+    long c1 = last_byte(rest, ':');
+    if (c1 < 0) return r;
+    int line = lead_int(rest.slice(c1 + 1, rest.len));
+    rest = rest.slice(0, c1);
+    r.line = line > 0 ? line - 1 : 0;
+    r.col = col > 0 ? col - 1 : 0;
+    r.has_loc = true;
+    r.here = base_name(rest) == tmp_base;
+    return r;
+}
+
+string code_href(string code) { return "https://github.com/moxylang/moxy/blob/main/docs/errors.md#" + code.lower(); }
+
+Json diag_json(Diag d) {
+    map[string, Json] m = { "range": d.range, "severity": Json::Int(d.severity), "source": Json::Str("moxy") };
+    if (d.code.len > 0) {
+        // moxy explain <code> prints the same entry
+        m["code"] = Json::Str(d.code);
+        m["codeDescription"] = Json::Obj({ "href": Json::Str(code_href(d.code)) });
+    }
+    m["message"] = Json::Str(d.message);
+    if (d.related.len > 0) m["relatedInformation"] = Json::Arr(d.related);
+    return Json::Obj(m);
+}
+
+// the report being read: the record open now, and the diagnostics before it
+ref struct Report {
+    Scan s;
+    string uri;
+    Diag[] diags;
+    Rec r;
+}
+
+void flush(Report rep) {
+    Rec r = rep.r;
+    if (!r.open) return;
+    rep.r.open = false;
+    if (r.has_loc && !r.here) return;
+    if (r.severity == 3) {
+        // a note points at related code: attach it to the diagnostic before it
+        if (rep.diags.len == 0 || !r.has_loc) return;
+        Json loc = Json::Obj({ "uri": Json::Str(rep.uri), "range": range_at(rep.s, r.line, r.col, r.span) });
+        rep.diags[rep.diags.len - 1].related.push(Json::Obj({ "location": loc, "message": Json::Str(r.msg) }));
+        return;
+    }
+    string message = r.help.len > 0 ? clip("\(r.msg)\nhelp: \(r.help)", 1599) : r.msg;
+    Json range = r.has_loc ? range_at(rep.s, r.line, r.col, r.span) : range_at(rep.s, 0, 0, 1);
+    rep.diags.push(Diag{ .range = range, .severity = r.severity, .code = r.code, .message = message, .related = [] });
+}
+
+// a caret line under the source: "  |     ^^^^^"; the carets' count, or 0
+int caret_span(string line) {
+    long bar = line.find("|");
+    if (bar < 0 || line.contains("=")) return 0;
+    string after = line.slice(bar + 1, line.len);
+    for c in after {
+        if (c != ' ' && c != '^') return 0;
+    }
+    long first = line.slice(bar, line.len).find("^");
+    if (first < 0) return 0;
+    int n = 0;
+    while (byte_at(line, bar + first + n) == '^') n++;
+    return n;
+}
+
+Json read_report(string out, string uri, string content, string tmp) {
+    Report rep = Report{ .s = scan_new(content), .uri = uri, .diags = [], .r = rec_new() };
+    for line in out.split("\n") {
+        if (line.len == 0) continue;
+        Head h = header(line);
+        if (h.sev != 0) {
+            flush(rep);
+            Rec r = rec_new();
+            r.open = true;
+            r.severity = h.sev;
+            r.code = h.code;
+            r.msg = clip(line.slice(line.find(": ") + 2, line.len), 1023);
+            rep.r = r;
+            continue;
+        }
+        if (!rep.r.open) continue;
+        long arrow = line.find("--> ");
+        if (arrow >= 0) {
+            rep.r = parse_loc(line.slice(arrow + 4, line.len), rep.r, base_name(tmp));
+            continue;
+        }
+        long help = line.find("= help: ");
+        if (help >= 0) {
+            rep.r.help = clip(line.slice(help + 8, line.len), 511);
+            continue;
+        }
+        int span = caret_span(line);
+        if (span > 0) rep.r.span = span;
+    }
+    flush(rep);
+    Json[] list = [];
+    for d in rep.diags { list.push(diag_json(d)); }
+    return Json::Arr(list);
+}
+
+Json run_diagnostics(string uri, string content, string moxy) {
+    string? tmp = proc_tmp(uri, content);
+    if (tmp == null) return Json::Arr([]);
+    string out = moxy_check(moxy, tmp);
+    proc_drop(tmp);
+    return read_report(out, uri, content, tmp);
+}

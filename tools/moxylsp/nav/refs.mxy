@@ -1,0 +1,58 @@
+// find references: every token, in the document's units and in every open
+// document's, that resolves to the target's declaration
+
+struct Hit {
+    string path;
+    int a;
+    int b;
+}
+
+// file names reachable from the document and from every open document
+string[] gather_files(Target t) {
+    string[] files = [];
+    for unit in t.us.u { files.push(unit.path); }
+    for d in open_docs {
+        Units tmp = units_new();
+        units_load(tmp, path_canon(uri_path(d.uri)));
+        for unit in tmp.u {
+            if (!files.contains(unit.path)) files.push(unit.path);
+        }
+    }
+    return files;
+}
+
+bool declares(Scan s, int tok) { return decl_of_tok(s, tok) >= 0; }
+
+Hit[] find_hits(Target t, bool with_decl) {
+    string name = tok_text(def_scan(t), t.def.tok);
+    Hit[] hits = [];
+    for path in gather_files(t) {
+        Units fu = units_new();
+        int ui = units_load(fu, path);
+        if (ui < 0) continue;
+        Scan s = fu.u[ui].sc;
+        for k, tok in s.toks {
+            if (tok.kind != TokKind::Ident || !text_is(s.text, tok.start, tok.end, name)) continue;
+            if (!def_same(t.us, t.def, fu, scan_resolve(fu, ui, (int)k))) continue;
+            if (!with_decl && declares(s, (int)k)) continue;
+            hits.push(Hit{ .path = fu.u[ui].path, .a = tok.start, .b = tok.end });
+        }
+    }
+    return hits;
+}
+
+// a Location for a hit, loading its file for the positions
+Json hit_location(Hit h) {
+    Units u = units_new();
+    int ui = units_load(u, h.path);
+    if (ui < 0) return Json::Obj({});
+    return location(h.path, json_range(u.u[ui].sc, h.a, h.b));
+}
+
+Json nav_references(string uri, int line, int ch, bool with_decl) {
+    Target t = target_open(uri, line, ch);
+    if (!target_found(t)) return Json::Null;
+    Json[] out = [];
+    for h in find_hits(t, with_decl) { out.push(hit_location(h)); }
+    return Json::Arr(out);
+}

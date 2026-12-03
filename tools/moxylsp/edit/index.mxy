@@ -1,0 +1,10 @@
+// formatting, inlay hints and code actions, through the compiler
+#include "../scan/index.mxy"
+#include "../rpc.mxy"
+#include "../proc.mxy"
+#include "../check.mxy"
+
+#include "format.mxy"
+#include "inlay.mxy"
+#include "actions.mxy"
+#include "handlers.mxy"

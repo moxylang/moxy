@@ -1,0 +1,87 @@
+// document symbols, read line by line: enums, test blocks and functions that
+// start at column 0. Columns here are bytes, and a line is read up to 511 bytes.
+
+static string[] outline_keywords = ["if", "else", "for", "while", "do", "return", "match", "switch", "case", "default", "break", "continue", "goto", "enum", "struct", "union", "typedef", "sizeof", "static", "const", "extern"];
+
+Json line_range(int line, int a, int b) {
+    Json start = Json::Obj({ "line": Json::Int(line), "character": Json::Int(a) });
+    Json end = Json::Obj({ "line": Json::Int(line), "character": Json::Int(b) });
+    return Json::Obj({ "start": start, "end": end });
+}
+
+Json symbol(string name, int kind, int line, int len, int a, int b) {
+    return Json::Obj({ "name": Json::Str(name), "kind": Json::Int(kind), "range": line_range(line, 0, len), "selectionRange": line_range(line, a, b) });
+}
+
+// the symbol a line declares, if any
+Json? line_symbol(string buf, int line) {
+    int ll = (int)buf.len;
+    if (buf.starts_with("enum ")) {
+        int ns = 5;
+        while (byte_at(buf, ns) == ' ') ns++;
+        int ne = ns;
+        while (ne < ll && buf[ne] != ' ' && buf[ne] != '{') ne++;
+        int nlen = ne - ns > 127 ? 127 : ne - ns;
+        return symbol(buf.slice(ns, ns + nlen), 10, line, ll, 5, 5 + nlen);
+    }
+    // test "name" { : listed under its name
+    if (buf.starts_with("test \"") && buf.slice(6, ll).contains("\"")) {
+        int ne = 6;
+        while (ne < ll && buf[ne] != '"') {
+            if (buf[ne] == '\\' && ne + 1 < ll) ne++;
+            ne++;
+        }
+        if (ne >= ll) return null;
+        int nlen = ne + 1 > 255 ? 255 : ne + 1;
+        return symbol(buf.slice(0, nlen), 12, line, ll, 5, nlen);
+    }
+    long paren = buf.find("(");
+    if (paren < 0) return null;
+    int ne = (int)paren;
+    while (ne > 0 && buf[ne - 1] == ' ') ne--;
+    int ns = ne;
+    while (ns > 0 && buf[ns - 1] != ' ' && buf[ns - 1] != '*') ns--;
+    if (ne - ns <= 0 || ne - ns >= 128) return null;
+    string name = buf.slice(ns, ne);
+    if (outline_keywords.contains(name)) return null;
+    return symbol(name, 12, line, ll, ns, ne);
+}
+
+Json scan_symbols(string content) {
+    Json[] syms = [];
+    int line = 0;
+    long p = 0;
+    while (p < content.len) {
+        long ls = p;
+        while (p < content.len && content[p] != '\n') p++;
+        long ll = p - ls > 511 ? 511 : p - ls;
+        string buf = content.slice(ls, ls + ll);
+        int c = byte_at(buf, 0);
+        if (c != ' ' && c != '\t' && c != '#' && c != '/' && c != 0) {
+            Json? sym = line_symbol(buf, line);
+            if (sym != null) syms.push(sym);
+        }
+        if (p < content.len) p++;
+        line++;
+    }
+    return Json::Arr(syms);
+}
+
+// the word (letters, digits, '_') around column col of a line; "" when there is
+// none or it is 128 bytes or longer
+string word_at_pos(string content, int line, int col) {
+    long p = 0;
+    for (int i = 0; i < line && p < content.len; i++) {
+        while (p < content.len && content[p] != '\n') p++;
+        if (p < content.len) p++;
+    }
+    long ll = 0;
+    while (p + ll < content.len && content[p + ll] != '\n') ll++;
+    if (col < 0 || col >= ll) return "";
+    long ws = col;
+    long we = col;
+    while (ws > 0 && is_word_char(content[p + ws - 1])) ws--;
+    while (we < ll && is_word_char(content[p + we])) we++;
+    if (we - ws <= 0 || we - ws >= 128) return "";
+    return content.slice(p + ws, p + we);
+}

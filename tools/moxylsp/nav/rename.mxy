@@ -1,0 +1,69 @@
+// rename and prepareRename. A refusal sets nav_error, which the client sees as
+// the error's message.
+
+static string nav_err = "";
+
+string nav_error() { return nav_err; }
+
+// the message as the C server kept it, in 255 bytes
+void nav_fail(string msg) { nav_err = msg.len > 255 ? msg.slice(0, 255) : msg; }
+
+bool valid_name(string? n) {
+    if (n == null || n.len == 0) return false;
+    if (!is_alpha(n[0]) && n[0] != '_') return false;
+    for c in n {
+        if (!is_word_char(c)) return false;
+    }
+    return !reserved(n);
+}
+
+bool renamable(Target t) {
+    if (t.def.member && t.def.ambiguous) {
+        nav_fail("field or method name is declared more than once; rename it by hand");
+        return false;
+    }
+    if (t.def.kind == DeclKind::Macro) {
+        nav_fail("macros are not renamed");
+        return false;
+    }
+    return true;
+}
+
+Json? nav_prepare_rename(string uri, int line, int ch) {
+    nav_err = "";
+    Target t = target_open(uri, line, ch);
+    if (!target_found(t)) {
+        nav_fail("nothing to rename here");
+        return null;
+    }
+    if (!renamable(t)) return null;
+    Scan s = t.us.u[t.unit].sc;
+    return Json::Obj({ "range": json_tok_range(s, t.tok), "placeholder": Json::Str(tok_text(s, t.tok)) });
+}
+
+Json? nav_rename(string uri, int line, int ch, string? name) {
+    nav_err = "";
+    if (!valid_name(name)) {
+        nav_fail("'\(name ?? "")' is not a valid new name");
+        return null;
+    }
+    string new_name = name!;
+    Target t = target_open(uri, line, ch);
+    if (!target_found(t)) {
+        nav_fail("nothing to rename here");
+        return null;
+    }
+    if (!renamable(t)) return null;
+    // the edits per document, in the order the documents are first reached
+    map[string, Json[]] changes = {};
+    for h in find_hits(t, true) {
+        Json loc = hit_location(h);
+        string u = jstr(loc.get("uri")) ?? "";
+        Json[] list = changes.get_or(u, []);
+        list.push(Json::Obj({ "range": loc.get("range") ?? Json::Null, "newText": Json::Str(new_name) }));
+        changes[u] = list;
+    }
+    map[string, Json] out = {};
+    for u, list in changes { out[u] = Json::Arr(list); }
+    return Json::Obj({ "changes": Json::Obj(out) });
+}

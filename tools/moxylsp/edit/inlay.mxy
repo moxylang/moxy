@@ -1,0 +1,78 @@
+// inlay type hints for `auto` declarations, from `moxy check --types`
+
+// strtol on s from i: blanks, a sign, digits; the value and where it stopped
+// (i itself when there are no digits)
+struct Num {
+    long v;
+    long end;
+}
+
+Num read_long(string s, long i) {
+    long k = i;
+    while (k < s.len && (s[k] == ' ' || (s[k] >= '\t' && s[k] <= '\r'))) k++;
+    bool neg = false;
+    if (k < s.len && (s[k] == '+' || s[k] == '-')) {
+        neg = s[k] == '-';
+        k++;
+    }
+    long start = k;
+    long v = 0;
+    while (k < s.len && is_digit(s[k])) {
+        if (v < 100000000000) v = v * 10 + (s[k] - '0');
+        k++;
+    }
+    if (k == start) return Num{ .v = 0, .end = i };
+    return Num{ .v = neg ? -v : v, .end = k };
+}
+
+bool is_space(int c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+
+struct TypeLine {
+    int line;
+    int col;
+    string name;
+    string type;
+}
+
+// "type <path>:<line>:<col> <name> <type>" about the file named base
+TypeLine? parse_type_line(string line, string base) {
+    if (!line.starts_with("type ")) return null;
+    for (long c = 5; c < line.len; c++) {
+        if (line[c] != ':' || !is_digit(byte_at(line, c + 1))) continue;
+        Num l = read_long(line, c + 1);
+        if (byte_at(line, l.end) != ':') continue;
+        Num k = read_long(line, l.end + 1);
+        if (byte_at(line, k.end) != ' ') continue;
+        if (c - 5 >= 1024) return null;
+        if (base_name(line.slice(5, c)) != base) return null;
+        // %255s %255[^\n]: a word, blanks, and the rest of the line
+        long i = k.end + 1;
+        while (i < line.len && is_space(line[i])) i++;
+        long a = i;
+        while (i < line.len && !is_space(line[i]) && i - a < 255) i++;
+        if (i == a) return null;
+        string name = line.slice(a, i);
+        while (i < line.len && is_space(line[i])) i++;
+        if (i >= line.len) return null;
+        string type = line.slice(i, i + 255 < line.len ? i + 255 : line.len);
+        return TypeLine{ .line = (int)l.v - 1, .col = (int)k.v - 1, .name = name, .type = type };
+    }
+    return null;
+}
+
+Json edit_inlay(string uri, string content, string moxy, int first, int last) {
+    string? tmp = proc_tmp(uri, content);
+    if (tmp == null) return Json::Arr([]);
+    string out = run_moxy(moxy, ["check", "--types", tmp], false, false).out;
+    proc_drop(tmp);
+    Scan s = scan_new(content);
+    Json[] hints = [];
+    for line in out.split("\n") {
+        TypeLine? t = parse_type_line(line, base_name(tmp));
+        if (t == null || t.line < first || t.line > last) continue;
+        // the compiler's column is in bytes; walk it forward from the line start
+        int off = scan_offset(s, t.line, 0) + t.col + (int)t.name.len;
+        hints.push(Json::Obj({ "position": json_pos(s, off), "label": Json::Str(": " + t.type), "kind": Json::Int(1) }));
+    }
+    return Json::Arr(hints);
+}

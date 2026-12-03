@@ -1,0 +1,176 @@
+// the lexical model of one .mxy source: tokens, bracket pairs, line starts and the
+// names declared in it. The server has no AST (it runs the compiler for anything
+// typed), so navigation works on this model: declarations, their scopes, and name lookup.
+
+enum TokKind { Ident, Number, Text, Char, Punct }
+
+enum DeclKind { Type, Func, Method, Var, Variant, Macro, Field, Ns, Local, Param }
+
+// byte offsets into the source
+struct Tok {
+    TokKind kind;
+    int start;
+    int end;
+}
+
+// a declared name: its token, and its scope as token indices (-1 for file wide)
+struct Decl {
+    int tok;
+    DeclKind kind;
+    int from;
+    int to;
+    bool has_body;
+}
+
+ref struct Scan {
+    string text;
+    int len;
+    Tok[] toks;
+    int[] pair; // the partner token of ( [ { ) ] }, or -1
+    int[] lines; // byte offset of each line start
+    Decl[] decls;
+    string[] incs; // quoted #include paths
+}
+
+// the byte at i, or 0 past either end (as the terminating NUL reads in C)
+int byte_at(string p, long i) {
+    if (i < 0 || i >= p.len) return 0;
+    return (int)(u8)p[i];
+}
+
+bool is_alpha(int c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+bool is_digit(int c) { return c >= '0' && c <= '9'; }
+bool is_alnum(int c) { return is_alpha(c) || is_digit(c); }
+bool is_word_char(int c) { return is_alnum(c) || c == '_'; }
+bool id_start(int c) { return is_alpha(c) || c == '_' || c >= 0x80; }
+bool id_char(int c) { return is_alnum(c) || c == '_' || c >= 0x80; }
+
+int ntoks(Scan s) { return (int)s.toks.len; }
+
+// the bytes [a, b) of text are `name`
+bool text_is(string text, int a, int b, string name) {
+    if (name.len != b - a) return false;
+    for i in 0..name.len {
+        if (text[a + i] != name[i]) return false;
+    }
+    return true;
+}
+
+bool tok_eq(Scan s, int t, string name) {
+    if (t < 0 || t >= ntoks(s)) return false;
+    Tok k = s.toks[t];
+    return text_is(s.text, k.start, k.end, name);
+}
+
+// a word or punctuator (never the inside of a string or char literal)
+bool tok_is(Scan s, int t, string w) {
+    if (t < 0 || t >= ntoks(s)) return false;
+    TokKind kind = s.toks[t].kind;
+    if (kind == TokKind::Text || kind == TokKind::Char) return false;
+    return tok_eq(s, t, w);
+}
+
+string tok_text(Scan s, int t) { return s.text.slice(s.toks[t].start, s.toks[t].end); }
+
+bool is_id(Scan s, int t) { return t >= 0 && t < ntoks(s) && s.toks[t].kind == TokKind::Ident; }
+
+// the two tokens spell the same name
+bool same_name(Scan a, int ta, Scan b, int tb) {
+    Tok x = a.toks[ta];
+    Tok y = b.toks[tb];
+    if (x.end - x.start != y.end - y.start) return false;
+    for i in 0..(x.end - x.start) {
+        if (a.text[x.start + i] != b.text[y.start + i]) return false;
+    }
+    return true;
+}
+
+// the token containing a byte offset, or -1
+int tok_at(Scan s, int at) {
+    int lo = 0;
+    int hi = ntoks(s) - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (at < s.toks[mid].start) hi = mid - 1;
+        else if (at >= s.toks[mid].end) lo = mid + 1;
+        else return mid;
+    }
+    return -1;
+}
+
+static string[] reserved_words = [
+    "if", "else", "for", "while", "do", "return", "match", "switch", "case", "default", "break",
+    "continue", "goto", "enum", "struct", "union", "typedef", "sizeof", "static", "const", "extern",
+    "in", "defer", "await", "impl", "interface", "namespace", "using", "ref", "weak", "fn", "dyn",
+    "true", "false", "null", "int", "long", "short", "char", "float", "double", "bool", "string",
+    "void", "unsigned", "signed", "auto", "map", "Result", "Future", "volatile", "inline"
+];
+
+bool reserved(string w) { return reserved_words.contains(w); }
+
+bool reserved_tok(Scan s, int t) {
+    if (!is_id(s, t)) return true;
+    Tok k = s.toks[t];
+    if (k.end - k.start > 9) return false; // longer than any reserved word
+    for w in reserved_words {
+        if (text_is(s.text, k.start, k.end, w)) return true;
+    }
+    return false;
+}
+
+bool word_in(Scan s, int t, string[] set) {
+    if (!is_id(s, t)) return false;
+    for w in set {
+        if (tok_eq(s, t, w)) return true;
+    }
+    return false;
+}
+
+void decl_add(Scan s, int tok, DeclKind kind, int from, int to, bool has_body) {
+    s.decls.push(Decl{ .tok = tok, .kind = kind, .from = from, .to = to, .has_body = has_body });
+}
+
+// the index of the declaration made by token tok, or -1
+int decl_of_tok(Scan s, int tok) {
+    for i, d in s.decls {
+        if (d.tok == tok) return (int)i;
+    }
+    return -1;
+}
+
+// index just past the bracket pair opening at t (end of file when unmatched)
+int skip_pair(Scan s, int t) { return s.pair[t] >= 0 ? s.pair[t] + 1 : ntoks(s); }
+
+void match_brackets(Scan s) {
+    int[] pair = [];
+    int[] stack = [];
+    for i in 0..ntoks(s) {
+        pair.push(-1);
+        Tok t = s.toks[i];
+        if (t.kind != TokKind::Punct || t.end - t.start != 1) continue;
+        char c = s.text[t.start];
+        if (c == '(' || c == '[' || c == '{') {
+            stack.push((int)i);
+        } else if (c == ')' || c == ']' || c == '}') {
+            char want = c == ')' ? '(' : c == ']' ? '[' : '{';
+            if (stack.len > 0 && s.text[s.toks[stack.last()].start] == want) {
+                int open = stack.pop();
+                pair[i] = open;
+                pair[open] = (int)i;
+            }
+        }
+    }
+    s.pair = pair;
+}
+
+Scan scan_new(string text) {
+    Scan s = Scan{ .text = text, .len = (int)text.len, .toks = [], .pair = [], .lines = [0], .decls = [], .incs = [] };
+    lex_all(s);
+    match_brackets(s);
+    for i in 0..s.len {
+        if (s.text[i] == '\n') s.lines.push((int)i + 1);
+    }
+    // macro declarations were added while lexing, before any token indices shift: they stay valid
+    toplevel(s, 0, ntoks(s), 0);
+    return s;
+}

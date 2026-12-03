@@ -1,0 +1,44 @@
+// units: a document plus the files it includes, each scanned once
+
+struct Unit {
+    string path;
+    Scan sc;
+}
+
+ref struct Units {
+    Unit[] u;
+}
+
+Units units_new() { return Units{ .u = [] }; }
+
+int units_find(Units us, string path) {
+    for i, unit in us.u {
+        if (unit.path == path) return (int)i;
+    }
+    return -1;
+}
+
+// load the document (from the open-document store when present) and what it
+// includes; the unit's index, or -1 when it cannot be read
+int units_load(Units us, string path) {
+    string cp = path_canon(path);
+    int have = units_find(us, cp);
+    if (have >= 0 || us.u.len >= 64) return have;
+    string? uri = doc_uri_for_path(cp);
+    string? open = uri == null ? null : doc_content(uri);
+    string text = "";
+    if (open != null) {
+        text = open;
+    } else {
+        match fs::read_text(cp) {
+            Ok(t) => text = t,
+            Err(e) => return -1,
+        }
+    }
+    int idx = (int)us.u.len;
+    Scan sc = scan_new(text);
+    us.u.push(Unit{ .path = cp, .sc = sc });
+    string dir = cp.slice(0, last_byte(cp, '/'));
+    for inc in sc.incs { units_load(us, dir + "/" + inc); }
+    return idx;
+}

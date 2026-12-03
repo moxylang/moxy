@@ -1,0 +1,9 @@
+// go to definition, find references, rename and hover over the scan model
+#include "../scan/index.mxy"
+#include "../rpc.mxy"
+
+#include "target.mxy"
+#include "define.mxy"
+#include "refs.mxy"
+#include "rename.mxy"
+#include "handlers.mxy"

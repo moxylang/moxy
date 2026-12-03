@@ -1,0 +1,159 @@
+// tokens of a source: words, numbers, string and char literals, punctuators. An
+// interpolated string is split at each \( ... ), and the tokens inside come between
+// its pieces. #include paths and #define names are collected on the way.
+
+struct Lex {
+    Scan s;
+    string p;
+    int i;
+    bool bol;
+}
+
+// the punctuators of two characters, two at a time
+static string pairs = "->=>::..|>?.==!=<=>=&&||++--+=-=*=/=%=&=|=^=??"; // "??" last: before "=" it would be a C trigraph
+
+impl Lex {
+    int at(int k) { return byte_at(self.p, k); }
+
+    void tok(TokKind kind, int a, int b) { self.s.toks.push(Tok{ .kind = kind, .start = a, .end = b }); }
+
+    void string_lit() {
+        int seg = self.i;
+        self.i++;
+        while (self.at(self.i) != 0 && self.at(self.i) != '\n') {
+            if (self.at(self.i) == '\\') {
+                if (self.at(self.i + 1) == '(') {
+                    self.tok(TokKind::Text, seg, self.i);
+                    self.i += 2;
+                    self.range(true);
+                    seg = self.i;
+                    continue;
+                }
+                if (self.at(self.i + 1) != 0) self.i++;
+            } else if (self.at(self.i) == '"') {
+                self.i++;
+                self.tok(TokKind::Text, seg, self.i);
+                return;
+            }
+            self.i++;
+        }
+        self.tok(TokKind::Text, seg, self.i);
+    }
+
+    void char_lit() {
+        int a = self.i;
+        self.i++;
+        while (self.at(self.i) != 0 && self.at(self.i) != '\'' && self.at(self.i) != '\n') {
+            if (self.at(self.i) == '\\' && self.at(self.i + 1) != 0) self.i++;
+            self.i++;
+        }
+        if (self.at(self.i) == '\'') self.i++;
+        self.tok(TokKind::Char, a, self.i);
+    }
+
+    void directive() {
+        int i = self.i + 1;
+        while (self.at(i) == ' ' || self.at(i) == '\t') i++;
+        int ns = i;
+        while (is_alpha(self.at(i))) i++;
+        string name = self.p.slice(ns, i);
+        while (self.at(i) == ' ' || self.at(i) == '\t') i++;
+        if (name == "include" && self.at(i) == '"') {
+            i++;
+            int a = i;
+            while (self.at(i) != 0 && self.at(i) != '"' && self.at(i) != '\n') i++;
+            self.s.incs.push(self.p.slice(a, i));
+        } else if (name == "define" && id_start(self.at(i))) {
+            int a = i;
+            while (id_char(self.at(i))) i++;
+            self.tok(TokKind::Ident, a, i);
+            decl_add(self.s, ntoks(self.s) - 1, DeclKind::Macro, -1, -1, true);
+        }
+        while (self.at(i) != 0 && self.at(i) != '\n') {
+            if (self.at(i) == '\\' && self.at(i + 1) == '\n') i++;
+            i++;
+        }
+        self.i = i;
+    }
+
+    void comment() {
+        if (self.at(self.i + 1) == '/') {
+            while (self.at(self.i) != 0 && self.at(self.i) != '\n') self.i++;
+            return;
+        }
+        self.i += 2;
+        while (self.at(self.i) != 0 && !(self.at(self.i) == '*' && self.at(self.i + 1) == '/')) self.i++;
+        if (self.at(self.i) != 0) self.i += 2;
+    }
+
+    // tokens up to the end, or with stop_at_rparen up to the ')' that closes an interpolation
+    void range(bool stop_at_rparen) {
+        int depth = 0;
+        while (self.at(self.i) != 0) {
+            int c = self.at(self.i);
+            if (c == '\n') {
+                self.bol = true;
+                self.i++;
+                continue;
+            }
+            if (c == ' ' || c == '\t' || c == '\r') {
+                self.i++;
+                continue;
+            }
+            if (c == '#' && self.bol) {
+                self.directive();
+                continue;
+            }
+            self.bol = false;
+            if (c == '/' && (self.at(self.i + 1) == '/' || self.at(self.i + 1) == '*')) {
+                self.comment();
+                continue;
+            }
+            if (c == '"') {
+                self.string_lit();
+                continue;
+            }
+            if (c == '\'') {
+                self.char_lit();
+                continue;
+            }
+            if (id_start(c)) {
+                int a = self.i;
+                while (id_char(self.at(self.i))) self.i++;
+                self.tok(TokKind::Ident, a, self.i);
+                continue;
+            }
+            if (is_digit(c)) {
+                int a = self.i;
+                while (id_char(self.at(self.i)) || (self.at(self.i) == '.' && is_digit(self.at(self.i + 1)))) self.i++;
+                self.tok(TokKind::Number, a, self.i);
+                continue;
+            }
+            if (stop_at_rparen) {
+                if (c == '(') depth++;
+                if (c == ')') {
+                    if (depth == 0) {
+                        self.i++;
+                        return;
+                    }
+                    depth--;
+                }
+            }
+            int len = 1;
+            int next = self.at(self.i + 1);
+            for (int k = 0; k < pairs.len; k += 2) {
+                if (c == pairs[k] && next == pairs[k + 1]) {
+                    len = 2;
+                    break;
+                }
+            }
+            self.tok(TokKind::Punct, self.i, self.i + len);
+            self.i += len;
+        }
+    }
+}
+
+void lex_all(Scan s) {
+    Lex lx = Lex{ .s = s, .p = s.text, .i = 0, .bol = true };
+    lx.range(false);
+}

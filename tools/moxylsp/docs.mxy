@@ -1,0 +1,38 @@
+// the documents the client has open, by uri, in the order they were opened (a
+// closed document's place goes to the last one)
+
+struct Doc {
+    string uri;
+    string content;
+    int version;
+}
+
+static Doc[] open_docs = [];
+
+void doc_open(string uri, string content, int version) {
+    for i, d in open_docs {
+        if (d.uri == uri) {
+            open_docs[i] = Doc{ .uri = uri, .content = content, .version = version };
+            return;
+        }
+    }
+    if (open_docs.len >= 64) return;
+    open_docs.push(Doc{ .uri = uri, .content = content, .version = version });
+}
+
+void doc_close(string uri) {
+    for i, d in open_docs {
+        if (d.uri == uri) {
+            Doc last = open_docs.pop();
+            if (i < open_docs.len) open_docs[i] = last;
+            return;
+        }
+    }
+}
+
+string? doc_content(string uri) {
+    for d in open_docs {
+        if (d.uri == uri) return d.content;
+    }
+    return null;
+}

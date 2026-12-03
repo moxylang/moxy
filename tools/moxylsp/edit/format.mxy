@@ -1,0 +1,50 @@
+// document formatting through `moxy fmt`. A refusal sets edit_error, which the
+// client sees as the error's message.
+
+static string edit_err = "";
+
+string edit_error() { return edit_err; }
+
+Json text_edit(Scan s, int a, int b, string text) { return Json::Obj({ "range": json_range(s, a, b), "newText": Json::Str(text) }); }
+
+// lexing and syntax errors are E01xx and E02xx
+bool syntax_broken(string report) {
+    for line in report.split("\n") {
+        Head h = header(line);
+        if (h.sev == 1 && (h.code.starts_with("E01") || h.code.starts_with("E02"))) return true;
+    }
+    return false;
+}
+
+// one edit that replaces the whole document, none when it is formatted already,
+// or null when it cannot be formatted
+Json? edit_format(string uri, string content, string moxy) {
+    edit_err = "";
+    string? tmp = proc_tmp(uri, content);
+    if (tmp == null) {
+        edit_err = "cannot write a temporary file";
+        return null;
+    }
+    // the formatter rewrites whatever it is given, so refuse source that does not parse
+    if (syntax_broken(moxy_check(moxy, tmp))) {
+        edit_err = "not formatting: the file has a syntax error";
+        proc_drop(tmp);
+        return null;
+    }
+    Ran ran = run_moxy(moxy, ["fmt", tmp], true, false);
+    string? out = null;
+    if (ran.ok) {
+        match fs::read_text(tmp) {
+            Ok(text) => out = text,
+            Err(e) => out = null,
+        }
+    }
+    proc_drop(tmp);
+    if (out == null || (out.len == 0 && content.len > 0)) {
+        edit_err = "moxy fmt failed";
+        return null;
+    }
+    if (out == content) return Json::Arr([]);
+    Scan s = scan_new(content);
+    return Json::Arr([text_edit(s, 0, s.len, out)]);
+}

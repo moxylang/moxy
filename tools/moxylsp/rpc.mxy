@@ -1,0 +1,110 @@
+// JSON-RPC over stdio: Content-Length framing, envelopes, and reading request params
+
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "std/io.mxy"
+#include "std/json.mxy"
+
+extern string mxy_str_fromn(const char *p, int64_t n);
+
+// n bytes of the body (fewer at the end of input)
+string read_body(int n) {
+    char *buf = malloc(n + 1);
+    size_t got = fread(buf, 1, n, stdin);
+    string body = mxy_str_fromn(buf, (int64_t)got);
+    free(buf);
+    return body;
+}
+
+// the next message's body, skipping headers; null at the end of input
+string? read_message() {
+    int length = 0;
+    while (true) {
+        string line = readln();
+        if (line == null) return null;
+        if (line.starts_with("Content-Length:")) length = lead_int(line.slice(15, line.len));
+        if (line.len > 0) continue;
+        if (length <= 0) continue;
+        return read_body(length);
+    }
+}
+
+void send(Json msg) {
+    string body = json_emit(msg);
+    string frame = "Content-Length: \(body.len)\r\n\r\n" + body;
+    fwrite(frame, 1, frame.len, stdout);
+    fflush(stdout);
+}
+
+// the leading integer of s, as C's atoi reads it: blanks, a sign, digits
+int lead_int(string s) {
+    long i = 0;
+    while (i < s.len && (s[i] == ' ' || (s[i] >= '\t' && s[i] <= '\r'))) i++;
+    bool neg = false;
+    if (i < s.len && (s[i] == '+' || s[i] == '-')) {
+        neg = s[i] == '-';
+        i++;
+    }
+    long v = 0;
+    while (i < s.len && is_digit(s[i]) && v < 100000000000) {
+        v = v * 10 + (s[i] - '0');
+        i++;
+    }
+    return (int)(neg ? -v : v);
+}
+
+// ---- params ----
+
+Json? jget(Json? o, string key) {
+    if (o == null) return null;
+    return o.get(key);
+}
+
+string? jstr(Json? n) {
+    if (n == null) return null;
+    return n.as_str();
+}
+
+// a number as an int (a fraction is dropped); 0 for anything else
+int jint(Json? n) {
+    if (n == null) return 0;
+    Json v = n;
+    match v {
+        Json::Int(i) => return (int)i,
+        Json::Num(d) => return (int)d,
+        _ => return 0,
+    }
+}
+
+bool jbool(Json? n) {
+    if (n == null) return false;
+    return n.as_bool() ?? false;
+}
+
+// ---- envelopes ----
+
+// a request id goes back as it came: a string, or else a number
+Json id_value(Json id) {
+    string? s = id.as_str();
+    if (s != null) return Json::Str(s);
+    return Json::Int(jint(id));
+}
+
+Json make_response(Json? id, Json result) {
+    map[string, Json] m = { "jsonrpc": Json::Str("2.0") };
+    if (id != null) m["id"] = id_value(id);
+    m["result"] = result;
+    return Json::Obj(m);
+}
+
+Json error_body(int code, string message) { return Json::Obj({ "code": Json::Int(code), "message": Json::Str(message) }); }
+
+Json make_error(Json? id, int code, string message) {
+    map[string, Json] m = { "jsonrpc": Json::Str("2.0") };
+    if (id != null) m["id"] = id_value(id);
+    m["error"] = error_body(code, message);
+    return Json::Obj(m);
+}
+
+void notify(string method, Json params) { send(Json::Obj({ "jsonrpc": Json::Str("2.0"), "method": Json::Str(method), "params": params })); }
