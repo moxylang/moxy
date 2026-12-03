@@ -26,6 +26,7 @@ int WriteFile(void *h, const void *buf, unsigned long n, unsigned long *put, str
 int PeekNamedPipe(void *h, void *buf, unsigned long n, unsigned long *got, unsigned long *avail, unsigned long *left);
 int GetExitCodeProcess(void *h, unsigned long *code);
 int TerminateProcess(void *h, unsigned int code);
+unsigned long SetFilePointer(void *h, long dist, long *high, unsigned long method);
 unsigned long GetCurrentProcessId(void);
 
 // the same layouts as the SDK's STARTUPINFOA, PROCESS_INFORMATION and SECURITY_ATTRIBUTES
@@ -179,13 +180,17 @@ void *std_win_stream(int i, int mode, const char *path, void **parent, int *err)
     }
     if (mode == STD_PIPE_NULL || mode == STD_PIPE_FILE || mode == STD_PIPE_APPEND) {
         const char *name = mode == STD_PIPE_NULL ? "NUL" : path;
-        unsigned long access = i == 0 ? 0x80000000UL : (mode == STD_PIPE_APPEND ? 4UL : 0x40000000UL);
+        /* GENERIC_READ or GENERIC_WRITE. Append opens for writing at the end rather than
+           with FILE_APPEND_DATA alone, which some programs (MSYS2's) can't write to */
+        unsigned long access = i == 0 ? 0x80000000UL : 0x40000000UL;
         unsigned long disp = i == 0 ? 3UL : (mode == STD_PIPE_FILE ? 2UL : 4UL); /* OPEN_EXISTING, CREATE_ALWAYS, OPEN_ALWAYS */
         void *h = CreateFileA(name, access, 7UL, (struct _SECURITY_ATTRIBUTES *)&sa, disp, 0x80UL, NULL);
         if (h == (void *)(intptr_t)-1) {
             *err = std_win_errno(GetLastError());
             return NULL;
         }
+        long high = 0;
+        if (mode == STD_PIPE_APPEND) SetFilePointer(h, 0, &high, 2UL); /* FILE_END */
         return h;
     }
     return GetStdHandle(i == 0 ? (unsigned long)-10 : (i == 1 ? (unsigned long)-11 : (unsigned long)-12));
