@@ -1,2 +1,6 @@
 # LF everywhere, so tests compare byte for byte on Windows checkouts too
 * text=auto eol=lf
+
+# GitHub has no Moxy language yet: highlight Moxy as C, its base language
+*.mxy  linguist-language=C
+*.mxys linguist-language=C
