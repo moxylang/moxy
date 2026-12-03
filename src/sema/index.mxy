@@ -248,6 +248,8 @@ void declare_tag(const char *name, Sym *sym);
 char *cname_for(const char *ns, const char *name);
 void suggest_name(const char *name, Loc loc);
 void suggest_reset(void);
+/* scriptvar.mxy: a script's local, named in one of its functions */
+int script_var_outside(Node *n);
 /* bare.mxy: `Low` for `Power::Low`, the 0.3 spelling */
 Type *bare_variant(Node *n, Type *expected);
 void bare_reset(void);
@@ -568,6 +570,7 @@ int type_implements(Type *t, TypeRef *iface, Loc loc);
 #include "resolve.mxy"
 #include "slice.mxy"
 #include "scope.mxy"
+#include "scriptvar.mxy"
 #include "staticfor.mxy"
 #include "staticif.mxy"
 #include "stmt.mxy"

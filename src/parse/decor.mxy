@@ -32,8 +32,12 @@ void decor_prescan(void) {
         if (i > 0 && P.toks[i - 1].kind != P_SEMI && P.toks[i - 1].kind != P_RBRACE && P.toks[i - 1].kind != T_DIRECTIVE) continue;
         int j = i + 3;
         while (j < P.len && qual_or_star(P.toks[j].kind)) j++;
-        if (j + 2 < P.len && P.toks[j].kind == P_RPAREN && P.toks[j + 1].kind == T_IDENT && P.toks[j + 2].kind == P_LPAREN)
-            types_add(P.toks[i + 2].text);
+        if (j + 2 >= P.len || P.toks[j].kind != P_RPAREN || P.toks[j + 1].kind != T_IDENT || P.toks[j + 2].kind != P_LPAREN)
+            continue;
+        /* a script's top level holds statements too: `print(n)` ending a line, then
+           `print(...)`, is two calls, not `MACRO(n) print(` */
+        if (P.toks[j + 1].bol && t->loc.file == lex_script_file) continue;
+        types_add(P.toks[i + 2].text);
     }
 }
 

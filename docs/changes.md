@@ -7,6 +7,8 @@
 - MoxyScript: a `.mxys` file runs as a script. Its top-level statements and variables are the body of an implicit `int main(string[] args)`, run in order; functions, types and includes stay declarations, and a `#!/usr/bin/env moxy` first line is allowed. `moxy file.mxys args`, `moxy run file.mxys args` or the file itself (through `#!`, with or without the extension) runs it. The program is cached by content in `~/.cache/moxy/scripts` (the 32 most recently used within 64 MB: `MOXY_SCRIPT_KEEP`, `MOXY_SCRIPT_CACHE_MB`), so a second run starts it without compiling, and it is built with tcc when one is installed. Scripts include `.mxy` files and std, can be test files, and are taken by `moxy check`, `fmt`, `lint`, `fix` and `doc`, the language server and the editor configurations. A script that has statements and also defines `main` is error E0239.
 - `moxy clean --cache` lists and removes the script cache.
 - A top-level statement that starts with a keyword and then calls a function, such as `for x in items() { ... }`, `return f();`, `match f() { ... }` or `defer f();`, is a statement. It was read as the head of a function declaration and failed with E0230.
+- A top-level call that ends its line without `;` and takes a bare name, such as `print(n)`, followed by another call, no longer makes that name a type for the rest of the script. The pair was read as a C declaration wrapped in a macro (`MACRO(T) f(...)`), and the next line failed with E0224.
+- A function that names one of the script's top-level variables, which are locals of its implicit `main`, is error E0335, with a hint to pass the value in or declare the variable `static`. It reached the C compiler as an undeclared identifier.
 
 ### Compiler
 
@@ -29,15 +31,21 @@
 - String and char literals escape C trigraphs: `"??="` printed `#`, and now prints `??=`.
 - `string.find` checks its argument: an interpolated string there crashed the compiler, and a value that isn't a string reached C (found by the fuzz oracle). It is E0403 now.
 - An array designator's index must be an integer (E0428), a type given to `print` is E0406, and `main` between a function's type and its name is E0334.
+- `using ns;` inside a function body is error E0240. `using` is a declaration of the file or a namespace; in a body it was read as a variable of a type named `using` and reached the C compiler as an undeclared identifier.
+- `moxy emit` and `moxy build` take their options after the file as well as before it: `moxy emit f.mxy --explain-ownership` was silently ignored. An argument after the file that isn't an option is an error instead of being dropped.
+- `string(x)` of a C value Moxy can't see the type of, such as `string(getenv("X"))`, gives a null string for a null `char *`, as `string(p)` on a `char *` variable and assigning the pointer already did. It gave `"(null)"`.
+- Warnings W0204 and W0205 say they become errors in 0.5, as W0207 and W0209 do.
 
 ### Tools
 
 - The fuzz oracle writes its cases under the real temporary path, so on macOS an invalid C error at a program line is classed `line` instead of `generated`.
+- `--gate-stress` is listed in `moxy --help` and the README, and works for `moxy test` in a project as well as on files.
 
 ### Runtime
 
 - The runtime is moving to Moxy. A runtime header with a `runtime/X.mxy` beside it is generated from it by `moxy emit --runtime`, which writes the source as a piece of the runtime: no program frame, `#line` or checks, every function `static` through the runtime's macros, `_Thread_local` as the runtime's `MXY_TLS`. The headers stay committed, so building from the seed needs no Moxy; `make runtime` regenerates them and `make verify` fails when one is stale. A ported header compiles to the same symbols, macros and machine code as the C it replaces, under every configuration. Ported: 23 of 28 headers, `core`, `str`, `list`, `slice`, `map`, `leak`, `obj`, `fn`, `dyn`, `arena`, `gate`, `cycle`, `pool`, `loop`, `future`, `chan`, `lock`, `catch`, `actor`, `par`, `io`, `process` and `fault` (about 6,000 of 7,000 lines). They stay identical but for one new macro (`MXY_EXTENT` in `str.h`) and the Windows fault filter's name (`mxy_on_exception`). `arith`, `fmt`, `win`, `thread` and `fiber` stay C (docs/book/architecture.md says why).
 - `p->f(x)` through a pointer to a C struct calls its function pointer field instead of failing with "has no method". A one-element `{0}` initializer of a C or named type is kept as written.
+- The panic for a plain `ref struct` crossing threads inside a closure or `dyn` value says so: `... crossed into another thread (passed to future http_serve) inside a closure or dyn value, such as a lambda that captured it; declare it ...`. The compiler stops every crossing it can see; this one is a handler or other closure that captured the object, such as a route given to `HttpServer.get`.
 
 ### Tooling
 
@@ -64,6 +72,11 @@ Measured on an M1 Max under load from other work (load average 6 to 14), release
 ### Standard library
 
 - `std/sha256.mxy` (`sha256`, `sha256_hex`, `sha256_bytes`, `sha256_raw`) and `std/base64.mxy` (`base64_encode`, `base64_encode_bytes`, `base64_decode`).
+- `readln()` returns `string?`: `null` at the end of input, which it always returned while declared `string`. A `string? l = readln(); if (l == null) ...` loop now ends; with the old declaration the check was dropped as always false. See Upgrading below.
+
+### Upgrading
+
+- `string line = readln();` is now error E0447, since `readln()` may return null. Declare it `string? line` and check it (`if (line == null) break;`), or give a default (`readln() ?? ""`).
 
 ## 0.4.0
 

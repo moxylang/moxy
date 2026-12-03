@@ -1,0 +1,20 @@
+#include "index.mxy"
+
+/* A script's top-level variables are locals of its implicit main, so a function the
+   script declares can't name them; left to C, the name would be undeclared there.
+   Called for a name Moxy doesn't know; returns whether it reported one. */
+int script_var_outside(Node *n) {
+    if (lex_script_file < 0 || n->loc.file != lex_script_file || !cur_fn) return 0;
+    FnCtx *f = cur_fn;
+    while (f->outer) f = f->outer;
+    if (f->node->kind == N_FUNC && str_eq(f->node->name, "main")) return 0;
+    for (int i = 0; i < ast_script_vars.len; i++) {
+        Node *d = ast_script_vars.items[i];
+        if (!str_eq(d->name, n->name)) continue;
+        diag_error(n->loc, "'%s' is a local of the script's top level, which a function can't see", n->name);
+        diag_note(d->loc, "'%s' is declared here; a script's top-level statements are the body of its main", n->name);
+        diag_hint("pass it in as a parameter, or declare it static at the top level to make it a global");
+        return 1;
+    }
+    return 0;
+}

@@ -75,6 +75,7 @@ Tests live in `tests/`, one directory per area. A test is a `.mxy` file with a `
 | `name.code` | expected exit code (for example `101` for a panic) |
 | `name.err` | compilation must fail with each listed message |
 | `name.warn` | compilation must succeed with each listed warning; an empty file means no warnings at all |
+| `name.own` | ownership decisions (`moxy emit --explain-ownership`): each line must be reported, and a line starting with `!` must not |
 | `name.stderr` | standard error must contain each listed line (with `name.code`, checks a failed `assert` or a panic) |
 | `name.fix` | `moxy fix` must print exactly this diff and these suggestions, and the fixed program must pass the same checks |
 

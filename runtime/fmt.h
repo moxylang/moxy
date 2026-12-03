@@ -99,8 +99,15 @@ MXY_FN void mxy_fmtv_ptr(mxy_buf *b, const void *v) {
     else mxy_buf_puts(b, "null");
 }
 
+/* string(x) of a C string Moxy cannot see: a null one leaves the buffer marked, and
+   mxy_str_from_fmt gives a null string, as assigning the pointer does */
+MXY_FN void mxy_fmtv_cnull(mxy_buf *b, const char *v) {
+    if (v) mxy_buf_puts(b, v);
+    else b->len = -1;
+}
+
 /* print values of C types Moxy cannot see, chosen by the C compiler */
-#define MXY_FMT_ANY(b, x) _Generic((x),                          \
+#define MXY_FMT_PICK(x, cstr) _Generic((x),                       \
     _Bool: mxy_fmtv_bool, char: mxy_fmtv_char,                    \
     signed char: mxy_fmtv_schar, unsigned char: mxy_fmtv_uchar,   \
     short: mxy_fmtv_short, unsigned short: mxy_fmtv_ushort,       \
@@ -108,8 +115,10 @@ MXY_FN void mxy_fmtv_ptr(mxy_buf *b, const void *v) {
     long: mxy_fmtv_long, unsigned long: mxy_fmtv_ulong,           \
     long long: mxy_fmtv_llong, unsigned long long: mxy_fmtv_ullong, \
     float: mxy_fmtv_float, double: mxy_fmtv_double,               \
-    long double: mxy_fmtv_ldouble, char *: mxy_fmtv_cstr,          \
-    const char *: mxy_fmtv_cstr, default: mxy_fmtv_ptr)(b, x)
+    long double: mxy_fmtv_ldouble, char *: cstr,                  \
+    const char *: cstr, default: mxy_fmtv_ptr)
+#define MXY_FMT_ANY(b, x) MXY_FMT_PICK(x, mxy_fmtv_cstr)(b, x)
+#define MXY_FMT_ANYS(b, x) MXY_FMT_PICK(x, mxy_fmtv_cnull)(b, x)
 
 MXY_FN void mxy_buf_flush(mxy_buf *b, FILE *f) {
     if (b->len) fwrite(b->data, 1, (size_t)b->len, f);

@@ -1,1 +1,1 @@
-panic: a plain ref struct Node crossed into another thread (passed to future run); declare it `shared ref struct Node`
+panic: a plain ref struct Node crossed into another thread (passed to future run) inside a closure or dyn value, such as a lambda that captured it; declare it `shared ref struct Node`

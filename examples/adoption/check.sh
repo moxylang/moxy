@@ -31,3 +31,11 @@ if command -v cmake >/dev/null 2>&1; then
 else
     echo "skip cmake (not installed)"
 fi
+
+if command -v meson >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1; then
+    export PATH="$(dirname "$MOXY"):$PATH"
+    meson setup "$tmp/after/mb" "$tmp/after" >/dev/null && meson compile -C "$tmp/after/mb" >/dev/null
+    expect "$tmp/after/mb/app" "meson, after"
+else
+    echo "skip meson (not installed)"
+fi

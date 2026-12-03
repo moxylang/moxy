@@ -1,0 +1,12 @@
+// .result() catches the panic of an actor's call or a spawn block; a Future
+// function's task runs outside any boundary, so its panic ends the program
+Future<int> boom() {
+    panic("boom");
+    return 1;
+}
+
+int main() {
+    Result<int> r = await boom().result();
+    print("caught", r.is_err());
+    return 0;
+}

@@ -77,7 +77,7 @@ void may_be_null(Node *v, Type *to) {
     if (null_target.set) {
         if (warned_at(null_target.loc)) return;
         char *ts = written(null_target.tref, to);
-        diag_warn(null_target.loc, "'%s' may be null, but %s is not optional", null_target.name, ts);
+        diag_warn(null_target.loc, "'%s' may be null, but %s is not optional (an error from 0.5)", null_target.name, ts);
         /* the help belongs to the warning, so it comes before the note (the language
            server reads it that way) */
         diag_hint("make it optional: %s? %s", ts, null_target.name);
@@ -87,7 +87,7 @@ void may_be_null(Node *v, Type *to) {
     }
     if (warned_at(v->loc)) return;
     char *ts = type_str(to);
-    diag_warn(v->loc, "a value that may be null is used as a non-optional %s", ts);
+    diag_warn(v->loc, "a value that may be null is used as a non-optional %s (an error from 0.5)", ts);
     diag_hint("check it for null first, or unwrap it with !");
     free(ts);
 }
@@ -96,7 +96,7 @@ void may_be_null(Node *v, Type *to) {
 void null_by_default(Loc decl, const char *name, Type *t, TypeRef *tref, Loc site) {
     if (!nonopt_ref(t) || warned_at(decl)) return;
     char *ts = written(tref, t);
-    diag_warn(decl, "'%s' may be null, but %s is not optional", name, ts);
+    diag_warn(decl, "'%s' may be null, but %s is not optional (an error from 0.5)", name, ts);
     diag_hint("make it optional: %s? %s", ts, name);
     if (site.line != decl.line || site.col != decl.col || site.file != decl.file)
         diag_note(site, "it is left null here");

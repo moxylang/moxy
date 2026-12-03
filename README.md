@@ -287,7 +287,7 @@ dependencies:
 | `moxy remove <name>`, `moxy update` | remove or refresh dependencies |
 | `moxy build [--release] [--cycles] [--target t]` | build `src/main.mxy` (bin) or `src/lib.mxy` (lib) |
 | `moxy run [--release] [--cycles] [-- args]` | build and run |
-| `moxy test [--cycles] [--target t] [--filter text] [--timeout s]` | run `tests/`, the test blocks and doc examples in `src/` (only built, not run, for a target this machine can't run) |
+| `moxy test [--cycles] [--gate-stress] [--target t] [--filter text] [--timeout s]` | run `tests/`, the test blocks and doc examples in `src/` (only built, not run, for a target this machine can't run) |
 | `moxy clean [--cache] [--dry-run]` | remove `build/`; `--cache` also empties `~/.cache/moxy`; `--dry-run` shows what would go and its size |
 | `moxy install [--prefix dir]`, `moxy task <name>` | housekeeping |
 
@@ -309,6 +309,8 @@ A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). Libr
 | `name.out` | standard output must match exactly |
 | `name.code` | expected exit code (for example `101` for a panic) |
 | `name.err` | compilation must fail with each listed message |
+| `name.warn` | compilation must succeed with each listed warning; an empty file means no warnings at all |
+| `name.own` | ownership decisions (`moxy emit --explain-ownership`): each line must be reported, and a line starting with `!` must not |
 | `name.stderr` | standard error must contain each listed line (with `name.code`, checks a failed `assert` or a panic) |
 | `name.fix` | `moxy fix` must print exactly this diff and these suggestions, and the fixed program must pass the same checks |
 
@@ -327,7 +329,7 @@ test "below the range" {
 
 `moxy test --filter text` runs the tests whose name contains `text`. A test that runs past a time limit (`--timeout s`, default 60) is killed with everything it started and fails as timed out. See [Testing](docs/book/reference.md#testing).
 
-`moxy test --sanitize` runs the tests under AddressSanitizer and UndefinedBehaviorSanitizer. On Linux it also runs LeakSanitizer. `moxy test --cycles` builds them with the cycle collector.
+`moxy test --sanitize` runs the tests under AddressSanitizer and UndefinedBehaviorSanitizer. On Linux it also runs LeakSanitizer. `moxy test --cycles` builds them with the cycle collector. `moxy test --gate-stress` (or `MOXY_GATE_STRESS=1` for any command) makes every function body a gate, so a value that escapes one without being copied out panics; see [Memory management](docs/book/memory.md).
 
 ## Tooling
 

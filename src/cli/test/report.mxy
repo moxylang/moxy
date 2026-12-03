@@ -44,6 +44,7 @@ void test_take_options(int *argc, char **argv) {
         else if (str_starts(argv[i], "--filter=")) test_filter = argv[i] + 9;
         else if (strcmp(argv[i], "--timeout") == 0 && i + 1 < *argc) take_timeout(argv[++i]);
         else if (str_starts(argv[i], "--timeout=")) take_timeout(argv[i] + 10);
+        else if (strcmp(argv[i], "--gate-stress") == 0) gate_stress_force = 1;
         else argv[n++] = argv[i];
     }
     if (n < *argc) argv[n] = NULL;

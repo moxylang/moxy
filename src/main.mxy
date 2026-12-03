@@ -14,6 +14,7 @@ static void usage(void) {
     printf("  moxy build --target <triple> <file.mxy>   cross-compile (zig cc; also run, test)\n");
     printf("  moxy check [--types] [files|dirs]  type-check without building\n");
     printf("  moxy test [files|dirs] [--sanitize] [--filter text] [--timeout s]   run tests, test blocks and doc examples\n");
+    printf("  --gate-stress (test)               make every function body a gate (also MOXY_GATE_STRESS=1)\n");
     printf("  --cycles (build, run, test)        collect ref struct cycles at run time\n");
     printf("  moxy fmt [files] [--check]         format source\n");
     printf("  moxy lint [files]                  report unused or shadowed variables\n");

@@ -1,0 +1,1 @@
+panic: a plain ref struct Counter crossed into another thread (passed to future http_serve) inside a closure or dyn value, such as a lambda that captured it; declare it `shared ref struct Counter`

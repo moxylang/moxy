@@ -1,0 +1,8 @@
+namespace geo {
+    int twice(int x) { return x * 2; }
+}
+
+void main() {
+    using geo;
+    print(twice(2));
+}

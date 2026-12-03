@@ -293,6 +293,9 @@ extern TestBlockList ast_tests;
 extern int ast_tests_file; /* -1: drop them all */
 /* the names dropped blocks mention: a static function only tests call is not unused */
 extern StrMap ast_test_refs;
+/* a script's top-level variables (src/parse/script.mxy): the locals of its implicit
+   main, which its functions can't see */
+extern NodeList ast_script_vars;
 
 #include "ast.mxy"
 #include "copy.mxy"

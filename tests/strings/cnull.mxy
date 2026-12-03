@@ -1,0 +1,16 @@
+// a null C string converts to a null string however it is written: assigned, with
+// string(p), or with string() of a C call whose type Moxy can't see
+#include <stdlib.h>
+
+void main() {
+    char *p = getenv("MOXY_TEST_NO_SUCH_VARIABLE");
+    string a = p;
+    string b = string(p);
+    string c = string(getenv("MOXY_TEST_NO_SUCH_VARIABLE"));
+    assert(a == null);
+    assert(b == null);
+    assert(c == null);
+    // other C values still format
+    string d = string(abs(-7));
+    assert(d == "7");
+}

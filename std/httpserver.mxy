@@ -14,7 +14,9 @@
 // until they are idle for idle_ms. Routes are matched by method and path:
 // a ":name" segment captures into params, a final "*" matches the rest.
 // Add routes before serving; a handler runs on any worker, so what it shares
-// must be safe to share between threads.
+// must be safe to share between threads: a plain ref struct a handler captures
+// panics when http_serve starts (the compiler can't see into the handler), so
+// capture a shared ref struct.
 
 extern bool mxy_future_done(Future<void> f);
 

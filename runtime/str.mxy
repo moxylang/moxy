@@ -43,6 +43,14 @@ mxy_str mxy_str_from_buf(mxy_buf *b) {
     return s;
 }
 
+/* string(x) of a C value (MXY_FMT_ANYS): null for a null C string */
+mxy_str mxy_str_from_fmt(mxy_buf *b) {
+    if (b->len >= 0) return mxy_str_from_buf(b);
+    b->len = 0;
+    mxy_buf_drop(b);
+    return NULL;
+}
+
 inline mxy_str mxy_str_retain(mxy_str s) {
     if (s) mxy_rc_inc(&MXY_STRHDR(s)->rc);
     return s;

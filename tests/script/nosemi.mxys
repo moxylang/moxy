@@ -1,0 +1,8 @@
+// a call that ends its line without ';' and takes a bare name: the next line's call is
+// a statement of its own, not a C declaration `print(n) print(...)` with n as a type
+int n = 2;
+print(n)
+print(n * 3)
+string s = "x";
+print(s)
+print(s + "y")
