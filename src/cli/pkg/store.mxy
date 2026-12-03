@@ -5,66 +5,80 @@
 
 #include "index.mxy"
 
-static int numeric_part(const char **p) {
-    int n = 0;
+static long numeric_part(const char **p) {
+    long n = 0;
     while (isdigit((unsigned char)**p)) n = n * 10 + (*(*p)++ - '0');
     return n;
 }
 
-/* dotted version order; a leading v is ignored and a -suffix sorts below the plain release */
+static int all_digits(const char *s, size_t n) {
+    if (n == 0) return 0;
+    for (size_t i = 0; i < n; i++)
+        if (!isdigit((unsigned char)s[i])) return 0;
+    return 1;
+}
+
+/* one dot-separated prerelease identifier against another: numbers by value and
+   below words, words in ASCII order */
+static int ident_cmp(const char *a, size_t na, const char *b, size_t nb) {
+    int da = all_digits(a, na), db = all_digits(b, nb);
+    if (da && db && na != nb) return na < nb ? -1 : 1;
+    if (da != db) return da ? -1 : 1;
+    int c = strncmp(a, b, na < nb ? na : nb);
+    if (c != 0) return c < 0 ? -1 : 1;
+    return na == nb ? 0 : na < nb ? -1 : 1;
+}
+
+/* semver order; a leading v is ignored and a -prerelease sorts below its release */
 int pkg_version_cmp(const char *a, const char *b) {
     if (*a == 'v' || *a == 'V') a++;
     if (*b == 'v' || *b == 'V') b++;
-    while (*a || *b) {
-        int x = numeric_part(&a);
-        int y = numeric_part(&b);
+    for (int k = 0; k < 3; k++) {
+        long x = numeric_part(&a);
+        long y = numeric_part(&b);
         if (x != y) return x < y ? -1 : 1;
         if (*a == '.') a++;
         if (*b == '.') b++;
-        if (*a == '-' || *b == '-') {
-            if (*a != '-') return 1;
-            if (*b != '-') return -1;
-            return strcmp(a, b);
-        }
-        if (*a && !isdigit((unsigned char)*a) && *a != '.') return strcmp(a, b);
-        if (*b && !isdigit((unsigned char)*b) && *b != '.') return strcmp(a, b);
     }
-    return 0;
+    if (*a == '-') a++;
+    if (*b == '-') b++;
+    if (!*a || !*b) return *a ? -1 : *b ? 1 : 0;
+    while (*a && *b) {
+        size_t na = strcspn(a, "."), nb = strcspn(b, ".");
+        int c = ident_cmp(a, na, b, nb);
+        if (c != 0) return c;
+        a += na;
+        b += nb;
+        if (*a == '.') a++;
+        if (*b == '.') b++;
+    }
+    return *a ? 1 : *b ? -1 : 0;
 }
 
-/* index of the highest version, or -1 */
+/* the newest version that isn't yanked, or -1 */
 int pkg_latest(const PkgEntry *e) {
     int best = -1;
-    for (int i = 0; i < e->ntags; i++)
-        if (best < 0 || pkg_version_cmp(e->tags[i], e->tags[best]) > 0) best = i;
+    for (int i = 0; i < e->nversions; i++)
+        if (!e->versions[i].yanked && (best < 0 || pkg_version_cmp(e->versions[i].version, e->versions[best].version) > 0))
+            best = i;
     return best;
 }
 
-int pkg_find_tag(const PkgEntry *e, const char *tag) {
-    for (int i = 0; i < e->ntags; i++)
-        if (strcmp(e->tags[i], tag) == 0) return i;
+/* the version asked for as `0.2.0`, `v0.2.0` or its exact tag, or -1 */
+int pkg_find(const PkgEntry *e, const char *want) {
+    const char *bare = (*want == 'v' || *want == 'V') && isdigit((unsigned char)want[1]) ? want + 1 : want;
+    for (int i = 0; i < e->nversions; i++)
+        if (strcmp(e->versions[i].tag, want) == 0) return i;
+    for (int i = 0; i < e->nversions; i++)
+        if (strcmp(e->versions[i].version, bare) == 0) return i;
     return -1;
 }
 
-int pkg_load_text(const char *text, PkgEntry *e) {
-    memset(e, 0, sizeof(*e));
-    e->name = json_get_str(text, "name");
-    if (!e->name) return -1;
-    e->description = json_get_str(text, "description");
-    e->repository = json_get_str(text, "repository");
-    e->license = json_get_str(text, "license");
-    if (!e->description) e->description = xstrdup("");
-    if (!e->license) e->license = xstrdup("");
-    e->nkeywords = json_get_strs(text, "keywords", &e->keywords);
-    e->ntags = json_get_map(text, "versions", &e->tags, &e->commits);
-    return 0;
-}
-
 int pkg_load_name(const char *dir, const char *name, PkgEntry *e) {
-    char *file = xfmt("%s/packages/%s.json", dir, name);
+    char *file = xfmt("%s/packages/%s.yaml", dir, name);
     char *text = file_exists(file) ? file_read(file) : NULL;
     if (!text) return -1;
-    return pkg_load_text(text, e);
+    return pkg_parse(text, e, NULL);
 }
 
 char *pkg_index_url(void) {
@@ -111,5 +125,5 @@ char *pkg_index_sync(void) {
 }
 
 const char *pkg_default_index(void) {
-    return "https://github.com/moxylang/index";
+    return "https://github.com/moxylang/packages";
 }

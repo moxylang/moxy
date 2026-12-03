@@ -29,7 +29,7 @@ static int rank_of(const PkgEntry *e, char **words, int nwords) {
     char *name = lower(e->name);
     Buf hay = {0};
     buf_fmt(&hay, "%s %s", name, e->description);
-    for (int i = 0; i < e->nkeywords; i++) buf_fmt(&hay, " %s", e->keywords[i]);
+    for (int i = 0; i < e->keywords.len; i++) buf_fmt(&hay, " %s", e->keywords.items[i]);
     char *text = lower(buf_str(&hay));
     int in_name = 0;
     for (int i = 0; i < nwords; i++) {
@@ -46,6 +46,7 @@ int cmd_search(int argc, char **argv) {
     for (int i = 0; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             printf("usage: moxy search [words...]\n");
+            printf("  lists packages whose name, description or keywords contain every word\n");
             return 0;
         }
         words[nwords++] = lower(argv[i]);
@@ -55,17 +56,17 @@ int cmd_search(int argc, char **argv) {
     char *pdir = xfmt("%s/packages", dir);
     DIR *d = opendir(pdir);
     if (!d) {
-        fprintf(stderr, "error: the index has no packages/ directory\n");
-        return 1;
+        printf("the index has no packages yet\n");
+        return 0;
     }
     Hit *hits = NULL;
     int nhits = 0;
     struct dirent *ent;
     while ((ent = readdir(d))) {
-        if (!str_ends(ent->d_name, ".json")) continue;
+        if (!str_ends(ent->d_name, ".yaml")) continue;
         char *text = file_read(xfmt("%s/%s", pdir, ent->d_name));
         PkgEntry e;
-        if (!text || pkg_load_text(text, &e) != 0) continue;
+        if (!text || pkg_parse(text, &e, NULL) != 0) continue;
         int rank = rank_of(&e, words, nwords);
         if (rank < 0) continue;
         hits = xrealloc(hits, sizeof(Hit) * (size_t)(nhits + 1));
@@ -80,7 +81,7 @@ int cmd_search(int argc, char **argv) {
     qsort(hits, (size_t)nhits, sizeof(Hit), hit_cmp);
     for (int i = 0; i < nhits; i++) {
         int latest = pkg_latest(&hits[i].e);
-        printf("%-20s %-10s %s\n", hits[i].e.name, latest >= 0 ? hits[i].e.tags[latest] : "-", hits[i].e.description);
+        printf("%-20s %-10s %s\n", hits[i].e.name, latest >= 0 ? hits[i].e.versions[latest].version : "-", hits[i].e.description);
     }
     return 0;
 }

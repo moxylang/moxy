@@ -1,0 +1,162 @@
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "index.mxy"
+
+/* what an entry in the public index must look like (docs/guide/packages.md#the-schema).
+   Values from an entry reach `git` and goose's shell commands, so the character sets
+   here are also what keeps them safe to quote. */
+
+static int all_of(const char *s, const char *extra) {
+    for (; *s; s++)
+        if (!isalnum((unsigned char)*s) && !strchr(extra, *s)) return 0;
+    return 1;
+}
+
+/* lowercase letters and digits, starting with a letter, 2 to 40 characters */
+int pkg_valid_name(const char *s) {
+    size_t n = strlen(s);
+    if (n < 2 || n > 40 || !islower((unsigned char)*s)) return 0;
+    for (; *s; s++)
+        if (!islower((unsigned char)*s) && !isdigit((unsigned char)*s)) return 0;
+    return 1;
+}
+
+/* names that would read as part of Moxy itself */
+int pkg_reserved(const char *s) {
+    static const char *names[] = {"moxy", "std", "core", "runtime", "test", "tests", "packages", "build", "src",
+                                  "main", "goose", "examples", "lib", "index", NULL};
+    for (int i = 0; names[i]; i++)
+        if (strcmp(s, names[i]) == 0) return 1;
+    return 0;
+}
+
+/* a GitHub login: letters, digits and single inner hyphens, up to 39 characters */
+int pkg_valid_login(const char *s) {
+    size_t n = strlen(s);
+    if (n == 0 || n > 39 || *s == '-' || s[n - 1] == '-' || strstr(s, "--")) return 0;
+    return all_of(s, "-");
+}
+
+static int semver_digits(const char **p) {
+    if (!isdigit((unsigned char)**p)) return 0;
+    if (**p == '0' && isdigit((unsigned char)(*p)[1])) return 0;
+    while (isdigit((unsigned char)**p)) (*p)++;
+    return 1;
+}
+
+/* MAJOR.MINOR.PATCH with an optional -prerelease */
+int pkg_valid_semver(const char *s) {
+    if (!semver_digits(&s) || *s++ != '.' || !semver_digits(&s) || *s++ != '.' || !semver_digits(&s)) return 0;
+    if (!*s) return 1;
+    return *s == '-' && s[1] && all_of(s + 1, ".-");
+}
+
+/* a tag name git accepts and a shell can't misread */
+int pkg_valid_tag(const char *s) {
+    size_t n = strlen(s);
+    if (n == 0 || n > 100 || *s == '-' || *s == '.' || *s == '/' || s[n - 1] == '/' || s[n - 1] == '.') return 0;
+    if (strstr(s, "..") || strstr(s, "//") || str_ends(s, ".lock")) return 0;
+    return all_of(s, "._/+-");
+}
+
+/* a full commit id */
+int pkg_valid_sha(const char *s) {
+    if (strlen(s) != 40) return 0;
+    for (; *s; s++)
+        if (!isdigit((unsigned char)*s) && !(*s >= 'a' && *s <= 'f')) return 0;
+    return 1;
+}
+
+/* https://host/path, nothing a shell or git would treat specially */
+int pkg_valid_repo(const char *s) {
+    if (!str_starts(s, "https://") || strlen(s) > 200) return 0;
+    const char *host = s + 8;
+    const char *slash = strchr(host, '/');
+    if (!slash || slash == host || !slash[1] || str_ends(s, "/")) return 0;
+    char *h = xstrndup(host, (size_t)(slash - host));
+    int ok = strchr(h, '.') && all_of(h, ".-") && *h != '.' && *h != '-';
+    free(h);
+    return ok && all_of(slash, "/._~-") && !strstr(slash, "..") && !strstr(slash, "//");
+}
+
+static int valid_license(const char *s) {
+    return *s && strlen(s) <= 64 && all_of(s, ".+-() ");
+}
+
+static int valid_keyword(const char *s) {
+    size_t n = strlen(s);
+    if (n == 0 || n > 24 || *s == '-') return 0;
+    for (; *s; s++)
+        if (!islower((unsigned char)*s) && !isdigit((unsigned char)*s) && *s != '-') return 0;
+    return 1;
+}
+
+static int same_fold(const char *a, const char *b) {
+    while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) {
+        a++;
+        b++;
+    }
+    return tolower((unsigned char)*a) == tolower((unsigned char)*b);
+}
+
+static int dup_in(const StrList *xs, int upto, int fold) {
+    for (int j = 0; j < upto; j++)
+        if (fold ? same_fold(xs->items[j], xs->items[upto]) : strcmp(xs->items[j], xs->items[upto]) == 0) return 1;
+    return 0;
+}
+
+static void bad(StrList *problems, char *msg) { vec_push(*problems, msg); }
+
+/* the schema rules; `file` (or NULL) is where the entry was read from */
+void pkg_check(const PkgEntry *e, const char *file, StrList *problems) {
+    if (!pkg_valid_name(e->name))
+        bad(problems, xfmt("name '%s' must be 2 to 40 lowercase letters and digits, starting with a letter", e->name));
+    else if (pkg_reserved(e->name))
+        bad(problems, xfmt("name '%s' is reserved", e->name));
+    if (file) {
+        const char *base = path_base(file);
+        char *want = xfmt("%s.yaml", e->name);
+        if (strcmp(base, want) != 0) bad(problems, xfmt("the file is %s, but the name says %s", base, want));
+    }
+    if (!*e->description) bad(problems, xstrdup("description is missing"));
+    else if (strlen(e->description) > 200 || strchr(e->description, '\n'))
+        bad(problems, xstrdup("description must be one line of at most 200 characters"));
+    if (!pkg_valid_repo(e->repository))
+        bad(problems, xfmt("repository '%s' must be an https URL such as https://github.com/user/name", e->repository));
+    if (!valid_license(e->license))
+        bad(problems, xfmt("license '%s' must be an SPDX expression such as MIT or Apache-2.0", e->license));
+    if (e->keywords.len > 8) bad(problems, xstrdup("at most 8 keywords"));
+    for (int i = 0; i < e->keywords.len; i++) {
+        if (!valid_keyword(e->keywords.items[i]))
+            bad(problems, xfmt("keyword '%s' must be lowercase letters, digits and '-', at most 24", e->keywords.items[i]));
+        else if (dup_in(&e->keywords, i, 0)) bad(problems, xfmt("keyword '%s' is listed twice", e->keywords.items[i]));
+    }
+    if (e->owners.len == 0) bad(problems, xstrdup("owners must list at least one GitHub login"));
+    if (e->owners.len > 10) bad(problems, xstrdup("at most 10 owners"));
+    for (int i = 0; i < e->owners.len; i++) {
+        if (!pkg_valid_login(e->owners.items[i]))
+            bad(problems, xfmt("owner '%s' is not a GitHub login", e->owners.items[i]));
+        else if (dup_in(&e->owners, i, 1)) bad(problems, xfmt("owner '%s' is listed twice", e->owners.items[i]));
+    }
+    if (e->nversions == 0) bad(problems, xstrdup("versions must list at least one version"));
+    for (int i = 0; i < e->nversions; i++) {
+        const PkgVersion *v = &e->versions[i];
+        const char *label = *v->version ? v->version : xfmt("versions[%d]", i);
+        if (!pkg_valid_semver(v->version))
+            bad(problems, xfmt("version '%s' must be MAJOR.MINOR.PATCH, optionally with -prerelease", v->version));
+        if (!pkg_valid_tag(v->tag)) bad(problems, xfmt("%s: tag '%s' is missing or not a valid tag name", label, v->tag));
+        if (!pkg_valid_sha(v->commit))
+            bad(problems, xfmt("%s: commit '%s' must be the full 40-character lowercase sha", label, v->commit));
+        if (*v->moxy && !pkg_valid_semver(v->moxy))
+            bad(problems, xfmt("%s: moxy '%s' must be a version such as 0.5.0", label, v->moxy));
+        for (int j = 0; j < i; j++) {
+            if (strcmp(e->versions[j].version, v->version) == 0) bad(problems, xfmt("version %s is listed twice", v->version));
+            if (strcmp(e->versions[j].tag, v->tag) == 0) bad(problems, xfmt("tag %s is listed twice", v->tag));
+        }
+        if (i > 0 && pkg_valid_semver(v->version) && pkg_valid_semver(e->versions[i - 1].version) &&
+            pkg_version_cmp(e->versions[i - 1].version, v->version) < 0)
+            bad(problems, xfmt("versions must be listed newest first (%s comes before %s)", v->version, e->versions[i - 1].version));
+    }
+}

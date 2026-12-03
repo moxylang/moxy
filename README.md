@@ -281,9 +281,9 @@ dependencies:
 | Command | What it does |
 |---|---|
 | `moxy add <git-url> [--name n] [--version v]` | fetch a dependency into `packages/`, pinned in `moxy.lock` |
-| `moxy add <name> [--version tag]` | the same, resolving the name through the package index |
+| `moxy add <name>[@version]` | the same, resolving the name through the package index |
 | `moxy search [words]` | search the package index by name, description and keywords |
-| `moxy publish [--index-dir dir]` | check the project and write its index entry (you open the pull request) |
+| `moxy publish [--index-dir dir] [--owner login]` | check and build the tagged project and write its index entry (you open the pull request) |
 | `moxy remove <name>`, `moxy update` | remove or refresh dependencies |
 | `moxy build [--release] [--cycles] [--target t]` | build `src/main.mxy` (bin) or `src/lib.mxy` (lib) |
 | `moxy run [--release] [--cycles] [-- args]` | build and run |
@@ -293,7 +293,7 @@ dependencies:
 
 A dependency's `.mxy` files can be included by name (`#include "lib.mxy"`). `moxy test`, and `moxy build` and `moxy run` on a single file in the project, compile and link the dependencies' C `sources` and include paths as the project build does; `cflags` and `ldflags` come from the project's own `moxy.yaml`, never a dependency's, so a project repeats what its dependencies need to link. Libraries build to `build/<mode>/lib<name>.a`, along with a C header (`<name>.h`) so plain C programs can call them too.
 
-**Package index.** The index is a git repository of JSON entries (`packages/<name>.json`) pointing at each package's own repository and tags; see [docs/design/packages.md](docs/design/packages.md). Set another one with `MOXY_INDEX` or `index:` under `build:` in `moxy.yaml`. The default, `github.com/moxylang/index`, has not been created yet, so for now `moxy search` and `moxy add <name>` need `MOXY_INDEX` to point at an index you host.
+**Package index.** [github.com/moxylang/packages](https://github.com/moxylang/packages) is a git repository of YAML entries (`packages/<name>.yaml`), each pointing at a package's own repository and the exact commit of each version's tag; browse it at [packages.moxy.codes](https://packages.moxy.codes). Publishing is a pull request that `moxy publish` prepares: see [docs/guide/packages.md](docs/guide/packages.md). Set another index with `MOXY_INDEX` or `index:` under `build:` in `moxy.yaml`.
 
 **Disk use.** Every cache Moxy keeps is capped: 8 precompiled runtimes (about 2 MB each) in `~/.cache/moxy`, 256 MB of cached test binaries per project, and temporary directories removed even when a command fails or is interrupted. See [Disk use](docs/book/reference.md#disk-use).
 

@@ -1,0 +1,94 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+
+/* index entries as YAML documents: libyaml loads the text into a node tree and these
+   read it. Entries are small, so a document is loaded whole and kept until the entry
+   has been copied out. */
+
+static yaml_document_t yml_doc;
+static int yml_loaded;
+
+/* the root node of `text`, or NULL with *err set to a message naming the line */
+yaml_node_t *yml_load(const char *text, char **err) {
+    if (yml_loaded) yaml_document_delete(&yml_doc);
+    yml_loaded = 0;
+    yaml_parser_t p;
+    yaml_parser_initialize(&p);
+    yaml_parser_set_input_string(&p, (const unsigned char *)text, strlen(text));
+    if (!yaml_parser_load(&p, &yml_doc)) {
+        *err = xfmt("line %lu: %s", (unsigned long)p.problem_mark.line + 1, p.problem ? p.problem : "not valid YAML");
+        yaml_parser_delete(&p);
+        return NULL;
+    }
+    yaml_parser_delete(&p);
+    yml_loaded = 1;
+    yaml_node_t *root = yaml_document_get_root_node(&yml_doc);
+    if (!root) *err = xstrdup("the file is empty");
+    return root;
+}
+
+int yml_is_map(yaml_node_t *n) { return n && n->type == YAML_MAPPING_NODE; }
+int yml_is_seq(yaml_node_t *n) { return n && n->type == YAML_SEQUENCE_NODE; }
+int yml_is_scalar(yaml_node_t *n) { return n && n->type == YAML_SCALAR_NODE; }
+
+/* a scalar's text, or NULL for anything else */
+char *yml_text(yaml_node_t *n) {
+    if (!yml_is_scalar(n)) return NULL;
+    return xstrndup((const char *)n->data.scalar.value, n->data.scalar.length);
+}
+
+/* how many pairs a mapping has, and the key and value of one */
+int yml_map_len(yaml_node_t *n) {
+    if (!yml_is_map(n)) return 0;
+    return (int)(n->data.mapping.pairs.top - n->data.mapping.pairs.start);
+}
+
+char *yml_map_key(yaml_node_t *n, int i) {
+    yaml_node_pair_t *pr = n->data.mapping.pairs.start + i;
+    return yml_text(yaml_document_get_node(&yml_doc, pr->key));
+}
+
+yaml_node_t *yml_map_val(yaml_node_t *n, int i) {
+    yaml_node_pair_t *pr = n->data.mapping.pairs.start + i;
+    return yaml_document_get_node(&yml_doc, pr->value);
+}
+
+/* the value under `key`, or NULL */
+yaml_node_t *yml_get(yaml_node_t *n, const char *key) {
+    int len = yml_map_len(n);
+    for (int i = 0; i < len; i++) {
+        char *k = yml_map_key(n, i);
+        int hit = k && strcmp(k, key) == 0;
+        free(k);
+        if (hit) return yml_map_val(n, i);
+    }
+    return NULL;
+}
+
+int yml_seq_len(yaml_node_t *n) {
+    if (!yml_is_seq(n)) return 0;
+    return (int)(n->data.sequence.items.top - n->data.sequence.items.start);
+}
+
+yaml_node_t *yml_seq_at(yaml_node_t *n, int i) {
+    return yaml_document_get_node(&yml_doc, n->data.sequence.items.start[i]);
+}
+
+/* a double-quoted YAML scalar */
+char *yml_quote(const char *s) {
+    Buf b = {0};
+    buf_putc(&b, '"');
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if (*p == '"') buf_put(&b, "\\\"");
+        else if (*p == '\\') buf_put(&b, "\\\\");
+        else if (*p == '\n') buf_put(&b, "\\n");
+        else if (*p == '\t') buf_put(&b, "\\t");
+        else if (*p < 0x20 || *p == 0x7f) buf_fmt(&b, "\\x%02x", *p);
+        else buf_putc(&b, (char)*p);
+    }
+    buf_putc(&b, '"');
+    return buf_take(&b);
+}

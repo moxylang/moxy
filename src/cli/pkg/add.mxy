@@ -4,10 +4,10 @@
 
 #include "index.mxy"
 
-/* a bare name rather than a URL or path */
+/* a bare name, or name@version, rather than a URL or path */
 static int is_name(const char *s) {
-    if (!*s || *s == '-' || *s == '.' || *s == '~') return 0;
-    return !strchr(s, '/') && !strchr(s, ':') && !strchr(s, '@');
+    if (!*s || *s == '-' || *s == '.' || *s == '~' || *s == '@') return 0;
+    return !strchr(s, '/') && !strchr(s, ':') && !strchr(s, '\\');
 }
 
 /* commit moxy.lock recorded for a dependency, or NULL */
@@ -25,13 +25,52 @@ static char *locked_sha(const char *name) {
     return q ? xstrndup(sha, (size_t)(q - sha)) : NULL;
 }
 
-/* `moxy add <name>`: resolve through the index, then the plain git dependency flow; -1 if the argument is not a name */
+/* the commit `tag` names in the repository now (the peeled commit for an annotated
+   tag), "" when there is no such tag, NULL when the repository can't be reached */
+static char *remote_tag(const char *repo, const char *tag) {
+    char *cmd = xfmt("git ls-remote %s %s %s 2>%s", sys_quote(repo), sys_quote(xfmt("refs/tags/%s", tag)),
+                     sys_quote(xfmt("refs/tags/%s^{}", tag)), sys_null());
+    char *out = sh_capture(cmd);
+    if (!out) return NULL;
+    char *found = xstrdup("");
+    for (char *line = strtok(out, "\n"); line; line = strtok(NULL, "\n")) {
+        char *tab = strchr(line, '\t');
+        if (!tab) continue;
+        *tab = '\0';
+        if (str_ends(tab + 1, "^{}") || !*found) found = xstrdup(line);
+    }
+    return found;
+}
+
+/* whether this moxy is new enough for v */
+static int fits(const PkgVersion *v) {
+    return !*v->moxy || pkg_version_cmp(v->moxy, MOXY_VERSION_STR) <= 0;
+}
+
+/* the newest version that isn't yanked and builds with this moxy, or -1 */
+static int newest_fitting(const PkgEntry *e) {
+    int best = -1;
+    for (int i = 0; i < e->nversions; i++) {
+        const PkgVersion *v = &e->versions[i];
+        if (!v->yanked && fits(v) && (best < 0 || pkg_version_cmp(v->version, e->versions[best].version) > 0)) best = i;
+    }
+    return best;
+}
+
+/* `moxy add <name>[@version]`: resolve through the index, then the plain git dependency
+   flow; -1 if the argument is not a name */
 int cmd_pkg_add(int argc, char **argv) {
     if (argc < 3 || !is_name(argv[2])) return -1;
-    const char *name = argv[2];
+    char *name = xstrdup(argv[2]);
     const char *want = NULL;
+    char *at_sign = strchr(name, '@');
+    if (at_sign) {
+        *at_sign = '\0';
+        want = at_sign + 1;
+    }
     for (int i = 3; i + 1 < argc; i++)
         if (strcmp(argv[i], "--version") == 0) want = argv[i + 1];
+    if (want && !*want) want = NULL;
     if (!file_exists("moxy.yaml")) {
         fprintf(stderr, "error: no moxy.yaml here; run `moxy init` first\n");
         return 1;
@@ -43,24 +82,69 @@ int cmd_pkg_add(int argc, char **argv) {
         fprintf(stderr, "error: no package '%s' in the index (try `moxy search %s`)\n", name, name);
         return 1;
     }
-    if (!e.repository || !*e.repository) {
-        fprintf(stderr, "error: index entry for '%s' has no repository\n", name);
+    // values below reach git and goose's shell commands
+    if (!*e.repository || strchr(e.repository, '\'') || strchr(e.repository, ' ') || *e.repository == '-') {
+        fprintf(stderr, "error: index entry for '%s' has no usable repository\n", name);
         return 1;
     }
-    int at = want ? pkg_find_tag(&e, want) : pkg_latest(&e);
-    if (at < 0) {
-        if (want) fprintf(stderr, "error: '%s' has no version '%s' in the index\n", name, want);
-        else fprintf(stderr, "error: '%s' has no published versions\n", name);
+    int at;
+    if (want) {
+        at = pkg_find(&e, want);
+        if (at < 0) {
+            fprintf(stderr, "error: '%s' has no version '%s' in the index\n", name, want);
+            return 1;
+        }
+        if (e.versions[at].yanked) {
+            fprintf(stderr, "error: %s %s is yanked; pick another version (`moxy search %s`)\n", name, e.versions[at].version, name);
+            return 1;
+        }
+        if (!fits(&e.versions[at]))
+            fprintf(stderr, "warning: %s %s needs moxy %s or newer; this is %s\n", name, e.versions[at].version,
+                    e.versions[at].moxy, MOXY_VERSION_STR);
+    } else {
+        at = newest_fitting(&e);
+        int newest = pkg_latest(&e);
+        if (at < 0 && newest < 0) {
+            fprintf(stderr, "error: '%s' has no published versions that aren't yanked\n", name);
+            return 1;
+        }
+        if (at < 0) {
+            fprintf(stderr, "error: every version of '%s' needs a newer moxy (%s needs %s; this is %s)\n", name,
+                    e.versions[newest].version, e.versions[newest].moxy, MOXY_VERSION_STR);
+            return 1;
+        }
+        if (at != newest)
+            fprintf(stderr, "note: %s %s needs moxy %s; using %s\n", name, e.versions[newest].version,
+                    e.versions[newest].moxy, e.versions[at].version);
+    }
+    PkgVersion v = e.versions[at];
+    if (!pkg_valid_tag(v.tag)) {
+        fprintf(stderr, "error: index entry for '%s' has an unusable tag '%s'\n", name, v.tag);
         return 1;
     }
-    char *tag = e.tags[at];
-    char *commit = e.commits[at];
-    char *forward[8] = {"moxy", "add", e.repository, "--name", (char *)name, "--version", tag, NULL};
+    // the index pins the commit; a tag moved since publishing is refused before moxy.yaml changes
+    if (*v.commit) {
+        char *now = remote_tag(e.repository, v.tag);
+        if (!now) {
+            fprintf(stderr, "error: could not reach %s\n", e.repository);
+            return 1;
+        }
+        if (!*now) {
+            fprintf(stderr, "error: %s has no tag %s, which the index lists for %s %s\n", e.repository, v.tag, name, v.version);
+            return 1;
+        }
+        if (strcmp(now, v.commit) != 0) {
+            fprintf(stderr, "error: %s %s: tag %s now points at %s, but the index lists %s\n", name, v.version, v.tag, now, v.commit);
+            fprintf(stderr, "       the tag has moved since it was published; report it to the index\n");
+            return 1;
+        }
+    }
+    char *forward[8] = {"moxy", "add", e.repository, "--name", name, "--version", v.tag, NULL};
     int rc = project_main(7, forward);
     if (rc != 0) return rc;
     char *sha = locked_sha(name);
-    if (sha && *commit && strncmp(sha, commit, strlen(sha) < strlen(commit) ? strlen(sha) : strlen(commit)) != 0) {
-        fprintf(stderr, "error: %s %s resolved to %s, but the index lists %s\n", name, tag, sha, commit);
+    if (sha && *v.commit && strcmp(sha, v.commit) != 0) {
+        fprintf(stderr, "error: %s %s resolved to %s, but the index lists %s\n", name, v.tag, sha, v.commit);
         fprintf(stderr, "       the tag has moved since it was published; run `moxy remove %s` and report it to the index\n", name);
         return 1;
     }

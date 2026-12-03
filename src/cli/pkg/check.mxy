@@ -1,0 +1,53 @@
+#include <dirent.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "index.mxy"
+
+/* `moxy publish --check <file|dir>...`: the schema check the index's CI runs on each
+   entry, offline. Remote checks (the tag still points at the commit) and ownership
+   are the index repository's own CI. */
+
+static int check_entry_file(const char *file) {
+    char *text = file_read(file);
+    if (!text) {
+        fprintf(stderr, "%s: cannot read\n", file);
+        return 1;
+    }
+    PkgEntry e;
+    StrList problems = {0};
+    pkg_parse(text, &e, &problems);
+    if (e.name) pkg_check(&e, file, &problems); // NULL when the text wasn't a mapping
+    for (int i = 0; i < problems.len; i++) fprintf(stderr, "%s: %s\n", file, problems.items[i]);
+    return problems.len ? 1 : 0;
+}
+
+int cmd_publish_check(int argc, char **argv) {
+    if (argc == 0) {
+        fprintf(stderr, "usage: moxy publish --check <entry.yaml|dir>...\n");
+        return 1;
+    }
+    int bad = 0;
+    int n = 0;
+    for (int i = 0; i < argc; i++) {
+        if (!dir_exists(argv[i])) {
+            bad += check_entry_file(argv[i]);
+            n++;
+            continue;
+        }
+        DIR *d = opendir(argv[i]);
+        struct dirent *ent;
+        while (d && (ent = readdir(d))) {
+            if (!str_ends(ent->d_name, ".yaml")) continue;
+            bad += check_entry_file(path_join(argv[i], ent->d_name));
+            n++;
+        }
+        if (d) closedir(d);
+    }
+    if (bad) {
+        fprintf(stderr, "%d of %d entr%s failed\n", bad, n, n == 1 ? "y" : "ies");
+        return 1;
+    }
+    printf("%d entr%s ok\n", n, n == 1 ? "y" : "ies");
+    return 0;
+}

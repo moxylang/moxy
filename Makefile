@@ -21,7 +21,7 @@ PREFIX  ?= /usr/local
 CFLAGS      ?= -O2
 HOST_CFLAGS ?= -O2
 WARN      = -Wall -Wextra -std=c11
-INC       = -I$(GOOSE)/include -I$(GOOSE)/src
+INC       = -I$(GOOSE)/include -I$(GOOSE)/src -I$(GOOSE)/libs/libyaml/include
 YAML_DEFS = -DYAML_VERSION_MAJOR=0 -DYAML_VERSION_MINOR=2 -DYAML_VERSION_PATCH=5 -DYAML_VERSION_STRING='"0.2.5"'
 
 # goose on Windows: its POSIX calls mapped onto the C runtime by compat/win,

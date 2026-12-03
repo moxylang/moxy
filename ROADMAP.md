@@ -161,7 +161,7 @@ Simpler concurrency (decided 2026-12-01, after reviewing JS/Swift async, Elixir 
 
 - [~] A browser playground: the compiler built to WebAssembly, the generated C shown beside the output. Compiles to C in the browser (386 KB wasm); running programs in the browser is not done.
 - [x] A docs site with the tutorial, reference and memory chapter. The Pages workflow has not run yet; Pages must be set to "GitHub Actions" in repo settings.
-- [~] A package index on top of the existing git dependencies, with `moxy search` and `moxy publish`. `moxy search`, `moxy add <name>` and `moxy publish` work against any git index (tested with a local one); the hosted index repository (github.com/moxylang/index) doesn't exist yet.
+- [~] A package index on top of the existing git dependencies, with `moxy search` and `moxy publish`. The index is github.com/moxylang/packages: YAML entries read with libyaml, each version pinned to its tag's commit, owners checked against the pull request's author, a validator and the packages.moxy.codes generator in that repository. `moxy search`, `moxy add <name>[@version]`, `moxy publish` and `moxy publish --check` work against it (tested with a local index). Open until the index's CI has run on a real pull request and packages.moxy.codes is deployed.
 - [~] Move the repository to an organization, add a contribution guide, and label starter issues. CONTRIBUTING.md and docs/starter.md exist; the move and the issue labels need the maintainer.
 - [x] A language change process: short written proposals for anything that changes syntax or semantics.
 - [x] 1.0 criteria written down: a compatibility promise for syntax, the C output ABI and `moxy.yaml`.

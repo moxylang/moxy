@@ -9,7 +9,7 @@ namespace docs {
 
     Group[] groups() {
         return [
-            Group{ .title = "Start", .pages = ["README.md", "docs/tutorial/start.md", "docs/guide/adoption.md", "docs/port.md"] },
+            Group{ .title = "Start", .pages = ["README.md", "docs/tutorial/start.md", "docs/guide/adoption.md", "docs/guide/packages.md", "docs/port.md"] },
             Group{ .title = "Reference", .pages = ["docs/book/reference.md", "docs/book/memory.md", "docs/errors.md", "docs/grammar.ebnf", "docs/benchmarks.md"] },
             Group{ .title = "Internals", .pages = ["docs/book/architecture.md", "docs/api/index.md"] },
             Group{ .title = "Design", .pages = ["docs/design/language.md", "docs/design/memory.md", "docs/design/packages.md"] },
@@ -33,6 +33,7 @@ namespace docs {
             "README.md": "Overview",
             "docs/tutorial/start.md": "Tutorial",
             "docs/guide/adoption.md": "Adopting Moxy in C projects",
+            "docs/guide/packages.md": "Packages",
             "docs/port.md": "Porting cJSON",
             "docs/book/reference.md": "Language reference",
             "docs/book/memory.md": "Memory management",
@@ -60,6 +61,7 @@ namespace docs {
             "README.md": "What Moxy is, install, a tour of the language, projects, testing and tooling.",
             "docs/tutorial/start.md": "Learn Moxy step by step, from hello world to a project with tests.",
             "docs/guide/adoption.md": "Add Moxy to a Make, CMake or Meson build, one file at a time.",
+            "docs/guide/packages.md": "Add packages by name from the index, and publish your own.",
             "docs/port.md": "A real C library moved to Moxy: what compiled, what got shorter, where it was worse.",
             "docs/book/reference.md": "Every feature in detail.",
             "docs/book/memory.md": "The ownership model, its rules, and how it compares to other languages.",
