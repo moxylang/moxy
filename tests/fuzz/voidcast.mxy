@@ -1,0 +1,8 @@
+// a cast of a void call's result reached C (found by the fuzz oracle); (void)
+// discards it, which stays fine
+void reset() {}
+
+void main() {
+    (void)reset();
+    int x = (int)reset();
+}

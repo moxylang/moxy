@@ -529,6 +529,9 @@ Node *pat_slot(Type *s, int slot);
 Type *try_typed(Node *n, Type *t);
 Type *check_try(Node *n);
 
+/* libc.mxy: definitions named like the C library functions every program sees */
+void check_libc_name(Node *n, const char *what);
+
 /* staticfor.mxy, staticif.mxy */
 void check_static_for(Node *n);
 void check_static_if(Node *n);
@@ -557,6 +560,7 @@ int type_implements(Type *t, TypeRef *iface, Loc loc);
 #include "ints.mxy"
 #include "init.mxy"
 #include "lambda.mxy"
+#include "libc.mxy"
 #include "macro.mxy"
 #include "match.mxy"
 #include "par.mxy"

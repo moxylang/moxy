@@ -1,0 +1,3 @@
+error[E0449]: '??' needs an optional on its left; uint64_t is never null
+error[E0448]: '!' needs an optional value; this is uint64_t, which is never null
+error[E0403]: initializer: expected int64_t, found string

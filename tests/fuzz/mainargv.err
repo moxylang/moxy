@@ -1,0 +1,1 @@
+error[E0314]: main takes no parameters, (string[] args), or (int argc, char **argv)

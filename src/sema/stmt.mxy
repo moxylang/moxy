@@ -71,6 +71,9 @@ static void directive_region(Node *n) {
     }
 }
 
+/* the scope of the for-in whose body is being checked, holding its variables */
+static Scope *forin_head;
+
 static void local_var(Node *n) {
     Type *t;
     Type *init = NULL;
@@ -117,6 +120,9 @@ static void local_var(Node *n) {
        and so are two in different #if branches, which can't both be compiled */
     Sym *o = scope_get(cur_scope, n->name);
     if (o && (o->param || o->region == pp_region) && !((n->flags & F_EXTERN) && o->decl && (o->decl->flags & F_EXTERN)))
+        diag_error(n->loc, "'%s' is already declared", n->name);
+    /* a for-in's variables are declared in the C block of its body */
+    else if (!o && forin_head && cur_scope->parent == forin_head && scope_get(forin_head, n->name))
         diag_error(n->loc, "'%s' is already declared", n->name);
     Sym *s = sym_new(S_VAR, n->name, n->loc);
     s->region = pp_region;
@@ -251,7 +257,10 @@ static void check_forin(Node *n) {
     cur_fn->loops++;
     narrow_kill_assigned(n->d);
     int mark = narrow_mark();
+    Scope *saved = forin_head;
+    forin_head = cur_scope;
     check_stmt(n->d);
+    forin_head = saved;
     narrow_reset(mark);
     cur_fn->loops--;
     pop_checked();

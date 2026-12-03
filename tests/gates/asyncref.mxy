@@ -2,14 +2,14 @@
 // may outlive the gate, and objects can't be copied out
 ref struct Box { int v; }
 
-async int read(Box b) { return b.v; }
+async int value(Box b) { return b.v; }
 
 void main() {
     Box outside = Box{ .v = 1 };
     gate {
         Box inside = Box{ .v = 2 };
-        int a = await read(outside);
-        int b = await read(inside);
+        int a = await value(outside);
+        int b = await value(inside);
         print(a + b);
     }
 }

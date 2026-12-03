@@ -208,7 +208,7 @@ Type *check_unwrap(Node *n) {
     Type *u = type_unqual(t);
     if (u->kind == TY_OPT) return u->base;
     /* a non-optional ref struct can still be null in 0.4, so '!' checks it */
-    if (nonopt_ref(u) || type_is_unknownish(u)) return t;
+    if (nonopt_ref(u) || (type_is_unknownish(u) && !named_int(u))) return t;
     char *s = type_str(t);
     diag_error(n->loc, "'!' needs an optional value; this is %s, which is never null", s);
     free(s);
@@ -222,7 +222,7 @@ Type *check_coalesce(Node *n, Type *expected) {
     Type *a = check_raw(&n->a, NULL);
     Type *ua = type_unqual(a);
     if (ua->kind != TY_OPT) {
-        if (!type_is_unknownish(ua)) {
+        if (!type_is_unknownish(ua) || named_int(ua)) {
             char *s = type_str(a);
             diag_error(n->loc, "'\?\?' needs an optional on its left; %s is never null", s);
             free(s);
@@ -262,7 +262,7 @@ Type *check_optchain(Node **slot, Type *expected) {
         return check_expr(slot, expected);
     }
     if (ou->kind != TY_OPT) {
-        if (!type_is_unknownish(ou)) {
+        if (!type_is_unknownish(ou) || named_int(ou)) {
             char *s = type_str(ot);
             diag_error(m->loc, "'?.' needs an optional on its left; %s is never null", s);
             diag_hint("use '.'");

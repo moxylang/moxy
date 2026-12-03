@@ -100,6 +100,12 @@ int coerce(Node **slot, Type *to, const char *what) {
         break;
     }
     case TY_NAMED:
+        /* a <stdint.h> integer takes what an integer takes */
+        if (named_int(t)) {
+            if (type_is_arith(f) || type_is_unknownish(f)) return 1;
+            if (type_is_ptrlike(f) && f->kind != TY_FUNC) return 1;
+            break;
+        }
         if (!type_is_managed(f) || f->kind == TY_STRING) return 1;
         break;
     case TY_CENUM:

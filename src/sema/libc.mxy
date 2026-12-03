@@ -1,0 +1,123 @@
+#include <string.h>
+
+#include "diag/index.mxy"
+#include "index.mxy"
+
+/* Functions the C headers every program includes declare: <stdio.h>, <stdlib.h> and
+   <string.h> (with <strings.h>, which it pulls in) everywhere, <unistd.h>, <signal.h>
+   and <sys/resource.h> on Unix. Only names both glibc and macOS declare are listed,
+   so it is the same check on every platform; a platform's own extras (glibc's GNU
+   functions, BSD ones) still reach the C compiler. Sorted for the binary search. */
+static const struct { const char *name; const char *header; } libc_names[] = {
+    {"_Exit", "stdlib.h"}, {"_exit", "unistd.h"}, {"a64l", "stdlib.h"}, {"abort", "stdlib.h"},
+    {"abs", "stdlib.h"}, {"access", "unistd.h"}, {"alarm", "unistd.h"},
+    {"aligned_alloc", "stdlib.h"}, {"at_quick_exit", "stdlib.h"}, {"atexit", "stdlib.h"},
+    {"atof", "stdlib.h"}, {"atoi", "stdlib.h"}, {"atol", "stdlib.h"}, {"atoll", "stdlib.h"},
+    {"bcmp", "strings.h"}, {"bcopy", "strings.h"}, {"bsearch", "stdlib.h"}, {"bzero", "strings.h"},
+    {"calloc", "stdlib.h"}, {"chdir", "unistd.h"}, {"chown", "unistd.h"}, {"clearerr", "stdio.h"},
+    {"close", "unistd.h"}, {"confstr", "unistd.h"}, {"ctermid", "stdio.h"}, {"div", "stdlib.h"},
+    {"dprintf", "stdio.h"}, {"drand48", "stdlib.h"}, {"dup", "unistd.h"}, {"dup2", "unistd.h"},
+    {"erand48", "stdlib.h"}, {"execl", "unistd.h"}, {"execle", "unistd.h"}, {"execlp", "unistd.h"},
+    {"execv", "unistd.h"}, {"execve", "unistd.h"}, {"execvp", "unistd.h"}, {"exit", "stdlib.h"},
+    {"faccessat", "unistd.h"}, {"fchdir", "unistd.h"}, {"fchown", "unistd.h"},
+    {"fchownat", "unistd.h"}, {"fclose", "stdio.h"}, {"fdopen", "stdio.h"}, {"feof", "stdio.h"},
+    {"ferror", "stdio.h"}, {"fflush", "stdio.h"}, {"ffs", "strings.h"}, {"fgetc", "stdio.h"},
+    {"fgetpos", "stdio.h"}, {"fgets", "stdio.h"}, {"fileno", "stdio.h"}, {"flockfile", "stdio.h"},
+    {"fmemopen", "stdio.h"}, {"fopen", "stdio.h"}, {"fork", "unistd.h"}, {"fpathconf", "unistd.h"},
+    {"fprintf", "stdio.h"}, {"fputc", "stdio.h"}, {"fputs", "stdio.h"}, {"fread", "stdio.h"},
+    {"free", "stdlib.h"}, {"freopen", "stdio.h"}, {"fscanf", "stdio.h"}, {"fseek", "stdio.h"},
+    {"fseeko", "stdio.h"}, {"fsetpos", "stdio.h"}, {"fsync", "unistd.h"}, {"ftell", "stdio.h"},
+    {"ftello", "stdio.h"}, {"ftruncate", "unistd.h"}, {"ftrylockfile", "stdio.h"},
+    {"funlockfile", "stdio.h"}, {"fwrite", "stdio.h"}, {"getc", "stdio.h"},
+    {"getc_unlocked", "stdio.h"}, {"getchar", "stdio.h"}, {"getchar_unlocked", "stdio.h"},
+    {"getcwd", "unistd.h"}, {"getdelim", "stdio.h"}, {"getegid", "unistd.h"},
+    {"getenv", "stdlib.h"}, {"geteuid", "unistd.h"}, {"getgid", "unistd.h"},
+    {"getgroups", "unistd.h"}, {"gethostid", "unistd.h"}, {"gethostname", "unistd.h"},
+    {"getline", "stdio.h"}, {"getlogin", "unistd.h"}, {"getlogin_r", "unistd.h"},
+    {"getopt", "unistd.h"}, {"getpgid", "unistd.h"}, {"getpgrp", "unistd.h"},
+    {"getpid", "unistd.h"}, {"getppid", "unistd.h"}, {"getpriority", "sys/resource.h"},
+    {"getrlimit", "sys/resource.h"}, {"getrusage", "sys/resource.h"}, {"getsid", "unistd.h"},
+    {"getsubopt", "stdlib.h"}, {"getuid", "unistd.h"}, {"grantpt", "stdlib.h"},
+    {"index", "strings.h"}, {"initstate", "stdlib.h"}, {"isatty", "unistd.h"},
+    {"jrand48", "stdlib.h"}, {"kill", "signal.h"}, {"killpg", "signal.h"}, {"l64a", "stdlib.h"},
+    {"labs", "stdlib.h"}, {"lchown", "unistd.h"}, {"lcong48", "stdlib.h"}, {"ldiv", "stdlib.h"},
+    {"link", "unistd.h"}, {"linkat", "unistd.h"}, {"llabs", "stdlib.h"}, {"lldiv", "stdlib.h"},
+    {"lockf", "unistd.h"}, {"lrand48", "stdlib.h"}, {"lseek", "unistd.h"}, {"malloc", "stdlib.h"},
+    {"mblen", "stdlib.h"}, {"mbstowcs", "stdlib.h"}, {"mbtowc", "stdlib.h"},
+    {"memccpy", "string.h"}, {"memchr", "string.h"}, {"memcmp", "string.h"},
+    {"memcpy", "string.h"}, {"memmove", "string.h"}, {"memset", "string.h"},
+    {"mkdtemp", "stdlib.h"}, {"mkstemp", "stdlib.h"}, {"mrand48", "stdlib.h"},
+    {"nice", "unistd.h"}, {"nrand48", "stdlib.h"}, {"open_memstream", "stdio.h"},
+    {"pathconf", "unistd.h"}, {"pause", "unistd.h"}, {"pclose", "stdio.h"}, {"perror", "stdio.h"},
+    {"pipe", "unistd.h"}, {"popen", "stdio.h"}, {"posix_memalign", "stdlib.h"},
+    {"posix_openpt", "stdlib.h"}, {"pread", "unistd.h"}, {"printf", "stdio.h"},
+    {"psignal", "signal.h"}, {"pthread_kill", "signal.h"}, {"pthread_sigmask", "signal.h"},
+    {"ptsname", "stdlib.h"}, {"putc", "stdio.h"}, {"putc_unlocked", "stdio.h"},
+    {"putchar", "stdio.h"}, {"putchar_unlocked", "stdio.h"}, {"putenv", "stdlib.h"},
+    {"puts", "stdio.h"}, {"pwrite", "unistd.h"}, {"qsort", "stdlib.h"}, {"quick_exit", "stdlib.h"},
+    {"raise", "signal.h"}, {"rand", "stdlib.h"}, {"rand_r", "stdlib.h"}, {"random", "stdlib.h"},
+    {"read", "unistd.h"}, {"readlink", "unistd.h"}, {"readlinkat", "unistd.h"},
+    {"realloc", "stdlib.h"}, {"realpath", "stdlib.h"}, {"remove", "stdio.h"},
+    {"rename", "stdio.h"}, {"renameat", "stdio.h"}, {"rewind", "stdio.h"}, {"rindex", "strings.h"},
+    {"rmdir", "unistd.h"}, {"scanf", "stdio.h"}, {"seed48", "stdlib.h"}, {"setbuf", "stdio.h"},
+    {"setegid", "unistd.h"}, {"setenv", "stdlib.h"}, {"seteuid", "unistd.h"},
+    {"setgid", "unistd.h"}, {"setpgid", "unistd.h"}, {"setpgrp", "unistd.h"},
+    {"setpriority", "sys/resource.h"}, {"setregid", "unistd.h"}, {"setreuid", "unistd.h"},
+    {"setrlimit", "sys/resource.h"}, {"setsid", "unistd.h"}, {"setstate", "stdlib.h"},
+    {"setuid", "unistd.h"}, {"setvbuf", "stdio.h"}, {"sigaction", "signal.h"},
+    {"sigaddset", "signal.h"}, {"sigaltstack", "signal.h"}, {"sigdelset", "signal.h"},
+    {"sigemptyset", "signal.h"}, {"sigfillset", "signal.h"}, {"sighold", "signal.h"},
+    {"sigignore", "signal.h"}, {"siginterrupt", "signal.h"}, {"sigismember", "signal.h"},
+    {"signal", "signal.h"}, {"sigpause", "signal.h"}, {"sigpending", "signal.h"},
+    {"sigprocmask", "signal.h"}, {"sigrelse", "signal.h"}, {"sigset", "signal.h"},
+    {"sigsuspend", "signal.h"}, {"sigwait", "signal.h"}, {"sleep", "unistd.h"},
+    {"snprintf", "stdio.h"}, {"sprintf", "stdio.h"}, {"srand", "stdlib.h"},
+    {"srand48", "stdlib.h"}, {"srandom", "stdlib.h"}, {"sscanf", "stdio.h"},
+    {"stpcpy", "string.h"}, {"stpncpy", "string.h"}, {"strcasecmp", "strings.h"},
+    {"strcat", "string.h"}, {"strchr", "string.h"}, {"strcmp", "string.h"},
+    {"strcoll", "string.h"}, {"strcpy", "string.h"}, {"strcspn", "string.h"},
+    {"strdup", "string.h"}, {"strerror", "string.h"}, {"strerror_r", "string.h"},
+    {"strlen", "string.h"}, {"strncasecmp", "strings.h"}, {"strncat", "string.h"},
+    {"strncmp", "string.h"}, {"strncpy", "string.h"}, {"strndup", "string.h"},
+    {"strnlen", "string.h"}, {"strpbrk", "string.h"}, {"strrchr", "string.h"},
+    {"strsignal", "string.h"}, {"strspn", "string.h"}, {"strstr", "string.h"},
+    {"strtod", "stdlib.h"}, {"strtof", "stdlib.h"}, {"strtok", "string.h"},
+    {"strtok_r", "string.h"}, {"strtol", "stdlib.h"}, {"strtold", "stdlib.h"},
+    {"strtoll", "stdlib.h"}, {"strtoul", "stdlib.h"}, {"strtoull", "stdlib.h"},
+    {"strxfrm", "string.h"}, {"swab", "unistd.h"}, {"symlink", "unistd.h"},
+    {"symlinkat", "unistd.h"}, {"sync", "unistd.h"}, {"sysconf", "unistd.h"},
+    {"system", "stdlib.h"}, {"tcgetpgrp", "unistd.h"}, {"tcsetpgrp", "unistd.h"},
+    {"tempnam", "stdio.h"}, {"tmpfile", "stdio.h"}, {"tmpnam", "stdio.h"},
+    {"truncate", "unistd.h"}, {"ttyname", "unistd.h"}, {"ttyname_r", "unistd.h"},
+    {"ungetc", "stdio.h"}, {"unlink", "unistd.h"}, {"unlinkat", "unistd.h"},
+    {"unlockpt", "stdlib.h"}, {"unsetenv", "stdlib.h"}, {"usleep", "unistd.h"},
+    {"vdprintf", "stdio.h"}, {"vfprintf", "stdio.h"}, {"vfscanf", "stdio.h"},
+    {"vprintf", "stdio.h"}, {"vscanf", "stdio.h"}, {"vsnprintf", "stdio.h"},
+    {"vsprintf", "stdio.h"}, {"vsscanf", "stdio.h"}, {"wcstombs", "stdlib.h"},
+    {"wctomb", "stdlib.h"}, {"write", "unistd.h"},
+};
+
+/* the header that declares name, or NULL */
+const char *libc_header(const char *name) {
+    int lo = 0, hi = (int)(sizeof(libc_names) / sizeof(libc_names[0])) - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        int c = strcmp(name, libc_names[mid].name);
+        if (c == 0) return libc_names[mid].header;
+        if (c < 0) hi = mid - 1;
+        else lo = mid + 1;
+    }
+    return NULL;
+}
+
+/* A top-level definition with a C library function's name: C sees a second
+   declaration of it, which conflicts unless the types match, and if they do the
+   runtime's own calls (read, write, malloc) would reach the program's function */
+void check_libc_name(Node *n, const char *what) {
+    if (sema_runtime || (n->ns && *n->ns)) return;
+    const char *h = libc_header(n->name);
+    if (!h) return;
+    diag_error(n->loc, "'%s' is a C library function from <%s>, which the runtime includes; a %s can't take its name",
+               n->name, h, what);
+    diag_hint("rename the %s", what);
+}

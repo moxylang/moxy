@@ -1,0 +1,23 @@
+// a function or global named like a C library function the runtime's headers
+// declare reached C as a conflicting declaration (found by the fuzz oracle); a
+// prototype, an extern and a namespaced or method name are fine
+int index = 0;
+
+static long write(string s) { return s.len; }
+
+size_t strlen(const char *s);
+extern int close(int fd);
+
+namespace io {
+    int read(int fd) { return fd; }
+}
+
+struct File { int fd; }
+
+impl File {
+    int read() { return self.fd; }
+}
+
+void main() {
+    print(io::read(1));
+}

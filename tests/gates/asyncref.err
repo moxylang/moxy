@@ -1,1 +1,1 @@
-error[E0907]: a ref struct Box made inside a gate can't be passed to async 'read'
+error[E0907]: a ref struct Box made inside a gate can't be passed to async 'value'

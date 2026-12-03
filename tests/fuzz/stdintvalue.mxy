@@ -1,0 +1,7 @@
+// a <stdint.h> type name used as a value reached C (found by the fuzz oracle)
+#include <stdint.h>
+
+void main() {
+    long x = uint64_t + 1;
+    print(x);
+}

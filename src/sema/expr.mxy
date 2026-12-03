@@ -96,6 +96,16 @@ static Type *check_ident(Node *n, Type *expected) {
         return ty_unknown;
     }
     if (strcmp(n->name, "NULL") == 0) return ty_null;
+    /* the parser reads await as a name when no operand follows it */
+    if (str_eq(n->name, "await")) {
+        diag_error(n->loc, "await needs a Future to wait for, as in await load()");
+        return ty_unknown;
+    }
+    /* <stdint.h> names are types in C whatever header declares them: uint64_t + 1 */
+    if (int_named_sign(n->name) >= 0) {
+        diag_error(n->loc, "'%s' is a type, not a value", n->name);
+        return ty_unknown;
+    }
     Type *bare = bare_variant(n, expected);
     if (bare) return bare;
     if (script_var_outside(n)) return ty_unknown;
@@ -308,6 +318,15 @@ static Type *check_binary(Node *n) {
     case P_EQ: case P_NE: case P_LT: case P_GT: case P_LE: case P_GE:
         return ty_bool;
     case P_PLUS: case P_MINUS:
+        /* a pointer to a function points at code, not at elements */
+        if ((ua->kind == TY_PTR && type_unqual(ua->base)->kind == TY_FUNC) ||
+            (ub->kind == TY_PTR && type_unqual(ub->base)->kind == TY_FUNC)) {
+            char *as = type_str(a), *bs = type_str(b);
+            diag_error(n->loc, "'%s' is not defined between %s and %s", tok_spell((TokKind)op), as, bs);
+            free(as);
+            free(bs);
+            return ty_unknown;
+        }
         if (ua->kind == TY_PTR || ua->kind == TY_ARRAY) {
             if (op == P_MINUS && (ub->kind == TY_PTR || ub->kind == TY_ARRAY)) return ty_long;
             return ua->kind == TY_ARRAY ? type_ptr(ua->base) : a;
@@ -521,6 +540,12 @@ static Type *check_cast(Node *n) {
     }
     Type *from = check_expr(&n->a, to);
     Type *uf = type_unqual(from);
+    if (uf->kind == TY_VOID) {
+        char *b = type_str(to);
+        diag_error(n->loc, "cannot cast %s to %s", "void", b);
+        free(b);
+        return to;
+    }
     if (ut->kind == TY_PARAM || uf->kind == TY_PARAM) {
         if (type_eq(ut, uf)) return to;
         /* between numbers and a Num parameter, a cast means what it means in C for every instance */

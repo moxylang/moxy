@@ -1162,6 +1162,8 @@ void main() {
 
 Two different kinds of declaration, such as a global and a function, or a type and a function, share one name in the same namespace. Moxy has one namespace for these, as C does.
 
+Locals get the same error when C would see them in one block: a local declared twice in a block, a local named like a parameter of its function, a parameter name repeated, and a local in a `for ... in` loop's body named like the loop's variable (`for x in xs { int x = 0; }`), which the body's block declares.
+
 ```c
 int count = 0;
 
@@ -1454,7 +1456,7 @@ int main() {
 
 `main takes no parameters, (string[] args), or (int argc, char **argv)`
 
-`main` is called by the runtime with the command line, so it can only take one of these shapes.
+`main` is called by the runtime with the command line, so it can only take one of these shapes. In the C shape the second parameter is C's `argv`, so it must be a `char **` (or `char *argv[]`); `main(int argc, int argv)` is this error too.
 
 ```c
 void main(int verbose) {
@@ -1810,7 +1812,7 @@ void main() {}
 
 `a function cannot return a function`, `a function cannot return a C array`
 
-C has no values of function or array type to return. The declarator `int count()()` declares a function that returns a function.
+C has no values of function or array type to return. The declarator `int count()()` declares a function that returns a function. The same holds for a function type anywhere else, such as a typedef: `typedef int pick(int)(int);` is this error.
 
 ```c
 int count()() { return 0; }
@@ -1996,6 +1998,32 @@ bool small(int x) { return x < limit; }
 print(small(2))
 ```
 
+### E0336
+
+`'<name>' is a C library function from <header>, which the runtime includes; a <function or global> can't take its name`
+
+Every Moxy program includes the C headers its runtime is built on: `<stdio.h>`, `<stdlib.h>` and `<string.h>` (with `<strings.h>`), and on Unix `<unistd.h>`, `<signal.h>` and `<sys/resource.h>`. A function or global defined with the name of a function they declare is a second declaration of it in C. Unless the types match exactly the C compiler rejects it, and if they do match, the program's function replaces the C library's, including in the runtime, which calls `read`, `write`, `malloc` and others itself.
+
+The names checked are the ones both glibc and macOS declare, so the check is the same on every platform. Functions only one C library adds (glibc's GNU extensions, BSD extras) aren't known to Moxy and are reported by the C compiler instead. A prototype without a body, or an `extern` declaration, is a C declaration and is left to the C compiler.
+
+```c
+int read(int fd) { return fd; }
+
+void main() {
+    print(read(1));
+}
+```
+
+Rename the function:
+
+```c
+int read_fd(int fd) { return fd; }
+
+void main() {
+    print(read_fd(1));
+}
+```
+
 ## Expressions, optionals and slices
 
 ### E0401
@@ -2133,7 +2161,7 @@ void main() {
 `'<name>' is a type, not a value`
 
 A type name is used where an expression is expected. Types can't be stored or passed as
-values, and a Moxy function takes values: `f(int)` is this error. Only a C macro such as `va_arg(ap, int)` takes a type as an argument.
+values, and a Moxy function takes values: `f(int)` is this error. Only a C macro such as `va_arg(ap, int)` takes a type as an argument. The `<stdint.h>` names (`uint64_t`, `size_t`, ...) are types too, so `uint64_t + 1` is this error.
 
 ```c
 struct Point { int x; int y; }
@@ -2432,7 +2460,8 @@ void main() {
 
 The operator doesn't apply to this pair of types: for example arithmetic on a list or struct,
 `==` on a struct without `Eq`, or an operator on a type parameter whose bounds don't provide
-it.
+it. A function, or a pointer to one, is no number either: `f + 1` is this error, where `f()`
+was probably meant.
 
 ```c
 void main() {
@@ -2753,7 +2782,7 @@ void main() {
 
 The cast has no meaning between these types: managed values (lists, maps, strings,
 optionals, structs) don't convert by cast, and a type parameter has no conversions.
-`(void)x` is the exception: it discards a value of any type.
+`(void)x` is the exception: it discards a value of any type. A call of a `void` function has no value to cast, so `(int)reset()` is `cannot cast void to int`.
 
 ```c
 void main() {
@@ -2923,7 +2952,9 @@ void main() {
 `await needs a Future, found <type>`
 
 `await` waits for a `Future<T>`, the result of calling an `async` function, a `Future<T>`
-function, a `spawn` block or an actor. A plain value has nothing to wait for.
+function, a `spawn` block or an actor. A plain value has nothing to wait for. `await` with
+nothing after it, as in `int n = await;`, is `await needs a Future to wait for, as in await
+load()`, under the same code.
 
 ```c
 int compute() { return 42; }
@@ -7650,12 +7681,12 @@ An async call may still be running after the gate ends and frees what was made i
 ```c
 ref struct Box { int v; }
 
-async int read(Box b) { return b.v; }
+async int value(Box b) { return b.v; }
 
 void main() {
     gate {
         Box inside = Box{ .v = 2 };
-        print(await read(inside));
+        print(await value(inside));
     }
 }
 ```
@@ -7665,12 +7696,12 @@ Make the object before the gate:
 ```c
 ref struct Box { int v; }
 
-async int read(Box b) { return b.v; }
+async int value(Box b) { return b.v; }
 
 void main() {
     Box outside = Box{ .v = 2 };
     gate {
-        print(await read(outside));
+        print(await value(outside));
     }
 }
 ```

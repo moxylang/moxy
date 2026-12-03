@@ -1,0 +1,11 @@
+// '??', '!' and '?.' on <stdint.h> integers and a string stored in one reached C
+// (found by the fuzz oracle)
+#include <stdint.h>
+
+void main() {
+    uint64_t a = 1;
+    uint64_t b = a ?? 2;
+    size_t c = a!;
+    int64_t d = "hi";
+    print(b + c + d);
+}

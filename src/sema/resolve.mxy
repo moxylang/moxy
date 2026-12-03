@@ -378,7 +378,14 @@ Type *resolve_type(TypeRef *tr) {
             else if (u->kind == TY_FUNC) p = type_ptr(u);
             vec_push(params, p);
         }
-        t = type_func(resolve_type(tr->inner), params, tr->variadic);
+        Type *ret = resolve_type(tr->inner);
+        Type *ur = type_unqual(ret);
+        /* int f(int)(int): C has no function or array return values, only pointers to them */
+        if (ur->kind == TY_FUNC || ur->kind == TY_ARRAY) {
+            diag_error(tr->loc, "a function cannot return %s", ur->kind == TY_FUNC ? "a function" : "a C array");
+            ret = type_ptr(ur);
+        }
+        t = type_func(ret, params, tr->variadic);
         break;
     }
     case TR_LIST:
