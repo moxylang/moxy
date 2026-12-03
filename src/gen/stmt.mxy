@@ -139,6 +139,12 @@ static void gen_local_var(Node *n, Buf *b, int indent) {
         ctx_free(&c);
         return;
     }
+    if ((n->flags & F_EXTERN) && !n->a) {
+        /* names the global, so it keeps its C name and has no cleanup */
+        flush(&c, b, n->loc, xfmt("extern %s;", cdecl(t, n->name)));
+        ctx_free(&c);
+        return;
+    }
     if (!n->a) {
         /* a T? starts out null, like a managed value */
         char *line = m || u->kind == TY_OPT ? xfmt("%s = {0};", d) : xfmt("%s;", d);

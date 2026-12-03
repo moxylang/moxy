@@ -332,7 +332,7 @@ Type *check_member(Node **slot) {
         if (f->flags & F_WEAK) return type_opt(ft);
         return ft;
     }
-    if (type_is_unknownish(u)) return ty_unknown;
+    if (type_is_unknownish(u) && !named_int(u)) return ty_unknown;
     if (n->op == P_ARROW && u->kind == TY_PTR && type_is_unknownish(u->base)) return ty_unknown;
     char *ts = type_str(t);
     diag_error(n->loc, "%s has no field '%s'", ts, n->name);
@@ -475,7 +475,7 @@ Type *check_method(Node **slot, Type *expected) {
         for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);
         return ty_unknown;
     }
-    if (type_is_unknownish(u) || (s && !s->decl)) {
+    if ((type_is_unknownish(u) && !named_int(u)) || (s && !s->decl)) {
         call->builtin = B_UNKNOWN_CALL;
         callee->type = ty_unknown;
         for (int i = 0; i < call->list.len; i++) check_init(&call->list.items[i], NULL);

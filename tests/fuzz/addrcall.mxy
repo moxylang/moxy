@@ -1,0 +1,15 @@
+// the address of what a function returns: a value, not a place, so C rejected
+// it (found by the fuzz oracle)
+struct Point { double x; }
+
+impl Point {
+    void scale(double k) { self.x *= k; }
+}
+
+int one() { return 1; }
+
+void main() {
+    Point p = Point{ .x = 1 };
+    Point *pp = &p.scale(0.5);
+    int *q = &one();
+}

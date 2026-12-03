@@ -467,6 +467,8 @@ void gen_prototypes(void) {
         if (strmap_get(&done, key)) continue;
         strmap_put(&done, key, (void *)1);
         Node *decl = fn->a ? fn : fn->sym->decl ? fn->sym->decl : fn;
+        /* main is the runtime's; a prototype with no definition would declare a second one */
+        if (!decl->a && strcmp(fn->name, "main") == 0 && !(fn->ns && *fn->ns) && !(fn->flags & F_METHOD)) continue;
         macros_at(&mc, &out.protos, decl);
         cond_open(&out.protos, fn->cond);
         prototype(decl);

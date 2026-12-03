@@ -1,0 +1,8 @@
+// a literal filling an array field of unknown length reached C, which can't fill
+// one (found by the fuzz oracle)
+ref struct Vec { int n; float v[]; }
+
+void main() {
+    Vec a = Vec{ .n = 3, .v = { 1, 2, 3 } };
+    Vec b = Vec{ 3, { 1, 2, 3 } };
+}

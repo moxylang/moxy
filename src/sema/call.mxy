@@ -88,6 +88,19 @@ static void check_unknown_args(Node *call) {
     raw_literals(call);
 }
 
+/* the names check_builtin takes when nothing declares them */
+int builtin_call_name(const char *name) {
+    static const char *names[] = {"print", "assert", "cancelled", "panic", "string", "all", "race"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (strcmp(name, names[i]) == 0) return 1;
+    return 0;
+}
+
+/* builtins that are only ever calls; all and race may be C names */
+int builtin_value_name(const char *name) {
+    return str_eq(name, "print") || str_eq(name, "assert") || str_eq(name, "panic") || str_eq(name, "cancelled");
+}
+
 static Type *check_builtin(Node **slot, const char *name) {
     Node *n = *slot;
     if (strcmp(name, "print") == 0) {
@@ -196,7 +209,7 @@ static Type *call_value(Node *n, Type *ct, const char *what) {
         raw_variadic(n, fn->params.len);
         return fn->base;
     }
-    if (type_is_unknownish(u)) {
+    if (type_is_unknownish(u) && !named_int(u)) {
         n->builtin = B_UNKNOWN_CALL;
         check_unknown_args(n);
         return ty_unknown;

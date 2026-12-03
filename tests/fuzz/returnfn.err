@@ -1,0 +1,2 @@
+error[E0403]: return value: expected int, found function(int) -> int
+error[E0403]: initializer: expected long, found function(int) -> int

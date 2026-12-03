@@ -79,14 +79,35 @@ void raw_line(Buf *b, int indent, const char *fmt, ...) {
     buf_putc(b, '\n');
 }
 
-char *c_string_lit(const char *raw) { return xfmt("\"%s\"", raw); }
+/* the text of a string or char literal as C reads it: C11 replaces trigraphs
+   (??= is #) before it reads escapes, so the second ? of one becomes \? */
+char *c_lit_text(const char *raw) {
+    Buf b = {0};
+    for (const char *p = raw; *p; p++) {
+        buf_putc(&b, *p);
+        if (p[0] == '?' && p[1] == '?' && p[2] && strchr("=/'()!<>-", p[2])) {
+            buf_put(&b, "\\?");
+            p++;
+        }
+    }
+    return buf_take(&b);
+}
+
+char *c_string_lit(const char *raw) {
+    char *t = c_lit_text(raw);
+    char *r = xfmt("\"%s\"", t);
+    free(t);
+    return r;
+}
 
 char *lit_ref(const char *raw) {
     char *name = strmap_get(&literals, raw);
     if (!name) {
         name = xfmt("__mxy_s%d", ++lit_counter);
         strmap_put(&literals, raw, name);
-        buf_fmt(&out.lits, "MXY_LIT(%s, \"%s\");\n", name, raw);
+        char *t = c_lit_text(raw);
+        buf_fmt(&out.lits, "MXY_LIT(%s, \"%s\");\n", name, t);
+        free(t);
     }
     return xfmt("((mxy_str)%s.s)", name);
 }

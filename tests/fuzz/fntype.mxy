@@ -1,0 +1,7 @@
+// a function's name where a type goes was passed to C as an unknown type (found
+// by the fuzz oracle)
+string zero(long long n) { return "0"; }
+
+zero radix(long long n) { return "0"; }
+
+void main() {}

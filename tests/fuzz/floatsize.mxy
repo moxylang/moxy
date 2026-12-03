@@ -1,0 +1,4 @@
+// an array sized by a floating point number reached C (found by the fuzz oracle)
+void main() {
+    int xs[1234567.891] = { 1, 2, 3, 4 };
+}

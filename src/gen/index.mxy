@@ -106,6 +106,7 @@ void line_at(Buf *b, int indent, Loc loc, const char *fmt, ...);
 void raw_line(Buf *b, int indent, const char *fmt, ...);
 void mark_loc(Buf *b, Loc loc);
 void track_stmt(Buf *b, int indent, Loc loc);
+char *c_lit_text(const char *raw);
 char *c_string_lit(const char *raw);
 char *lit_ref(const char *raw);
 char *loc_lit(Loc loc);

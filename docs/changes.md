@@ -13,6 +13,18 @@
 - A struct definition that ends its line no longer takes a `?` or `[]` from the next line, which crashed the compiler (found by the fuzzer). `struct S { ... }? x` and `struct S { ... }[] xs` at top level now define `S`.
 - An enum with no variants, Moxy or C, is error E0650 instead of an empty C enum the C compiler rejects (found by the fuzz oracle).
 - A local declared twice in one block, or with a parameter's name in the function's outer block, is E0303 instead of a C redefinition. Declarations in different `#if` branches may share a name.
+- Programs the C compiler used to reject now get a Moxy error or valid C (found by the fuzz oracle). `print`, `assert`, `panic` or `cancelled` without a call is E0458; a type passed to a Moxy function (`f(int)`, `f(P)`) is E0406.
+- A C array indexed by something that isn't an integer is E0428, as a list already was; `void` on either side of a binary operator (`print(1) > print(2)`) is E0417.
+- A function declared inside a struct (`struct S { double area(); }`) is E0332; a function's name used as a type is E0333; a Moxy name between a function's type and its name (`int print twice()`, which is kept for C only when it can be a macro) is E0334.
+- A function returned or stored where an integer is expected (`return twice;`) is E0403.
+- A field, method or call on a `<stdint.h>` integer such as `u64` or `i8` is E0523, E0513 or E0509, where it was passed to C as an unknown type.
+- A designator path through a field that isn't a struct (`.y.x` with `int y`) is E0523; a struct literal filling an array field of unknown length (`float v[];`) is E0459.
+- `&` on what a Moxy function returns is E0416, and `*` on a `void *` is E0415.
+- Two parameters of one name are E0303; an array sized by a floating point number is E0323.
+- A builtin call before a block (`string(x) { ... }`) is a call and then a block, as a Moxy function's is; it was read as a C loop macro and written with no `;`.
+- `extern` on a local declaration is kept, so two of them name the same global instead of being a C redefinition.
+- A prototype of `main` with no definition is left out of the C; it declared a second `main`.
+- String and char literals escape C trigraphs: `"??="` printed `#`, and now prints `??=`.
 
 ### Tools
 

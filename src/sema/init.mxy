@@ -18,8 +18,11 @@ static Type *field_path_type(Type *s, const char *path, Loc loc) {
         Type *ft = NULL;
         if (!type_field(cur, seg, &ft, NULL)) {
             Type *u = type_unqual(cur);
-            if (u->decl) {
-                diag_error(loc, "%s has no field '%s'", u->name, seg);
+            /* a C struct from a header has fields Moxy doesn't know; a number has none */
+            if (u->decl || (u->kind != TY_STRUCT && (!type_is_unknownish(u) || named_int(u)))) {
+                char *ts = u->decl ? xstrdup(u->name) : type_str(cur);
+                diag_error(loc, "%s has no field '%s'", ts, seg);
+                free(ts);
                 free(copy);
                 return NULL;
             }
@@ -69,6 +72,14 @@ static void unset_fields(Node *list, Type *t, NodeList *set) {
     }
 }
 
+/* `float v[];` ends a struct with room the literal doesn't have; C won't fill it */
+static int flexible(Type *ft, const char *name, Loc loc) {
+    Type *u = type_unqual(ft);
+    if (u->kind != TY_ARRAY || u->len >= 0 || u->cname) return 0;
+    diag_error(loc, "field '%s' is an array of unknown length; a struct literal can't fill it", name);
+    return 1;
+}
+
 static void init_struct(Node *list, Type *t) {
     Type *u = type_unqual(t);
     if (!u->decl) {
@@ -85,7 +96,7 @@ static void init_struct(Node *list, Type *t) {
         Node *item = list->list.items[i];
         if (item->kind == N_DESIG && item->name) {
             Type *ft = field_path_type(t, item->name, item->loc);
-            if (!ft) continue;
+            if (!ft || flexible(ft, item->name, item->loc)) continue;
             Node *f = strchr(item->name, '.') ? NULL : type_field(t, item->name, NULL, NULL);
             if (!init_prechecked || !item->b->type) check_init(&item->b, field_store_type(f, ft));
             field_value(&item->b, f, ft);
@@ -106,6 +117,7 @@ static void init_struct(Node *list, Type *t) {
             diag_error(item->loc, "too many values for %s", u->name);
             break;
         }
+        if (f->name && flexible(f->type, f->name, item->loc)) continue;
         if (!init_prechecked || !list->list.items[i]->type) check_init(&list->list.items[i], field_store_type(f, f->type));
         field_value(&list->list.items[i], f, f->type);
         vec_push(set, f);

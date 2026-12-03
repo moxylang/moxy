@@ -1,0 +1,2 @@
+error[E0406]: 'int' is a type, not a value
+error[E0406]: 'P' is a type, not a value

@@ -62,6 +62,10 @@ static Type *resolve_name(TypeRef *tr) {
     if (s && s->kind != S_TYPE && !strstr(tr->name, "::")) {
         Sym *tag = lookup_tag(tr->name);
         if (tag) return tag->type;
+        if (s->kind == S_FUNC) {
+            diag_error(tr->loc, "'%s' is a function, not a type", tr->name);
+            return ty_unknown;
+        }
     }
     if (strstr(tr->name, "::")) {
         diag_error(tr->loc, "unknown type '%s'", tr->name);
@@ -302,6 +306,22 @@ static Type *resolve_tag(TypeRef *tr) {
     return t;
 }
 
+/* a size with a float in it that no cast turns back into an integer */
+static int float_size(Node *n) {
+    if (!n) return 0;
+    switch (n->kind) {
+    case N_FLOAT: return 1;
+    case N_UNARY: return n->op != P_BANG && float_size(n->a);
+    case N_BINARY:
+        switch (n->op) {
+        case P_EQ: case P_NE: case P_LT: case P_GT: case P_LE: case P_GE: case P_ANDAND: case P_OROR: return 0;
+        default: return float_size(n->a) || float_size(n->b);
+        }
+    case N_TERNARY: return float_size(n->b) || float_size(n->c);
+    default: return 0;
+    }
+}
+
 Type *resolve_type(TypeRef *tr) {
     if (tr->resolved) return tr->resolved;
     Type *t;
@@ -316,6 +336,10 @@ Type *resolve_type(TypeRef *tr) {
         Type *elem = resolve_type(tr->inner);
         long len = -1;
         if (tr->size && !const_eval(tr->size, &len)) len = -1;
+        if (float_size(tr->size)) {
+            diag_error(tr->size->loc, "array size must be an integer");
+            len = 1;
+        }
         t = type_array(elem, len);
         if (len < 0 && tr->size) {
             char *txt = const_text(tr->size);

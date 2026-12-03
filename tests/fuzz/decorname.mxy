@@ -1,0 +1,10 @@
+// a name between a function's type and its name is kept for C as a macro, such
+// as a calling convention; a Moxy function or builtin there reached C as is
+// (found by the fuzz oracle)
+int from_a() { return 1; }
+
+int from_a sleeper() { return 1; }
+
+int print twice(int x) { return x * 2; }
+
+void main() {}

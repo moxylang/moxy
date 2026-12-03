@@ -1,0 +1,10 @@
+// a builtin call straight before a block was read as a C loop macro, and the
+// call was written with no ';' (found by the fuzz oracle); like a Moxy
+// function's call, it is a call and then a block
+void main() {
+    int day = 3;
+    string(day) {
+        print("block");
+    }
+    print(day) { }
+}

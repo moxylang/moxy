@@ -316,6 +316,8 @@ int viewable_place(Node *target);
 void mark_viewed(Node *target);
 int is_lvalue(Node *n);
 
+int builtin_call_name(const char *name);
+int builtin_value_name(const char *name);
 Type *check_call(Node **slot, Type *expected);
 Type *check_member(Node **slot);
 Type *check_lambda(Node *n, Type *expected);
@@ -414,6 +416,7 @@ void warn_dropped_future(Node *e);
 
 /* ints.mxy: wrapping_add, saturating_add ... on integers; NULL for other calls */
 Type *check_int_method(Node *call, Node *callee, Type *recv);
+int named_int(Type *u);
 
 /* infer.mxy */
 int generic_match(Generic *g, Type *pat, Type *act, TypeList *out);

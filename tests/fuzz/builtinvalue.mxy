@@ -1,0 +1,5 @@
+// a builtin named without a call was passed to C as an unknown name, and the C
+// compiler reported it (found by the fuzz oracle)
+void main() {
+    print, ("x");
+}

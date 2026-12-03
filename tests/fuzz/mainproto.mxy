@@ -1,0 +1,7 @@
+// a prototype of main with no definition reached C as void main(void), which C
+// rejects (found by the fuzz oracle); the runtime defines main
+void main();
+
+test "a file with a main prototype and only test blocks" {
+    assert(1 + 1 == 2);
+}

@@ -393,6 +393,9 @@ void parse_field_decl(Node *s) {
         char *name = NULL;
         f->tref = parse_declarator(sp.base, &name, NULL, &f->loc);
         f->name = name;
+        if (f->tref->kind == TR_FUNC)
+            fail(f->loc, "'%s' is a function, and a struct holds only fields; define methods in impl %s { ... }",
+                 name ? name : "?", s->name ? s->name : "S");
         f->flags |= sp.storage & F_FIELDQUAL;
         if (accept(P_COLON)) f->a = parse_ternary();
         vec_push(s->list, f);

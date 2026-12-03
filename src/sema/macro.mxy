@@ -1,6 +1,6 @@
 /* `each(x, xs) { ... }`: the parser reads a call straight before a block as a
    loop whose header is a C macro (cJSON_ArrayForEach, list_for_each). When the
-   name is a Moxy function it was a call followed by a block, and becomes one. */
+   name is a Moxy function or builtin it was a call followed by a block, and becomes one. */
 
 static void call_then_block(Node *n) {
     Node *call = n->b;
@@ -25,7 +25,7 @@ static void forget_args(Node *call) {
 
 /* 1 when n was rewritten into a block that still needs checking */
 int check_macro_loop(Node *n) {
-    if (lookup_quiet(n->b->a->name)) {
+    if (lookup_quiet(n->b->a->name) || builtin_call_name(n->b->a->name)) {
         call_then_block(n);
         return 1;
     }

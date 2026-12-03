@@ -1,0 +1,1 @@
+error[E0459]: field 'v' is an array of unknown length; a struct literal can't fill it

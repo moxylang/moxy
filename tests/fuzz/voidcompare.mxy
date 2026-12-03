@@ -1,0 +1,5 @@
+// comparing what two void calls return reached C as void > void (found by the
+// fuzz oracle)
+void main() {
+    print(1) > print(2);
+}

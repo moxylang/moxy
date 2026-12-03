@@ -111,7 +111,8 @@ int coerce(Node **slot, Type *to, const char *what) {
         if (type_is_arith(t)) {
             if (type_is_arith(f) || type_is_unknownish(f)) return 1;
             if (t->kind == TY_BOOL && (type_is_ptrlike(f) || f->kind == TY_STRING)) return 1;
-            if (type_is_integer(t) && type_is_ptrlike(f)) return 1;
+            /* a function is no number: return twice; is a missing call */
+            if (type_is_integer(t) && type_is_ptrlike(f) && f->kind != TY_FUNC) return 1;
         }
         break;
     }

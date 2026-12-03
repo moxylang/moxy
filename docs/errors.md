@@ -1631,7 +1631,7 @@ void main() {}
 
 `array size must be a constant expression`
 
-A C array's size is fixed when it is compiled, and the size given is computed at run time.
+A C array's size is fixed when it is compiled, and the size given is computed at run time. The size must also be an integer: `int xs[2.5];` is `array size must be an integer`, under the same code.
 
 ```c
 int size() { return 4; }
@@ -1857,6 +1857,90 @@ void main() {
 }
 ```
 
+### E0332
+
+`'<name>' is a function, and a struct holds only fields; define methods in impl <struct> { ... }`
+
+A struct body declares fields. A function declared in it would be a field of function type, which C has no room for. Methods go in an `impl` block for the struct, where they take `self`.
+
+```c
+struct Shape {
+    double w;
+    double area();
+}
+
+void main() {}
+```
+
+Define the method in an impl:
+
+```c
+struct Shape { double w; }
+
+impl Shape {
+    double area() { return self.w * self.w; }
+}
+
+void main() {
+    Shape s = Shape{ .w = 2 };
+    print(s.area());
+}
+```
+
+A field that holds a function is a pointer to one, `double (*area)(void);`, or a closure, `fn() -> double area;`.
+
+### E0333
+
+`'<name>' is a function, not a type`
+
+The name of a function is used where a type is expected, such as a variable's or a function's type. C would read it as an unknown type.
+
+```c
+string zero(long long n) { return "0"; }
+
+zero radix(long long n) { return "0"; }
+
+void main() {}
+```
+
+Write the type:
+
+```c
+string zero(long long n) { return "0"; }
+
+string radix(long long n) { return zero(n); }
+
+void main() {
+    print(radix(5));
+}
+```
+
+### E0334
+
+`'<name>' is a Moxy name, so it can't stand between the type and the name of '<function>'`
+
+A word between a function's return type and its name, as in `void * CJSON_CDECL f(...)`, is kept for the C compiler: it is a macro from a C header, usually a calling convention or an attribute. A function, variable or builtin declared in Moxy can't be one, so the word is a mistake, often a name typed twice.
+
+```c
+int from_a() { return 1; }
+
+int from_a sleeper() { return 1; }
+
+void main() {}
+```
+
+Remove the extra word:
+
+```c
+int from_a() { return 1; }
+
+int sleeper() { return from_a(); }
+
+void main() {
+    print(sleeper());
+}
+```
+
 ## Expressions, optionals and slices
 
 ### E0401
@@ -1994,7 +2078,7 @@ void main() {
 `'<name>' is a type, not a value`
 
 A type name is used where an expression is expected. Types can't be stored or passed as
-values.
+values, and a Moxy function takes values: `f(int)` is this error. Only a C macro such as `va_arg(ap, int)` takes a type as an argument.
 
 ```c
 struct Point { int x; int y; }
@@ -2244,7 +2328,7 @@ void main() {
 
 `cannot dereference a value of type <type>`
 
-Unary `*` needs a pointer or C array. The value here is neither.
+Unary `*` needs a pointer or C array. The value here is neither. A `void *` is a pointer to nothing in particular, so there is nothing to read through it either: cast it to a pointer to the type it holds first.
 
 ```c
 void main() {
@@ -2268,7 +2352,7 @@ void main() {
 `'<op>' needs a variable`
 
 `++` and `--` change what they are applied to, so it must be a variable, field or element,
-not the result of an expression.
+not the result of an expression. `&` takes the address of one, and what a function returns is a value with no address: `&f()` is this error too.
 
 ```c
 void main() {
@@ -2567,7 +2651,7 @@ void main() {
 
 `index must be an integer`
 
-Lists, slices and strings are indexed by position, which must be an integer.
+Lists, slices, strings and C arrays are indexed by position, which must be an integer.
 
 ```c
 void main() {
@@ -3285,6 +3369,53 @@ Give the lambda a function type:
 void main() {
     fn(int) -> int add = (int x) => x + BASE;
     print(add(1));
+}
+```
+
+### E0458
+
+`'<name>' is a builtin, not a value; call it, as in <name>(...)`
+
+`print`, `assert`, `panic` and `cancelled` are builtins that only exist as calls: none of them is a function that can be stored, passed or compared.
+
+```c
+void main() {
+    print, ("x");
+}
+```
+
+Call it:
+
+```c
+void main() {
+    print("x");
+}
+```
+
+To pass printing around, wrap it in a lambda: `fn(string) -> void say = (string s) => print(s);`.
+
+### E0459
+
+`field '<name>' is an array of unknown length; a struct literal can't fill it`
+
+A struct whose last field is an array with no length, `float v[];`, is a C flexible array member: the array's room comes after the struct, from an allocation made for it. A struct literal has no such room, so it can't give the field values.
+
+```c
+ref struct Vec { int n; float v[]; }
+
+void main() {
+    Vec a = Vec{ .n = 3, .v = { 1, 2, 3 } };
+}
+```
+
+Give the field a length, or use a list:
+
+```c
+ref struct Vec { int n; float[] v; }
+
+void main() {
+    Vec a = Vec{ .n = 3, .v = [1, 2, 3] };
+    print(a.v.len);
 }
 ```
 

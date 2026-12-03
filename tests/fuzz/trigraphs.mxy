@@ -1,0 +1,10 @@
+// C11 reads ??= as # in a literal, so the program's text changed on the way
+// (found by the fuzz oracle); the generated C escapes the second ?
+void main() {
+    print("??= ??/ ??' ??( ??) ??! ??< ??> ??-");
+    print("???= \??= ?? ?");
+    string s = "x";
+    print("\(s)??=\(s)");
+    char c = '?';
+    print(c);
+}

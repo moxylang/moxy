@@ -1,0 +1,9 @@
+// a function returned or stored where an integer is expected reached C as a
+// pointer to integer conversion (found by the fuzz oracle)
+int twice(int x) { return x * 2; }
+
+int get() { return twice; }
+
+void main() {
+    long n = twice;
+}
