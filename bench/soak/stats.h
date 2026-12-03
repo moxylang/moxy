@@ -1,5 +1,5 @@
 /* the soak workloads' view of themselves: task stacks mapped by the runtime.
-   Memory, descriptors and threads are sampled from outside (bench/soak.ts) */
+   Memory, descriptors and threads are sampled from outside (bench/soak.mxys) */
 #ifndef SOAK_STATS_H
 #define SOAK_STATS_H
 #include <stdint.h>

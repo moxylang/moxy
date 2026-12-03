@@ -1,0 +1,37 @@
+// What a program holds once it has started and gone quiet: it is run, its
+// first line of output awaited, then after a pause it is probed and killed.
+// Its output goes to `log`, which is watched for that first line.
+#include "std/fs.mxy"
+#include "std/process.mxy"
+#include "std/time.mxy"
+#include "host.mxy"
+#include "probe.mxy"
+
+long long size_of(string path) {
+    Result<fs::Metadata, IoError> m = fs::metadata(path);
+    return m.is_ok() ? m.unwrap().size : 0;
+}
+
+Probe idle(string[] cmd, string log, long settle_ms) {
+    Result<process::Child, IoError> r = process::Command::new(cmd[0]).args(cmd.slice(1, cmd.len))
+        .stdin_is(process::Stdio::Null).stdout_is(process::Stdio::File(log)).spawn();
+    if (r.is_err()) { die("\(cmd[0]): \(r.error())"); }
+    process::Child p = r.unwrap();
+    string? why = null;
+    double end = monotonic_ms() + 30000;
+    while (why == null && size_of(log) == 0) {
+        if (monotonic_ms() > end) { why = "printed nothing in 30 s"; }
+        else if (p.try_wait().unwrap_or(null) != null) { why = "exited before it could be measured"; }
+        else { sleep_ms(10); }
+    }
+    Probe? s = null;
+    if (why == null) {
+        sleep_ms(settle_ms);
+        s = probe(p.id());
+    }
+    p.kill();
+    p.wait();
+    if (why != null) { die("\(cmd[0]) \(why!)"); }
+    if (s == null) { die("\(cmd[0]) exited before it could be measured"); }
+    return s!;
+}

@@ -1,0 +1,176 @@
+#!/usr/bin/env moxy
+// Resource budgets: what building and running Moxy programs costs, against
+// the limits in bench/budget.json. From the repository root (or `make budget`):
+//
+//   moxy bench/budget.mxys            measure everything, fail on any limit exceeded
+//   moxy bench/budget.mxys --update   record this machine's values, with headroom, as its platform's limits
+//   moxy bench/budget.mxys --runs 21 --limit 1.8   (the emit ratio's limit; default: the platform's, else 2)
+//
+// Measured: the compiler's peak memory and time emitting itself, the stripped
+// release binaries of a hello world and of an std/http server, the C that
+// hello world emits (nearly all of it the runtime), memory and threads of
+// both programs while idle, and the per-user cache on disk (run after
+// `make test` for a meaningful number; every cache in it has a cap).
+//
+// Limits are kept per platform (darwin, linux). Times depend on the machine,
+// so only the self-compile ratio is checked: `moxy emit src/main.mxy` against
+// the C lexer-only pass over src/ that the selfcompile benchmark uses. The
+// roadmap keeps compiling the compiler under 100 ms; on an Apple silicon Mac
+// the C pass takes about 45 ms, so 2x sits near that budget with room for
+// noise. The ratio still depends on the machine: on CI's x86_64 Ubuntu the C
+// pass is relatively faster and the same compiler measures 3.2x to 3.7x, so
+// each platform keeps its own ratio limit. Wall and CPU milliseconds are
+// recorded but not checked. Thread counts beyond the CPU count are checked,
+// since the pool starts one worker per CPU.
+#include "std/fs.mxy"
+#include "std/json.mxy"
+#include "lib/cli.mxy"
+#include "lib/disk.mxy"
+#include "lib/idle.mxy"
+#include "lib/measure.mxy"
+#include "lib/num.mxy"
+#include "lib/suite.mxy"
+
+static string file = "bench/budget.json";
+static string out = "build/budget";
+
+// the limit --update records for a value; null: not checked
+enum Headroom { Ratio, None, Times(double k), Plus(double k), Fixed(double n), Cache }
+
+struct Metric { string id; string what; string unit; Headroom headroom; }
+
+Metric[] metrics() {
+    return [
+        Metric{ .id = "emitRatio", .what = "self-compile emit / C lexer pass", .unit = "x", .headroom = Headroom::Ratio },
+        Metric{ .id = "emitWall", .what = "self-compile emit, wall", .unit = "ms", .headroom = Headroom::None },
+        Metric{ .id = "emitCpu", .what = "self-compile emit, CPU", .unit = "ms", .headroom = Headroom::None },
+        Metric{ .id = "compilerRss", .what = "compiler peak memory, self-compile", .unit = "bytes", .headroom = Headroom::Times(1.25) },
+        Metric{ .id = "helloBinary", .what = "hello world, stripped release binary", .unit = "bytes", .headroom = Headroom::Times(1.15) },
+        Metric{ .id = "serverBinary", .what = "std/http server, stripped release binary", .unit = "bytes", .headroom = Headroom::Times(1.15) },
+        Metric{ .id = "runtimeC", .what = "C emitted for hello world (the runtime)", .unit = "bytes", .headroom = Headroom::Times(1.1) },
+        Metric{ .id = "helloRss", .what = "hello world idle, resident", .unit = "bytes", .headroom = Headroom::Times(1.5) },
+        Metric{ .id = "helloThreads", .what = "hello world idle, threads", .unit = "count", .headroom = Headroom::Plus(0) },
+        Metric{ .id = "serverRss", .what = "std/http server idle, resident", .unit = "bytes", .headroom = Headroom::Times(1.5) },
+        Metric{ .id = "serverThreads", .what = "std/http server idle, threads beyond CPUs", .unit = "count", .headroom = Headroom::Fixed(3) },
+        Metric{ .id = "cacheBytes", .what = "per-user cache on disk", .unit = "bytes", .headroom = Headroom::Cache },
+    ];
+}
+
+// --limit, else the platform's recorded limit, else 2
+double ratio_limit(string flag_value, double? recorded) {
+    if (flag_value.len > 0) { return flag_value.to_float().unwrap_or(NAN); }
+    return recorded ?? 2;
+}
+
+double? limit_for(Headroom h, double v, double ratio) {
+    match h {
+        Ratio => return ratio,
+        None => return null,
+        Times(k) => return ceil(v * k),
+        Plus(k) => return v + k,
+        Fixed(n) => return n,
+        Cache => return fmax(ceil(v * 1.5), 48 << 20),
+    }
+}
+
+string show(double? v, string unit) {
+    if (v == null) { return "-"; }
+    double x = v!;
+    if (unit == "bytes") { return x >= 1 << 20 ? "\(tofixed(x / 1048576, 1)) MB" : "\(tofixed(x / 1024, 0)) KB"; }
+    if (unit == "ms") { return "\(tofixed(x, 0)) ms"; }
+    if (unit == "x") { return "\(tofixed(x, 2))x"; }
+    return numtext(x);
+}
+
+string captured(string[] cmd) {
+    Result<process::Output, IoError> r = process::Command::new(cmd[0]).args(cmd.slice(1, cmd.len)).stderr_is(process::Stdio::Inherit).output();
+    if (r.is_err() || !r.unwrap().status.success()) { die("failed: \(cmd.join(" "))"); }
+    return r.unwrap().out;
+}
+
+struct Release { string bin; double size; }
+
+// a release build of bench/budget/<name>.mxy, and its stripped size
+Release release(string name) {
+    string bin = "\(out)/\(name)";
+    build(["./build/moxy", "build", "--release", "bench/budget/\(name).mxy", "-o", bin], bin);
+    fs::copy(bin, bin + ".stripped").unwrap();
+    captured(["strip", bin + ".stripped"]);
+    return Release{ .bin = bin, .size = (double)fs::metadata(bin + ".stripped").unwrap().size };
+}
+
+struct Emit { double ratio; double wall; double cpu; double rss; }
+
+// a shared machine can be slow for one batch; a second, longer one decides
+Emit emit(int runs, double limit) {
+    Bench self = selfcompile();
+    build(self.c.build, self.c.run[0]);
+    Timing moxy = measure(self.moxy.run, runs);
+    Timing c = measure(self.c.run, runs);
+    if (moxy.ms / c.ms > limit) {
+        moxy = measure(self.moxy.run, runs * 3);
+        c = measure(self.c.run, runs * 3);
+    }
+    return Emit{ .ratio = moxy.ms / c.ms, .wall = moxy.ms, .cpu = moxy.cpu, .rss = moxy.rss };
+}
+
+map[string, double] measure_all(int runs, double limit) {
+    fs::mkdir_all(out).unwrap();
+    Emit e = emit(runs, limit);
+    Release hello = release("hello");
+    Release server = release("server");
+    double runtime_c = (double)captured(["./build/moxy", "emit", "bench/budget/hello.mxy"]).len;
+    Probe h = idle([hello.bin], "\(out)/hello.log", 1000);
+    Probe s = idle([server.bin], "\(out)/server.log", 1000);
+    return {"emitRatio": e.ratio, "emitWall": e.wall, "emitCpu": e.cpu, "compilerRss": e.rss, "helloBinary": hello.size,
+        "serverBinary": server.size, "runtimeC": runtime_c, "helloRss": h.rss, "helloThreads": h.threads, "serverRss": s.rss,
+        "serverThreads": s.threads - cpus(), "cacheBytes": (double)du(cache_root())};
+}
+
+// the recorded limit of one metric, when there is one
+double? recorded(map[string, Json] mine, string id) {
+    if (!mine.has(id)) { return null; }
+    Json? l = mine[id].get("limit");
+    return l == null ? null : l!.as_num();
+}
+
+Json limit_json(double? l) { return l == null ? Json::Null : num(l!); }
+
+string[] argv = args.slice(1, args.len);
+to_root(args[0], 2);
+if (!fs::is_file("build/moxy")) {
+    fprintf(stderr, "build/moxy not found: run `make` first\n");
+    return 2;
+}
+bool updating = flag(argv, "--update");
+int runs = (int)value(argv, "--runs", "15").to_int().unwrap_or(0);
+string ours = platform();
+map[string, Json] budgets = {};
+if (fs::is_file(file)) { budgets = json_parse(fs::read_text(file).unwrap()).unwrap().as_obj()!; }
+map[string, Json] mine = budgets.get_or(ours, Json::Obj({})).as_obj() ?? {};
+
+double limit = ratio_limit(value(argv, "--limit", ""), recorded(mine, "emitRatio"));
+map[string, double] got = measure_all(runs, limit);
+int over = 0;
+print("| \(ours) (\(cpus()) CPUs) | now | limit | |");
+print("|---|---:|---:|---|");
+for m in metrics() {
+    double v = got[m.id];
+    double? l = updating || m.id == "emitRatio" ? limit_for(m.headroom, v, limit) : recorded(mine, m.id);
+    bool bad = l != null && v > l!;
+    if (bad) { over++; }
+    print("| \(m.what) | \(show(v, m.unit)) | \(show(l, m.unit)) | \(bad ? "OVER" : "") |");
+    if (updating) {
+        Json current = m.unit == "x" ? num(tofixed(v, 2).to_float().unwrap()) : num(whole(v));
+        mine[m.id] = Json::Obj({"current": current, "limit": limit_json(l)});
+    }
+}
+if (updating) {
+    budgets[ours] = Json::Obj(mine);
+    fs::write_text(file, json_pretty(Json::Obj(budgets)) + "\n").unwrap();
+    print("\nrecorded \(ours) in \(file)");
+    return 0;
+}
+if (!budgets.has(ours)) { print("\nno budget recorded for \(ours): only the emit ratio is checked"); }
+if (over > 0) { fprintf(stderr, "\n%d over budget (limits in %s)\n", over, (const char *)file); }
+return over > 0 ? 1 : 0;

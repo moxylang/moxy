@@ -50,8 +50,6 @@ jobs:
       - name: Formatting
         run: ./build/moxy fmt --check tests examples std tools bench src
 
-      - uses: oven-sh/setup-bun@v2
-
       - name: Install time
         if: runner.os == 'Linux'
         run: sudo apt-get install -y time
@@ -268,8 +266,6 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: oven-sh/setup-bun@v2
-
       - name: Install libFuzzer
         run: sudo apt-get install -y clang-18 libclang-rt-18-dev
 
@@ -295,8 +291,6 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: oven-sh/setup-bun@v2
-
       - name: Install time
         run: sudo apt-get install -y time
 
@@ -304,7 +298,7 @@ jobs:
         run: make -j4
 
       - name: Benchmarks (fail on a regression above 5%)
-        run: bun bench/run.ts --check
+        run: ./build/moxy bench/run.mxys --check
 
       - name: Upload results
         if: always()

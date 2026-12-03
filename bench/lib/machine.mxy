@@ -1,0 +1,69 @@
+// What the numbers ran on: hardware, OS, load and the exact toolchain versions.
+#include "std/process.mxy"
+#include "num.mxy"
+#include "host.mxy"
+#include <time.h>
+
+struct Machine {
+    string model;
+    string cpu;
+    string cores;
+    string ram;
+    string os;
+    string load;
+    string date;
+    map[string, string] tools;
+}
+
+// the first line a command prints (stdout, else stderr), or "not installed"
+string sh(string[] cmd) {
+    Result<process::Output, IoError> r = process::Command::new(cmd[0]).args(cmd.slice(1, cmd.len)).output();
+    if (r.is_err()) { return "not installed"; }
+    process::Output o = r.unwrap();
+    string text = o.out.len > 0 ? o.out : o.err;
+    return text.trim().split("\n")[0];
+}
+
+string sysctl(string k) { return sh(["sysctl", "-n", k]); }
+
+string gib(string bytes) { return "\(numtext(whole(bytes.to_float().unwrap_or(NAN) / 1073741824.0))) GB"; }
+
+// today in UTC, yyyy-mm-dd
+string today() {
+    time_t now = time(null);
+    struct tm t;
+#ifdef _WIN32
+    gmtime_s(&t, &now);
+#else
+    gmtime_r(&now, &t);
+#endif
+    char buf[16];
+    strftime(buf, sizeof(buf), "%Y-%m-%d", &t);
+    return string(buf);
+}
+
+// uptime from its last "up "
+string load() {
+    string s = sh(["uptime"]);
+    long at = -1;
+    for i in 0..s.len {
+        if (s.slice(i, s.len).starts_with("up ")) { at = i; }
+    }
+    return at < 0 ? s : s.slice(at, s.len);
+}
+
+Machine machine() {
+    string ld = load();
+    map[string, string] tools = {"moxy": sh(["./build/moxy", "--version"]), "cc": sh(["cc", "--version"]),
+        "rustc": sh(["rustc", "--version"]), "zig": "zig " + sh(["zig", "version"])};
+    if (mac()) {
+        return Machine{ .model = sysctl("hw.model"), .cpu = sysctl("machdep.cpu.brand_string"), .cores = sysctl("hw.ncpu"),
+            .ram = gib(sysctl("hw.memsize")), .os = "macOS \(sh(["sw_vers", "-productVersion"]))", .load = ld,
+            .date = today(), .tools = tools };
+    }
+    string cpu = sh(["sh", "-c", "grep -m1 'model name' /proc/cpuinfo | cut -d: -f2"]).trim();
+    string kb = sh(["sh", "-c", "awk '/MemTotal/ {print $2}' /proc/meminfo"]);
+    return Machine{ .model = sh(["cat", "/sys/devices/virtual/dmi/id/product_name"]), .cpu = cpu, .cores = sh(["nproc"]),
+        .ram = gib(numtext(kb.to_float().unwrap_or(NAN) * 1024)), .os = sh(["uname", "-sr"]), .load = ld,
+        .date = today(), .tools = tools };
+}

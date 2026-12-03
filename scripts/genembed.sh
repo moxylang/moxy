@@ -1,6 +1,12 @@
 #!/bin/sh
 # Embed VERSION, runtime/*.h (cycle.h apart), std/*.mxy and the error code entries of
 # docs/errors.md (for moxy explain) into src/embed/data.mxy
+#
+# This stays a shell script while the rest of the tooling is MoxyScript: it runs
+# on the bootstrap path, before any compiler of this tree exists, and its output
+# is compiled into the compiler. Running it with stage 0 would make every fresh
+# build (and the Windows build from winseed) depend on the seed's script support
+# and C compiler detection; sh and sed are already required.
 set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

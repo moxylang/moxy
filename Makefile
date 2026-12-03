@@ -159,7 +159,7 @@ $(FZ)/moxyfuzz: $(FZ)/fuzz.c
 fuzz: $(FZ)/moxyfuzz
 	sh tools/fuzz/run.sh parse $(FUZZTIME)
 	sh tools/fuzz/run.sh emit $(FUZZTIME)
-	bun tools/fuzz/oracle.ts --time $(FUZZTIME) --out $(FZ)/findings
+	./$(BIN) tools/fuzz/oracle.mxys --time $(FUZZTIME) --out $(FZ)/findings
 
 # moxy.exe for Windows, cross-built with MinGW from the same generated C as
 # build/moxy. goose builds unchanged with compat/win force-included.
@@ -189,20 +189,20 @@ $(WIN)/obj/%.o: $(GOOSE)/%.c compat/win/goose.h
 BENCHFLAGS ?=
 
 bench: all
-	bun bench/run.ts $(BENCHFLAGS)
+	./$(BIN) bench/run.mxys $(BENCHFLAGS)
 
 # resource budgets (bench/budget.json): compiler memory and self-compile time,
 # binary and runtime sizes, idle memory and threads, the cache on disk. Run
-# after `make test` for a meaningful cache size; `bun bench/budget.ts --update`
+# after `make test` for a meaningful cache size; `moxy bench/budget.mxys --update`
 # records new limits
 budget: all
-	bun bench/budget.ts
+	./$(BIN) bench/budget.mxys
 
 # soak runs of bench/soak/*.mxy: `make soak SOAKMIN=240` for four hours
 SOAKMIN ?= 2
 
 soak: all
-	bun bench/soak.ts --minutes $(SOAKMIN)
+	./$(BIN) bench/soak.mxys --minutes $(SOAKMIN)
 
 # the browser playground: the compiler's source -> C pipeline built to wasm32-wasi
 # with zig cc, plus the page around it (playground/dist)

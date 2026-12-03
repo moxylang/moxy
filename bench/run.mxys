@@ -1,0 +1,166 @@
+#!/usr/bin/env moxy
+// Moxy benchmark runner. From the repository root:
+//
+//   moxy bench/run.mxys               build, run, print a markdown table, write bench/results.json
+//   moxy bench/run.mxys --check       fail if a ratio to C regressed more than 5% against bench/baseline.json
+//   moxy bench/run.mxys --update      write the measured ratios to bench/baseline.json
+//   moxy bench/run.mxys --runs 11 --only nbody,wordcount
+//   moxy bench/run.mxys --langs moxy,c,rust,zig --runs 21 --page
+//                                     also run Rust and Zig; --page writes docs/benchmarks.md
+//   moxy bench/run.mxys --render      rewrite docs/benchmarks.md from the last bench/results.json
+//                                     (after editing bench/commentary.md)
+//
+// Needs ./build/moxy (run `make` first), cc, and /usr/bin/time; rustc and zig for --langs.
+#include "std/fs.mxy"
+#include "std/json.mxy"
+#include "lib/cli.mxy"
+#include "lib/measure.mxy"
+#include "lib/report.mxy"
+#include "lib/suite.mxy"
+#include "lib/machine.mxy"
+#include "lib/page.mxy"
+
+static string baseline_path = "bench/baseline.json";
+static double threshold = 0.05;
+
+// moxy and c always; rust and zig when --langs names them
+Row run_bench(Bench b, int n, string[] extras) {
+    Timing moxy = measure(b.moxy.run, n);
+    Timing c = measure(b.c.run, n);
+    if (b.compare && moxy.out != c.out) {
+        die("\(b.name): moxy and c print different results\nmoxy: \(moxy.out)\nc:    \(c.out)");
+    }
+    Row row = Row{ .name = b.name, .moxyMs = moxy.ms, .cMs = c.ms, .ratio = moxy.ms / c.ms, .moxyRss = moxy.rss, .cRss = c.rss, .extra = null };
+    Extras got = Extras{ .rust = null, .zig = null };
+    bool any = false;
+    for l in extras {
+        Side? side = side_of(b, l);
+        if (side == null) { continue; } // selfcompile has no Rust or Zig version
+        Timing t = measure(side.run, n);
+        if (b.compare && t.out != c.out) {
+            die("\(b.name): \(l) and c print different results\n\(l): \(t.out)\nc:    \(c.out)");
+        }
+        Extra e = Extra{ .ms = t.ms, .rss = t.rss };
+        if (l == "rust") { got.rust = e; } else { got.zig = e; }
+        any = true;
+    }
+    if (any) { row.extra = got; }
+    return row;
+}
+
+Row row_of(Json j) { return from_value<Row>(j).unwrap(); }
+
+// the results.json document
+Json results(int runs, Machine where, Row[] rows) {
+    Json[] rs = [];
+    for r in rows { rs.push(row_json(r)); }
+    return Json::Obj({"platform": Json::Str(platform()), "arch": Json::Str(arch()), "runs": Json::Int(runs),
+        "machine": json_of(where), "rows": Json::Arr(rs)});
+}
+
+void write_json(string path, Json j) { fs::write_text(path, json_pretty(j) + "\n").unwrap(); }
+
+int render() {
+    Json last = json_parse(fs::read_text("bench/results.json").unwrap()).unwrap();
+    Json? m = last.get("machine");
+    if (m == null || m.is_null()) { die("bench/results.json has no machine: run with --page first"); }
+    Machine where = from_value<Machine>(m!).unwrap();
+    Row[] rows = [];
+    for r in last.get("rows")!.as_arr()! { rows.push(row_of(r)); }
+    fs::write_text("docs/benchmarks.md", page(rows, (int)last.get("runs")!.as_int()!, where)).unwrap();
+    fprintf(stderr, "wrote docs/benchmarks.md\n");
+    return 0;
+}
+
+// merges the measured ratios into the baseline, keeping what else it holds
+void update(Json? baseline, Row[] rows) {
+    map[string, Json] merged = {"threshold": num(threshold), "ratios": Json::Obj({})};
+    if (baseline != null) { merged = baseline.as_obj()!; }
+    map[string, Json] ratios = merged.get_or("ratios", Json::Obj({})).as_obj() ?? {};
+    for r in rows { ratios[r.name] = num(tofixed(r.ratio, 3).to_float().unwrap()); }
+    merged["ratios"] = Json::Obj(ratios);
+    merged["threshold"] = num(threshold);
+    write_json(baseline_path, Json::Obj(merged));
+    fprintf(stderr, "wrote %s\n", (const char *)baseline_path);
+}
+
+string[] argv = args.slice(1, args.len);
+to_root(args[0], 2);
+if (flag(argv, "--render")) { return render(); }
+if (!fs::is_file("build/moxy")) {
+    fprintf(stderr, "build/moxy not found: run `make` first\n");
+    return 2;
+}
+int runs = (int)value(argv, "--runs", "9").to_int().unwrap_or(0);
+string[] only = words(value(argv, "--only", ""));
+string[] langs = words(value(argv, "--langs", "moxy,c"));
+string[] extras = ["rust", "zig"].filter((string l) => langs.contains(l));
+
+Bench[] picked = suite().filter((Bench b) => only.len == 0 || only.contains(b.name));
+for b in picked {
+    Side[] sides = [b.moxy, b.c];
+    for l in extras {
+        Side? s = side_of(b, l);
+        if (s != null) { sides.push(s!); }
+    }
+    for s in sides {
+        if (s.build.len > 0) { build(s.build, s.run[0]); }
+    }
+}
+
+Row[] rows = [];
+for b in picked {
+    fprintf(stderr, "running %s\n", (const char *)b.name);
+    rows.push(run_bench(b, runs, extras));
+}
+
+Json? base_json = null;
+Baseline? baseline = null;
+if (fs::is_file(baseline_path)) {
+    Json j = json_parse(fs::read_text(baseline_path).unwrap()).unwrap();
+    base_json = j;
+    baseline = from_value<Baseline>(j).unwrap();
+}
+
+// A noisy machine can push one benchmark over the line. Measure the offenders
+// again with more runs before calling it a regression.
+if (flag(argv, "--check") && baseline != null) {
+    for bad in regressions(rows, baseline!) {
+        fprintf(stderr, "re-running %s with %d runs\n", (const char *)bad.name, runs * 3);
+        for i in 0..rows.len {
+            if (rows[i].name != bad.name) { continue; }
+            for b in suite() {
+                if (b.name == bad.name) { rows[i] = run_bench(b, runs * 3, extras); }
+            }
+        }
+    }
+}
+
+print(table(rows));
+Machine where = machine();
+write_json("bench/results.json", results(runs, where, rows));
+
+if (flag(argv, "--page")) {
+    if (extras.len < 2) { die("--page needs --langs moxy,c,rust,zig"); }
+    fs::write_text("docs/benchmarks.md", page(rows, runs, where)).unwrap();
+    fprintf(stderr, "wrote docs/benchmarks.md\n");
+}
+
+if (flag(argv, "--update")) { update(base_json, rows); }
+
+if (flag(argv, "--check")) {
+    if (baseline == null) {
+        fprintf(stderr, "%s missing: run with --update first\n", (const char *)baseline_path);
+        return 2;
+    }
+    Baseline base = baseline!;
+    for r in drifts(rows, base) { fprintf(stderr, "informational, not failing: %s\n", (const char *)describe(r, base)); }
+    Row[] bad = regressions(rows, base);
+    if (bad.len > 0) {
+        fprintf(stderr, "\nregressions:\n");
+        for r in bad { fprintf(stderr, "  %s\n", (const char *)describe(r, base)); }
+        return 1;
+    }
+    fprintf(stderr, "\nno regression above %s%%\n", (const char *)numtext(threshold * 100));
+}
+return 0;

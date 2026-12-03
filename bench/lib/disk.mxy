@@ -1,0 +1,37 @@
+// Bytes on disk under a directory, and where Moxy keeps its per-user cache
+// (src/cli/cache/root.mxy).
+#include "std/fs.mxy"
+#include "std/process.mxy"
+#include <sys/stat.h>
+
+// blocks allocated to one file, in bytes (its size where there are no blocks)
+long long allocated(string path) {
+    struct stat st;
+#ifdef _WIN32
+    if (stat(path, &st) != 0) return 0;
+    return (long long)st.st_size;
+#else
+    if (lstat(path, &st) != 0) return 0;
+    return (long long)st.st_blocks * 512;
+#endif
+}
+
+long long du(string dir) {
+    Result<fs::DirEntry[], IoError> names = fs::read_dir(dir);
+    if (names.is_err()) { return 0; }
+    long long total = 0;
+    for e in names.unwrap() {
+        string p = path_join(dir, e.name);
+        total += e.kind == fs::FileKind::Dir ? du(p) : allocated(p);
+    }
+    return total;
+}
+
+// $MOXY_CACHE, else $XDG_CACHE_HOME/moxy, else ~/.cache/moxy
+string cache_root() {
+    string? set = process::env_get("MOXY_CACHE");
+    if (set != null && set.len > 0) { return set!; }
+    string? xdg = process::env_get("XDG_CACHE_HOME");
+    if (xdg != null && xdg.len > 0) { return path_join(xdg!, "moxy"); }
+    return path_join(path_join(process::env_get("HOME") ?? "", ".cache"), "moxy");
+}

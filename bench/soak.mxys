@@ -1,0 +1,256 @@
+#!/usr/bin/env moxy
+// Soak runs: the workloads in bench/soak/ for minutes or hours, sampled from
+// outside, failing when memory, descriptors, threads or task stacks keep
+// growing after warm-up. From the repository root:
+//
+//   moxy bench/soak.mxys                      every workload at once, 2 minutes
+//   moxy bench/soak.mxys --minutes 240        four hours
+//   moxy bench/soak.mxys --minutes 30 --only http,actors --every 10
+//   moxy bench/soak.mxys --judge run/http.csv judge samples taken elsewhere
+//
+// Writes build/soak/<name>.csv (seconds, rss, mem, fds, threads, stacks) for
+// graphs, and the workload's output to build/soak/<name>.log. Memory is judged
+// by `mem`: the footprint on macOS, where resident memory also counts pages
+// malloc has freed and marked reusable, which stay resident until the system
+// wants them; VmRSS on Linux (bench/lib/probe.mxy). A series is flat when the
+// rise of its least-squares line across the run, and the drift between its
+// first and last quarters, both stay within tolerance: 2 MB or 5% of the
+// median for memory, 2 for descriptors and threads, 16 or 10% for task
+// stacks, or twice the series' noise when that is larger. The first fifth of
+// the run (at least a minute) is warm-up and not judged. Short runs are smoke
+// tests; leaks show over an hour or more.
+#include "std/fs.mxy"
+#include "std/process.mxy"
+#include "std/time.mxy"
+#include "lib/cli.mxy"
+#include "lib/measure.mxy"
+#include "lib/num.mxy"
+#include "lib/probe.mxy"
+#include "lib/trend.mxy"
+
+struct Row { double t; double rss; double mem; double fds; double threads; double stacks; }
+
+// one workload while it runs: its samples, and how it ended
+ref struct Soak {
+    string name;
+    process::Child p;
+    double t0;
+    double due; // when the next sample is taken
+    Row[] rows;
+    bool done;
+    int code;
+}
+
+struct Judged {
+    long count;
+    Trend mem;
+    Trend? rss;
+    Trend fds;
+    Trend threads;
+    Trend? stacks;
+}
+
+// the upper median, as the samples have always been judged
+double upper_median(double[] xs) {
+    if (xs.len == 0) { return 0; }
+    double[] s = xs;
+    s.sort();
+    return s[s.len / 2];
+}
+
+string log_of(string name) { return "build/soak/\(name).log"; }
+
+// the last `stacks=n` the workload printed, or -1
+double last_stacks(string log) {
+    string text = fs::read_text(log).unwrap_or("");
+    long at = -1;
+    long from = 0;
+    while (true) {
+        long i = text.slice(from, text.len).find("stacks=");
+        if (i < 0) { break; }
+        at = from + i;
+        from = at + 7;
+    }
+    if (at < 0) { return -1; }
+    long end = at + 7;
+    if (end < text.len && text[end] == '-') { end++; }
+    while (end < text.len && text[end] >= '0' && text[end] <= '9') { end++; }
+    return text.slice(at + 7, end).to_float().unwrap_or(-1);
+}
+
+Soak start(string name, double seconds) {
+    string bin = "build/soak/\(name)";
+    process::Child p = process::Command::new(bin).arg(numtext(seconds)).stdin_is(process::Stdio::Null)
+        .stdout_is(process::Stdio::File(log_of(name))).stderr_is(process::Stdio::ToStdout).spawn().unwrap();
+    double now = monotonic_ms();
+    return Soak{ .name = name, .p = p, .t0 = now, .due = now, .rows = [], .done = false, .code = 0 };
+}
+
+// true once it has ended
+bool ended(Soak s) {
+    if (s.done) { return true; }
+    process::ExitStatus? st = s.p.try_wait().unwrap_or(null);
+    if (st == null) { return false; }
+    s.done = true;
+    s.code = st!.shell_code();
+    return true;
+}
+
+// samples every workload until all have ended; the workloads end themselves,
+// and are killed two minutes past their time as a backstop
+void sample(Soak[] runs, double every, double seconds) {
+    while (true) {
+        bool live = false;
+        for s in runs {
+            if (ended(s)) { continue; }
+            live = true;
+            double now = monotonic_ms();
+            if (now - s.t0 > (seconds + 120) * 1000) { s.p.kill(); }
+            if (now < s.due) { continue; }
+            Probe? got = probe(s.p.id());
+            if (got != null && !ended(s)) {
+                Probe g = got!;
+                s.rows.push(Row{ .t = (now - s.t0) / 1000, .rss = g.rss, .mem = g.mem, .fds = g.fds, .threads = g.threads,
+                    .stacks = last_stacks(log_of(s.name)) });
+            }
+            s.due = now + every * 1000;
+        }
+        if (!live) { return; }
+        sleep_ms(20);
+    }
+}
+
+Judged judge(Row[] rows) {
+    double skip = fmax(60, rows.len > 0 ? rows[rows.len - 1].t / 5 : 0);
+    Row[] kept = rows.filter((Row r) => r.t >= skip);
+    double[] ts = [];
+    double[] mem = [];
+    double[] rss = [];
+    double[] fds = [];
+    double[] threads = [];
+    double[] stacks = [];
+    bool apart = false;
+    bool counted = true;
+    for r in kept {
+        ts.push(r.t);
+        mem.push(r.mem);
+        rss.push(r.rss);
+        fds.push(r.fds);
+        threads.push(r.threads);
+        stacks.push(r.stacks);
+        if (r.rss != r.mem) { apart = true; }
+        if (!(r.stacks >= 0)) { counted = false; }
+    }
+    Judged j = Judged{ .count = kept.len, .rss = null, .stacks = null };
+    if (kept.len < 4) { return j; }
+    j.mem = trend(ts, mem, fmax(2 << 20, upper_median(mem) * 0.05));
+    if (apart) { j.rss = trend(ts, rss, fmax(2 << 20, upper_median(rss) * 0.05)); }
+    j.fds = trend(ts, fds, 2);
+    j.threads = trend(ts, threads, 2);
+    if (counted) { j.stacks = trend(ts, stacks, fmax(16, upper_median(stacks) * 0.1)); }
+    return j;
+}
+
+string megs(double b) { return "\(tofixed(b / 1048576, 1)) MB"; }
+string one(double n) { return tofixed(n, 1); }
+string none(double n) { return tofixed(n, 0); }
+
+string line(string what, Trend t, fn(double) -> string f) {
+    return "  \(what.pad_end(8, ' ')) \(f(t.start).pad_start(10, ' ')) -> \(f(t.end).pad_start(10, ' '))  min \(f(t.min)), max \(f(t.max)), " +
+        "slope \(f(t.perHour))/h, rise \(f(t.growth)), drift \(f(t.drift)), noise \(f(t.noise))  \(t.flat ? "flat" : "GROWING")";
+}
+
+// prints the verdict on one run's samples; false when something grew
+bool verdict(Row[] rows) {
+    Judged j = judge(rows);
+    if (j.count < 4) {
+        print("  too few samples after warm-up to judge");
+        return true;
+    }
+    print(line("mem", j.mem, megs));
+    // reported, not judged: on macOS it includes the allocator's reusable pages
+    Trend? rss = j.rss;
+    if (rss != null) {
+        string l = line("rss", rss!, megs);
+        print(l.slice(0, l.len - (rss!.flat ? 4 : 7)) + "(not judged)");
+    }
+    print(line("fds", j.fds, one));
+    print(line("threads", j.threads, one));
+    Trend? stacks = j.stacks;
+    if (stacks != null) { print(line("stacks", stacks!, none)); }
+    return j.mem.flat && j.fds.flat && j.threads.flat && (stacks == null || stacks!.flat);
+}
+
+// by the header's names; files without a mem column judge rss
+Row[] csv_rows(string path) {
+    string[] lines = fs::read_text(path).unwrap().trim().split("\n");
+    string[] names = lines[0].split(",");
+    Row[] rows = [];
+    for i in 1..lines.len {
+        string[] cells = lines[i].split(",");
+        fn(string) -> double at = (string k) => {
+            long c = names.index_of(k);
+            if (c < 0 || c >= cells.len) { return NAN; }
+            string v = cells[c].trim();
+            return v.len == 0 ? 0 : v.to_float().unwrap_or(NAN);
+        };
+        double rss = at("rss");
+        double mem = at("mem");
+        rows.push(Row{ .t = at("t"), .rss = rss, .mem = isnan(mem) ? rss : mem, .fds = at("fds"), .threads = at("threads"), .stacks = at("stacks") });
+    }
+    return rows;
+}
+
+string csv(Row[] rows) {
+    string[] out = ["t,rss,mem,fds,threads,stacks"];
+    for x in rows {
+        out.push("\(tofixed(x.t, 1)),\(numtext(x.rss)),\(numtext(x.mem)),\(numtext(x.fds)),\(numtext(x.threads)),\(numtext(x.stacks))");
+    }
+    return out.join("\n") + "\n";
+}
+
+// the workload's last lines: its summary, and anything that isn't a progress line
+string[] tail_of(string log) {
+    string[] kept = fs::read_text(log).unwrap_or("").trim().split("\n")
+        .filter((string l) => l.starts_with("soak done") || !l.starts_with("soak"));
+    return kept.slice(kept.len > 5 ? kept.len - 5 : 0, kept.len);
+}
+
+string base_name(string path) {
+    string name = path_file_name(path) ?? path;
+    return name.ends_with(".csv") ? name.slice(0, name.len - 4) : name;
+}
+
+string[] argv = args.slice(1, args.len);
+to_root(args[0], 2);
+double minutes = value(argv, "--minutes", "2").to_float().unwrap_or(NAN);
+double every = value(argv, "--every", "5").to_float().unwrap_or(NAN);
+string[] only = words(value(argv, "--only", "http,actors,chans"));
+int failed = 0;
+
+string[] judging = words(value(argv, "--judge", ""));
+if (judging.len > 0) {
+    for path in judging {
+        Row[] rows = csv_rows(path);
+        string span = rows.len > 0 ? tofixed(rows[rows.len - 1].t / 60, 0) : "NaN";
+        print("\n\(base_name(path)): \(rows.len) samples over \(span) min (\(path))");
+        if (!verdict(rows)) { failed++; }
+    }
+    return failed > 0 ? 1 : 0;
+}
+
+fs::mkdir_all("build/soak").unwrap();
+print("soak: \(only.join(", ")) for \(numtext(minutes)) min, sampled every \(numtext(every)) s");
+double seconds = ceil(minutes * 60);
+for name in only { build(["./build/moxy", "build", "--release", "bench/soak/\(name).mxy", "-o", "build/soak/\(name)"], "build/soak/\(name)"); }
+Soak[] runs = [];
+for name in only { runs.push(start(name, seconds)); }
+sample(runs, every, seconds);
+for r in runs {
+    fs::write_text("build/soak/\(r.name).csv", csv(r.rows)).unwrap();
+    print("\n\(r.name): exit \(r.code), \(r.rows.len) samples (build/soak/\(r.name).csv)");
+    for l in tail_of(log_of(r.name)) { print("  \(l)"); }
+    if (r.code != 0) { failed++; }
+    if (!verdict(r.rows)) { failed++; }
+}
+return failed > 0 ? 1 : 0;

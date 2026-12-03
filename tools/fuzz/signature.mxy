@@ -1,0 +1,128 @@
+// Reading the compiler's and the C compiler's error output: sanitizer
+// reports, the line a finding is named by, and its signature with positions
+// and names taken out, so one bug gives one signature.
+#include "tokens.mxy"
+
+bool digits_at(string s, long i) { return i < s.len && is_digit(s[i]); }
+
+long skip_digits(string s, long i) {
+    while (digits_at(s, i)) { i++; }
+    return i;
+}
+
+// `file:12:3: runtime error: ` at the start of a line (UBSan)
+bool runtime_error(string line) {
+    long sp = 0;
+    while (sp < line.len && !is_space(line[sp])) { sp++; }
+    if (sp < 2 || !line.slice(sp - 1, line.len).starts_with(": runtime error: ")) { return false; }
+    string p = line.slice(0, sp - 1);
+    long i = p.len;
+    long n = 0;
+    while (i > 0 && is_digit(p[i - 1])) { i--; n++; }
+    if (n == 0 || i == 0 || p[i - 1] != ':') { return false; }
+    i--;
+    n = 0;
+    while (i > 0 && is_digit(p[i - 1])) { i--; n++; }
+    return n > 0 && i > 1 && p[i - 1] == ':';
+}
+
+// `==123==ERROR: ` (ASan)
+bool asan_error(string line) {
+    if (!line.starts_with("==")) { return false; }
+    long i = skip_digits(line, 2);
+    return i > 2 && line.slice(i, line.len).starts_with("==ERROR: ");
+}
+
+// `SUMMARY: AddressSanitizer...`
+bool sanitizer_summary(string line) {
+    if (!line.starts_with("SUMMARY: ")) { return false; }
+    long i = 9;
+    while (i < line.len && is_word(line[i])) { i++; }
+    string w = line.slice(9, i);
+    return w.len > 9 && w.ends_with("Sanitizer");
+}
+
+bool sanitizer_report(string text, bool summary) {
+    for line in text.split("\n") {
+        if (asan_error(line) || runtime_error(line) || (summary && sanitizer_summary(line))) { return true; }
+    }
+    return false;
+}
+
+// drops `name:12` and `name:12:3` (any run of characters without spaces or colons before them)
+string drop_positions(string s) {
+    string out = "";
+    long i = 0;
+    while (i < s.len) {
+        long j = i;
+        while (j < s.len && s[j] != ':' && !is_space(s[j])) { j++; }
+        if (j < s.len && s[j] == ':' && digits_at(s, j + 1)) {
+            j = skip_digits(s, j + 1);
+            if (j < s.len && s[j] == ':' && digits_at(s, j + 1)) { j = skip_digits(s, j + 1); }
+            i = j;
+            continue;
+        }
+        out += string(s[i]);
+        i++;
+    }
+    return out;
+}
+
+// each 'quoted' run replaced by `with`
+string blank_quotes(string s, string with) {
+    string out = "";
+    long i = 0;
+    while (i < s.len) {
+        if (s[i] == '\'') {
+            long close = s.slice(i + 1, s.len).find("'");
+            if (close >= 0) {
+                out += with;
+                i = i + 1 + close + 1;
+                continue;
+            }
+        }
+        out += string(s[i]);
+        i++;
+    }
+    return out;
+}
+
+bool is_hex(char c) { return is_digit(c) || (c >= 'a' && c <= 'f'); }
+
+// addresses (0x...) out, other digit runs as N
+string blank_numbers(string s) {
+    string out = "";
+    long i = 0;
+    while (i < s.len) {
+        if (s.slice(i, s.len).starts_with("0x") && i + 2 < s.len && is_hex(s[i + 2])) {
+            i += 2;
+            while (i < s.len && is_hex(s[i])) { i++; }
+            continue;
+        }
+        if (is_digit(s[i])) {
+            i = skip_digits(s, i);
+            out += "N";
+            continue;
+        }
+        out += string(s[i]);
+        i++;
+    }
+    return out;
+}
+
+bool names_failure(string line) {
+    return line.contains("error") || line.contains("panic") || line.contains("Sanitizer") || line.contains("runtime error") || line.contains("internal");
+}
+
+string signature(string text) {
+    string[] lines = text.split("\n");
+    string first = lines.len > 0 ? lines[0] : "";
+    for l in lines {
+        if (names_failure(l)) {
+            first = l;
+            break;
+        }
+    }
+    string s = blank_numbers(blank_quotes(drop_positions(first), "''")).trim();
+    return s.len > 160 ? s.slice(0, 160) : s;
+}

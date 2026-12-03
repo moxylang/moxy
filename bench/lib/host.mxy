@@ -1,0 +1,45 @@
+// what the bench scripts run on, named as Node names it (process.platform, process.arch)
+#include "std/fs.mxy"
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+string platform() {
+#if defined(__APPLE__)
+    return "darwin";
+#elif defined(_WIN32)
+    return "win32";
+#elif defined(__linux__)
+    return "linux";
+#else
+    return "unknown";
+#endif
+}
+
+string arch() {
+#if defined(__aarch64__) || defined(__arm64__)
+    return "arm64";
+#elif defined(__x86_64__) || defined(_M_X64)
+    return "x64";
+#else
+    return "unknown";
+#endif
+}
+
+bool mac() { return platform() == "darwin"; }
+
+// CPUs online
+int cpus() { return (int)sysconf(_SC_NPROCESSORS_ONLN); }
+
+// prints the message and ends the script with 1, as an uncaught error did
+void die(string msg) {
+    fprintf(stderr, "%s\n", (const char *)msg);
+    exit(1);
+}
+
+// moves to the directory `up` levels above the script, the repository root
+void to_root(string script, int up) {
+    string dir = fs::absolute(script).unwrap();
+    for _ in 0..up { dir = path_parent(dir) ?? dir; }
+    fs::set_current_dir(dir).unwrap();
+}

@@ -28,7 +28,7 @@ make budget                                                # after make test: si
 
 On Linux, where LeakSanitizer runs, give the sanitized run what CI gives it: `ASAN_OPTIONS=detect_leaks=0 LSAN_OPTIONS=suppressions=$PWD/scripts/matrix/lsan.supp UBSAN_OPTIONS=suppressions=$PWD/scripts/matrix/ubsan.supp`. The compiler itself isn't leak checked; the programs under test are, and a few of them leak or read null on purpose.
 
-A change that makes a budget in `bench/budget.json` worse on purpose updates it (`bun bench/budget.ts --update`) in the same commit and says why. If you touched the runtime's tasks, fibers, channels, actors or std/net, also run the soak workloads for a while: `make soak SOAKMIN=30` (bun again) should end with every series flat. How the soak judges, and how to run one for hours, is in [Architecture](docs/book/architecture.md#soak-tests).
+A change that makes a budget in `bench/budget.json` worse on purpose updates it (`moxy bench/budget.mxys --update`) in the same commit and says why. If you touched the runtime's tasks, fibers, channels, actors or std/net, also run the soak workloads for a while: `make soak SOAKMIN=30` should end with every series flat. How the soak judges, and how to run one for hours, is in [Architecture](docs/book/architecture.md#soak-tests).
 
 If you touched the lexer, parser, checker or code generation, a few minutes of fuzzing is worth it (`make fuzz`; it needs bun and a clang with libFuzzer). [Fuzzing](docs/book/architecture.md#fuzzing) covers longer runs and turning a finding into a test.
 

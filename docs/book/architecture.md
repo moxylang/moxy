@@ -230,7 +230,7 @@ Rules for new caches: an entry is a directory whose modification time is its las
 
 ## Resource budgets
 
-`make budget` (`bench/budget.ts`) measures what building and running Moxy programs costs and fails when a limit in `bench/budget.json` is exceeded. CI runs it on Linux and macOS after the tests. Limits are per platform and were set from measured values with headroom; `bun bench/budget.ts --update` records this machine's values as its platform's limits, which a change that legitimately costs more should do in the same commit, saying why.
+`make budget` (`moxy bench/budget.mxys`) measures what building and running Moxy programs costs and fails when a limit in `bench/budget.json` is exceeded. CI runs it on Linux and macOS after the tests. Limits are per platform and were set from measured values with headroom; `moxy bench/budget.mxys --update` records this machine's values as its platform's limits, which a change that legitimately costs more should do in the same commit, saying why.
 
 Recorded 2026-12-01 (macOS: Apple M1 Max, Apple clang; Linux: arm64 Debian 13 under a VM, gcc 14, 4 CPUs):
 
@@ -251,7 +251,7 @@ Times depend on the machine, so of them only the self-compile ratio is checked: 
 
 ## Soak tests
 
-`bench/soak/` holds long-running workloads, and `bench/soak.ts` runs them while sampling the process from outside: memory, open descriptors, threads (the kernel's resource usage, `ps` and `lsof` on macOS; `/proc` on Linux), plus the task stacks the runtime has mapped, which each workload prints. The memory judged is the footprint on macOS and resident memory (VmRSS) on Linux. Resident memory on macOS also counts the pages malloc has freed and marked reusable: they stay resident until the system needs memory and then go without a page-out, so a program that churns through allocations shows resident memory climbing slowly toward the size of its malloc regions while it holds nothing more. The footprint leaves those pages out; it is what Activity Monitor shows and what the system's memory limits apply to. Resident memory is still recorded and printed, not judged. After a warm-up (the first fifth, at least a minute) a series is flat when the rise of its least-squares line across the run, and the change between its first and last quarters, are both within 2 MB or 5% (memory), 2 (descriptors, threads), or 16 or 10% (stacks), or twice the series' own noise when that is larger.
+`bench/soak/` holds long-running workloads, and `bench/soak.mxys` runs them while sampling the process from outside: memory, open descriptors, threads (the kernel's `proc_pid_rusage` and `proc_pidinfo` on macOS, called directly; `/proc` on Linux), plus the task stacks the runtime has mapped, which each workload prints. The memory judged is the footprint on macOS and resident memory (VmRSS) on Linux. Resident memory on macOS also counts the pages malloc has freed and marked reusable: they stay resident until the system needs memory and then go without a page-out, so a program that churns through allocations shows resident memory climbing slowly toward the size of its malloc regions while it holds nothing more. The footprint leaves those pages out; it is what Activity Monitor shows and what the system's memory limits apply to. Resident memory is still recorded and printed, not judged. After a warm-up (the first fifth, at least a minute) a series is flat when the rise of its least-squares line across the run, and the change between its first and last quarters, are both within 2 MB or 5% (memory), 2 (descriptors, threads), or 16 or 10% (stacks), or twice the series' own noise when that is larger.
 
 | Workload | What it does each round |
 |---|---|
@@ -262,10 +262,10 @@ Times depend on the machine, so of them only the self-compile ratio is checked: 
 ```sh
 make soak                                   # every workload at once for 2 minutes: a smoke test
 make soak SOAKMIN=240                       # four hours
-bun bench/soak.ts --minutes 60 --only http --every 30
+moxy bench/soak.mxys --minutes 60 --only http --every 30
 ```
 
-Each run writes `build/soak/<name>.csv` (seconds, rss, mem, fds, threads, stacks) and prints start, end, slope and verdict per series. On a Linux machine without bun, `sh bench/soak/sample.sh build/soak/http 14400 build/soak/http.csv` samples from `/proc` after `moxy build --release bench/soak/http.mxy -o build/soak/http`; judge the file anywhere with `bun bench/soak.ts --judge build/soak/http.csv`. For a multi-hour run, use a machine that is otherwise idle, start it under `nohup` (or `tmux`), and keep the CSVs: a slow leak is a straight line in them. The workloads bind to 127.0.0.1 on a port the system picks and stop on their own when the time is up.
+Each run writes `build/soak/<name>.csv` (seconds, rss, mem, fds, threads, stacks) and the workload's output to `build/soak/<name>.log`, and prints start, end, slope and verdict per series. The soak needs nothing but `moxy`; judge a CSV taken elsewhere with `moxy bench/soak.mxys --judge build/soak/http.csv`. For a multi-hour run, use a machine that is otherwise idle, start it under `nohup` (or `tmux`), and keep the CSVs: a slow leak is a straight line in them. The workloads bind to 127.0.0.1 on a port the system picks and stop on their own when the time is up.
 
 Runs so far (2026-12-01 to 03), 35 minutes unless noted on macOS (Apple M1 Max, the machine shared with other builds) and 33 on Linux (arm64 VM, 4 CPUs, loaded), judged after warm-up. Memory is MB, start → end of the judged part; resident before the soak judged the footprint on macOS:
 
@@ -329,9 +329,9 @@ CI runs the suite on Linux and macOS, plus an ASan/UBSan build of the compiler r
 `tools/fuzz` holds two fuzzers. `make fuzz` runs both briefly (`FUZZTIME` seconds each, 60 by default), and CI runs it on every push.
 
 - **libFuzzer, in process.** `tools/fuzz/main.mxy` is the compiler's pipeline with `LLVMFuzzerTestOneInput` in place of `main`, built to `build/fuzz/moxyfuzz` with `-fsanitize=fuzzer,address,undefined` (`FUZZCC`, by default Homebrew's LLVM clang when present, since Apple's clang has no libFuzzer). Each input is a source file; errors jump back through `diag_set_recover` as they do in `moxy test`, so only crashes, sanitizer reports, hangs and runaway memory are findings. `MOXY_FUZZ_STAGE` stops after `lex`, `parse` or `check`, or goes through `emit` (the default). `tools/fuzz/run.sh <stage> <seconds> <jobs>` runs it with `-fork`, because the compiler never frees a program's AST and memory grows with each input; the corpus is kept in `build/fuzz/corpus/<stage>` and merged down when it passes 64 MB, and findings land in `build/fuzz/crashes/`. Run one again with `build/fuzz/moxyfuzz <file>`.
-- **Structural mutations, out of process.** `bun tools/fuzz/oracle.ts` mutates the programs in `tests/`, `examples/` and `std/` a few edits at a time (whole declarations and balanced blocks spliced between files, token ranges dropped or repeated, names, literals and operators swapped, groups nested deeply), so most cases still parse and reach the checker and code generator. A case is a finding when `moxy emit` exits with anything but 0 or 1, prints a sanitizer report or runs past `--timeout`, or when it accepts the program and the C it prints fails `cc -std=c11 -fsyntax-only`. That last check is the invalid C oracle. An error at a line of the program can be C that the program wrote, which the C compiler is there to report (unknown names are C; see [Working with C](reference.md#working-with-c)), so those are listed as `line` findings for a person to judge; an error anywhere else is in C the compiler made up. Findings go to `build/fuzz/findings/`, one per signature. Crashes and hangs fail the run; invalid C fails it only with `--strict`.
+- **Structural mutations, out of process.** `moxy tools/fuzz/oracle.mxys` mutates the programs in `tests/`, `examples/` and `std/` a few edits at a time (whole declarations and balanced blocks spliced between files, token ranges dropped or repeated, names, literals and operators swapped, groups nested deeply), so most cases still parse and reach the checker and code generator. A case is a finding when `moxy emit` exits with anything but 0 or 1, prints a sanitizer report or runs past `--timeout`, or when it accepts the program and the C it prints fails `cc -std=c11 -fsyntax-only`. That last check is the invalid C oracle. An error at a line of the program can be C that the program wrote, which the C compiler is there to report (unknown names are C; see [Working with C](reference.md#working-with-c)), so those are listed as `line` findings for a person to judge; an error anywhere else is in C the compiler made up. Findings go to `build/fuzz/findings/`, one per signature. Crashes and hangs fail the run; invalid C fails it only with `--strict`.
 
-`bun tools/fuzz/reduce.ts finding.mxy -I dir` shrinks a finding to a small program that fails the same way; it becomes a test in `tests/fuzz/` (a compile error gets an `.err` file), next to the fix.
+`moxy tools/fuzz/reduce.mxys finding.mxy -I dir` shrinks a finding to a small program that fails the same way; it becomes a test in `tests/fuzz/` (a compile error gets an `.err` file), next to the fix.
 
 Long runs, with the corpus carried over between them:
 
@@ -339,7 +339,7 @@ Long runs, with the corpus carried over between them:
 make build/fuzz/moxyfuzz
 FUZZ_KEEPGOING=1 sh tools/fuzz/run.sh emit 3600 4     # an hour, four workers, past the first finding
 FUZZ_KEEPGOING=1 sh tools/fuzz/run.sh parse 1800 2
-make sanitize && bun tools/fuzz/oracle.ts --time 3600 --jobs 6 --moxy build/asan/moxy
+make sanitize && moxy tools/fuzz/oracle.mxys --time 3600 --jobs 6 --moxy build/asan/moxy
 ```
 
 `run.sh` limits each input to 10 s and a single allocation to 2 GB, each worker to 4 GB (the compiler keeps every input's tree, so an `oom-` finding that runs alone in little memory is that growth, not the input), and output files to 2 GB. The oracle limits each `moxy emit` to `--timeout` seconds and, where the kernel supports it (not macOS), 4 GB of address space.

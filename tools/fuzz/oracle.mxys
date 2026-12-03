@@ -1,0 +1,177 @@
+#!/usr/bin/env moxy
+// Mutation fuzzing of the whole compiler as a process, with an invalid C oracle.
+// From the repository root:
+//
+//   moxy tools/fuzz/oracle.mxys                      60 s with build/moxy
+//   moxy tools/fuzz/oracle.mxys --time 1800 --jobs 6 --moxy build/asan/moxy
+//   moxy tools/fuzz/oracle.mxys --replay dir         check the .mxy files in dir instead
+//   moxy tools/fuzz/oracle.mxys --strict             invalid C fails the run too
+//
+// Each case is a seed from tests/, examples/ and std/ changed by a few structural
+// mutations (mutate.mxy). libFuzzer (main.mxy) mutates bytes and finds lexer and
+// parser crashes; these mutations keep most of a program intact, so cases reach
+// the checker and code generator.
+//
+// A case is a finding when `moxy emit` crashes (any exit but 0 or 1, or a sanitizer
+// report), runs past --timeout, or accepts the program and prints C that the C
+// compiler rejects. Findings are written to --out, one per signature. Crashes and
+// hangs fail the run; invalid C is listed, and fails it only with --strict.
+//
+// --jobs cases run at once, as async calls on one thread: each waits for its
+// processes by sleeping, so the others go on meanwhile.
+#include "std/fs.mxy"
+#include "std/process.mxy"
+#include "std/time.mxy"
+#include "../../bench/lib/cli.mxy"
+#include "../../bench/lib/host.mxy"
+#include "bounded.mxy"
+#include "mutate.mxy"
+#include "signature.mxy"
+#include <math.h>
+
+// ulimit -v bounds memory where the kernel supports it (not macOS); the timeout bounds the rest
+static string limits = "ulimit -v 4000000 2>/dev/null; ulimit -f 2000000";
+
+ref struct Fuzz {
+    string moxy;
+    string cc;
+    double limit;
+    string out;
+    string work;
+    map[string, bool] seen;
+    map[string, long] counts;
+    long next; // the next case's number
+}
+
+void count(Fuzz f, string kind) { f.counts[kind] = f.counts[kind] + 1; }
+
+void record(Fuzz f, string kind, string sig, string src, string detail, string dir) {
+    count(f, kind);
+    string key = "\(kind):\(sig)";
+    if (f.seen.has(key)) { return; }
+    f.seen[key] = true;
+    string name = "\(kind)\(f.seen.len)";
+    string base = path_join(f.out, name);
+    fs::write_text(base + ".mxy", src).unwrap();
+    fs::write_text(base + ".txt", "\(sig)\n-I\(dir)\n\n\(detail.len > 20000 ? detail.slice(0, 20000) : detail)").unwrap();
+    print("\(kind): \(sig) -> \(base).mxy");
+}
+
+string first_error(string text) {
+    for l in text.split("\n") {
+        if (l.contains(" error: ")) { return l; }
+    }
+    return "";
+}
+
+async void check(Fuzz f, string src, string dir, long id) {
+    string base = path_join(f.work, "case\(id)");
+    string file = base + ".mxy";
+    fs::write_text(file, src).unwrap();
+    Ran r = await bounded([f.moxy, "emit", "-I\(dir)", file], null, base, f.limit, limits);
+    count(f, "cases");
+    if (r.hung) {
+        record(f, "hang", "timeout", src, r.err, dir);
+        return;
+    }
+    if ((r.code != 0 && r.code != 1) || sanitizer_report(r.err, true)) {
+        string sig = signature(r.err);
+        record(f, "crash", sig.len > 0 ? sig : "exit \(r.code)", src, r.err, dir);
+        return;
+    }
+    if (r.code == 1) {
+        count(f, "rejected");
+        return;
+    }
+    count(f, "accepted");
+    Ran c = await bounded([f.cc, "-std=c11", "-fsyntax-only", "-w", "-I\(dir)", "-x", "c", "-"], r.out, base, f.limit, limits);
+    if (c.hung) {
+        record(f, "hang", "cc timeout", src, "", dir);
+        return;
+    }
+    if (c.code == 0) { return; }
+    // an error at a line of the program may be C the program wrote (which the C compiler
+    // is there to check); one anywhere else is in C the compiler made up
+    string where = first_error(c.err).starts_with(file) ? "line" : "generated";
+    record(f, "invalidc", "\(where) \(signature(c.err))", src, c.err, dir);
+}
+
+bool is_seed(fs::DirEntry e) {
+    if (e.kind == fs::FileKind::Dir || !e.name.ends_with(".mxy")) { return false; }
+    Result<fs::Metadata, IoError> m = fs::metadata(e.path);
+    return m.is_ok() && m.unwrap().size < 64 * 1024;
+}
+
+// the .mxy files under a directory, smaller than 64 KB
+string[] walk(string dir) {
+    string[] found = [];
+    for e in fs::read_dir(dir).unwrap() {
+        if (fs::is_dir(e.path)) {
+            for p in walk(e.path) { found.push(p); }
+        } else if (is_seed(e)) {
+            found.push(e.path);
+        }
+    }
+    return found;
+}
+
+// one of --jobs: mutated seeds until the time is up
+async void worker(Fuzz f, Pool p, double end) {
+    while (monotonic_ms() < end) {
+        Seed s = pick_seed(p);
+        long id = f.next;
+        f.next = id + 1;
+        await check(f, mutate(p, s), path_parent(s.path) ?? ".", id);
+    }
+}
+
+string shown(string root, string out) {
+    if (out.starts_with(root + "/")) { return out.slice(root.len + 1, out.len); }
+    return out;
+}
+
+string[] argv = args.slice(1, args.len);
+to_root(args[0], 3);
+string root = fs::current_dir().unwrap();
+double seconds = value(argv, "--time", "60").to_float().unwrap_or(NAN);
+long jobs = value(argv, "--jobs", "4").to_int().unwrap_or(0);
+string replay = value(argv, "--replay", "");
+bool strict = flag(argv, "--strict");
+long long seed = value(argv, "--seed", "\(now_ms() % 2147483647)").to_int().unwrap_or(0);
+
+Fuzz f = Fuzz{
+    .moxy = value(argv, "--moxy", "build/moxy"),
+    .cc = value(argv, "--cc", process::env_get("CC") ?? "cc"),
+    .limit = value(argv, "--timeout", "10").to_float().unwrap_or(NAN),
+    .out = value(argv, "--out", "build/fuzz/findings"),
+    .work = path_join(fs::temp_dir(), "moxyfuzz\(process::id())"),
+    .seen = {},
+    .counts = {"cases": 0, "accepted": 0, "rejected": 0, "crash": 0, "hang": 0, "invalidc": 0},
+    .next = 0,
+};
+Seed[] seeds = [];
+for d in ["tests", "examples", "std"] {
+    for path in walk(d) { seeds.push(Seed{ .path = path, .toks = lex(fs::read_text(path).unwrap()) }); }
+}
+Pool pool = pool_of(seeds, seed);
+fs::mkdir_all(f.work).unwrap();
+fs::mkdir_all(f.out).unwrap();
+
+if (replay.len > 0) {
+    string[] files = walk(replay);
+    for i in 0..files.len { await check(f, fs::read_text(files[i]).unwrap(), path_parent(files[i]) ?? ".", i); }
+} else {
+    double end = monotonic_ms() + seconds * 1000;
+    Future<void>[] running = [];
+    for _ in 0..jobs { running.push(worker(f, pool, end)); }
+    await all(running);
+}
+fs::remove_all(f.work);
+string[] parts = [];
+for k, v in f.counts { parts.push("\(k) \(v)"); }
+print(parts.join(", "));
+// invalid C fails the run only with --strict: unknown names are C, so a mutated
+// program can be C the C compiler is right to reject, and each needs a person to judge
+long bad = f.counts["crash"] + f.counts["hang"] + (strict ? f.counts["invalidc"] : 0);
+if (bad > 0) { print("findings in \(shown(root, f.out))"); }
+return bad > 0 ? 1 : 0;

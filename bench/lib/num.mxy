@@ -1,0 +1,33 @@
+// numbers written the way the JSON files and tables have always had them:
+// JavaScript's toFixed, Math.round and String(n), and JSON numbers that drop
+// the ".0" from whole values
+#include "std/fmt.mxy"
+#include "std/json.mxy"
+#include <math.h>
+
+// x with `prec` decimals, an exact half rounded away from zero (printf rounds it to even)
+string tofixed(double x, int prec) {
+    x = x + 0.0; // -0 prints as 0
+    string wide = fmt_fixed(x, prec + 30);
+    string tail = wide.slice(wide.len - 30, wide.len);
+    if (tail == "5" + "0".repeat(29)) { return fmt_fixed(nextafter(x, x < 0 ? -INFINITY : INFINITY), prec); }
+    return fmt_fixed(x, prec);
+}
+
+// Math.round: halves go up
+double whole(double x) { return floor(x + 0.5); }
+
+bool integral(double x) { return isfinite(x) && x == floor(x) && fabs(x) < 1e21; }
+
+// String(n): no ".0" on whole numbers
+string numtext(double x) {
+    if (integral(x)) { return fmt_fixed(x, 0); }
+    return string(x);
+}
+
+// a JSON number; NaN is null, as JSON.stringify writes it
+Json num(double x) {
+    if (isnan(x) || isinf(x)) { return Json::Null; }
+    if (integral(x) && fabs(x) < 9e15) { return Json::Int((long long)x); }
+    return Json::Num(x);
+}

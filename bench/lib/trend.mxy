@@ -1,0 +1,58 @@
+// Is a series flat? The growth its least-squares line shows across the
+// window, and the change between its first and last quarters' means, both
+// within a tolerance, widened to the series' own noise (the spread of the
+// samples around the line) so a busy series isn't failed for wobbling.
+#include <math.h>
+
+struct Trend {
+    double start;
+    double end;
+    double min;
+    double max;
+    double perHour; // the fitted slope, in units per hour
+    double growth; // the fitted line's rise across the window
+    double drift; // last quarter's mean minus the first quarter's
+    double noise; // standard deviation around the line
+    bool flat;
+}
+
+double mean(double[] xs) {
+    double total = 0;
+    for x in xs { total += x; }
+    return total / (double)(xs.len > 1 ? xs.len : 1);
+}
+
+double slope(double[] ts, double[] ys) {
+    double mt = mean(ts);
+    double my = mean(ys);
+    double num = 0;
+    double den = 0;
+    for i in 0..ts.len {
+        num += (ts[i] - mt) * (ys[i] - my);
+        den += (ts[i] - mt) * (ts[i] - mt);
+    }
+    return den != 0 ? num / den : 0;
+}
+
+// ts in seconds; tolerance in the series' units
+Trend trend(double[] ts, double[] ys, double tolerance) {
+    double k = slope(ts, ys);
+    double mt = mean(ts);
+    double my = mean(ys);
+    double[] off = [];
+    double lo = INFINITY;
+    double hi = -INFINITY;
+    for i in 0..ys.len {
+        double d = ys[i] - (my + k * (ts[i] - mt));
+        off.push(d * d);
+        lo = fmin(lo, ys[i]);
+        hi = fmax(hi, ys[i]);
+    }
+    double noise = sqrt(mean(off));
+    double growth = k * (ts[ts.len - 1] - ts[0]);
+    long q = ys.len / 4 > 1 ? ys.len / 4 : 1;
+    double drift = mean(ys.slice(ys.len - q, ys.len)) - mean(ys.slice(0, q));
+    double allowed = fmax(tolerance, 2 * noise);
+    return Trend{ .start = ys[0], .end = ys[ys.len - 1], .min = lo, .max = hi, .perHour = k * 3600, .growth = growth,
+        .drift = drift, .noise = noise, .flat = growth <= allowed && drift <= allowed };
+}

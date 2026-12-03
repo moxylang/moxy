@@ -1,0 +1,94 @@
+// Run a command under /usr/bin/time and report wall and CPU milliseconds and peak RSS.
+#include "std/fs.mxy"
+#include "std/process.mxy"
+#include "std/time.mxy"
+#include "host.mxy"
+
+struct Sample { double ms; double cpu; double rss; string out; int code; }
+
+struct Timing { double ms; double cpu; double rss; string out; }
+
+double median(double[] xs) {
+    double[] s = xs;
+    s.sort();
+    long m = s.len / 2;
+    return s.len % 2 == 1 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+// the word before `label` on the line that has it, as a number (0 when absent)
+double before(string text, string label) {
+    for line in text.lines() {
+        long at = line.find(label);
+        if (at < 0) { continue; }
+        string[] ws = line.slice(0, at).trim().split(" ");
+        return ws[ws.len - 1].to_float().unwrap_or(0);
+    }
+    return 0;
+}
+
+// the number after `label` on the line that has it (0 when absent)
+double after(string text, string label) {
+    for line in text.lines() {
+        long at = line.find(label);
+        if (at < 0) { continue; }
+        return line.slice(at + label.len, line.len).trim().to_float().unwrap_or(0);
+    }
+    return 0;
+}
+
+// bytes
+double parse_rss(string err) {
+    if (mac()) { return before(err, "maximum resident set size"); }
+    return after(err, "Maximum resident set size (kbytes):") * 1024;
+}
+
+// user plus system milliseconds
+double parse_cpu(string err) {
+    if (mac()) {
+        // "        0.10 real         0.08 user         0.01 sys"
+        for line in err.lines() {
+            if (!line.contains(" user ") || !line.ends_with(" sys")) { continue; }
+            return (before(line, " user") + before(line, " sys")) * 1000;
+        }
+        return 0;
+    }
+    return (after(err, "User time (seconds):") + after(err, "System time (seconds):")) * 1000;
+}
+
+string spaced(string[] cmd) { return cmd.join(" "); }
+
+Sample once(string[] cmd) {
+    string[] rest = [mac() ? "-l" : "-v"];
+    for w in cmd { rest.push(w); }
+    double t0 = monotonic_ms();
+    Result<process::Output, IoError> r = process::Command::new("/usr/bin/time").args(rest).output();
+    double ms = monotonic_ms() - t0;
+    if (r.is_err()) { die("\(spaced(cmd)): \(r.error())"); }
+    process::Output o = r.unwrap();
+    return Sample{ .ms = ms, .cpu = parse_cpu(o.err), .rss = parse_rss(o.err), .out = o.out, .code = o.status.shell_code() };
+}
+
+// One unmeasured warm-up run, then `runs` measured ones. Median of each.
+Timing measure(string[] cmd, int runs) {
+    Sample warm = once(cmd);
+    if (warm.code != 0) { die("\(spaced(cmd)) exited \(warm.code)"); }
+    double[] times = [];
+    double[] rss = [];
+    double[] cpu = [];
+    for _ in 0..runs {
+        Sample s = once(cmd);
+        if (s.code != 0) { die("\(spaced(cmd)) exited \(s.code)"); }
+        times.push(s.ms);
+        rss.push(s.rss);
+        cpu.push(s.cpu);
+    }
+    return Timing{ .ms = median(times), .cpu = median(cpu), .rss = median(rss), .out = warm.out };
+}
+
+// runs a build command with the output's directory made first
+void build(string[] cmd, string out) {
+    if (out.len > 0) { fs::mkdir_all(path_parent(out) ?? ".").unwrap(); }
+    string[] rest = cmd.slice(1, cmd.len);
+    Result<process::ExitStatus, IoError> r = process::Command::new(cmd[0]).args(rest).status();
+    if (r.is_err() || !r.unwrap().success()) { die("build failed: \(spaced(cmd))"); }
+}

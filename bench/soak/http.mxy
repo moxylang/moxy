@@ -8,7 +8,7 @@
 //     moxy build --release bench/soak/http.mxy -o build/soak/http
 //     build/soak/http 1800          (seconds; 0 runs until killed)
 //
-// Prints a line every few seconds; bench/soak.ts samples the process.
+// Prints a line every few seconds; bench/soak.mxys samples the process.
 #include "std/http.mxy"
 #include "std/time.mxy"
 #include "std/os.mxy"

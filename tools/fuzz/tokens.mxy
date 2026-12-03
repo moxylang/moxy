@@ -1,0 +1,109 @@
+// Moxy source as tokens, coarsely: names, numbers, strings, operators, and
+// "space" (whitespace, comments and preprocessor lines), so that joining the
+// texts gives the source back.
+
+enum Kind { Id, Num, Str, Op, Space }
+
+struct Tok { string text; Kind kind; }
+
+bool is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'; }
+bool is_alpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+bool is_digit(char c) { return c >= '0' && c <= '9'; }
+bool is_word(char c) { return is_alpha(c) || is_digit(c); }
+
+// the end of a quoted literal starting at i, or -1 when it isn't closed on its line
+long quoted_end(string s, long i) {
+    char q = s[i];
+    long j = i + 1;
+    while (j < s.len) {
+        char c = s[j];
+        if (c == q) { return j + 1; }
+        if (c == '\n') { return -1; }
+        if (c == '\\') {
+            if (j + 1 >= s.len) { return -1; }
+            j += 2;
+            continue;
+        }
+        j++;
+    }
+    return -1;
+}
+
+// the operators of more than one character, longest first where one starts another
+string[] long_ops() {
+    return ["...", "..=", "<<=", ">>=", "->", "=>", "::", "..", "??", "?.", "|>", "-=", "+=", "*=", "/=", "%=", "&=", "|=", "^=",
+        "<=", ">=", "==", "!=", "&&", "||", "<<", ">>", "++", "--"];
+}
+
+// a UTF-8 sequence stays one token
+long char_end(string s, long i) {
+    int c = (int)(u8)s[i];
+    long n = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+    return i + n < s.len ? i + n : s.len;
+}
+
+// where the token starting at i ends
+long token_end(string s, long i) {
+    char c = s[i];
+    if (is_space(c)) {
+        long j = i;
+        while (j < s.len && is_space(s[j])) { j++; }
+        return j;
+    }
+    string rest2 = s.slice(i, i + 2 < s.len ? i + 2 : s.len);
+    if (rest2 == "//" || c == '#') {
+        long j = i;
+        while (j < s.len && s[j] != '\n') { j++; }
+        return j;
+    }
+    if (rest2 == "/*") {
+        long close = s.slice(i + 2, s.len).find("*/");
+        if (close >= 0) { return i + 2 + close + 2; }
+    }
+    if (c == '"' || c == '\'') {
+        long q = quoted_end(s, i);
+        if (q > 0) { return q; }
+        return i + 1;
+    }
+    if (is_alpha(c)) {
+        long j = i + 1;
+        while (j < s.len && is_word(s[j])) { j++; }
+        return j;
+    }
+    if (is_digit(c)) {
+        long j = i + 1;
+        while (j < s.len && (is_word(s[j]) || s[j] == '.')) { j++; }
+        return j;
+    }
+    for op in long_ops() {
+        if (s.slice(i, s.len).starts_with(op)) { return i + op.len; }
+    }
+    return char_end(s, i);
+}
+
+Kind kind_of(string t) {
+    char c = t[0];
+    if (is_space(c) || c == '#' || t.starts_with("//") || t.starts_with("/*")) { return Kind::Space; }
+    if (is_alpha(c)) { return Kind::Id; }
+    if (is_digit(c)) { return Kind::Num; }
+    if (c == '"' || c == '\'') { return Kind::Str; }
+    return Kind::Op;
+}
+
+Tok[] lex(string src) {
+    Tok[] out = [];
+    long i = 0;
+    while (i < src.len) {
+        long j = token_end(src, i);
+        string t = src.slice(i, j);
+        out.push(Tok{ .text = t, .kind = kind_of(t) });
+        i = j;
+    }
+    return out;
+}
+
+string untokens(Tok[] toks) {
+    string[] parts = [];
+    for t in toks { parts.push(t.text); }
+    return parts.join("");
+}

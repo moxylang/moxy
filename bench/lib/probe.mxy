@@ -1,0 +1,80 @@
+// What a running process holds: resident memory, open descriptors, threads,
+// and `mem`, the memory a soak judges. Linux reads /proc; macOS asks the
+// kernel directly (proc_pid_rusage and proc_pidinfo).
+//
+// On macOS resident memory overstates what a program holds: when malloc
+// frees a small region's pages it marks them reusable, and they stay
+// resident, and counted, until the system needs them. The footprint leaves
+// those out (it is what Activity Monitor shows and what memory limits use),
+// so `mem` is the footprint there and VmRSS on Linux.
+#include "std/fs.mxy"
+#include <stdint.h>
+#include <stdlib.h>
+#ifdef __APPLE__
+#include <libproc.h>
+#include <sys/resource.h>
+#endif
+
+struct Probe { double rss; double mem; double fds; double threads; }
+
+// macOS: resident size, footprint, threads and descriptors; 0 on success
+int probe_mac(int pid, int64_t *rss, int64_t *mem, int64_t *threads, int64_t *fds) {
+#ifdef __APPLE__
+    struct rusage_info_v0 ri;
+    if (proc_pid_rusage(pid, RUSAGE_INFO_V0, (rusage_info_t *)&ri) != 0) return -1;
+    *rss = (int64_t)ri.ri_resident_size;
+    *mem = (int64_t)ri.ri_phys_footprint;
+    struct proc_taskinfo ti;
+    if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &ti, sizeof ti) != (int)sizeof ti) return -1;
+    *threads = ti.pti_threadnum;
+    // the first call sizes the list with room to spare; the second fills it
+    int size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
+    if (size <= 0) return -1;
+    struct proc_fdinfo *list = malloc((size_t)size);
+    int got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, list, size);
+    free(list);
+    if (got < 0) return -1;
+    *fds = got / (int)sizeof(struct proc_fdinfo);
+    return 0;
+#else
+    (void)pid; (void)rss; (void)mem; (void)threads; (void)fds;
+    return -1;
+#endif
+}
+
+// a number field of /proc/<pid>/status ("VmRSS:   1234 kB"), or -1
+double status_field(string status, string key) {
+    for line in status.lines() {
+        if (!line.starts_with(key + ":")) { continue; }
+        string rest = line.slice(key.len + 1, line.len).trim();
+        string digits = "";
+        for i in 0..rest.len {
+            if (rest[i] < '0' || rest[i] > '9') { break; }
+            digits += string(rest[i]);
+        }
+        return digits.to_float().unwrap_or(-1);
+    }
+    return -1;
+}
+
+Probe? probe_linux(int pid) {
+    Result<string, IoError> status = fs::read_text("/proc/\(pid)/status");
+    Result<fs::DirEntry[], IoError> fds = fs::read_dir("/proc/\(pid)/fd");
+    if (status.is_err() || fds.is_err()) { return null; }
+    double rss = status_field(status.unwrap(), "VmRSS") * 1024;
+    return Probe{ .rss = rss, .mem = rss, .fds = (double)fds.unwrap().len, .threads = status_field(status.unwrap(), "Threads") };
+}
+
+// null once the process is gone
+Probe? probe(int pid) {
+#ifdef __APPLE__
+    int64_t rss = 0;
+    int64_t mem = 0;
+    int64_t threads = 0;
+    int64_t fds = 0;
+    if (probe_mac(pid, &rss, &mem, &threads, &fds) != 0) { return null; }
+    return Probe{ .rss = (double)rss, .mem = (double)mem, .fds = (double)fds, .threads = (double)threads };
+#else
+    return probe_linux(pid);
+#endif
+}

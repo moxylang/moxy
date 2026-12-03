@@ -1,0 +1,83 @@
+// The benchmark list. Each entry says how to build and run the Moxy and C sides.
+// Paths are relative to the repository root.
+#include "host.mxy"
+
+// an empty build: nothing to build
+struct Side { string[] build; string[] run; }
+
+struct Bench {
+    string name;
+    bool compare; // every side must print the same thing
+    Side moxy;
+    Side c;
+    Side? rust;
+    Side? zig;
+}
+
+string out_of(string name, string side) { return "build/bench/\(name)/\(side)"; }
+
+// Zig 0.14 cannot link libc against a macOS newer than the ones it ships stubs
+// for (26 and 27 fail with undefined _free, _sigaction, ...). Pinning the target
+// OS to 15 uses its bundled stubs; the code generated is the same.
+string[] zig_target() {
+    if (!mac()) { return []; }
+    return ["-target", arch() == "arm64" ? "aarch64-macos.15.0" : "x86_64-macos.15.0"];
+}
+
+Bench program(string name) {
+    string[] zig = ["zig", "build-exe", "-O", "ReleaseFast", "-lc"];
+    for w in zig_target() { zig.push(w); }
+    zig.push("bench/\(name)/main.zig");
+    zig.push("-femit-bin=\(out_of(name, "zig"))");
+    return Bench{
+        .name = name,
+        .compare = true,
+        .moxy = Side{ .build = ["./build/moxy", "build", "bench/\(name)/main.mxy", "-o", out_of(name, "moxy"), "--release"], .run = [out_of(name, "moxy")] },
+        .c = Side{ .build = ["cc", "-O2", "-std=c11", "bench/\(name)/main.c", "-o", out_of(name, "c"), "-lm"], .run = [out_of(name, "c")] },
+        .rust = Side{ .build = ["rustc", "-C", "opt-level=3", "bench/\(name)/main.rs", "-o", out_of(name, "rust")], .run = [out_of(name, "rust")] },
+        .zig = Side{ .build = zig, .run = [out_of(name, "zig")] },
+    };
+}
+
+// A gate variant runs the same program with its per-iteration work inside
+// `gate { }` (bench/<name>/gate.mxy) against C with a bump arena reset per
+// iteration instead of malloc and free (bench/<name>/arena.c): the ceiling
+// the gate is measured against. Moxy and C only.
+Bench gated(string name) {
+    string id = name + "gate";
+    return Bench{
+        .name = id,
+        .compare = true,
+        .moxy = Side{ .build = ["./build/moxy", "build", "bench/\(name)/gate.mxy", "-o", out_of(id, "moxy"), "--release"], .run = [out_of(id, "moxy")] },
+        .c = Side{ .build = ["cc", "-O2", "-std=c11", "bench/\(name)/arena.c", "-o", out_of(id, "c"), "-lm"], .run = [out_of(id, "c")] },
+        .rust = null,
+        .zig = null,
+    };
+}
+
+// selfcompile times the compiler on its own source. There is no C version of the
+// compiler, so the baseline is a lexer-only pass over src/ in C: the ratio then
+// moves when the compiler changes, not when the machine does.
+Bench selfcompile() {
+    return Bench{
+        .name = "selfcompile",
+        .compare = false,
+        .moxy = Side{ .build = [], .run = ["./build/moxy", "emit", "src/main.mxy"] },
+        .c = Side{ .build = ["cc", "-O2", "-std=c11", "bench/selfcompile/main.c", "-o", out_of("selfcompile", "c")], .run = [out_of("selfcompile", "c")] },
+        .rust = null,
+        .zig = null,
+    };
+}
+
+Bench[] suite() {
+    return [program("binarytrees"), program("nbody"), program("wordcount"), program("jsonroundtrip"), program("listchurn"),
+        gated("binarytrees"), gated("jsonroundtrip"), selfcompile()];
+}
+
+// the side for "rust" or "zig", when the benchmark has one
+Side? side_of(Bench b, string lang) {
+    if (lang == "rust") { return b.rust; }
+    if (lang == "zig") { return b.zig; }
+    if (lang == "c") { return b.c; }
+    return b.moxy;
+}

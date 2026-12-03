@@ -16,18 +16,18 @@ Each program exists in Moxy (`bench/<name>/main.mxy`), C (`main.c`), Rust (`main
 ## Running
 
 ```sh
-make                          # builds ./build/moxy
-make bench                    # same as: bun bench/run.ts
-bun bench/run.ts --runs 21    # more runs, steadier medians
-bun bench/run.ts --only nbody,wordcount
-bun bench/run.ts --langs moxy,c,rust,zig   # also build and time Rust and Zig
-bun bench/run.ts --langs moxy,c,rust,zig --runs 21 --page   # regenerate docs/benchmarks.md
-bun bench/run.ts --render     # rewrite docs/benchmarks.md from the last results.json (after editing commentary.md)
-bun bench/run.ts --check      # fail on a regression (what CI runs)
-bun bench/run.ts --update     # rewrite bench/baseline.json from this run
+make                                  # builds ./build/moxy
+make bench                            # same as: moxy bench/run.mxys
+moxy bench/run.mxys --runs 21         # more runs, steadier medians
+moxy bench/run.mxys --only nbody,wordcount
+moxy bench/run.mxys --langs moxy,c,rust,zig   # also build and time Rust and Zig
+moxy bench/run.mxys --langs moxy,c,rust,zig --runs 21 --page   # regenerate docs/benchmarks.md
+moxy bench/run.mxys --render          # rewrite docs/benchmarks.md from the last results.json (after editing commentary.md)
+moxy bench/run.mxys --check           # fail on a regression (what CI runs)
+moxy bench/run.mxys --update          # rewrite bench/baseline.json from this run
 ```
 
-Needs Bun, `cc`, and `/usr/bin/time`, plus `rustc` and `zig` (0.14) for `--langs` (`time -l` on macOS, `time -v` on Linux; Debian and Ubuntu: `apt install time`). Build outputs go to `build/bench/`. The Moxy side is built with `moxy build --release`, the C side with `cc -O2`, Rust with `rustc -C opt-level=3`, Zig with `zig build-exe -O ReleaseFast -lc`. On macOS the Zig target is pinned to `macos.15.0`: Zig 0.14 cannot link libc on macOS 26 or newer.
+The runner and the other tools here are MoxyScripts (`.mxys`, run by `./build/moxy` itself; `bench/lib/` holds their shared parts). They need `cc` and `/usr/bin/time`, plus `rustc` and `zig` (0.14) for `--langs` (`time -l` on macOS, `time -v` on Linux; Debian and Ubuntu: `apt install time`). Build outputs go to `build/bench/`. The Moxy side is built with `moxy build --release`, the C side with `cc -O2`, Rust with `rustc -C opt-level=3`, Zig with `zig build-exe -O ReleaseFast -lc`. On macOS the Zig target is pinned to `macos.15.0`: Zig 0.14 cannot link libc on macOS 26 or newer.
 
 `bench/commentary.md` is the hand-written part of the benchmarks page; the tables, machine and toolchain versions are generated.
 
@@ -50,18 +50,18 @@ Loss numbers are published as they are. `listchurn` is the slowest: it uses no l
 
 A benchmark that fails is measured again with three times the runs before it counts. Shared CI machines are still noisy, and the ratio of two noisy numbers is noisier: if the check is flaky on a benchmark, raise `--runs` before touching the threshold.
 
-Names listed under `informational` in `baseline.json` are reported when they pass the threshold but don't fail the check. `selfcompile` is there for now: its 2.22 baseline predates the compile-speed work, so it no longer says anything. Re-record it on the CI machine (`bun bench/run.ts --only selfcompile --runs 21 --update`), then take it out of `informational`. Until then the self-compile budget below is what guards compile speed.
+Names listed under `informational` in `baseline.json` are reported when they pass the threshold but don't fail the check. `selfcompile` is there for now: its 2.22 baseline predates the compile-speed work, so it no longer says anything. Re-record it on the CI machine (`moxy bench/run.mxys --only selfcompile --runs 21 --update`), then take it out of `informational`. Until then the self-compile budget below is what guards compile speed.
 
 Update the baseline, with `--update` and a high `--runs`, only when a change makes Moxy faster, or when a slowdown is accepted on purpose. Commit the new `baseline.json` in the same change and say why.
 
 ## Resource budgets
 
-`make budget` (`bun bench/budget.ts`, also in CI) measures the self-compile, binary and runtime sizes, idle memory and threads of a hello world and of an std/http server (`budget/hello.mxy`, `budget/server.mxy`), and the per-user cache on disk, and fails when one is over its limit in `budget.json`. The table and what each number means are in [Architecture](../docs/book/architecture.md#resource-budgets).
+`make budget` (`moxy bench/budget.mxys`, also in CI) measures the self-compile, binary and runtime sizes, idle memory and threads of a hello world and of an std/http server (`budget/hello.mxy`, `budget/server.mxy`), and the per-user cache on disk, and fails when one is over its limit in `budget.json`. The table and what each number means are in [Architecture](../docs/book/architecture.md#resource-budgets).
 
 The self-compile is checked as a ratio: `./build/moxy emit src/main.mxy` must take at most twice the C lexer pass of the `selfcompile` benchmark, measured again with three times the runs before it fails. It is the roadmap's "compiling the compiler stays under 100 ms" rule: on an Apple silicon Mac the lexer pass takes about 45 ms, so 2x is about 90 ms. Unlike `--check`, it doesn't move when the baseline is updated. `--runs` and `--limit` change the run count and the ratio; `--update` records this machine's values, with headroom, as its platform's limits.
 
 ## Soak runs
 
-`make soak` (`bun bench/soak.ts`) runs the workloads in `soak/` while sampling memory, descriptors, threads and task stacks, and fails when one keeps growing. Two minutes by default, which is a smoke test; `make soak SOAKMIN=240` for hours. See [Architecture](../docs/book/architecture.md#soak-tests).
+`make soak` (`moxy bench/soak.mxys`) runs the workloads in `soak/` while sampling memory, descriptors, threads and task stacks, and fails when one keeps growing. Two minutes by default, which is a smoke test; `make soak SOAKMIN=240` for hours. See [Architecture](../docs/book/architecture.md#soak-tests).
 
 To find where the time goes, build `build/moxy.c` with `-O2 -g` and profile it (`sample` on macOS, `perf` on Linux). A speedup must not change any output: `sh scripts/emitsame.sh old-moxy build/moxy` compares the emitted C, warnings and exit codes of every `.mxy` file in the repository.

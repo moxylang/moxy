@@ -1,0 +1,241 @@
+// Structural mutations of a seed program: whole declarations and balanced
+// blocks spliced between files, token ranges dropped, duplicated or swapped,
+// and names, literals and operators swapped for others the seeds use.
+#include "tokens.mxy"
+
+// a small deterministic generator, so `--seed n` repeats a run
+ref struct Rng { long long seed; }
+
+long draw(Rng r, long n) {
+    r.seed = (r.seed * 48271) % 2147483647;
+    return (long)(r.seed % n);
+}
+
+struct Seed { string path; Tok[] toks; }
+
+struct Span { long a; long b; }
+
+// what the mutations draw from: every seed, and some of their names, literals and operators
+ref struct Pool {
+    Rng rng;
+    Seed[] seeds;
+    string[] ids;
+    string[] nums;
+    string[] strs;
+    string[] ops;
+}
+
+long pick_index(Pool p, long n) { return draw(p.rng, n); }
+string pick_text(Pool p, string[] xs) { return xs[pick_index(p, xs.len)]; }
+Span pick_span(Pool p, Span[] xs) { return xs[pick_index(p, xs.len)]; }
+long pick_long(Pool p, long[] xs) { return xs[pick_index(p, xs.len)]; }
+Seed pick_seed(Pool p) { return p.seeds[pick_index(p, p.seeds.len)]; }
+
+Pool pool_of(Seed[] seeds, long long seed) {
+    Pool p = Pool{ .rng = Rng{ .seed = seed }, .seeds = seeds, .ids = [], .nums = [], .strs = [], .ops = [] };
+    for s in seeds {
+        for t in s.toks {
+            if (t.kind == Kind::Space || draw(p.rng, 8) != 0) { continue; }
+            match t.kind {
+                Id => p.ids.push(t.text),
+                Num => p.nums.push(t.text),
+                Str => p.strs.push(t.text),
+                _ => p.ops.push(t.text),
+            }
+        }
+    }
+    return p;
+}
+
+string[] pool_for(Pool p, Kind k) {
+    match k {
+        Id => return p.ids,
+        Num => return p.nums,
+        Str => return p.strs,
+        Op => return p.ops,
+        Space => return [],
+    }
+}
+
+string closer(string open) {
+    if (open == "(") { return ")"; }
+    if (open == "[") { return "]"; }
+    if (open == "{") { return "}"; }
+    return "";
+}
+
+// [start, end) of the balanced group opening at i, if it closes
+Span? group(Tok[] toks, long i) {
+    string close = closer(toks[i].text);
+    if (close.len == 0) { return null; }
+    long depth = 0;
+    for j in i..toks.len {
+        if (toks[j].text == toks[i].text) { depth++; }
+        else if (toks[j].text == close) {
+            depth--;
+            if (depth == 0) { return Span{ .a = i, .b = j + 1 }; }
+        }
+    }
+    return null;
+}
+
+Span[] groups(Tok[] toks, string which) {
+    Span[] found = [];
+    for i in 0..toks.len {
+        if (toks[i].text != which) { continue; }
+        Span? g = group(toks, i);
+        if (g != null) { found.push(g!); }
+    }
+    return found;
+}
+
+// top-level declarations: runs of tokens ending in a depth-0 ';' or '}'
+Span[] decls(Tok[] toks) {
+    Span[] found = [];
+    long depth = 0;
+    long start = 0;
+    for i in 0..toks.len {
+        string t = toks[i].text;
+        if (t == "{" || t == "(" || t == "[") { depth++; }
+        if (t == "}" || t == ")" || t == "]") { depth--; }
+        if (depth == 0 && (t == ";" || t == "}")) {
+            found.push(Span{ .a = start, .b = i + 1 });
+            start = i + 1;
+        }
+    }
+    return found;
+}
+
+// the indices of tokens that aren't space
+long[] solid(Tok[] toks) {
+    long[] out = [];
+    for i in 0..toks.len {
+        if (toks[i].kind != Kind::Space) { out.push(i); }
+    }
+    return out;
+}
+
+long clamp(long i, long n) { return i < 0 ? 0 : i > n ? n : i; }
+
+// toks[a, b), clamped as JavaScript's slice clamps
+Tok[] part(Tok[] toks, long a, long b) {
+    long lo = clamp(a, toks.len);
+    long hi = clamp(b, toks.len);
+    return hi > lo ? toks.slice(lo, hi) : [];
+}
+
+Tok[] cat(Tok[][] pieces) {
+    Tok[] out = [];
+    for p in pieces {
+        for t in p { out.push(t); }
+    }
+    return out;
+}
+
+// a block body from another file
+Tok[] splice_block(Pool p, Tok[] toks) {
+    Span[] here = groups(toks, pick_text(p, ["{", "(", "["]));
+    Tok[] donor = pick_seed(p).toks;
+    Span[] there = groups(donor, here.len > 0 ? toks[here[0].a].text : "{");
+    if (here.len == 0 || there.len == 0) { return toks; }
+    Span h = pick_span(p, here);
+    Span t = pick_span(p, there);
+    return cat([part(toks, 0, h.a), part(donor, t.a, t.b), part(toks, h.b, toks.len)]);
+}
+
+// a declaration from another file, before one of ours
+Tok[] splice_decl(Pool p, Tok[] toks) {
+    Span[] donor = decls(pick_seed(p).toks);
+    Span[] ours = decls(toks);
+    if (donor.len == 0 || ours.len == 0) { return toks; }
+    Span d = pick_span(p, donor);
+    long at = pick_span(p, ours).a;
+    // the span is taken from a second pick, as it always has been: an odd slice of some file
+    Tok[] from = pick_seed(p).toks;
+    return cat([part(toks, 0, at), part(from, d.a, d.b), part(toks, at, toks.len)]);
+}
+
+// drop a token range
+Tok[] drop_range(Pool p, Tok[] toks) {
+    long[] s = solid(toks);
+    if (s.len < 2) { return toks; }
+    long a = pick_long(p, s);
+    long b = clamp(a + 1 + pick_index(p, 6), toks.len);
+    return cat([part(toks, 0, a), part(toks, b, toks.len)]);
+}
+
+// duplicate a token range
+Tok[] dup_range(Pool p, Tok[] toks) {
+    long[] s = solid(toks);
+    if (s.len == 0) { return toks; }
+    long a = pick_long(p, s);
+    long b = clamp(a + 1 + pick_index(p, 12), toks.len);
+    return cat([part(toks, 0, b), part(toks, a, b), part(toks, b, toks.len)]);
+}
+
+// empty a balanced group
+Tok[] empty_group(Pool p, Tok[] toks) {
+    Span[] g = groups(toks, pick_text(p, ["{", "(", "["]));
+    if (g.len == 0) { return toks; }
+    Span s = pick_span(p, g);
+    return cat([part(toks, 0, s.a + 1), part(toks, s.b - 1, toks.len)]);
+}
+
+// swap a name, literal or operator for another of its kind
+Tok[] swap_tokens(Pool p, Tok[] toks) {
+    long[] s = solid(toks);
+    if (s.len == 0) { return toks; }
+    Tok[] copy = toks;
+    for (long n = 1 + pick_index(p, 3); n > 0; n--) {
+        long i = pick_long(p, s);
+        string[] pool = pool_for(p, copy[i].kind);
+        if (pool.len > 0) { copy[i] = Tok{ .text = pick_text(p, pool), .kind = copy[i].kind }; }
+    }
+    return copy;
+}
+
+// a token from anywhere, anywhere
+Tok[] insert_token(Pool p, Tok[] toks) {
+    long[] s = solid(toks);
+    Tok[] donor = pick_seed(p).toks;
+    long[] ds = solid(donor);
+    if (s.len == 0 || ds.len == 0) { return toks; }
+    long at = pick_long(p, s);
+    Tok t = Tok{ .text = " " + donor[pick_long(p, ds)].text + " ", .kind = Kind::Op };
+    return cat([part(toks, 0, at), [t], part(toks, at, toks.len)]);
+}
+
+// nest a group many times
+Tok[] nest(Pool p, Tok[] toks) {
+    Span[] g = groups(toks, pick_text(p, ["(", "{", "["]));
+    if (g.len == 0) { return toks; }
+    Span s = pick_span(p, g);
+    long n = 1 + pick_index(p, 200);
+    Tok[] opens = [];
+    Tok[] closes = [];
+    for _ in 0..n {
+        opens.push(toks[s.a]);
+        closes.push(toks[s.b - 1]);
+    }
+    return cat([part(toks, 0, s.a), opens, part(toks, s.a + 1, s.b - 1), closes, part(toks, s.b, toks.len)]);
+}
+
+Tok[] mutation(Pool p, long which, Tok[] toks) {
+    match which {
+        0 => return splice_block(p, toks),
+        1 => return splice_decl(p, toks),
+        2 => return drop_range(p, toks),
+        3 => return dup_range(p, toks),
+        4 => return empty_group(p, toks),
+        5 => return swap_tokens(p, toks),
+        6 => return insert_token(p, toks),
+        _ => return nest(p, toks),
+    }
+}
+
+// one to four mutations of the seed, as source text
+string mutate(Pool p, Seed s) {
+    Tok[] toks = s.toks;
+    for (long n = 1 + pick_index(p, 4); n > 0; n--) { toks = mutation(p, pick_index(p, 8), toks); }
+    return untokens(toks);
+}

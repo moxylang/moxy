@@ -1,0 +1,166 @@
+#!/usr/bin/env moxy
+// Shrinks a fuzz finding to a small program with the same failure. From the
+// repository root:
+//
+//   moxy tools/fuzz/reduce.mxys finding.mxy [--moxy build/moxy] [--match text] > small.mxy
+//
+// The failure is kept when `moxy emit` fails the same way: the same kind (crash,
+// hang or invalid C) and, for a crash or invalid C, an error line containing --match
+// (by default the first error line of the original with its positions removed).
+// Lines go first, then tokens.
+#include "std/fs.mxy"
+#include "std/process.mxy"
+#include "../../bench/lib/cli.mxy"
+#include "bounded.mxy"
+#include "signature.mxy"
+#include <math.h>
+
+static string limits = "ulimit -v 4000000 2>/dev/null";
+
+struct Outcome { string kind; string text; }
+
+ref struct Reducer {
+    string moxy;
+    string cc;
+    double limit;
+    string include;
+    string path; // the case under test
+    Outcome want;
+    string match;
+}
+
+Outcome outcome(Reducer r, string src) {
+    fs::write_text(r.path, src).unwrap();
+    string[] argv = [r.moxy, "emit"];
+    if (r.include.len > 0) { argv.push("-I\(r.include)"); }
+    argv.push(r.path);
+    Ran e = await bounded(argv, null, r.path, r.limit, limits);
+    if (e.hung) { return Outcome{ .kind = "hang", .text = "" }; }
+    if ((e.code != 0 && e.code != 1) || sanitizer_report(e.err, false)) { return Outcome{ .kind = "crash", .text = e.err }; }
+    if (e.code == 1) { return Outcome{ .kind = "rejected", .text = e.err }; }
+    Ran c = await bounded([r.cc, "-std=c11", "-fsyntax-only", "-w", "-x", "c", "-"], e.out, r.path, r.limit, limits);
+    if (c.code != 0) { return Outcome{ .kind = "invalidc", .text = c.err }; }
+    return Outcome{ .kind = "ok", .text = "" };
+}
+
+// the first line naming an error, from where it says so, without its quoted names
+string first_error(string text) {
+    for l in text.split("\n") {
+        long e = l.find("error");
+        long p = l.find("panic");
+        if (e < 0 && p < 0 && !l.contains("Sanitizer")) { continue; }
+        long at = e < 0 ? p : p < 0 ? e : e < p ? e : p;
+        return blank_quotes(at < 0 ? l : l.slice(at, l.len), "").trim();
+    }
+    return "";
+}
+
+bool keeps(Reducer r, string src) {
+    Outcome o = outcome(r, src);
+    if (o.kind != r.want.kind) { return false; }
+    if (o.kind == "hang") { return true; }
+    return o.text.contains(r.match) || first_error(o.text).contains(r.match);
+}
+
+// ddmin over chunks of a list
+string[] shrink(Reducer r, string[] start, string sep) {
+    string[] items = start;
+    long n = 2;
+    while (items.len >= 2) {
+        long size = (items.len + n - 1) / n;
+        bool cut = false;
+        for (long i = 0; i < items.len; i += size) {
+            string[] rest = items.slice(0, i);
+            long after = i + size < items.len ? i + size : items.len;
+            for x in items.slice(after, items.len) { rest.push(x); }
+            if (keeps(r, rest.join(sep))) {
+                items = rest;
+                n = n - 1 > 2 ? n - 1 : 2;
+                cut = true;
+                break;
+            }
+        }
+        if (!cut) {
+            if (n >= items.len) { break; }
+            n = n * 2 < items.len ? n * 2 : items.len;
+        }
+    }
+    return items;
+}
+
+// words, quoted literals, runs of space and single characters
+string[] words_of(string src) {
+    string[] out = [];
+    long i = 0;
+    while (i < src.len) {
+        long j = i + 1;
+        char c = src[i];
+        if (is_space(c)) {
+            while (j < src.len && is_space(src[j])) { j++; }
+        } else if (c == '"' || c == '\'') {
+            long q = quoted_end(src, i);
+            if (q > 0) { j = q; }
+        } else if (is_word(c)) {
+            while (j < src.len && is_word(src[j])) { j++; }
+        } else {
+            j = char_end(src, i);
+        }
+        out.push(src.slice(i, j));
+        i = j;
+    }
+    return out;
+}
+
+bool blank(string t) { return t.trim().len == 0; }
+
+// the spaces the token pass added, dropped around line breaks, and runs of line breaks as one
+string tidy(string s) {
+    string out = "";
+    long i = 0;
+    while (i < s.len) {
+        if (s[i] != '\n') {
+            out += string(s[i]);
+            i++;
+            continue;
+        }
+        while (out.ends_with(" ")) { out = out.slice(0, out.len - 1); }
+        if (!out.ends_with("\n")) { out += "\n"; }
+        i++;
+        while (i < s.len && (s[i] == ' ' || s[i] == '\n')) { i++; }
+    }
+    return out;
+}
+
+string[] argv = args.slice(1, args.len);
+if (argv.len == 0) {
+    fprintf(stderr, "usage: moxy tools/fuzz/reduce.mxys finding.mxy [--moxy build/moxy] [--match text] > small.mxy\n");
+    return 2;
+}
+string file = argv[0];
+string work = fs::make_temp_dir("moxyreduce").unwrap();
+Reducer r = Reducer{
+    .moxy = value(argv, "--moxy", "build/moxy"),
+    .cc = value(argv, "--cc", process::env_get("CC") ?? "cc"),
+    .limit = value(argv, "--timeout", "10").to_float().unwrap_or(NAN),
+    .include = value(argv, "-I", ""),
+    .path = path_join(work, "case.mxy"),
+    .want = Outcome{ .kind = "", .text = "" },
+    .match = "",
+};
+string original = fs::read_text(file).unwrap();
+r.want = outcome(r, original);
+if (r.want.kind == "ok" || r.want.kind == "rejected") {
+    fprintf(stderr, "reduce: %s does not fail (%s)\n", (const char *)file, (const char *)r.want.kind);
+    fs::remove_all(work);
+    return 2;
+}
+r.match = value(argv, "--match", first_error(r.want.text));
+string shown = r.match.len > 0 ? ": " + r.match : "";
+fprintf(stderr, "reduce: keeping %s%s\n", (const char *)r.want.kind, (const char *)shown);
+
+string src = shrink(r, original.split("\n"), "\n").join("\n");
+string[] toks = words_of(src).filter((string t) => !blank(t) || t.contains("\n"));
+src = shrink(r, toks, " ").join(" ");
+string small = tidy(src);
+print(keeps(r, small) ? small : src);
+fs::remove_all(work);

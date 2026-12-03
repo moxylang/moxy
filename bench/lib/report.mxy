@@ -1,0 +1,113 @@
+// Result rows, the markdown table, and the regression check.
+#include "std/json.mxy"
+#include "num.mxy"
+
+struct Extra { double ms; double rss; }
+
+// rust and zig, when they were asked for with --langs
+struct Extras { Extra? rust; Extra? zig; }
+
+struct Row {
+    string name;
+    double moxyMs;
+    double cMs;
+    double ratio;
+    double moxyRss;
+    double cRss;
+    Extras? extra;
+}
+
+// informational: names whose ratio is reported but never fails the check
+struct Baseline { double threshold; map[string, double] ratios; string[]? informational; }
+
+string mb(double b) { return tofixed(b / (1024 * 1024), 1); }
+
+Extra? extra_of(Row r, string lang) {
+    Extras? e = r.extra;
+    if (e == null) { return null; }
+    return lang == "rust" ? e.rust : e.zig;
+}
+
+bool has_extra(Row r) { return r.extra != null; }
+
+string table(Row[] rows) {
+    for r in rows {
+        if (has_extra(r)) { return wide(rows); }
+    }
+    string[] out = ["| name | moxy ms | c ms | ratio | moxy RSS | c RSS |\n|---|---:|---:|---:|---:|---:|"];
+    for r in rows {
+        out.push("| \(r.name) | \(tofixed(r.moxyMs, 1)) | \(tofixed(r.cMs, 1)) | \(tofixed(r.ratio, 2))x | \(mb(r.moxyRss)) MB | \(mb(r.cRss)) MB |");
+    }
+    return out.join("\n");
+}
+
+// the console table when rust or zig ran too: milliseconds and ratio to C
+string wide(Row[] rows) {
+    string[] have = [];
+    for l in ["rust", "zig"] {
+        for r in rows {
+            if (extra_of(r, l) != null) {
+                have.push(l);
+                break;
+            }
+        }
+    }
+    string[] head = ["name", "moxy", "c"];
+    for l in have { head.push(l); }
+    head.push("moxy/c");
+    string[] sep = ["---"];
+    for _ in 0..have.len + 3 { sep.push("---:"); }
+    string[] out = ["| \(head.join(" | ")) |", "|\(sep.join("|"))|"];
+    for r in rows {
+        string[] cells = [r.name, tofixed(r.moxyMs, 1), tofixed(r.cMs, 1)];
+        for l in have {
+            Extra? e = extra_of(r, l);
+            cells.push(e == null ? "-" : tofixed(e.ms, 1));
+        }
+        cells.push(tofixed(r.ratio, 2) + "x");
+        out.push("| \(cells.join(" | ")) |");
+    }
+    return out.join("\n");
+}
+
+bool over(Row r, Baseline base) {
+    if (!base.ratios.has(r.name)) { return false; }
+    return r.ratio > base.ratios[r.name] * (1 + base.threshold);
+}
+
+bool informational(Row r, Baseline base) {
+    string[]? names = base.informational;
+    return names != null && names.contains(r.name);
+}
+
+// names whose ratio grew past the baseline by more than the threshold
+Row[] regressions(Row[] rows, Baseline base) {
+    return rows.filter((Row r) => over(r, base) && !informational(r, base));
+}
+
+// the same for the informational names, which are printed but don't fail
+Row[] drifts(Row[] rows, Baseline base) {
+    return rows.filter((Row r) => over(r, base) && informational(r, base));
+}
+
+string describe(Row r, Baseline base) {
+    double was = base.ratios[r.name];
+    string pct = tofixed((r.ratio / was - 1) * 100, 1);
+    return "\(r.name): ratio \(tofixed(r.ratio, 3)) vs baseline \(tofixed(was, 3)) (+\(pct)%, limit +\(numtext(base.threshold * 100))%)";
+}
+
+// a row as results.json has it: no extra member when only moxy and c ran
+Json row_json(Row r) {
+    map[string, Json] m = {"name": Json::Str(r.name), "moxyMs": num(r.moxyMs), "cMs": num(r.cMs), "ratio": num(r.ratio),
+        "moxyRss": num(r.moxyRss), "cRss": num(r.cRss)};
+    Extras? e = r.extra;
+    if (e != null) {
+        map[string, Json] x = {};
+        for l in ["rust", "zig"] {
+            Extra? s = extra_of(r, l);
+            if (s != null) { x[l] = Json::Obj({"ms": num(s.ms), "rss": num(s.rss)}); }
+        }
+        m["extra"] = Json::Obj(x);
+    }
+    return Json::Obj(m);
+}

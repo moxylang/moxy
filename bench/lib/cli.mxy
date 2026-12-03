@@ -1,0 +1,14 @@
+// command-line flags for the bench scripts: `--name` and `--name value`.
+// argv is the script's arguments without its own path
+
+bool flag(string[] argv, string name) { return argv.contains(name); }
+
+// the word after `name`, or the fallback when it is missing or empty
+string value(string[] argv, string name, string fallback) {
+    long i = argv.index_of(name);
+    if (i < 0 || i + 1 >= argv.len || argv[i + 1].len == 0) { return fallback; }
+    return argv[i + 1];
+}
+
+// "a,b,,c" -> [a, b, c]
+string[] words(string s) { return s.split(",").filter((string w) => w.len > 0); }

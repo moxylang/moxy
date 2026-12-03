@@ -1,0 +1,41 @@
+// Runs a command bounded in time, memory and output: under `sh -c` with
+// ulimits, its stdin from a file (or none), its stdout and stderr to files,
+// killed when it runs past the limit. An async call: it sleeps while it
+// waits, so several can run at once on one thread.
+#include "std/fs.mxy"
+#include "std/process.mxy"
+#include "std/time.mxy"
+
+struct Ran { int code; string out; string err; bool hung; }
+
+async Ran bounded(string[] argv, string? input, string base, double limit, string ulimits) {
+    string[] words = ["-c", ulimits + "; exec \"$@\"", "sh"];
+    for w in argv { words.push(w); }
+    process::Command cmd = process::Command::new("sh").args(words).setenv("ASAN_OPTIONS", "detect_leaks=0").setenv("NO_COLOR", "1")
+        .stdout_is(process::Stdio::File(base + ".out")).stderr_is(process::Stdio::File(base + ".err"));
+    if (input == null) { cmd = cmd.stdin_is(process::Stdio::Null); }
+    else {
+        fs::write_text(base + ".in", input!).unwrap();
+        cmd = cmd.stdin_is(process::Stdio::File(base + ".in"));
+    }
+    process::Child p = cmd.spawn().unwrap();
+    double end = monotonic_ms() + limit * 1000;
+    bool hung = false;
+    process::ExitStatus? st = null;
+    while (st == null) {
+        st = p.try_wait().unwrap();
+        if (st != null) { break; }
+        if (monotonic_ms() > end) {
+            hung = true;
+            p.kill();
+            st = p.wait().unwrap();
+            break;
+        }
+        sleep_ms(1);
+    }
+    Ran r = Ran{ .code = st!.shell_code(), .out = fs::read_text(base + ".out").unwrap_or(""), .err = fs::read_text(base + ".err").unwrap_or(""), .hung = hung };
+    fs::remove(base + ".out");
+    fs::remove(base + ".err");
+    if (input != null) { fs::remove(base + ".in"); }
+    return r;
+}
