@@ -7201,17 +7201,25 @@ MXY_FN void mxy_catch_faults(void) {
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
+#if !defined(YAML_DECLARE_STATIC)
+#define YAML_DECLARE_STATIC
+#endif
+#include <yaml.h>
 #define PKG_DEFAULT_INDEX pkg_default_index()
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
+#include <dirent.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <dirent.h>
@@ -7222,6 +7230,9 @@ MXY_FN void mxy_catch_faults(void) {
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7386,8 +7397,8 @@ MXY_LIT(__mxy_s88, ".exe");
 MXY_LIT(__mxy_s89, "=");
 MXY_LIT(__mxy_s90, "+=");
 MXY_LIT(__mxy_s91, " (preview; apply with --write)");
-MXY_LIT(__mxy_s92, ",");
-MXY_LIT(__mxy_s93, "-");
+MXY_LIT(__mxy_s92, "-");
+MXY_LIT(__mxy_s93, "not valid YAML");
 MXY_LIT(__mxy_s94, "src");
 MXY_LIT(__mxy_s95, "Unchanged");
 MXY_LIT(__mxy_s96, "Fresh");
@@ -8101,6 +8112,7 @@ typedef struct LineState LineState;
 typedef struct IFrame IFrame;
 typedef struct IParen IParen;
 typedef struct PkgMeta PkgMeta;
+typedef struct PkgVersion PkgVersion;
 typedef struct PkgEntry PkgEntry;
 typedef struct Hit Hit;
 typedef struct MoxyConf MoxyConf;
@@ -8850,16 +8862,22 @@ struct PkgMeta {
     char *index;
     int has_license;
 };
+struct PkgVersion {
+    char *version;
+    char *tag;
+    char *commit;
+    char *moxy;
+    int yanked;
+};
 struct PkgEntry {
     char *name;
     char *description;
     char *repository;
     char *license;
-    char **keywords;
-    int nkeywords;
-    char **tags;
-    char **commits;
-    int ntags;
+    StrList keywords;
+    StrList owners;
+    PkgVersion *versions;
+    int nversions;
 };
 struct Hit {
     PkgEntry e;
@@ -11066,41 +11084,73 @@ char *pch_header(const Cmd *base, const char *prefix, size_t n);
 void pch_forget(const char *hdr);
 #endif
 const char *pkg_default_index(void);
-char *json_quote(const char *s);
-char *json_get_str(const char *text, const char *key);
-int json_get_strs(const char *text, const char *key, char ***out);
-int json_get_map(const char *text, const char *key, char ***keys, char ***vals);
+yaml_node_t *yml_load(const char *text, char **err);
+int yml_is_map(yaml_node_t *n);
+int yml_is_seq(yaml_node_t *n);
+int yml_is_scalar(yaml_node_t *n);
+char *yml_text(yaml_node_t *n);
+int yml_map_len(yaml_node_t *n);
+char *yml_map_key(yaml_node_t *n, int i);
+yaml_node_t *yml_map_val(yaml_node_t *n, int i);
+yaml_node_t *yml_get(yaml_node_t *n, const char *key);
+int yml_seq_len(yaml_node_t *n);
+yaml_node_t *yml_seq_at(yaml_node_t *n, int i);
+char *yml_quote(const char *s);
+int pkg_parse(const char *text, PkgEntry *e, StrList *problems);
+char *pkg_render(const PkgEntry *e);
+void pkg_sort(PkgEntry *e);
+void pkg_add_version(PkgEntry *e, PkgVersion v);
+int pkg_valid_name(const char *s);
+int pkg_reserved(const char *s);
+int pkg_valid_login(const char *s);
+int pkg_valid_semver(const char *s);
+int pkg_valid_tag(const char *s);
+int pkg_valid_sha(const char *s);
+int pkg_valid_repo(const char *s);
+void pkg_check(const PkgEntry *e, const char *file, StrList *problems);
 char *sh_capture(const char *cmd);
 int sh_run(const char *cmd);
 int pkg_version_cmp(const char *a, const char *b);
 int pkg_latest(const PkgEntry *e);
-int pkg_find_tag(const PkgEntry *e, const char *tag);
+int pkg_find(const PkgEntry *e, const char *want);
 char *pkg_index_url(void);
 char *pkg_index_sync(void);
-int pkg_load_text(const char *text, PkgEntry *e);
 int pkg_load_name(const char *dir, const char *name, PkgEntry *e);
 int project_meta(PkgMeta *out);
 int cmd_search(int argc, char **argv);
 int cmd_pkg_add(int argc, char **argv);
 int cmd_publish(int argc, char **argv);
+int cmd_publish_check(int argc, char **argv);
 static int is_name(const char *s);
 static char *locked_sha(const char *name);
-static const char *ws(const char *p);
-static const char *skip_string(const char *p);
-static const char *skip_value(const char *p);
-static void put_utf8(Buf *b, unsigned int c);
-static char *read_string(const char *p);
-static const char *find_member(const char *text, const char *key);
-static int valid_name(const char *s);
+static char *remote_tag(const char *repo, const char *tag);
+static int fits(const PkgVersion *v);
+static int newest_fitting(const PkgEntry *e);
+static int check_entry_file(const char *file);
+static void note(StrList *problems, char *msg);
+static char *field(yaml_node_t *map, const char *key, const char *where, StrList *problems);
+static void strings(yaml_node_t *map, const char *key, StrList *out, StrList *problems);
+static void unknown_keys(yaml_node_t *map, const char **known, const char *where, StrList *problems);
+static void read_version(PkgEntry *e, yaml_node_t *n, int i, StrList *problems);
+static void put_list(Buf *b, const char *key, const StrList *xs);
 static char *public_url(const char *u);
-static int split_commas(const char *s, char ***out);
-static void sort_versions(PkgEntry *e);
-static char *render(const PkgEntry *e);
-static int problem(int *errors, const char *msg);
+static void split_commas(const char *s, StrList *out);
+static void problem(int *errors, const char *msg);
+static int publish_usage(int rc);
+static int build_and_test(const char *commit);
+static int all_of(const char *s, const char *extra);
+static int semver_digits(const char **p);
+static int valid_license(const char *s);
+static int valid_keyword(const char *s);
+static int same_fold(const char *a, const char *b);
+static int dup_in(const StrList *xs, int upto, int fold);
+static void bad(StrList *problems, char *msg);
 static char *lower(const char *s);
 static int hit_cmp(const void *a, const void *b);
 static int rank_of(const PkgEntry *e, char **words, int nwords);
-static int numeric_part(const char **p);
+static long numeric_part(const char **p);
+static int all_digits(const char *s, size_t n);
+static int ident_cmp(const char *a, size_t na, const char *b, size_t nb);
 static char *cache_dir(const char *url);
 static const char *target_of(const MoxyConf *m);
 static void conf_defaults(Config *cfg, void *custom, void *ud);
@@ -11498,6 +11548,8 @@ static const char *const paren_words[7] = {"if", "for", "while", "switch", "matc
 static const char *const block_words[6] = {"else", "do", "gate", "defer", "try", NULL};
 static const char *const tag_words[4] = {"struct", "union", "enum", NULL};
 static const char *const ctl_words[5] = {"if", "while", "for", "switch", NULL};
+static yaml_document_t yml_doc;
+static int yml_loaded;
 static GooseFramework fw;
 static MoxyConf pinned;
 static int loads;
@@ -101545,14 +101597,14 @@ void pch_forget(const char *hdr) {
 static int is_name(const char *s) {
     MXY_HERE("src/cli/pkg/add.mxy:9:5");
 #line 9 "src/cli/pkg/add.mxy"
-    if ((((!(*s)) || ((*s) == '-')) || ((*s) == '.')) || ((*s) == '~')) {
-        MXY_HERE("src/cli/pkg/add.mxy:9:53");
+    if (((((!(*s)) || ((*s) == '-')) || ((*s) == '.')) || ((*s) == '~')) || ((*s) == '@')) {
+        MXY_HERE("src/cli/pkg/add.mxy:9:66");
 #line 9 "src/cli/pkg/add.mxy"
         return 0;
     }
     MXY_HERE("src/cli/pkg/add.mxy:10:5");
 #line 10 "src/cli/pkg/add.mxy"
-    return (((!strchr(s, '/')) && (!strchr(s, ':'))) && (!strchr(s, '@')));
+    return (((!strchr(s, '/')) && (!strchr(s, ':'))) && (!strchr(s, '\\')));
 }
 
 #line 14 "src/cli/pkg/add.mxy"
@@ -101604,505 +101656,1156 @@ static char *locked_sha(const char *name) {
     return (q ? xstrndup(sha, ((size_t)(q - sha))) : NULL);
 }
 
-#line 29 "src/cli/pkg/add.mxy"
-int cmd_pkg_add(int argc, char **argv) {
-    MXY_HERE("src/cli/pkg/add.mxy:30:5");
 #line 30 "src/cli/pkg/add.mxy"
-    if ((argc < 3) || (!is_name(argv[2]))) {
-        MXY_HERE("src/cli/pkg/add.mxy:30:40");
-#line 30 "src/cli/pkg/add.mxy"
-        return (-1);
-    }
+static char *remote_tag(const char *repo, const char *tag) {
     MXY_HERE("src/cli/pkg/add.mxy:31:5");
 #line 31 "src/cli/pkg/add.mxy"
-    const char *name = argv[2];
-    MXY_HERE("src/cli/pkg/add.mxy:32:5");
-#line 32 "src/cli/pkg/add.mxy"
-    const char *want = NULL;
+    char *cmd = xfmt("git ls-remote %s %s %s 2>%s", sys_quote(repo), sys_quote(xfmt("refs/tags/%s", tag)), sys_quote(xfmt("refs/tags/%s^{}", tag)), sys_null());
     MXY_HERE("src/cli/pkg/add.mxy:33:5");
-    {
-        MXY_HERE("src/cli/pkg/add.mxy:33:10");
 #line 33 "src/cli/pkg/add.mxy"
-        int i = 3;
-#line 33 "src/cli/pkg/add.mxy"
-        for (; MXY_ADD(i, 1, "src/cli/pkg/add.mxy:33:23") < argc; MXY_POST(ADD, ++, i, "src/cli/pkg/add.mxy:33:36")) {
-            MXY_HERE("src/cli/pkg/add.mxy:34:9");
+    char *out = sh_capture(cmd);
+    MXY_HERE("src/cli/pkg/add.mxy:34:5");
 #line 34 "src/cli/pkg/add.mxy"
-            if (strcmp(argv[i], "--version") == 0) {
-                MXY_HERE("src/cli/pkg/add.mxy:34:53");
+    if (!out) {
+        MXY_HERE("src/cli/pkg/add.mxy:34:15");
 #line 34 "src/cli/pkg/add.mxy"
-                (want = argv[MXY_ADD(i, 1, "src/cli/pkg/add.mxy:34:62")]);
-            }
-        }
+        return NULL;
     }
     MXY_HERE("src/cli/pkg/add.mxy:35:5");
 #line 35 "src/cli/pkg/add.mxy"
-    if (!file_exists("moxy.yaml")) {
-        MXY_HERE("src/cli/pkg/add.mxy:36:9");
+    char *found = xstrdup("");
+    MXY_HERE("src/cli/pkg/add.mxy:36:5");
+    {
+        MXY_HERE("src/cli/pkg/add.mxy:36:10");
 #line 36 "src/cli/pkg/add.mxy"
-        fprintf(stderr, "error: no moxy.yaml here; run `moxy init` first\n");
-        MXY_HERE("src/cli/pkg/add.mxy:37:9");
+        char *line = strtok(out, "\n");
+#line 36 "src/cli/pkg/add.mxy"
+        for (; line; (line = strtok(NULL, "\n"))) {
+            MXY_HERE("src/cli/pkg/add.mxy:37:9");
 #line 37 "src/cli/pkg/add.mxy"
-        return 1;
-    }
-    MXY_HERE("src/cli/pkg/add.mxy:39:5");
+            char *tab = strchr(line, '\t');
+            MXY_HERE("src/cli/pkg/add.mxy:38:9");
+#line 38 "src/cli/pkg/add.mxy"
+            if (!tab) {
+#line 38 "src/cli/pkg/add.mxy"
+                continue;
+            }
+            MXY_HERE("src/cli/pkg/add.mxy:39:14");
 #line 39 "src/cli/pkg/add.mxy"
-    char *dir = pkg_index_sync();
-    MXY_HERE("src/cli/pkg/add.mxy:40:5");
+            ((*tab) = '\0');
+            MXY_HERE("src/cli/pkg/add.mxy:40:9");
 #line 40 "src/cli/pkg/add.mxy"
-    if (!dir) {
-        MXY_HERE("src/cli/pkg/add.mxy:40:15");
+            if (str_ends((tab + 1), "^{}") || (!(*found))) {
+                MXY_HERE("src/cli/pkg/add.mxy:40:56");
 #line 40 "src/cli/pkg/add.mxy"
-        return 1;
+                (found = xstrdup(line));
+            }
+        }
     }
-#line 41 "src/cli/pkg/add.mxy"
-    PkgEntry e;
     MXY_HERE("src/cli/pkg/add.mxy:42:5");
 #line 42 "src/cli/pkg/add.mxy"
-    if (pkg_load_name(dir, name, (&e)) != 0) {
-        MXY_HERE("src/cli/pkg/add.mxy:43:9");
-#line 43 "src/cli/pkg/add.mxy"
-        fprintf(stderr, "error: no package '%s' in the index (try `moxy search %s`)\n", name, name);
-        MXY_HERE("src/cli/pkg/add.mxy:44:9");
-#line 44 "src/cli/pkg/add.mxy"
-        return 1;
-    }
-    MXY_HERE("src/cli/pkg/add.mxy:46:5");
+    return found;
+}
+
 #line 46 "src/cli/pkg/add.mxy"
-    if ((!e.repository) || (!(*e.repository))) {
-        MXY_HERE("src/cli/pkg/add.mxy:47:9");
+static int fits(const PkgVersion *v) {
+    MXY_HERE("src/cli/pkg/add.mxy:47:5");
 #line 47 "src/cli/pkg/add.mxy"
-        fprintf(stderr, "error: index entry for '%s' has no repository\n", name);
-        MXY_HERE("src/cli/pkg/add.mxy:48:9");
-#line 48 "src/cli/pkg/add.mxy"
-        return 1;
-    }
-    MXY_HERE("src/cli/pkg/add.mxy:50:5");
-#line 50 "src/cli/pkg/add.mxy"
-    int at = (want ? pkg_find_tag((&e), want) : pkg_latest((&e)));
-    MXY_HERE("src/cli/pkg/add.mxy:51:5");
+    return ((!(*v->moxy)) || (pkg_version_cmp(v->moxy, MOXY_VERSION_STR) <= 0));
+}
+
 #line 51 "src/cli/pkg/add.mxy"
-    if (at < 0) {
-        MXY_HERE("src/cli/pkg/add.mxy:52:9");
+static int newest_fitting(const PkgEntry *e) {
+    MXY_HERE("src/cli/pkg/add.mxy:52:5");
 #line 52 "src/cli/pkg/add.mxy"
-        if (want) {
-            MXY_HERE("src/cli/pkg/add.mxy:52:19");
-#line 52 "src/cli/pkg/add.mxy"
-            fprintf(stderr, "error: '%s' has no version '%s' in the index\n", name, want);
-        } else {
-            MXY_HERE("src/cli/pkg/add.mxy:53:14");
+    int best = (-1);
+    MXY_HERE("src/cli/pkg/add.mxy:53:5");
+    {
+        MXY_HERE("src/cli/pkg/add.mxy:53:10");
 #line 53 "src/cli/pkg/add.mxy"
-            fprintf(stderr, "error: '%s' has no published versions\n", name);
-        }
-        MXY_HERE("src/cli/pkg/add.mxy:54:9");
+        int i = 0;
+#line 53 "src/cli/pkg/add.mxy"
+        for (; i < e->nversions; (i++)) {
+            MXY_HERE("src/cli/pkg/add.mxy:54:9");
 #line 54 "src/cli/pkg/add.mxy"
-        return 1;
+            const PkgVersion *v = (&e->versions[i]);
+            MXY_HERE("src/cli/pkg/add.mxy:55:9");
+#line 55 "src/cli/pkg/add.mxy"
+            if (((!v->yanked) && fits(v)) && ((best < 0) || (pkg_version_cmp(v->version, e->versions[best].version) > 0))) {
+                MXY_HERE("src/cli/pkg/add.mxy:55:117");
+#line 55 "src/cli/pkg/add.mxy"
+                (best = i);
+            }
+        }
     }
-    MXY_HERE("src/cli/pkg/add.mxy:56:5");
-#line 56 "src/cli/pkg/add.mxy"
-    char *tag = e.tags[at];
     MXY_HERE("src/cli/pkg/add.mxy:57:5");
 #line 57 "src/cli/pkg/add.mxy"
-    char *commit = e.commits[at];
-    MXY_HERE("src/cli/pkg/add.mxy:58:5");
-#line 58 "src/cli/pkg/add.mxy"
-    char *forward[8] = {"moxy", "add", e.repository, "--name", ((char *)name), "--version", tag, NULL};
-    MXY_HERE("src/cli/pkg/add.mxy:59:5");
-#line 59 "src/cli/pkg/add.mxy"
-    int rc = project_main(7, forward);
-    MXY_HERE("src/cli/pkg/add.mxy:60:5");
-#line 60 "src/cli/pkg/add.mxy"
-    if (rc != 0) {
-        MXY_HERE("src/cli/pkg/add.mxy:60:18");
-#line 60 "src/cli/pkg/add.mxy"
-        return rc;
-    }
-    MXY_HERE("src/cli/pkg/add.mxy:61:5");
-#line 61 "src/cli/pkg/add.mxy"
-    char *sha = locked_sha(name);
-    MXY_HERE("src/cli/pkg/add.mxy:62:5");
+    return best;
+}
+
 #line 62 "src/cli/pkg/add.mxy"
-    if ((sha && (*commit)) && (strncmp(sha, commit, ((strlen(sha) < strlen(commit)) ? strlen(sha) : strlen(commit))) != 0)) {
-        MXY_HERE("src/cli/pkg/add.mxy:63:9");
+int cmd_pkg_add(int argc, char **argv) {
+    MXY_HERE("src/cli/pkg/add.mxy:63:5");
 #line 63 "src/cli/pkg/add.mxy"
-        fprintf(stderr, "error: %s %s resolved to %s, but the index lists %s\n", name, tag, sha, commit);
-        MXY_HERE("src/cli/pkg/add.mxy:64:9");
-#line 64 "src/cli/pkg/add.mxy"
-        fprintf(stderr, "       the tag has moved since it was published; run `moxy remove %s` and report it to the index\n", name);
-        MXY_HERE("src/cli/pkg/add.mxy:65:9");
-#line 65 "src/cli/pkg/add.mxy"
-        return 1;
+    if ((argc < 3) || (!is_name(argv[2]))) {
+        MXY_HERE("src/cli/pkg/add.mxy:63:40");
+#line 63 "src/cli/pkg/add.mxy"
+        return (-1);
     }
+    MXY_HERE("src/cli/pkg/add.mxy:64:5");
+#line 64 "src/cli/pkg/add.mxy"
+    char *name = xstrdup(argv[2]);
+    MXY_HERE("src/cli/pkg/add.mxy:65:5");
+#line 65 "src/cli/pkg/add.mxy"
+    const char *want = NULL;
+    MXY_HERE("src/cli/pkg/add.mxy:66:5");
+#line 66 "src/cli/pkg/add.mxy"
+    char *at_sign = strchr(name, '@');
     MXY_HERE("src/cli/pkg/add.mxy:67:5");
 #line 67 "src/cli/pkg/add.mxy"
+    if (at_sign) {
+        MXY_HERE("src/cli/pkg/add.mxy:68:18");
+#line 68 "src/cli/pkg/add.mxy"
+        ((*at_sign) = '\0');
+        MXY_HERE("src/cli/pkg/add.mxy:69:14");
+#line 69 "src/cli/pkg/add.mxy"
+        (want = (at_sign + 1));
+    }
+    MXY_HERE("src/cli/pkg/add.mxy:71:5");
+    {
+        MXY_HERE("src/cli/pkg/add.mxy:71:10");
+#line 71 "src/cli/pkg/add.mxy"
+        int i = 3;
+#line 71 "src/cli/pkg/add.mxy"
+        for (; MXY_ADD(i, 1, "src/cli/pkg/add.mxy:71:23") < argc; MXY_POST(ADD, ++, i, "src/cli/pkg/add.mxy:71:36")) {
+            MXY_HERE("src/cli/pkg/add.mxy:72:9");
+#line 72 "src/cli/pkg/add.mxy"
+            if (strcmp(argv[i], "--version") == 0) {
+                MXY_HERE("src/cli/pkg/add.mxy:72:53");
+#line 72 "src/cli/pkg/add.mxy"
+                (want = argv[MXY_ADD(i, 1, "src/cli/pkg/add.mxy:72:62")]);
+            }
+        }
+    }
+    MXY_HERE("src/cli/pkg/add.mxy:73:5");
+#line 73 "src/cli/pkg/add.mxy"
+    if (want && (!(*want))) {
+        MXY_HERE("src/cli/pkg/add.mxy:73:30");
+#line 73 "src/cli/pkg/add.mxy"
+        (want = NULL);
+    }
+    MXY_HERE("src/cli/pkg/add.mxy:74:5");
+#line 74 "src/cli/pkg/add.mxy"
+    if (!file_exists("moxy.yaml")) {
+        MXY_HERE("src/cli/pkg/add.mxy:75:9");
+#line 75 "src/cli/pkg/add.mxy"
+        fprintf(stderr, "error: no moxy.yaml here; run `moxy init` first\n");
+        MXY_HERE("src/cli/pkg/add.mxy:76:9");
+#line 76 "src/cli/pkg/add.mxy"
+        return 1;
+    }
+    MXY_HERE("src/cli/pkg/add.mxy:78:5");
+#line 78 "src/cli/pkg/add.mxy"
+    char *dir = pkg_index_sync();
+    MXY_HERE("src/cli/pkg/add.mxy:79:5");
+#line 79 "src/cli/pkg/add.mxy"
+    if (!dir) {
+        MXY_HERE("src/cli/pkg/add.mxy:79:15");
+#line 79 "src/cli/pkg/add.mxy"
+        return 1;
+    }
+#line 80 "src/cli/pkg/add.mxy"
+    PkgEntry e;
+    MXY_HERE("src/cli/pkg/add.mxy:81:5");
+#line 81 "src/cli/pkg/add.mxy"
+    if (pkg_load_name(dir, name, (&e)) != 0) {
+        MXY_HERE("src/cli/pkg/add.mxy:82:9");
+#line 82 "src/cli/pkg/add.mxy"
+        fprintf(stderr, "error: no package '%s' in the index (try `moxy search %s`)\n", name, name);
+        MXY_HERE("src/cli/pkg/add.mxy:83:9");
+#line 83 "src/cli/pkg/add.mxy"
+        return 1;
+    }
+    MXY_HERE("src/cli/pkg/add.mxy:86:5");
+#line 86 "src/cli/pkg/add.mxy"
+    if ((((!(*e.repository)) || strchr(e.repository, '\'')) || strchr(e.repository, ' ')) || ((*e.repository) == '-')) {
+        MXY_HERE("src/cli/pkg/add.mxy:87:9");
+#line 87 "src/cli/pkg/add.mxy"
+        fprintf(stderr, "error: index entry for '%s' has no usable repository\n", name);
+        MXY_HERE("src/cli/pkg/add.mxy:88:9");
+#line 88 "src/cli/pkg/add.mxy"
+        return 1;
+    }
+#line 90 "src/cli/pkg/add.mxy"
+    int at;
+    MXY_HERE("src/cli/pkg/add.mxy:91:5");
+#line 91 "src/cli/pkg/add.mxy"
+    if (want) {
+        MXY_HERE("src/cli/pkg/add.mxy:92:12");
+#line 92 "src/cli/pkg/add.mxy"
+        (at = pkg_find((&e), want));
+        MXY_HERE("src/cli/pkg/add.mxy:93:9");
+#line 93 "src/cli/pkg/add.mxy"
+        if (at < 0) {
+            MXY_HERE("src/cli/pkg/add.mxy:94:13");
+#line 94 "src/cli/pkg/add.mxy"
+            fprintf(stderr, "error: '%s' has no version '%s' in the index\n", name, want);
+            MXY_HERE("src/cli/pkg/add.mxy:95:13");
+#line 95 "src/cli/pkg/add.mxy"
+            return 1;
+        }
+        MXY_HERE("src/cli/pkg/add.mxy:97:9");
+#line 97 "src/cli/pkg/add.mxy"
+        if (e.versions[at].yanked) {
+            MXY_HERE("src/cli/pkg/add.mxy:98:13");
+#line 98 "src/cli/pkg/add.mxy"
+            fprintf(stderr, "error: %s %s is yanked; pick another version (`moxy search %s`)\n", name, e.versions[at].version, name);
+            MXY_HERE("src/cli/pkg/add.mxy:99:13");
+#line 99 "src/cli/pkg/add.mxy"
+            return 1;
+        }
+        MXY_HERE("src/cli/pkg/add.mxy:101:9");
+#line 101 "src/cli/pkg/add.mxy"
+        if (!fits((&e.versions[at]))) {
+            MXY_HERE("src/cli/pkg/add.mxy:102:13");
+#line 102 "src/cli/pkg/add.mxy"
+            fprintf(stderr, "warning: %s %s needs moxy %s or newer; this is %s\n", name, e.versions[at].version, e.versions[at].moxy, MOXY_VERSION_STR);
+        }
+    } else {
+        MXY_HERE("src/cli/pkg/add.mxy:105:12");
+#line 105 "src/cli/pkg/add.mxy"
+        (at = newest_fitting((&e)));
+        MXY_HERE("src/cli/pkg/add.mxy:106:9");
+#line 106 "src/cli/pkg/add.mxy"
+        int newest = pkg_latest((&e));
+        MXY_HERE("src/cli/pkg/add.mxy:107:9");
+#line 107 "src/cli/pkg/add.mxy"
+        if ((at < 0) && (newest < 0)) {
+            MXY_HERE("src/cli/pkg/add.mxy:108:13");
+#line 108 "src/cli/pkg/add.mxy"
+            fprintf(stderr, "error: '%s' has no published versions that aren't yanked\n", name);
+            MXY_HERE("src/cli/pkg/add.mxy:109:13");
+#line 109 "src/cli/pkg/add.mxy"
+            return 1;
+        }
+        MXY_HERE("src/cli/pkg/add.mxy:111:9");
+#line 111 "src/cli/pkg/add.mxy"
+        if (at < 0) {
+            MXY_HERE("src/cli/pkg/add.mxy:112:13");
+#line 112 "src/cli/pkg/add.mxy"
+            fprintf(stderr, "error: every version of '%s' needs a newer moxy (%s needs %s; this is %s)\n", name, e.versions[newest].version, e.versions[newest].moxy, MOXY_VERSION_STR);
+            MXY_HERE("src/cli/pkg/add.mxy:114:13");
+#line 114 "src/cli/pkg/add.mxy"
+            return 1;
+        }
+        MXY_HERE("src/cli/pkg/add.mxy:116:9");
+#line 116 "src/cli/pkg/add.mxy"
+        if (at != newest) {
+            MXY_HERE("src/cli/pkg/add.mxy:117:13");
+#line 117 "src/cli/pkg/add.mxy"
+            fprintf(stderr, "note: %s %s needs moxy %s; using %s\n", name, e.versions[newest].version, e.versions[newest].moxy, e.versions[at].version);
+        }
+    }
+    MXY_HERE("src/cli/pkg/add.mxy:120:5");
+#line 120 "src/cli/pkg/add.mxy"
+    PkgVersion v = e.versions[at];
+    MXY_HERE("src/cli/pkg/add.mxy:121:5");
+#line 121 "src/cli/pkg/add.mxy"
+    if (!pkg_valid_tag(v.tag)) {
+        MXY_HERE("src/cli/pkg/add.mxy:122:9");
+#line 122 "src/cli/pkg/add.mxy"
+        fprintf(stderr, "error: index entry for '%s' has an unusable tag '%s'\n", name, v.tag);
+        MXY_HERE("src/cli/pkg/add.mxy:123:9");
+#line 123 "src/cli/pkg/add.mxy"
+        return 1;
+    }
+    MXY_HERE("src/cli/pkg/add.mxy:126:5");
+#line 126 "src/cli/pkg/add.mxy"
+    if (*v.commit) {
+        MXY_HERE("src/cli/pkg/add.mxy:127:9");
+#line 127 "src/cli/pkg/add.mxy"
+        char *now = remote_tag(e.repository, v.tag);
+        MXY_HERE("src/cli/pkg/add.mxy:128:9");
+#line 128 "src/cli/pkg/add.mxy"
+        if (!now) {
+            MXY_HERE("src/cli/pkg/add.mxy:129:13");
+#line 129 "src/cli/pkg/add.mxy"
+            fprintf(stderr, "error: could not reach %s\n", e.repository);
+            MXY_HERE("src/cli/pkg/add.mxy:130:13");
+#line 130 "src/cli/pkg/add.mxy"
+            return 1;
+        }
+        MXY_HERE("src/cli/pkg/add.mxy:132:9");
+#line 132 "src/cli/pkg/add.mxy"
+        if (!(*now)) {
+            MXY_HERE("src/cli/pkg/add.mxy:133:13");
+#line 133 "src/cli/pkg/add.mxy"
+            fprintf(stderr, "error: %s has no tag %s, which the index lists for %s %s\n", e.repository, v.tag, name, v.version);
+            MXY_HERE("src/cli/pkg/add.mxy:134:13");
+#line 134 "src/cli/pkg/add.mxy"
+            return 1;
+        }
+        MXY_HERE("src/cli/pkg/add.mxy:136:9");
+#line 136 "src/cli/pkg/add.mxy"
+        if (strcmp(now, v.commit) != 0) {
+            MXY_HERE("src/cli/pkg/add.mxy:137:13");
+#line 137 "src/cli/pkg/add.mxy"
+            fprintf(stderr, "error: %s %s: tag %s now points at %s, but the index lists %s\n", name, v.version, v.tag, now, v.commit);
+            MXY_HERE("src/cli/pkg/add.mxy:138:13");
+#line 138 "src/cli/pkg/add.mxy"
+            fprintf(stderr, "       the tag has moved since it was published; report it to the index\n");
+            MXY_HERE("src/cli/pkg/add.mxy:139:13");
+#line 139 "src/cli/pkg/add.mxy"
+            return 1;
+        }
+    }
+    MXY_HERE("src/cli/pkg/add.mxy:142:5");
+#line 142 "src/cli/pkg/add.mxy"
+    char *forward[8] = {"moxy", "add", e.repository, "--name", name, "--version", v.tag, NULL};
+    MXY_HERE("src/cli/pkg/add.mxy:143:5");
+#line 143 "src/cli/pkg/add.mxy"
+    int rc = project_main(7, forward);
+    MXY_HERE("src/cli/pkg/add.mxy:144:5");
+#line 144 "src/cli/pkg/add.mxy"
+    if (rc != 0) {
+        MXY_HERE("src/cli/pkg/add.mxy:144:18");
+#line 144 "src/cli/pkg/add.mxy"
+        return rc;
+    }
+    MXY_HERE("src/cli/pkg/add.mxy:145:5");
+#line 145 "src/cli/pkg/add.mxy"
+    char *sha = locked_sha(name);
+    MXY_HERE("src/cli/pkg/add.mxy:146:5");
+#line 146 "src/cli/pkg/add.mxy"
+    if ((sha && (*v.commit)) && (strcmp(sha, v.commit) != 0)) {
+        MXY_HERE("src/cli/pkg/add.mxy:147:9");
+#line 147 "src/cli/pkg/add.mxy"
+        fprintf(stderr, "error: %s %s resolved to %s, but the index lists %s\n", name, v.tag, sha, v.commit);
+        MXY_HERE("src/cli/pkg/add.mxy:148:9");
+#line 148 "src/cli/pkg/add.mxy"
+        fprintf(stderr, "       the tag has moved since it was published; run `moxy remove %s` and report it to the index\n", name);
+        MXY_HERE("src/cli/pkg/add.mxy:149:9");
+#line 149 "src/cli/pkg/add.mxy"
+        return 1;
+    }
+    MXY_HERE("src/cli/pkg/add.mxy:151:5");
+#line 151 "src/cli/pkg/add.mxy"
     return 0;
 }
 
-#line 8 "src/cli/pkg/json.mxy"
-static const char *ws(const char *p) {
-    MXY_HERE("src/cli/pkg/json.mxy:9:5");
-#line 9 "src/cli/pkg/json.mxy"
-    while (((((*p) == ' ') || ((*p) == '\t')) || ((*p) == '\n')) || ((*p) == '\r')) {
-        MXY_HERE("src/cli/pkg/json.mxy:9:66");
-#line 9 "src/cli/pkg/json.mxy"
-        (p++);
+#line 11 "src/cli/pkg/check.mxy"
+static int check_entry_file(const char *file) {
+    MXY_HERE("src/cli/pkg/check.mxy:12:5");
+#line 12 "src/cli/pkg/check.mxy"
+    char *text = file_read(file);
+    MXY_HERE("src/cli/pkg/check.mxy:13:5");
+#line 13 "src/cli/pkg/check.mxy"
+    if (!text) {
+        MXY_HERE("src/cli/pkg/check.mxy:14:9");
+#line 14 "src/cli/pkg/check.mxy"
+        fprintf(stderr, "%s: cannot read\n", file);
+        MXY_HERE("src/cli/pkg/check.mxy:15:9");
+#line 15 "src/cli/pkg/check.mxy"
+        return 1;
     }
-    MXY_HERE("src/cli/pkg/json.mxy:10:5");
-#line 10 "src/cli/pkg/json.mxy"
-    return p;
+#line 17 "src/cli/pkg/check.mxy"
+    PkgEntry e;
+    MXY_HERE("src/cli/pkg/check.mxy:18:5");
+#line 18 "src/cli/pkg/check.mxy"
+    StrList problems = {0};
+    MXY_HERE("src/cli/pkg/check.mxy:19:5");
+#line 19 "src/cli/pkg/check.mxy"
+    pkg_parse(text, (&e), (&problems));
+    MXY_HERE("src/cli/pkg/check.mxy:20:5");
+#line 20 "src/cli/pkg/check.mxy"
+    if (e.name) {
+        MXY_HERE("src/cli/pkg/check.mxy:20:17");
+#line 20 "src/cli/pkg/check.mxy"
+        pkg_check((&e), file, (&problems));
+    }
+    MXY_HERE("src/cli/pkg/check.mxy:21:5");
+    {
+        MXY_HERE("src/cli/pkg/check.mxy:21:10");
+#line 21 "src/cli/pkg/check.mxy"
+        int i = 0;
+#line 21 "src/cli/pkg/check.mxy"
+        for (; i < problems.len; (i++)) {
+            MXY_HERE("src/cli/pkg/check.mxy:21:44");
+#line 21 "src/cli/pkg/check.mxy"
+            fprintf(stderr, "%s: %s\n", file, problems.items[i]);
+        }
+    }
+    MXY_HERE("src/cli/pkg/check.mxy:22:5");
+#line 22 "src/cli/pkg/check.mxy"
+    return (problems.len ? 1 : 0);
 }
 
-#line 13 "src/cli/pkg/json.mxy"
-static const char *skip_string(const char *p) {
-    MXY_HERE("src/cli/pkg/json.mxy:14:6");
-#line 14 "src/cli/pkg/json.mxy"
-    (p++);
-    MXY_HERE("src/cli/pkg/json.mxy:15:5");
-#line 15 "src/cli/pkg/json.mxy"
-    while ((*p) && ((*p) != '"')) {
-        MXY_HERE("src/cli/pkg/json.mxy:15:31");
-#line 15 "src/cli/pkg/json.mxy"
-        (p += ((((*p) == '\\') && p[1]) ? 2 : 1));
+#line 25 "src/cli/pkg/check.mxy"
+int cmd_publish_check(int argc, char **argv) {
+    MXY_HERE("src/cli/pkg/check.mxy:26:5");
+#line 26 "src/cli/pkg/check.mxy"
+    if (argc == 0) {
+        MXY_HERE("src/cli/pkg/check.mxy:27:9");
+#line 27 "src/cli/pkg/check.mxy"
+        fprintf(stderr, "usage: moxy publish --check <entry.yaml|dir>...\n");
+        MXY_HERE("src/cli/pkg/check.mxy:28:9");
+#line 28 "src/cli/pkg/check.mxy"
+        return 1;
     }
-    MXY_HERE("src/cli/pkg/json.mxy:16:5");
-#line 16 "src/cli/pkg/json.mxy"
-    return ((*p) ? (p + 1) : p);
-}
-
-#line 20 "src/cli/pkg/json.mxy"
-static const char *skip_value(const char *p) {
-    MXY_HERE("src/cli/pkg/json.mxy:21:7");
-#line 21 "src/cli/pkg/json.mxy"
-    (p = ws(p));
-    MXY_HERE("src/cli/pkg/json.mxy:22:5");
-#line 22 "src/cli/pkg/json.mxy"
-    if ((*p) == '"') {
-        MXY_HERE("src/cli/pkg/json.mxy:22:20");
-#line 22 "src/cli/pkg/json.mxy"
-        return skip_string(p);
-    }
-    MXY_HERE("src/cli/pkg/json.mxy:23:5");
-#line 23 "src/cli/pkg/json.mxy"
-    if (((*p) == '{') || ((*p) == '[')) {
-        MXY_HERE("src/cli/pkg/json.mxy:24:9");
-#line 24 "src/cli/pkg/json.mxy"
-        int depth = 0;
-        MXY_HERE("src/cli/pkg/json.mxy:25:9");
-#line 25 "src/cli/pkg/json.mxy"
-        while (*p) {
-            MXY_HERE("src/cli/pkg/json.mxy:26:13");
-#line 26 "src/cli/pkg/json.mxy"
-            if ((*p) == '"') {
-                MXY_HERE("src/cli/pkg/json.mxy:27:19");
-#line 27 "src/cli/pkg/json.mxy"
-                (p = skip_string(p));
-#line 28 "src/cli/pkg/json.mxy"
+    MXY_HERE("src/cli/pkg/check.mxy:30:5");
+#line 30 "src/cli/pkg/check.mxy"
+    int bad = 0;
+    MXY_HERE("src/cli/pkg/check.mxy:31:5");
+#line 31 "src/cli/pkg/check.mxy"
+    int n = 0;
+    MXY_HERE("src/cli/pkg/check.mxy:32:5");
+    {
+        MXY_HERE("src/cli/pkg/check.mxy:32:10");
+#line 32 "src/cli/pkg/check.mxy"
+        int i = 0;
+#line 32 "src/cli/pkg/check.mxy"
+        for (; i < argc; (i++)) {
+            MXY_HERE("src/cli/pkg/check.mxy:33:9");
+#line 33 "src/cli/pkg/check.mxy"
+            if (!dir_exists(argv[i])) {
+                MXY_HERE("src/cli/pkg/check.mxy:34:17");
+#line 34 "src/cli/pkg/check.mxy"
+                MXY_SET(ADD, +=, bad, check_entry_file(argv[i]), "src/cli/pkg/check.mxy:34:17");
+                MXY_HERE("src/cli/pkg/check.mxy:35:14");
+#line 35 "src/cli/pkg/check.mxy"
+                MXY_POST(ADD, ++, n, "src/cli/pkg/check.mxy:35:14");
+#line 36 "src/cli/pkg/check.mxy"
                 continue;
             }
-            MXY_HERE("src/cli/pkg/json.mxy:30:13");
-#line 30 "src/cli/pkg/json.mxy"
-            if (((*p) == '{') || ((*p) == '[')) {
-                MXY_HERE("src/cli/pkg/json.mxy:30:46");
-#line 30 "src/cli/pkg/json.mxy"
-                MXY_POST(ADD, ++, depth, "src/cli/pkg/json.mxy:30:46");
+            MXY_HERE("src/cli/pkg/check.mxy:38:9");
+#line 38 "src/cli/pkg/check.mxy"
+            DIR *d = opendir(argv[i]);
+#line 39 "src/cli/pkg/check.mxy"
+            struct dirent *ent;
+            MXY_HERE("src/cli/pkg/check.mxy:40:9");
+#line 40 "src/cli/pkg/check.mxy"
+            while (d && (ent = readdir(d))) {
+                MXY_HERE("src/cli/pkg/check.mxy:41:13");
+#line 41 "src/cli/pkg/check.mxy"
+                if (!str_ends(ent->d_name, ".yaml")) {
+#line 41 "src/cli/pkg/check.mxy"
+                    continue;
+                }
+                MXY_HERE("src/cli/pkg/check.mxy:42:17");
+#line 42 "src/cli/pkg/check.mxy"
+                MXY_SET(ADD, +=, bad, check_entry_file(path_join(argv[i], ent->d_name)), "src/cli/pkg/check.mxy:42:17");
+                MXY_HERE("src/cli/pkg/check.mxy:43:14");
+#line 43 "src/cli/pkg/check.mxy"
+                MXY_POST(ADD, ++, n, "src/cli/pkg/check.mxy:43:14");
+            }
+            MXY_HERE("src/cli/pkg/check.mxy:45:9");
+#line 45 "src/cli/pkg/check.mxy"
+            if (d) {
+                MXY_HERE("src/cli/pkg/check.mxy:45:16");
+#line 45 "src/cli/pkg/check.mxy"
+                closedir(d);
+            }
+        }
+    }
+    MXY_HERE("src/cli/pkg/check.mxy:47:5");
+#line 47 "src/cli/pkg/check.mxy"
+    if (bad) {
+        MXY_HERE("src/cli/pkg/check.mxy:48:9");
+#line 48 "src/cli/pkg/check.mxy"
+        fprintf(stderr, "%d of %d entr%s failed\n", bad, n, ((n == 1) ? ((mxy_str)__mxy_s72.s) : ((mxy_str)__mxy_s73.s)));
+        MXY_HERE("src/cli/pkg/check.mxy:49:9");
+#line 49 "src/cli/pkg/check.mxy"
+        return 1;
+    }
+    MXY_HERE("src/cli/pkg/check.mxy:51:5");
+#line 51 "src/cli/pkg/check.mxy"
+    printf("%d entr%s ok\n", n, ((n == 1) ? ((mxy_str)__mxy_s72.s) : ((mxy_str)__mxy_s73.s)));
+    MXY_HERE("src/cli/pkg/check.mxy:52:5");
+#line 52 "src/cli/pkg/check.mxy"
+    return 0;
+}
+
+#line 11 "src/cli/pkg/entry.mxy"
+static void note(StrList *problems, char *msg) {
+    MXY_HERE("src/cli/pkg/entry.mxy:12:5");
+#line 12 "src/cli/pkg/entry.mxy"
+    if (problems) {
+        MXY_HERE("src/cli/pkg/entry.mxy:12:19");
+#line 12 "src/cli/pkg/entry.mxy"
+        vec_push((*problems), msg);
+    }
+}
+
+#line 16 "src/cli/pkg/entry.mxy"
+static char *field(yaml_node_t *map, const char *key, const char *where, StrList *problems) {
+    MXY_HERE("src/cli/pkg/entry.mxy:17:5");
+#line 17 "src/cli/pkg/entry.mxy"
+    yaml_node_t *n = yml_get(map, key);
+    MXY_HERE("src/cli/pkg/entry.mxy:18:5");
+#line 18 "src/cli/pkg/entry.mxy"
+    if (!n) {
+        MXY_HERE("src/cli/pkg/entry.mxy:18:13");
+#line 18 "src/cli/pkg/entry.mxy"
+        return xstrdup("");
+    }
+    MXY_HERE("src/cli/pkg/entry.mxy:19:5");
+#line 19 "src/cli/pkg/entry.mxy"
+    char *s = yml_text(n);
+    MXY_HERE("src/cli/pkg/entry.mxy:20:5");
+#line 20 "src/cli/pkg/entry.mxy"
+    if (!s) {
+        MXY_HERE("src/cli/pkg/entry.mxy:21:9");
+#line 21 "src/cli/pkg/entry.mxy"
+        note(problems, xfmt("%s%s must be a string", where, key));
+        MXY_HERE("src/cli/pkg/entry.mxy:22:9");
+#line 22 "src/cli/pkg/entry.mxy"
+        return xstrdup("");
+    }
+    MXY_HERE("src/cli/pkg/entry.mxy:24:5");
+#line 24 "src/cli/pkg/entry.mxy"
+    return s;
+}
+
+#line 27 "src/cli/pkg/entry.mxy"
+static void strings(yaml_node_t *map, const char *key, StrList *out, StrList *problems) {
+    MXY_HERE("src/cli/pkg/entry.mxy:28:5");
+#line 28 "src/cli/pkg/entry.mxy"
+    yaml_node_t *n = yml_get(map, key);
+    MXY_HERE("src/cli/pkg/entry.mxy:29:5");
+#line 29 "src/cli/pkg/entry.mxy"
+    if (!n) {
+#line 29 "src/cli/pkg/entry.mxy"
+        return;
+    }
+    MXY_HERE("src/cli/pkg/entry.mxy:30:5");
+#line 30 "src/cli/pkg/entry.mxy"
+    if (yml_is_scalar(n) && (n->data.scalar.length == 0)) {
+#line 30 "src/cli/pkg/entry.mxy"
+        return;
+    }
+    MXY_HERE("src/cli/pkg/entry.mxy:31:5");
+#line 31 "src/cli/pkg/entry.mxy"
+    if (!yml_is_seq(n)) {
+        MXY_HERE("src/cli/pkg/entry.mxy:32:9");
+#line 32 "src/cli/pkg/entry.mxy"
+        note(problems, xfmt("%s must be a list of strings", key));
+#line 33 "src/cli/pkg/entry.mxy"
+        return;
+    }
+    MXY_HERE("src/cli/pkg/entry.mxy:35:5");
+    {
+        MXY_HERE("src/cli/pkg/entry.mxy:35:10");
+#line 35 "src/cli/pkg/entry.mxy"
+        int i = 0;
+#line 35 "src/cli/pkg/entry.mxy"
+        for (; i < yml_seq_len(n); (i++)) {
+            MXY_HERE("src/cli/pkg/entry.mxy:36:9");
+#line 36 "src/cli/pkg/entry.mxy"
+            char *s = yml_text(yml_seq_at(n, i));
+            MXY_HERE("src/cli/pkg/entry.mxy:37:9");
+#line 37 "src/cli/pkg/entry.mxy"
+            if (s) {
+                MXY_HERE("src/cli/pkg/entry.mxy:37:16");
+#line 37 "src/cli/pkg/entry.mxy"
+                vec_push((*out), s);
             } else {
-                MXY_HERE("src/cli/pkg/json.mxy:31:18");
-#line 31 "src/cli/pkg/json.mxy"
-                if (((*p) == '}') || ((*p) == ']')) {
-                    MXY_HERE("src/cli/pkg/json.mxy:31:51");
-#line 31 "src/cli/pkg/json.mxy"
-                    MXY_POST(SUB, --, depth, "src/cli/pkg/json.mxy:31:51");
+                MXY_HERE("src/cli/pkg/entry.mxy:38:14");
+#line 38 "src/cli/pkg/entry.mxy"
+                note(problems, xfmt("%s[%d] must be a string", key, i));
+            }
+        }
+    }
+}
+
+#line 42 "src/cli/pkg/entry.mxy"
+static void unknown_keys(yaml_node_t *map, const char **known, const char *where, StrList *problems) {
+    MXY_HERE("src/cli/pkg/entry.mxy:43:5");
+#line 43 "src/cli/pkg/entry.mxy"
+    if (!problems) {
+#line 43 "src/cli/pkg/entry.mxy"
+        return;
+    }
+    MXY_HERE("src/cli/pkg/entry.mxy:44:5");
+    {
+        MXY_HERE("src/cli/pkg/entry.mxy:44:10");
+#line 44 "src/cli/pkg/entry.mxy"
+        int i = 0;
+#line 44 "src/cli/pkg/entry.mxy"
+        for (; i < yml_map_len(map); (i++)) {
+            MXY_HERE("src/cli/pkg/entry.mxy:45:9");
+#line 45 "src/cli/pkg/entry.mxy"
+            char *k = yml_map_key(map, i);
+            MXY_HERE("src/cli/pkg/entry.mxy:46:9");
+#line 46 "src/cli/pkg/entry.mxy"
+            int ok = 0;
+            MXY_HERE("src/cli/pkg/entry.mxy:47:9");
+            {
+                MXY_HERE("src/cli/pkg/entry.mxy:47:14");
+#line 47 "src/cli/pkg/entry.mxy"
+                int j = 0;
+#line 47 "src/cli/pkg/entry.mxy"
+                for (; k && known[j]; MXY_POST(ADD, ++, j, "src/cli/pkg/entry.mxy:47:41")) {
+                    MXY_HERE("src/cli/pkg/entry.mxy:48:13");
+#line 48 "src/cli/pkg/entry.mxy"
+                    if (strcmp(k, known[j]) == 0) {
+                        MXY_HERE("src/cli/pkg/entry.mxy:48:46");
+#line 48 "src/cli/pkg/entry.mxy"
+                        (ok = 1);
+                    }
                 }
             }
-            MXY_HERE("src/cli/pkg/json.mxy:32:14");
-#line 32 "src/cli/pkg/json.mxy"
-            (p++);
-            MXY_HERE("src/cli/pkg/json.mxy:33:13");
-#line 33 "src/cli/pkg/json.mxy"
-            if (depth == 0) {
-#line 33 "src/cli/pkg/json.mxy"
-                break;
+            MXY_HERE("src/cli/pkg/entry.mxy:49:9");
+#line 49 "src/cli/pkg/entry.mxy"
+            if (!ok) {
+                MXY_HERE("src/cli/pkg/entry.mxy:49:18");
+#line 49 "src/cli/pkg/entry.mxy"
+                mxy_str __v41;
+#line 49 "src/cli/pkg/entry.mxy"
+                if (k) {
+#line 49 "src/cli/pkg/entry.mxy"
+                    __v41 = mxy_str_from(k);
+#line 49 "src/cli/pkg/entry.mxy"
+                } else {
+#line 49 "src/cli/pkg/entry.mxy"
+                    __v41 = ((mxy_str)__mxy_s6.s);
+#line 49 "src/cli/pkg/entry.mxy"
+                }
+#line 49 "src/cli/pkg/entry.mxy"
+                note(problems, xfmt("%sunknown key '%s'", where, __v41));
+                mxy_str_release(__v41);
             }
         }
-        MXY_HERE("src/cli/pkg/json.mxy:35:9");
-#line 35 "src/cli/pkg/json.mxy"
-        return p;
     }
-    MXY_HERE("src/cli/pkg/json.mxy:37:5");
-#line 37 "src/cli/pkg/json.mxy"
-    while ((((*p) && ((*p) != ',')) && ((*p) != '}')) && ((*p) != ']')) {
-        MXY_HERE("src/cli/pkg/json.mxy:37:56");
-#line 37 "src/cli/pkg/json.mxy"
-        (p++);
-    }
-    MXY_HERE("src/cli/pkg/json.mxy:38:5");
-#line 38 "src/cli/pkg/json.mxy"
-    return p;
 }
 
-#line 41 "src/cli/pkg/json.mxy"
-static void put_utf8(Buf *b, unsigned int c) {
-    MXY_HERE("src/cli/pkg/json.mxy:42:5");
-#line 42 "src/cli/pkg/json.mxy"
-    if (c < 0x80) {
-        MXY_HERE("src/cli/pkg/json.mxy:42:19");
-#line 42 "src/cli/pkg/json.mxy"
-        buf_putc(b, ((char)c));
+#line 53 "src/cli/pkg/entry.mxy"
+void pkg_add_version(PkgEntry *e, PkgVersion v) {
+    MXY_HERE("src/cli/pkg/entry.mxy:54:17");
+#line 54 "src/cli/pkg/entry.mxy"
+    (e->versions = xrealloc(e->versions, MXY_MUL(sizeof(PkgVersion), ((size_t)MXY_ADD(e->nversions, 1, "src/cli/pkg/entry.mxy:54:84")), "src/cli/pkg/entry.mxy:54:60")));
+    MXY_HERE("src/cli/pkg/entry.mxy:55:33");
+#line 55 "src/cli/pkg/entry.mxy"
+    (e->versions[MXY_POST(ADD, ++, e->nversions, "src/cli/pkg/entry.mxy:55:29")] = v);
+}
+
+#line 58 "src/cli/pkg/entry.mxy"
+static void read_version(PkgEntry *e, yaml_node_t *n, int i, StrList *problems) {
+    MXY_HERE("src/cli/pkg/entry.mxy:59:5");
+#line 59 "src/cli/pkg/entry.mxy"
+    char *where = xfmt("versions[%d].", i);
+    MXY_HERE("src/cli/pkg/entry.mxy:60:5");
+#line 60 "src/cli/pkg/entry.mxy"
+    if (!yml_is_map(n)) {
+        MXY_HERE("src/cli/pkg/entry.mxy:61:9");
+#line 61 "src/cli/pkg/entry.mxy"
+        note(problems, xfmt("versions[%d] must be a mapping with version, tag and commit", i));
+#line 62 "src/cli/pkg/entry.mxy"
+        return;
+    }
+#line 64 "src/cli/pkg/entry.mxy"
+    static const char *known[6] = {"version", "tag", "commit", "moxy", "yanked", NULL};
+    MXY_HERE("src/cli/pkg/entry.mxy:65:5");
+#line 65 "src/cli/pkg/entry.mxy"
+    unknown_keys(n, known, where, problems);
+    MXY_HERE("src/cli/pkg/entry.mxy:66:5");
+#line 66 "src/cli/pkg/entry.mxy"
+    PkgVersion v = {0};
+    MXY_HERE("src/cli/pkg/entry.mxy:67:15");
+#line 67 "src/cli/pkg/entry.mxy"
+    (v.version = field(n, "version", where, problems));
+    MXY_HERE("src/cli/pkg/entry.mxy:68:11");
+#line 68 "src/cli/pkg/entry.mxy"
+    (v.tag = field(n, "tag", where, problems));
+    MXY_HERE("src/cli/pkg/entry.mxy:69:14");
+#line 69 "src/cli/pkg/entry.mxy"
+    (v.commit = field(n, "commit", where, problems));
+    MXY_HERE("src/cli/pkg/entry.mxy:70:12");
+#line 70 "src/cli/pkg/entry.mxy"
+    (v.moxy = field(n, "moxy", where, problems));
+    MXY_HERE("src/cli/pkg/entry.mxy:71:5");
+#line 71 "src/cli/pkg/entry.mxy"
+    char *y = field(n, "yanked", where, problems);
+    MXY_HERE("src/cli/pkg/entry.mxy:72:14");
+#line 72 "src/cli/pkg/entry.mxy"
+    (v.yanked = (strcmp(y, "true") == 0));
+    MXY_HERE("src/cli/pkg/entry.mxy:73:5");
+#line 73 "src/cli/pkg/entry.mxy"
+    if (((*y) && (!v.yanked)) && (strcmp(y, "false") != 0)) {
+        MXY_HERE("src/cli/pkg/entry.mxy:73:53");
+#line 73 "src/cli/pkg/entry.mxy"
+        note(problems, xfmt("%syanked must be true or false", where));
+    }
+    MXY_HERE("src/cli/pkg/entry.mxy:74:5");
+#line 74 "src/cli/pkg/entry.mxy"
+    if ((!(*v.tag)) && (!problems)) {
+        MXY_HERE("src/cli/pkg/entry.mxy:74:37");
+#line 74 "src/cli/pkg/entry.mxy"
+        (v.tag = xstrdup(v.version));
+    }
+    MXY_HERE("src/cli/pkg/entry.mxy:75:5");
+#line 75 "src/cli/pkg/entry.mxy"
+    pkg_add_version(e, v);
+}
+
+#line 79 "src/cli/pkg/entry.mxy"
+int pkg_parse(const char *text, PkgEntry *e, StrList *problems) {
+    MXY_HERE("src/cli/pkg/entry.mxy:80:5");
+#line 80 "src/cli/pkg/entry.mxy"
+    memset(e, 0, sizeof((*e)));
+    MXY_HERE("src/cli/pkg/entry.mxy:81:5");
+#line 81 "src/cli/pkg/entry.mxy"
+    char *err = NULL;
+    MXY_HERE("src/cli/pkg/entry.mxy:82:5");
+#line 82 "src/cli/pkg/entry.mxy"
+    yaml_node_t *root = yml_load(text, (&err));
+    MXY_HERE("src/cli/pkg/entry.mxy:83:5");
+#line 83 "src/cli/pkg/entry.mxy"
+    if (!root) {
+        MXY_HERE("src/cli/pkg/entry.mxy:84:9");
+#line 84 "src/cli/pkg/entry.mxy"
+        note(problems, xfmt("not valid YAML: %s", err));
+        MXY_HERE("src/cli/pkg/entry.mxy:85:9");
+#line 85 "src/cli/pkg/entry.mxy"
+        return (-1);
+    }
+    MXY_HERE("src/cli/pkg/entry.mxy:87:5");
+#line 87 "src/cli/pkg/entry.mxy"
+    if (!yml_is_map(root)) {
+        MXY_HERE("src/cli/pkg/entry.mxy:88:9");
+#line 88 "src/cli/pkg/entry.mxy"
+        note(problems, xstrdup("an entry must be a mapping of keys to values"));
+        MXY_HERE("src/cli/pkg/entry.mxy:89:9");
+#line 89 "src/cli/pkg/entry.mxy"
+        return (-1);
+    }
+#line 91 "src/cli/pkg/entry.mxy"
+    static const char *known[8] = {"name", "description", "repository", "license", "keywords", "owners", "versions", NULL};
+    MXY_HERE("src/cli/pkg/entry.mxy:92:5");
+#line 92 "src/cli/pkg/entry.mxy"
+    unknown_keys(root, known, "", problems);
+    MXY_HERE("src/cli/pkg/entry.mxy:93:13");
+#line 93 "src/cli/pkg/entry.mxy"
+    (e->name = field(root, "name", "", problems));
+    MXY_HERE("src/cli/pkg/entry.mxy:94:20");
+#line 94 "src/cli/pkg/entry.mxy"
+    (e->description = field(root, "description", "", problems));
+    MXY_HERE("src/cli/pkg/entry.mxy:95:19");
+#line 95 "src/cli/pkg/entry.mxy"
+    (e->repository = field(root, "repository", "", problems));
+    MXY_HERE("src/cli/pkg/entry.mxy:96:16");
+#line 96 "src/cli/pkg/entry.mxy"
+    (e->license = field(root, "license", "", problems));
+    MXY_HERE("src/cli/pkg/entry.mxy:97:5");
+#line 97 "src/cli/pkg/entry.mxy"
+    strings(root, "keywords", (&e->keywords), problems);
+    MXY_HERE("src/cli/pkg/entry.mxy:98:5");
+#line 98 "src/cli/pkg/entry.mxy"
+    strings(root, "owners", (&e->owners), problems);
+    MXY_HERE("src/cli/pkg/entry.mxy:99:5");
+#line 99 "src/cli/pkg/entry.mxy"
+    yaml_node_t *vs = yml_get(root, "versions");
+    MXY_HERE("src/cli/pkg/entry.mxy:100:5");
+#line 100 "src/cli/pkg/entry.mxy"
+    if (yml_is_seq(vs)) {
+        MXY_HERE("src/cli/pkg/entry.mxy:101:9");
+        {
+            MXY_HERE("src/cli/pkg/entry.mxy:101:14");
+#line 101 "src/cli/pkg/entry.mxy"
+            int i = 0;
+#line 101 "src/cli/pkg/entry.mxy"
+            for (; i < yml_seq_len(vs); (i++)) {
+                MXY_HERE("src/cli/pkg/entry.mxy:101:51");
+#line 101 "src/cli/pkg/entry.mxy"
+                read_version(e, yml_seq_at(vs, i), i, problems);
+            }
+        }
     } else {
-        MXY_HERE("src/cli/pkg/json.mxy:43:10");
-#line 43 "src/cli/pkg/json.mxy"
-        if (c < 0x800) {
-            MXY_HERE("src/cli/pkg/json.mxy:44:9");
-#line 44 "src/cli/pkg/json.mxy"
-            buf_putc(b, ((char)(0xC0 | (c >> 6))));
-            MXY_HERE("src/cli/pkg/json.mxy:45:9");
-#line 45 "src/cli/pkg/json.mxy"
-            buf_putc(b, ((char)(0x80 | (c & 0x3F))));
-        } else {
-            MXY_HERE("src/cli/pkg/json.mxy:47:9");
-#line 47 "src/cli/pkg/json.mxy"
-            buf_putc(b, ((char)(0xE0 | (c >> 12))));
-            MXY_HERE("src/cli/pkg/json.mxy:48:9");
-#line 48 "src/cli/pkg/json.mxy"
-            buf_putc(b, ((char)(0x80 | ((c >> 6) & 0x3F))));
-            MXY_HERE("src/cli/pkg/json.mxy:49:9");
-#line 49 "src/cli/pkg/json.mxy"
-            buf_putc(b, ((char)(0x80 | (c & 0x3F))));
+        MXY_HERE("src/cli/pkg/entry.mxy:102:12");
+#line 102 "src/cli/pkg/entry.mxy"
+        if (vs && (!(yml_is_scalar(vs) && (vs->data.scalar.length == 0)))) {
+            MXY_HERE("src/cli/pkg/entry.mxy:103:9");
+#line 103 "src/cli/pkg/entry.mxy"
+            note(problems, xstrdup("versions must be a list"));
+        }
+    }
+    MXY_HERE("src/cli/pkg/entry.mxy:105:5");
+#line 105 "src/cli/pkg/entry.mxy"
+    return ((*e->name) ? 0 : (-1));
+}
+
+#line 109 "src/cli/pkg/entry.mxy"
+void pkg_sort(PkgEntry *e) {
+    MXY_HERE("src/cli/pkg/entry.mxy:110:5");
+    {
+        MXY_HERE("src/cli/pkg/entry.mxy:110:10");
+#line 110 "src/cli/pkg/entry.mxy"
+        int i = 1;
+#line 110 "src/cli/pkg/entry.mxy"
+        for (; i < e->nversions; (i++)) {
+            MXY_HERE("src/cli/pkg/entry.mxy:111:9");
+            {
+                MXY_HERE("src/cli/pkg/entry.mxy:111:14");
+#line 111 "src/cli/pkg/entry.mxy"
+                int j = i;
+#line 111 "src/cli/pkg/entry.mxy"
+                for (; (j > 0) && (pkg_version_cmp(e->versions[MXY_SUB(j, 1, "src/cli/pkg/entry.mxy:111:64")].version, e->versions[j].version) < 0); MXY_POST(SUB, --, j, "src/cli/pkg/entry.mxy:111:108")) {
+                    MXY_HERE("src/cli/pkg/entry.mxy:112:13");
+#line 112 "src/cli/pkg/entry.mxy"
+                    PkgVersion t = e->versions[j];
+                    MXY_HERE("src/cli/pkg/entry.mxy:113:28");
+#line 113 "src/cli/pkg/entry.mxy"
+                    (e->versions[j] = e->versions[MXY_SUB(j, 1, "src/cli/pkg/entry.mxy:113:44")]);
+                    MXY_HERE("src/cli/pkg/entry.mxy:114:32");
+#line 114 "src/cli/pkg/entry.mxy"
+                    (e->versions[MXY_SUB(j, 1, "src/cli/pkg/entry.mxy:114:27")] = t);
+                }
+            }
         }
     }
 }
 
-#line 54 "src/cli/pkg/json.mxy"
-static char *read_string(const char *p) {
-    MXY_HERE("src/cli/pkg/json.mxy:55:7");
-#line 55 "src/cli/pkg/json.mxy"
-    (p = ws(p));
-    MXY_HERE("src/cli/pkg/json.mxy:56:5");
-#line 56 "src/cli/pkg/json.mxy"
-    if ((*p) != '"') {
-        MXY_HERE("src/cli/pkg/json.mxy:56:20");
-#line 56 "src/cli/pkg/json.mxy"
-        return NULL;
+#line 118 "src/cli/pkg/entry.mxy"
+static void put_list(Buf *b, const char *key, const StrList *xs) {
+    MXY_HERE("src/cli/pkg/entry.mxy:119:5");
+#line 119 "src/cli/pkg/entry.mxy"
+    if (xs->len == 0) {
+        MXY_HERE("src/cli/pkg/entry.mxy:120:9");
+#line 120 "src/cli/pkg/entry.mxy"
+        buf_fmt(b, "%s: []\n", key);
+#line 121 "src/cli/pkg/entry.mxy"
+        return;
     }
-    MXY_HERE("src/cli/pkg/json.mxy:57:5");
-#line 57 "src/cli/pkg/json.mxy"
+    MXY_HERE("src/cli/pkg/entry.mxy:123:5");
+#line 123 "src/cli/pkg/entry.mxy"
+    buf_fmt(b, "%s:\n", key);
+    MXY_HERE("src/cli/pkg/entry.mxy:124:5");
+    {
+        MXY_HERE("src/cli/pkg/entry.mxy:124:10");
+#line 124 "src/cli/pkg/entry.mxy"
+        int i = 0;
+#line 124 "src/cli/pkg/entry.mxy"
+        for (; i < xs->len; (i++)) {
+            MXY_HERE("src/cli/pkg/entry.mxy:124:39");
+#line 124 "src/cli/pkg/entry.mxy"
+            buf_fmt(b, "  - %s\n", yml_quote(xs->items[i]));
+        }
+    }
+}
+
+#line 128 "src/cli/pkg/entry.mxy"
+char *pkg_render(const PkgEntry *e) {
+    MXY_HERE("src/cli/pkg/entry.mxy:129:5");
+#line 129 "src/cli/pkg/entry.mxy"
     Buf b = {0};
-    MXY_HERE("src/cli/pkg/json.mxy:58:6");
-#line 58 "src/cli/pkg/json.mxy"
-    (p++);
-    MXY_HERE("src/cli/pkg/json.mxy:59:5");
-#line 59 "src/cli/pkg/json.mxy"
-    while ((*p) && ((*p) != '"')) {
-        MXY_HERE("src/cli/pkg/json.mxy:60:9");
-#line 60 "src/cli/pkg/json.mxy"
-        if ((*p) != '\\') {
-            MXY_HERE("src/cli/pkg/json.mxy:61:13");
-#line 61 "src/cli/pkg/json.mxy"
-            buf_putc((&b), (*(p++)));
-#line 62 "src/cli/pkg/json.mxy"
-            continue;
-        }
-        MXY_HERE("src/cli/pkg/json.mxy:64:10");
-#line 64 "src/cli/pkg/json.mxy"
-        (p++);
-        MXY_HERE("src/cli/pkg/json.mxy:65:9");
-#line 65 "src/cli/pkg/json.mxy"
-        switch ((*p)) {
-#line 66 "src/cli/pkg/json.mxy"
-        case 'n':;
-            MXY_HERE("src/cli/pkg/json.mxy:66:19");
-#line 66 "src/cli/pkg/json.mxy"
-            buf_putc((&b), '\n');
-#line 66 "src/cli/pkg/json.mxy"
-            break;
-#line 67 "src/cli/pkg/json.mxy"
-        case 't':;
-            MXY_HERE("src/cli/pkg/json.mxy:67:19");
-#line 67 "src/cli/pkg/json.mxy"
-            buf_putc((&b), '\t');
-#line 67 "src/cli/pkg/json.mxy"
-            break;
-#line 68 "src/cli/pkg/json.mxy"
-        case 'r':;
-            MXY_HERE("src/cli/pkg/json.mxy:68:19");
-#line 68 "src/cli/pkg/json.mxy"
-            buf_putc((&b), '\r');
-#line 68 "src/cli/pkg/json.mxy"
-            break;
-#line 69 "src/cli/pkg/json.mxy"
-        case 'b':;
-            MXY_HERE("src/cli/pkg/json.mxy:69:19");
-#line 69 "src/cli/pkg/json.mxy"
-            buf_putc((&b), '\b');
-#line 69 "src/cli/pkg/json.mxy"
-            break;
-#line 70 "src/cli/pkg/json.mxy"
-        case 'f':;
-            MXY_HERE("src/cli/pkg/json.mxy:70:19");
-#line 70 "src/cli/pkg/json.mxy"
-            buf_putc((&b), '\f');
-#line 70 "src/cli/pkg/json.mxy"
-            break;
-#line 71 "src/cli/pkg/json.mxy"
-        case 'u':;
-            {
-                MXY_HERE("src/cli/pkg/json.mxy:72:13");
-#line 72 "src/cli/pkg/json.mxy"
-                char hex[5] = {0};
-                MXY_HERE("src/cli/pkg/json.mxy:73:13");
-#line 73 "src/cli/pkg/json.mxy"
-                strncpy(hex, (p + 1), 4);
-                MXY_HERE("src/cli/pkg/json.mxy:74:13");
-#line 74 "src/cli/pkg/json.mxy"
-                put_utf8((&b), ((unsigned int)strtoul(hex, NULL, 16)));
-                MXY_HERE("src/cli/pkg/json.mxy:75:15");
-#line 75 "src/cli/pkg/json.mxy"
-                (p += strlen(hex));
-#line 76 "src/cli/pkg/json.mxy"
-                break;
+    MXY_HERE("src/cli/pkg/entry.mxy:130:5");
+#line 130 "src/cli/pkg/entry.mxy"
+    buf_fmt((&b), "name: %s\n", yml_quote(e->name));
+    MXY_HERE("src/cli/pkg/entry.mxy:131:5");
+#line 131 "src/cli/pkg/entry.mxy"
+    buf_fmt((&b), "description: %s\n", yml_quote(e->description));
+    MXY_HERE("src/cli/pkg/entry.mxy:132:5");
+#line 132 "src/cli/pkg/entry.mxy"
+    buf_fmt((&b), "repository: %s\n", yml_quote(e->repository));
+    MXY_HERE("src/cli/pkg/entry.mxy:133:5");
+#line 133 "src/cli/pkg/entry.mxy"
+    buf_fmt((&b), "license: %s\n", yml_quote(e->license));
+    MXY_HERE("src/cli/pkg/entry.mxy:134:5");
+#line 134 "src/cli/pkg/entry.mxy"
+    put_list((&b), "keywords", (&e->keywords));
+    MXY_HERE("src/cli/pkg/entry.mxy:135:5");
+#line 135 "src/cli/pkg/entry.mxy"
+    put_list((&b), "owners", (&e->owners));
+    MXY_HERE("src/cli/pkg/entry.mxy:136:5");
+#line 136 "src/cli/pkg/entry.mxy"
+    buf_put((&b), (e->nversions ? "versions:\n" : "versions: []\n"));
+    MXY_HERE("src/cli/pkg/entry.mxy:137:5");
+    {
+        MXY_HERE("src/cli/pkg/entry.mxy:137:10");
+#line 137 "src/cli/pkg/entry.mxy"
+        int i = 0;
+#line 137 "src/cli/pkg/entry.mxy"
+        for (; i < e->nversions; (i++)) {
+            MXY_HERE("src/cli/pkg/entry.mxy:138:9");
+#line 138 "src/cli/pkg/entry.mxy"
+            const PkgVersion *v = (&e->versions[i]);
+            MXY_HERE("src/cli/pkg/entry.mxy:139:9");
+#line 139 "src/cli/pkg/entry.mxy"
+            buf_fmt((&b), "  - version: %s\n", yml_quote(v->version));
+            MXY_HERE("src/cli/pkg/entry.mxy:140:9");
+#line 140 "src/cli/pkg/entry.mxy"
+            buf_fmt((&b), "    tag: %s\n", yml_quote(v->tag));
+            MXY_HERE("src/cli/pkg/entry.mxy:141:9");
+#line 141 "src/cli/pkg/entry.mxy"
+            buf_fmt((&b), "    commit: %s\n", yml_quote(v->commit));
+            MXY_HERE("src/cli/pkg/entry.mxy:142:9");
+#line 142 "src/cli/pkg/entry.mxy"
+            if (v->moxy && (*v->moxy)) {
+                MXY_HERE("src/cli/pkg/entry.mxy:142:34");
+#line 142 "src/cli/pkg/entry.mxy"
+                buf_fmt((&b), "    moxy: %s\n", yml_quote(v->moxy));
             }
-#line 78 "src/cli/pkg/json.mxy"
-        case 0:;
-#line 78 "src/cli/pkg/json.mxy"
-            continue;
-#line 79 "src/cli/pkg/json.mxy"
-        default:;
-            MXY_HERE("src/cli/pkg/json.mxy:79:18");
-#line 79 "src/cli/pkg/json.mxy"
-            buf_putc((&b), (*p));
+            MXY_HERE("src/cli/pkg/entry.mxy:143:9");
+#line 143 "src/cli/pkg/entry.mxy"
+            if (v->yanked) {
+                MXY_HERE("src/cli/pkg/entry.mxy:143:24");
+#line 143 "src/cli/pkg/entry.mxy"
+                buf_put((&b), "    yanked: true\n");
+            }
         }
-        MXY_HERE("src/cli/pkg/json.mxy:81:10");
-#line 81 "src/cli/pkg/json.mxy"
-        (p++);
     }
-    MXY_HERE("src/cli/pkg/json.mxy:83:5");
-#line 83 "src/cli/pkg/json.mxy"
+    MXY_HERE("src/cli/pkg/entry.mxy:145:5");
+#line 145 "src/cli/pkg/entry.mxy"
     return buf_take((&b));
 }
 
-#line 87 "src/cli/pkg/json.mxy"
-static const char *find_member(const char *text, const char *key) {
-    MXY_HERE("src/cli/pkg/json.mxy:88:5");
-#line 88 "src/cli/pkg/json.mxy"
-    const char *p = ws(text);
-    MXY_HERE("src/cli/pkg/json.mxy:89:5");
-#line 89 "src/cli/pkg/json.mxy"
-    if ((*p) != '{') {
-        MXY_HERE("src/cli/pkg/json.mxy:89:20");
-#line 89 "src/cli/pkg/json.mxy"
-        return NULL;
-    }
-    MXY_HERE("src/cli/pkg/json.mxy:90:7");
-#line 90 "src/cli/pkg/json.mxy"
-    (p = ws((p + 1)));
-    MXY_HERE("src/cli/pkg/json.mxy:91:5");
-#line 91 "src/cli/pkg/json.mxy"
-    while ((*p) == '"') {
-        MXY_HERE("src/cli/pkg/json.mxy:92:9");
-#line 92 "src/cli/pkg/json.mxy"
-        char *k = read_string(p);
-        MXY_HERE("src/cli/pkg/json.mxy:93:11");
-#line 93 "src/cli/pkg/json.mxy"
-        (p = ws(skip_string(p)));
-        MXY_HERE("src/cli/pkg/json.mxy:94:9");
-#line 94 "src/cli/pkg/json.mxy"
-        if ((*p) != ':') {
-            MXY_HERE("src/cli/pkg/json.mxy:94:24");
-#line 94 "src/cli/pkg/json.mxy"
-            return NULL;
+#line 11 "src/cli/pkg/publish.mxy"
+static char *public_url(const char *u) {
+    MXY_HERE("src/cli/pkg/publish.mxy:12:5");
+#line 12 "src/cli/pkg/publish.mxy"
+    char *r = xstrdup(u);
+    MXY_HERE("src/cli/pkg/publish.mxy:13:5");
+#line 13 "src/cli/pkg/publish.mxy"
+    if (str_starts(u, "git@")) {
+        MXY_HERE("src/cli/pkg/publish.mxy:14:9");
+#line 14 "src/cli/pkg/publish.mxy"
+        const char *colon = strchr(u, ':');
+        MXY_HERE("src/cli/pkg/publish.mxy:15:9");
+#line 15 "src/cli/pkg/publish.mxy"
+        if (colon) {
+            MXY_HERE("src/cli/pkg/publish.mxy:15:22");
+#line 15 "src/cli/pkg/publish.mxy"
+            (r = xfmt("https://%.*s/%s", ((int)MXY_SUB((colon - u), 4, "src/cli/pkg/publish.mxy:15:64")), (u + 4), (colon + 1)));
         }
-        MXY_HERE("src/cli/pkg/json.mxy:95:11");
-#line 95 "src/cli/pkg/json.mxy"
-        (p = ws((p + 1)));
-        MXY_HERE("src/cli/pkg/json.mxy:96:9");
-#line 96 "src/cli/pkg/json.mxy"
-        int hit = (strcmp(k, key) == 0);
-        MXY_HERE("src/cli/pkg/json.mxy:97:9");
-#line 97 "src/cli/pkg/json.mxy"
-        free(k);
-        MXY_HERE("src/cli/pkg/json.mxy:98:9");
-#line 98 "src/cli/pkg/json.mxy"
-        if (hit) {
-            MXY_HERE("src/cli/pkg/json.mxy:98:18");
-#line 98 "src/cli/pkg/json.mxy"
-            return p;
-        }
-        MXY_HERE("src/cli/pkg/json.mxy:99:11");
-#line 99 "src/cli/pkg/json.mxy"
-        (p = ws(skip_value(p)));
-        MXY_HERE("src/cli/pkg/json.mxy:100:9");
-#line 100 "src/cli/pkg/json.mxy"
-        if ((*p) == ',') {
-            MXY_HERE("src/cli/pkg/json.mxy:100:26");
-#line 100 "src/cli/pkg/json.mxy"
-            (p = ws((p + 1)));
+    } else {
+        MXY_HERE("src/cli/pkg/publish.mxy:16:12");
+#line 16 "src/cli/pkg/publish.mxy"
+        if (str_starts(u, "ssh://git@")) {
+            MXY_HERE("src/cli/pkg/publish.mxy:17:11");
+#line 17 "src/cli/pkg/publish.mxy"
+            (r = xfmt("https://%s", (u + 10)));
         }
     }
-    MXY_HERE("src/cli/pkg/json.mxy:102:5");
-#line 102 "src/cli/pkg/json.mxy"
-    return NULL;
+    MXY_HERE("src/cli/pkg/publish.mxy:19:5");
+#line 19 "src/cli/pkg/publish.mxy"
+    if (str_ends(r, ".git")) {
+        MXY_HERE("src/cli/pkg/publish.mxy:19:47");
+#line 19 "src/cli/pkg/publish.mxy"
+        (r[(strlen(r) - 4)] = '\0');
+    }
+    MXY_HERE("src/cli/pkg/publish.mxy:20:5");
+#line 20 "src/cli/pkg/publish.mxy"
+    return r;
 }
 
-#line 105 "src/cli/pkg/json.mxy"
-char *json_quote(const char *s) {
-    MXY_HERE("src/cli/pkg/json.mxy:106:5");
-#line 106 "src/cli/pkg/json.mxy"
-    Buf b = {0};
-    MXY_HERE("src/cli/pkg/json.mxy:107:5");
-#line 107 "src/cli/pkg/json.mxy"
-    buf_putc((&b), '"');
-    MXY_HERE("src/cli/pkg/json.mxy:108:5");
+#line 23 "src/cli/pkg/publish.mxy"
+static void split_commas(const char *s, StrList *out) {
+    MXY_HERE("src/cli/pkg/publish.mxy:24:14");
+#line 24 "src/cli/pkg/publish.mxy"
+    (out->len = 0);
+    MXY_HERE("src/cli/pkg/publish.mxy:25:5");
+#line 25 "src/cli/pkg/publish.mxy"
+    char *copy = xstrdup(s);
+    MXY_HERE("src/cli/pkg/publish.mxy:26:5");
     {
-        MXY_HERE("src/cli/pkg/json.mxy:108:10");
-#line 108 "src/cli/pkg/json.mxy"
-        const unsigned char *p = ((const unsigned char *)s);
-#line 108 "src/cli/pkg/json.mxy"
-        for (; *p; (p++)) {
-            MXY_HERE("src/cli/pkg/json.mxy:109:9");
-#line 109 "src/cli/pkg/json.mxy"
-            if ((*p) == '"') {
-                MXY_HERE("src/cli/pkg/json.mxy:109:24");
-#line 109 "src/cli/pkg/json.mxy"
-                buf_put((&b), "\\\"");
+        MXY_HERE("src/cli/pkg/publish.mxy:26:10");
+#line 26 "src/cli/pkg/publish.mxy"
+        char *tok = strtok(copy, ",");
+#line 26 "src/cli/pkg/publish.mxy"
+        for (; tok; (tok = strtok(NULL, ","))) {
+            MXY_HERE("src/cli/pkg/publish.mxy:27:9");
+#line 27 "src/cli/pkg/publish.mxy"
+            while ((*tok) == ' ') {
+                MXY_HERE("src/cli/pkg/publish.mxy:27:32");
+#line 27 "src/cli/pkg/publish.mxy"
+                (tok++);
+            }
+            MXY_HERE("src/cli/pkg/publish.mxy:28:9");
+#line 28 "src/cli/pkg/publish.mxy"
+            size_t n = strlen(tok);
+            MXY_HERE("src/cli/pkg/publish.mxy:29:9");
+#line 29 "src/cli/pkg/publish.mxy"
+            while ((n > 0) && (tok[MXY_SUB(n, 1, "src/cli/pkg/publish.mxy:29:31")] == ' ')) {
+                MXY_HERE("src/cli/pkg/publish.mxy:29:53");
+#line 29 "src/cli/pkg/publish.mxy"
+                (tok[(--n)] = '\0');
+            }
+            MXY_HERE("src/cli/pkg/publish.mxy:30:9");
+#line 30 "src/cli/pkg/publish.mxy"
+            if (*tok) {
+                MXY_HERE("src/cli/pkg/publish.mxy:30:19");
+#line 30 "src/cli/pkg/publish.mxy"
+                vec_push((*out), xstrdup(tok));
+            }
+        }
+    }
+}
+
+#line 34 "src/cli/pkg/publish.mxy"
+static void problem(int *errors, const char *msg) {
+    MXY_HERE("src/cli/pkg/publish.mxy:35:5");
+#line 35 "src/cli/pkg/publish.mxy"
+    fprintf(stderr, "error: %s\n", msg);
+    MXY_HERE("src/cli/pkg/publish.mxy:36:14");
+#line 36 "src/cli/pkg/publish.mxy"
+    MXY_POST(ADD, ++, (*errors), "src/cli/pkg/publish.mxy:36:14");
+}
+
+#line 39 "src/cli/pkg/publish.mxy"
+static int publish_usage(int rc) {
+    MXY_HERE("src/cli/pkg/publish.mxy:40:5");
+#line 40 "src/cli/pkg/publish.mxy"
+    printf("usage: moxy publish [--index-dir dir] [--owner login,...] [--keywords a,b] [--tag tag]\n");
+    MXY_HERE("src/cli/pkg/publish.mxy:41:5");
+#line 41 "src/cli/pkg/publish.mxy"
+    printf("                    [--moxy version] [--no-build]\n");
+    MXY_HERE("src/cli/pkg/publish.mxy:42:5");
+#line 42 "src/cli/pkg/publish.mxy"
+    printf("       moxy publish --check <entry.yaml>...\n");
+    MXY_HERE("src/cli/pkg/publish.mxy:43:5");
+#line 43 "src/cli/pkg/publish.mxy"
+    printf("  checks the project and prints its index entry, or writes <dir>/packages/<name>.yaml\n");
+    MXY_HERE("src/cli/pkg/publish.mxy:44:5");
+#line 44 "src/cli/pkg/publish.mxy"
+    printf("  --owner is required for a new package: the GitHub logins that may change the entry\n");
+    MXY_HERE("src/cli/pkg/publish.mxy:45:5");
+#line 45 "src/cli/pkg/publish.mxy"
+    printf("  --check validates index entries, as the index's CI does, without the network\n");
+    MXY_HERE("src/cli/pkg/publish.mxy:46:5");
+#line 46 "src/cli/pkg/publish.mxy"
+    printf("  it never pushes or opens a pull request\n");
+    MXY_HERE("src/cli/pkg/publish.mxy:47:5");
+#line 47 "src/cli/pkg/publish.mxy"
+    return rc;
+}
+
+#line 53 "src/cli/pkg/publish.mxy"
+static int build_and_test(const char *commit) {
+    MXY_HERE("src/cli/pkg/publish.mxy:54:5");
+#line 54 "src/cli/pkg/publish.mxy"
+    char *self = sys_exe_path();
+    MXY_HERE("src/cli/pkg/publish.mxy:55:5");
+#line 55 "src/cli/pkg/publish.mxy"
+    char *tmp = sys_temp_dir();
+    MXY_HERE("src/cli/pkg/publish.mxy:56:5");
+#line 56 "src/cli/pkg/publish.mxy"
+    if ((!self) || (!tmp)) {
+        MXY_HERE("src/cli/pkg/publish.mxy:56:24");
+#line 56 "src/cli/pkg/publish.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/publish.mxy:57:5");
+#line 57 "src/cli/pkg/publish.mxy"
+    char *dir = path_join(tmp, "pkg");
+    MXY_HERE("src/cli/pkg/publish.mxy:58:5");
+#line 58 "src/cli/pkg/publish.mxy"
+    char *qdir = sys_quote(dir);
+    MXY_HERE("src/cli/pkg/publish.mxy:59:5");
+#line 59 "src/cli/pkg/publish.mxy"
+    fprintf(stderr, "Building the tagged commit in a clean clone\n");
+    MXY_HERE("src/cli/pkg/publish.mxy:60:5");
+#line 60 "src/cli/pkg/publish.mxy"
+    int rc = sh_run(xfmt("git clone --quiet --no-checkout . %s && git -C %s checkout --quiet %s 1>&2", qdir, qdir, commit));
+    MXY_HERE("src/cli/pkg/publish.mxy:61:5");
+#line 61 "src/cli/pkg/publish.mxy"
+    if (rc == 0) {
+        MXY_HERE("src/cli/pkg/publish.mxy:61:21");
+#line 61 "src/cli/pkg/publish.mxy"
+        (rc = sh_run(xfmt("cd %s && %s build 1>&2", qdir, sys_quote(self))));
+    }
+    MXY_HERE("src/cli/pkg/publish.mxy:62:5");
+#line 62 "src/cli/pkg/publish.mxy"
+    if ((rc == 0) && dir_exists(path_join(dir, "tests"))) {
+        MXY_HERE("src/cli/pkg/publish.mxy:62:60");
+#line 62 "src/cli/pkg/publish.mxy"
+        (rc = sh_run(xfmt("cd %s && %s test 1>&2", qdir, sys_quote(self))));
+    }
+    MXY_HERE("src/cli/pkg/publish.mxy:63:5");
+#line 63 "src/cli/pkg/publish.mxy"
+    sys_remove_tree(tmp);
+    MXY_HERE("src/cli/pkg/publish.mxy:64:5");
+#line 64 "src/cli/pkg/publish.mxy"
+    return ((rc == 0) ? 0 : (-1));
+}
+
+#line 67 "src/cli/pkg/publish.mxy"
+int cmd_publish(int argc, char **argv) {
+    MXY_HERE("src/cli/pkg/publish.mxy:68:5");
+#line 68 "src/cli/pkg/publish.mxy"
+    if ((argc > 0) && (strcmp(argv[0], "--check") == 0)) {
+        MXY_HERE("src/cli/pkg/publish.mxy:68:54");
+#line 68 "src/cli/pkg/publish.mxy"
+        return cmd_publish_check(MXY_SUB(argc, 1, "src/cli/pkg/publish.mxy:68:84"), (argv + 1));
+    }
+    MXY_HERE("src/cli/pkg/publish.mxy:69:5");
+#line 69 "src/cli/pkg/publish.mxy"
+    const char *index_dir = NULL;
+    MXY_HERE("src/cli/pkg/publish.mxy:70:5");
+#line 70 "src/cli/pkg/publish.mxy"
+    const char *keywords = NULL;
+    MXY_HERE("src/cli/pkg/publish.mxy:71:5");
+#line 71 "src/cli/pkg/publish.mxy"
+    const char *owners = NULL;
+    MXY_HERE("src/cli/pkg/publish.mxy:72:5");
+#line 72 "src/cli/pkg/publish.mxy"
+    const char *tag_arg = NULL;
+    MXY_HERE("src/cli/pkg/publish.mxy:73:5");
+#line 73 "src/cli/pkg/publish.mxy"
+    const char *moxy_min = NULL;
+    MXY_HERE("src/cli/pkg/publish.mxy:74:5");
+#line 74 "src/cli/pkg/publish.mxy"
+    int no_build = 0;
+    MXY_HERE("src/cli/pkg/publish.mxy:75:5");
+    {
+        MXY_HERE("src/cli/pkg/publish.mxy:75:10");
+#line 75 "src/cli/pkg/publish.mxy"
+        int i = 0;
+#line 75 "src/cli/pkg/publish.mxy"
+        for (; i < argc; MXY_POST(ADD, ++, i, "src/cli/pkg/publish.mxy:75:32")) {
+            MXY_HERE("src/cli/pkg/publish.mxy:76:9");
+#line 76 "src/cli/pkg/publish.mxy"
+            if ((strcmp(argv[i], "--index-dir") == 0) && (MXY_ADD(i, 1, "src/cli/pkg/publish.mxy:76:54") < argc)) {
+                MXY_HERE("src/cli/pkg/publish.mxy:76:76");
+#line 76 "src/cli/pkg/publish.mxy"
+                (index_dir = argv[MXY_PRE(ADD, ++, i, "src/cli/pkg/publish.mxy:76:83")]);
             } else {
-                MXY_HERE("src/cli/pkg/json.mxy:110:14");
-#line 110 "src/cli/pkg/json.mxy"
-                if ((*p) == '\\') {
-                    MXY_HERE("src/cli/pkg/json.mxy:110:30");
-#line 110 "src/cli/pkg/json.mxy"
-                    buf_put((&b), "\\\\");
+                MXY_HERE("src/cli/pkg/publish.mxy:77:14");
+#line 77 "src/cli/pkg/publish.mxy"
+                if ((strcmp(argv[i], "--keywords") == 0) && (MXY_ADD(i, 1, "src/cli/pkg/publish.mxy:77:58") < argc)) {
+                    MXY_HERE("src/cli/pkg/publish.mxy:77:79");
+#line 77 "src/cli/pkg/publish.mxy"
+                    (keywords = argv[MXY_PRE(ADD, ++, i, "src/cli/pkg/publish.mxy:77:86")]);
                 } else {
-                    MXY_HERE("src/cli/pkg/json.mxy:111:14");
-#line 111 "src/cli/pkg/json.mxy"
-                    if ((*p) == '\n') {
-                        MXY_HERE("src/cli/pkg/json.mxy:111:30");
-#line 111 "src/cli/pkg/json.mxy"
-                        buf_put((&b), "\\n");
+                    MXY_HERE("src/cli/pkg/publish.mxy:78:14");
+#line 78 "src/cli/pkg/publish.mxy"
+                    if ((strcmp(argv[i], "--owner") == 0) && (MXY_ADD(i, 1, "src/cli/pkg/publish.mxy:78:55") < argc)) {
+                        MXY_HERE("src/cli/pkg/publish.mxy:78:74");
+#line 78 "src/cli/pkg/publish.mxy"
+                        (owners = argv[MXY_PRE(ADD, ++, i, "src/cli/pkg/publish.mxy:78:81")]);
                     } else {
-                        MXY_HERE("src/cli/pkg/json.mxy:112:14");
-#line 112 "src/cli/pkg/json.mxy"
-                        if ((*p) == '\t') {
-                            MXY_HERE("src/cli/pkg/json.mxy:112:30");
-#line 112 "src/cli/pkg/json.mxy"
-                            buf_put((&b), "\\t");
+                        MXY_HERE("src/cli/pkg/publish.mxy:79:14");
+#line 79 "src/cli/pkg/publish.mxy"
+                        if ((strcmp(argv[i], "--tag") == 0) && (MXY_ADD(i, 1, "src/cli/pkg/publish.mxy:79:53") < argc)) {
+                            MXY_HERE("src/cli/pkg/publish.mxy:79:73");
+#line 79 "src/cli/pkg/publish.mxy"
+                            (tag_arg = argv[MXY_PRE(ADD, ++, i, "src/cli/pkg/publish.mxy:79:80")]);
                         } else {
-                            MXY_HERE("src/cli/pkg/json.mxy:113:14");
-#line 113 "src/cli/pkg/json.mxy"
-                            if ((*p) == '\r') {
-                                MXY_HERE("src/cli/pkg/json.mxy:113:30");
-#line 113 "src/cli/pkg/json.mxy"
-                                buf_put((&b), "\\r");
+                            MXY_HERE("src/cli/pkg/publish.mxy:80:14");
+#line 80 "src/cli/pkg/publish.mxy"
+                            if ((strcmp(argv[i], "--moxy") == 0) && (MXY_ADD(i, 1, "src/cli/pkg/publish.mxy:80:54") < argc)) {
+                                MXY_HERE("src/cli/pkg/publish.mxy:80:75");
+#line 80 "src/cli/pkg/publish.mxy"
+                                (moxy_min = argv[MXY_PRE(ADD, ++, i, "src/cli/pkg/publish.mxy:80:82")]);
                             } else {
-                                MXY_HERE("src/cli/pkg/json.mxy:114:14");
-#line 114 "src/cli/pkg/json.mxy"
-                                if ((*p) < 0x20) {
-                                    MXY_HERE("src/cli/pkg/json.mxy:114:29");
-#line 114 "src/cli/pkg/json.mxy"
-                                    buf_fmt((&b), "\\u%04x", (*p));
+                                MXY_HERE("src/cli/pkg/publish.mxy:81:14");
+#line 81 "src/cli/pkg/publish.mxy"
+                                if (strcmp(argv[i], "--no-build") == 0) {
+                                    MXY_HERE("src/cli/pkg/publish.mxy:81:63");
+#line 81 "src/cli/pkg/publish.mxy"
+                                    (no_build = 1);
                                 } else {
-                                    MXY_HERE("src/cli/pkg/json.mxy:115:14");
-#line 115 "src/cli/pkg/json.mxy"
-                                    buf_putc((&b), ((char)(*p)));
+                                    MXY_HERE("src/cli/pkg/publish.mxy:82:14");
+#line 82 "src/cli/pkg/publish.mxy"
+                                    return publish_usage((((strcmp(argv[i], "--help") == 0) || (strcmp(argv[i], "-h") == 0)) ? 0 : 1));
                                 }
                             }
                         }
@@ -102111,715 +102814,924 @@ char *json_quote(const char *s) {
             }
         }
     }
-    MXY_HERE("src/cli/pkg/json.mxy:117:5");
-#line 117 "src/cli/pkg/json.mxy"
-    buf_putc((&b), '"');
-    MXY_HERE("src/cli/pkg/json.mxy:118:5");
-#line 118 "src/cli/pkg/json.mxy"
-    return buf_take((&b));
-}
-
-#line 121 "src/cli/pkg/json.mxy"
-char *json_get_str(const char *text, const char *key) {
-    MXY_HERE("src/cli/pkg/json.mxy:122:5");
-#line 122 "src/cli/pkg/json.mxy"
-    const char *v = find_member(text, key);
-    MXY_HERE("src/cli/pkg/json.mxy:123:5");
-#line 123 "src/cli/pkg/json.mxy"
-    return (v ? read_string(v) : NULL);
-}
-
-#line 127 "src/cli/pkg/json.mxy"
-int json_get_strs(const char *text, const char *key, char ***out) {
-    MXY_HERE("src/cli/pkg/json.mxy:128:10");
-#line 128 "src/cli/pkg/json.mxy"
-    ((*out) = NULL);
-    MXY_HERE("src/cli/pkg/json.mxy:129:5");
-#line 129 "src/cli/pkg/json.mxy"
-    const char *p = find_member(text, key);
-    MXY_HERE("src/cli/pkg/json.mxy:130:5");
-#line 130 "src/cli/pkg/json.mxy"
-    if ((!p) || ((*p) != '[')) {
-        MXY_HERE("src/cli/pkg/json.mxy:130:26");
-#line 130 "src/cli/pkg/json.mxy"
-        return 0;
-    }
-    MXY_HERE("src/cli/pkg/json.mxy:131:5");
-#line 131 "src/cli/pkg/json.mxy"
-    int n = 0;
-    MXY_HERE("src/cli/pkg/json.mxy:132:7");
-#line 132 "src/cli/pkg/json.mxy"
-    (p = ws((p + 1)));
-    MXY_HERE("src/cli/pkg/json.mxy:133:5");
-#line 133 "src/cli/pkg/json.mxy"
-    while ((*p) && ((*p) != ']')) {
-        MXY_HERE("src/cli/pkg/json.mxy:134:9");
-#line 134 "src/cli/pkg/json.mxy"
-        char *s = read_string(p);
-        MXY_HERE("src/cli/pkg/json.mxy:135:9");
-#line 135 "src/cli/pkg/json.mxy"
-        if (s) {
-            MXY_HERE("src/cli/pkg/json.mxy:136:18");
-#line 136 "src/cli/pkg/json.mxy"
-            ((*out) = xrealloc((*out), MXY_MUL(sizeof(char *), ((size_t)MXY_ADD(n, 1, "src/cli/pkg/json.mxy:136:63")), "src/cli/pkg/json.mxy:136:50")));
-            MXY_HERE("src/cli/pkg/json.mxy:137:25");
-#line 137 "src/cli/pkg/json.mxy"
-            ((*out)[MXY_POST(ADD, ++, n, "src/cli/pkg/json.mxy:137:21")] = s);
-        }
-        MXY_HERE("src/cli/pkg/json.mxy:139:11");
-#line 139 "src/cli/pkg/json.mxy"
-        (p = ws(skip_value(p)));
-        MXY_HERE("src/cli/pkg/json.mxy:140:9");
-#line 140 "src/cli/pkg/json.mxy"
-        if ((*p) == ',') {
-            MXY_HERE("src/cli/pkg/json.mxy:140:26");
-#line 140 "src/cli/pkg/json.mxy"
-            (p = ws((p + 1)));
-        }
-    }
-    MXY_HERE("src/cli/pkg/json.mxy:142:5");
-#line 142 "src/cli/pkg/json.mxy"
-    return n;
-}
-
-#line 146 "src/cli/pkg/json.mxy"
-int json_get_map(const char *text, const char *key, char ***keys, char ***vals) {
-    MXY_HERE("src/cli/pkg/json.mxy:147:11");
-#line 147 "src/cli/pkg/json.mxy"
-    ((*keys) = NULL);
-    MXY_HERE("src/cli/pkg/json.mxy:148:11");
-#line 148 "src/cli/pkg/json.mxy"
-    ((*vals) = NULL);
-    MXY_HERE("src/cli/pkg/json.mxy:149:5");
-#line 149 "src/cli/pkg/json.mxy"
-    const char *p = find_member(text, key);
-    MXY_HERE("src/cli/pkg/json.mxy:150:5");
-#line 150 "src/cli/pkg/json.mxy"
-    if ((!p) || ((*p) != '{')) {
-        MXY_HERE("src/cli/pkg/json.mxy:150:26");
-#line 150 "src/cli/pkg/json.mxy"
-        return 0;
-    }
-    MXY_HERE("src/cli/pkg/json.mxy:151:5");
-#line 151 "src/cli/pkg/json.mxy"
-    int n = 0;
-    MXY_HERE("src/cli/pkg/json.mxy:152:7");
-#line 152 "src/cli/pkg/json.mxy"
-    (p = ws((p + 1)));
-    MXY_HERE("src/cli/pkg/json.mxy:153:5");
-#line 153 "src/cli/pkg/json.mxy"
-    while ((*p) == '"') {
-        MXY_HERE("src/cli/pkg/json.mxy:154:9");
-#line 154 "src/cli/pkg/json.mxy"
-        char *k = read_string(p);
-        MXY_HERE("src/cli/pkg/json.mxy:155:11");
-#line 155 "src/cli/pkg/json.mxy"
-        (p = ws(skip_string(p)));
-        MXY_HERE("src/cli/pkg/json.mxy:156:9");
-#line 156 "src/cli/pkg/json.mxy"
-        if ((*p) != ':') {
-#line 156 "src/cli/pkg/json.mxy"
-            break;
-        }
-        MXY_HERE("src/cli/pkg/json.mxy:157:11");
-#line 157 "src/cli/pkg/json.mxy"
-        (p = ws((p + 1)));
-        MXY_HERE("src/cli/pkg/json.mxy:158:9");
-#line 158 "src/cli/pkg/json.mxy"
-        char *v = read_string(p);
-        MXY_HERE("src/cli/pkg/json.mxy:159:9");
-#line 159 "src/cli/pkg/json.mxy"
-        if (v) {
-            MXY_HERE("src/cli/pkg/json.mxy:160:19");
-#line 160 "src/cli/pkg/json.mxy"
-            ((*keys) = xrealloc((*keys), MXY_MUL(sizeof(char *), ((size_t)MXY_ADD(n, 1, "src/cli/pkg/json.mxy:160:65")), "src/cli/pkg/json.mxy:160:52")));
-            MXY_HERE("src/cli/pkg/json.mxy:161:19");
-#line 161 "src/cli/pkg/json.mxy"
-            ((*vals) = xrealloc((*vals), MXY_MUL(sizeof(char *), ((size_t)MXY_ADD(n, 1, "src/cli/pkg/json.mxy:161:65")), "src/cli/pkg/json.mxy:161:52")));
-            MXY_HERE("src/cli/pkg/json.mxy:162:24");
-#line 162 "src/cli/pkg/json.mxy"
-            ((*keys)[n] = k);
-            MXY_HERE("src/cli/pkg/json.mxy:163:26");
-#line 163 "src/cli/pkg/json.mxy"
-            ((*vals)[MXY_POST(ADD, ++, n, "src/cli/pkg/json.mxy:163:22")] = v);
-        }
-        MXY_HERE("src/cli/pkg/json.mxy:165:11");
-#line 165 "src/cli/pkg/json.mxy"
-        (p = ws(skip_value(p)));
-        MXY_HERE("src/cli/pkg/json.mxy:166:9");
-#line 166 "src/cli/pkg/json.mxy"
-        if ((*p) == ',') {
-            MXY_HERE("src/cli/pkg/json.mxy:166:26");
-#line 166 "src/cli/pkg/json.mxy"
-            (p = ws((p + 1)));
-        }
-    }
-    MXY_HERE("src/cli/pkg/json.mxy:168:5");
-#line 168 "src/cli/pkg/json.mxy"
-    return n;
-}
-
-#line 8 "src/cli/pkg/publish.mxy"
-static int valid_name(const char *s) {
-    MXY_HERE("src/cli/pkg/publish.mxy:9:5");
-#line 9 "src/cli/pkg/publish.mxy"
-    if (!islower(((unsigned char)(*s)))) {
-        MXY_HERE("src/cli/pkg/publish.mxy:9:38");
-#line 9 "src/cli/pkg/publish.mxy"
-        return 0;
-    }
-    MXY_HERE("src/cli/pkg/publish.mxy:10:5");
-    {
-#line 10 "src/cli/pkg/publish.mxy"
-        for (; *s; (s++)) {
-            MXY_HERE("src/cli/pkg/publish.mxy:11:9");
-#line 11 "src/cli/pkg/publish.mxy"
-            if ((((!islower(((unsigned char)(*s)))) && (!isdigit(((unsigned char)(*s))))) && ((*s) != '_')) && ((*s) != '-')) {
-                MXY_HERE("src/cli/pkg/publish.mxy:11:99");
-#line 11 "src/cli/pkg/publish.mxy"
-                return 0;
-            }
-        }
-    }
-    MXY_HERE("src/cli/pkg/publish.mxy:12:5");
-#line 12 "src/cli/pkg/publish.mxy"
-    return 1;
-}
-
-#line 16 "src/cli/pkg/publish.mxy"
-static char *public_url(const char *u) {
-    MXY_HERE("src/cli/pkg/publish.mxy:17:5");
-#line 17 "src/cli/pkg/publish.mxy"
-    if (str_starts(u, "git@")) {
-        MXY_HERE("src/cli/pkg/publish.mxy:18:9");
-#line 18 "src/cli/pkg/publish.mxy"
-        const char *colon = strchr(u, ':');
-        MXY_HERE("src/cli/pkg/publish.mxy:19:9");
-#line 19 "src/cli/pkg/publish.mxy"
-        if (colon) {
-            MXY_HERE("src/cli/pkg/publish.mxy:19:20");
-#line 19 "src/cli/pkg/publish.mxy"
-            return xfmt("https://%.*s/%s", ((int)MXY_SUB((colon - u), 4, "src/cli/pkg/publish.mxy:19:67")), (u + 4), (colon + 1));
-        }
-    }
-    MXY_HERE("src/cli/pkg/publish.mxy:21:5");
-#line 21 "src/cli/pkg/publish.mxy"
-    if (str_starts(u, "ssh://git@")) {
-        MXY_HERE("src/cli/pkg/publish.mxy:21:38");
-#line 21 "src/cli/pkg/publish.mxy"
-        return xfmt("https://%s", (u + 10));
-    }
-    MXY_HERE("src/cli/pkg/publish.mxy:22:5");
-#line 22 "src/cli/pkg/publish.mxy"
-    return xstrdup(u);
-}
-
-#line 25 "src/cli/pkg/publish.mxy"
-static int split_commas(const char *s, char ***out) {
-    MXY_HERE("src/cli/pkg/publish.mxy:26:5");
-#line 26 "src/cli/pkg/publish.mxy"
-    char *copy = xstrdup(s);
-    MXY_HERE("src/cli/pkg/publish.mxy:27:5");
-#line 27 "src/cli/pkg/publish.mxy"
-    int n = 0;
-    MXY_HERE("src/cli/pkg/publish.mxy:28:10");
-#line 28 "src/cli/pkg/publish.mxy"
-    ((*out) = NULL);
-    MXY_HERE("src/cli/pkg/publish.mxy:29:5");
-    {
-        MXY_HERE("src/cli/pkg/publish.mxy:29:10");
-#line 29 "src/cli/pkg/publish.mxy"
-        char *tok = strtok(copy, ",");
-#line 29 "src/cli/pkg/publish.mxy"
-        for (; tok; (tok = strtok(NULL, ","))) {
-            MXY_HERE("src/cli/pkg/publish.mxy:30:9");
-#line 30 "src/cli/pkg/publish.mxy"
-            while ((*tok) == ' ') {
-                MXY_HERE("src/cli/pkg/publish.mxy:30:32");
-#line 30 "src/cli/pkg/publish.mxy"
-                (tok++);
-            }
-            MXY_HERE("src/cli/pkg/publish.mxy:31:9");
-#line 31 "src/cli/pkg/publish.mxy"
-            if (!(*tok)) {
-#line 31 "src/cli/pkg/publish.mxy"
-                continue;
-            }
-            MXY_HERE("src/cli/pkg/publish.mxy:32:14");
-#line 32 "src/cli/pkg/publish.mxy"
-            ((*out) = xrealloc((*out), MXY_MUL(sizeof(char *), ((size_t)MXY_ADD(n, 1, "src/cli/pkg/publish.mxy:32:59")), "src/cli/pkg/publish.mxy:32:46")));
-            MXY_HERE("src/cli/pkg/publish.mxy:33:21");
-#line 33 "src/cli/pkg/publish.mxy"
-            ((*out)[MXY_POST(ADD, ++, n, "src/cli/pkg/publish.mxy:33:17")] = xstrdup(tok));
-        }
-    }
-    MXY_HERE("src/cli/pkg/publish.mxy:35:5");
-#line 35 "src/cli/pkg/publish.mxy"
-    return n;
-}
-
-#line 38 "src/cli/pkg/publish.mxy"
-static void sort_versions(PkgEntry *e) {
-    MXY_HERE("src/cli/pkg/publish.mxy:39:5");
-    {
-        MXY_HERE("src/cli/pkg/publish.mxy:39:10");
-#line 39 "src/cli/pkg/publish.mxy"
-        int i = 1;
-#line 39 "src/cli/pkg/publish.mxy"
-        for (; i < e->ntags; (i++)) {
-            MXY_HERE("src/cli/pkg/publish.mxy:40:9");
-            {
-                MXY_HERE("src/cli/pkg/publish.mxy:40:14");
-#line 40 "src/cli/pkg/publish.mxy"
-                int j = i;
-#line 40 "src/cli/pkg/publish.mxy"
-                for (; (j > 0) && (pkg_version_cmp(e->tags[MXY_SUB(j, 1, "src/cli/pkg/publish.mxy:40:60")], e->tags[j]) > 0); MXY_POST(SUB, --, j, "src/cli/pkg/publish.mxy:40:84")) {
-                    MXY_HERE("src/cli/pkg/publish.mxy:41:13");
-#line 41 "src/cli/pkg/publish.mxy"
-                    char *t = e->tags[j];
-                    MXY_HERE("src/cli/pkg/publish.mxy:42:24");
-#line 42 "src/cli/pkg/publish.mxy"
-                    (e->tags[j] = e->tags[MXY_SUB(j, 1, "src/cli/pkg/publish.mxy:42:36")]);
-                    MXY_HERE("src/cli/pkg/publish.mxy:43:28");
-#line 43 "src/cli/pkg/publish.mxy"
-                    (e->tags[MXY_SUB(j, 1, "src/cli/pkg/publish.mxy:43:23")] = t);
-                    MXY_HERE("src/cli/pkg/publish.mxy:44:13");
-#line 44 "src/cli/pkg/publish.mxy"
-                    char *c = e->commits[j];
-                    MXY_HERE("src/cli/pkg/publish.mxy:45:27");
-#line 45 "src/cli/pkg/publish.mxy"
-                    (e->commits[j] = e->commits[MXY_SUB(j, 1, "src/cli/pkg/publish.mxy:45:42")]);
-                    MXY_HERE("src/cli/pkg/publish.mxy:46:31");
-#line 46 "src/cli/pkg/publish.mxy"
-                    (e->commits[MXY_SUB(j, 1, "src/cli/pkg/publish.mxy:46:26")] = c);
-                }
-            }
-        }
-    }
-}
-
-#line 50 "src/cli/pkg/publish.mxy"
-static char *render(const PkgEntry *e) {
-    MXY_HERE("src/cli/pkg/publish.mxy:51:5");
-#line 51 "src/cli/pkg/publish.mxy"
-    Buf b = {0};
-    MXY_HERE("src/cli/pkg/publish.mxy:52:5");
-#line 52 "src/cli/pkg/publish.mxy"
-    buf_fmt((&b), "{\n  \"name\": %s,\n", json_quote(e->name));
-    MXY_HERE("src/cli/pkg/publish.mxy:53:5");
-#line 53 "src/cli/pkg/publish.mxy"
-    buf_fmt((&b), "  \"description\": %s,\n", json_quote(e->description));
-    MXY_HERE("src/cli/pkg/publish.mxy:54:5");
-#line 54 "src/cli/pkg/publish.mxy"
-    buf_fmt((&b), "  \"repository\": %s,\n", json_quote(e->repository));
-    MXY_HERE("src/cli/pkg/publish.mxy:55:5");
-#line 55 "src/cli/pkg/publish.mxy"
-    buf_fmt((&b), "  \"license\": %s,\n", json_quote(e->license));
-    MXY_HERE("src/cli/pkg/publish.mxy:56:5");
-#line 56 "src/cli/pkg/publish.mxy"
-    buf_put((&b), "  \"keywords\": [");
-    MXY_HERE("src/cli/pkg/publish.mxy:57:5");
-    {
-        MXY_HERE("src/cli/pkg/publish.mxy:57:10");
-#line 57 "src/cli/pkg/publish.mxy"
-        int i = 0;
-#line 57 "src/cli/pkg/publish.mxy"
-        for (; i < e->nkeywords; (i++)) {
-            MXY_HERE("src/cli/pkg/publish.mxy:57:44");
-#line 57 "src/cli/pkg/publish.mxy"
-            buf_fmt((&b), "%s%s", (i ? ((mxy_str)__mxy_s3.s) : ((mxy_str)__mxy_s1.s)), json_quote(e->keywords[i]));
-        }
-    }
-    MXY_HERE("src/cli/pkg/publish.mxy:58:5");
-#line 58 "src/cli/pkg/publish.mxy"
-    buf_put((&b), "],\n  \"versions\": {\n");
-    MXY_HERE("src/cli/pkg/publish.mxy:59:5");
-    {
-        MXY_HERE("src/cli/pkg/publish.mxy:59:10");
-#line 59 "src/cli/pkg/publish.mxy"
-        int i = 0;
-#line 59 "src/cli/pkg/publish.mxy"
-        for (; i < e->ntags; (i++)) {
-            MXY_HERE("src/cli/pkg/publish.mxy:60:9");
-#line 60 "src/cli/pkg/publish.mxy"
-            buf_fmt((&b), "    %s: %s%s\n", json_quote(e->tags[i]), json_quote(e->commits[i]), ((MXY_ADD(i, 1, "src/cli/pkg/publish.mxy:60:92") < e->ntags) ? ((mxy_str)__mxy_s92.s) : ((mxy_str)__mxy_s1.s)));
-        }
-    }
-    MXY_HERE("src/cli/pkg/publish.mxy:61:5");
-#line 61 "src/cli/pkg/publish.mxy"
-    buf_put((&b), "  }\n}\n");
-    MXY_HERE("src/cli/pkg/publish.mxy:62:5");
-#line 62 "src/cli/pkg/publish.mxy"
-    return buf_take((&b));
-}
-
-#line 65 "src/cli/pkg/publish.mxy"
-static int problem(int *errors, const char *msg) {
-    MXY_HERE("src/cli/pkg/publish.mxy:66:5");
-#line 66 "src/cli/pkg/publish.mxy"
-    fprintf(stderr, "error: %s\n", msg);
-    MXY_HERE("src/cli/pkg/publish.mxy:67:14");
-#line 67 "src/cli/pkg/publish.mxy"
-    MXY_POST(ADD, ++, (*errors), "src/cli/pkg/publish.mxy:67:14");
-    MXY_HERE("src/cli/pkg/publish.mxy:68:5");
-#line 68 "src/cli/pkg/publish.mxy"
-    return 0;
-}
-
-#line 72 "src/cli/pkg/publish.mxy"
-int cmd_publish(int argc, char **argv) {
-    MXY_HERE("src/cli/pkg/publish.mxy:73:5");
-#line 73 "src/cli/pkg/publish.mxy"
-    const char *index_dir = NULL;
-    MXY_HERE("src/cli/pkg/publish.mxy:74:5");
-#line 74 "src/cli/pkg/publish.mxy"
-    const char *keywords = NULL;
-    MXY_HERE("src/cli/pkg/publish.mxy:75:5");
-#line 75 "src/cli/pkg/publish.mxy"
-    const char *tag_arg = NULL;
-    MXY_HERE("src/cli/pkg/publish.mxy:76:5");
-    {
-        MXY_HERE("src/cli/pkg/publish.mxy:76:10");
-#line 76 "src/cli/pkg/publish.mxy"
-        int i = 0;
-#line 76 "src/cli/pkg/publish.mxy"
-        for (; i < argc; MXY_POST(ADD, ++, i, "src/cli/pkg/publish.mxy:76:32")) {
-            MXY_HERE("src/cli/pkg/publish.mxy:77:9");
-#line 77 "src/cli/pkg/publish.mxy"
-            if ((strcmp(argv[i], "--index-dir") == 0) && (MXY_ADD(i, 1, "src/cli/pkg/publish.mxy:77:54") < argc)) {
-                MXY_HERE("src/cli/pkg/publish.mxy:77:76");
-#line 77 "src/cli/pkg/publish.mxy"
-                (index_dir = argv[MXY_PRE(ADD, ++, i, "src/cli/pkg/publish.mxy:77:83")]);
-            } else {
-                MXY_HERE("src/cli/pkg/publish.mxy:78:14");
-#line 78 "src/cli/pkg/publish.mxy"
-                if ((strcmp(argv[i], "--keywords") == 0) && (MXY_ADD(i, 1, "src/cli/pkg/publish.mxy:78:58") < argc)) {
-                    MXY_HERE("src/cli/pkg/publish.mxy:78:79");
-#line 78 "src/cli/pkg/publish.mxy"
-                    (keywords = argv[MXY_PRE(ADD, ++, i, "src/cli/pkg/publish.mxy:78:86")]);
-                } else {
-                    MXY_HERE("src/cli/pkg/publish.mxy:79:14");
-#line 79 "src/cli/pkg/publish.mxy"
-                    if ((strcmp(argv[i], "--tag") == 0) && (MXY_ADD(i, 1, "src/cli/pkg/publish.mxy:79:53") < argc)) {
-                        MXY_HERE("src/cli/pkg/publish.mxy:79:73");
-#line 79 "src/cli/pkg/publish.mxy"
-                        (tag_arg = argv[MXY_PRE(ADD, ++, i, "src/cli/pkg/publish.mxy:79:80")]);
-                    } else {
-                        MXY_HERE("src/cli/pkg/publish.mxy:81:13");
-#line 81 "src/cli/pkg/publish.mxy"
-                        printf("usage: moxy publish [--index-dir dir] [--keywords a,b] [--tag tag]\n");
-                        MXY_HERE("src/cli/pkg/publish.mxy:82:13");
-#line 82 "src/cli/pkg/publish.mxy"
-                        printf("  prints the index entry for this project, or writes it to <dir>/packages/<name>.json\n");
-                        MXY_HERE("src/cli/pkg/publish.mxy:83:13");
-#line 83 "src/cli/pkg/publish.mxy"
-                        printf("  it never pushes or opens a pull request\n");
-                        MXY_HERE("src/cli/pkg/publish.mxy:84:13");
+    MXY_HERE("src/cli/pkg/publish.mxy:84:5");
 #line 84 "src/cli/pkg/publish.mxy"
-                        return (((strcmp(argv[i], "--help") == 0) || (strcmp(argv[i], "-h") == 0)) ? 0 : 1);
-                    }
-                }
-            }
-        }
-    }
-    MXY_HERE("src/cli/pkg/publish.mxy:87:5");
-#line 87 "src/cli/pkg/publish.mxy"
     PkgMeta m = {0};
-    MXY_HERE("src/cli/pkg/publish.mxy:88:5");
-#line 88 "src/cli/pkg/publish.mxy"
+    MXY_HERE("src/cli/pkg/publish.mxy:85:5");
+#line 85 "src/cli/pkg/publish.mxy"
     if ((!file_exists("moxy.yaml")) || (project_meta((&m)) != 0)) {
-        MXY_HERE("src/cli/pkg/publish.mxy:89:9");
-#line 89 "src/cli/pkg/publish.mxy"
+        MXY_HERE("src/cli/pkg/publish.mxy:86:9");
+#line 86 "src/cli/pkg/publish.mxy"
         fprintf(stderr, "error: no readable moxy.yaml in this directory\n");
-        MXY_HERE("src/cli/pkg/publish.mxy:90:9");
-#line 90 "src/cli/pkg/publish.mxy"
+        MXY_HERE("src/cli/pkg/publish.mxy:87:9");
+#line 87 "src/cli/pkg/publish.mxy"
         return 1;
     }
-    MXY_HERE("src/cli/pkg/publish.mxy:92:5");
-#line 92 "src/cli/pkg/publish.mxy"
-    int errors = 0;
-    MXY_HERE("src/cli/pkg/publish.mxy:93:5");
-#line 93 "src/cli/pkg/publish.mxy"
-    if ((!m.name) || (!valid_name(m.name))) {
-        MXY_HERE("src/cli/pkg/publish.mxy:94:9");
-#line 94 "src/cli/pkg/publish.mxy"
-        problem((&errors), "project.name must be lowercase letters, digits, '_' or '-', starting with a letter");
+    MXY_HERE("src/cli/pkg/publish.mxy:89:5");
+#line 89 "src/cli/pkg/publish.mxy"
+    if (index_dir && (!dir_exists(index_dir))) {
+        MXY_HERE("src/cli/pkg/publish.mxy:90:9");
+#line 90 "src/cli/pkg/publish.mxy"
+        fprintf(stderr, "error: --index-dir %s is not a directory\n", index_dir);
+        MXY_HERE("src/cli/pkg/publish.mxy:91:9");
+#line 91 "src/cli/pkg/publish.mxy"
+        return 1;
     }
     MXY_HERE("src/cli/pkg/publish.mxy:95:5");
 #line 95 "src/cli/pkg/publish.mxy"
-    if ((!m.version) || (!(*m.version))) {
-        MXY_HERE("src/cli/pkg/publish.mxy:95:36");
-#line 95 "src/cli/pkg/publish.mxy"
-        problem((&errors), "project.version is missing");
-    }
+    int errors = 0;
     MXY_HERE("src/cli/pkg/publish.mxy:96:5");
 #line 96 "src/cli/pkg/publish.mxy"
-    if ((!m.description) || (!(*m.description))) {
-        MXY_HERE("src/cli/pkg/publish.mxy:96:44");
-#line 96 "src/cli/pkg/publish.mxy"
-        problem((&errors), "project.description is missing");
-    }
-    MXY_HERE("src/cli/pkg/publish.mxy:97:5");
+    if ((!m.name) || (!pkg_valid_name(m.name))) {
+        MXY_HERE("src/cli/pkg/publish.mxy:97:9");
 #line 97 "src/cli/pkg/publish.mxy"
-    if (((!m.has_license) || (!m.license)) || (!(*m.license))) {
-        MXY_HERE("src/cli/pkg/publish.mxy:97:54");
-#line 97 "src/cli/pkg/publish.mxy"
-        problem((&errors), "project.license is missing (set it explicitly)");
+        problem((&errors), "project.name must be 2 to 40 lowercase letters and digits, starting with a letter");
+    } else {
+        MXY_HERE("src/cli/pkg/publish.mxy:98:10");
+#line 98 "src/cli/pkg/publish.mxy"
+        if (pkg_reserved(m.name)) {
+            MXY_HERE("src/cli/pkg/publish.mxy:98:36");
+#line 98 "src/cli/pkg/publish.mxy"
+            problem((&errors), xfmt("project.name '%s' is reserved", m.name));
+        }
     }
     MXY_HERE("src/cli/pkg/publish.mxy:99:5");
 #line 99 "src/cli/pkg/publish.mxy"
-    char *repo = NULL;
-    MXY_HERE("src/cli/pkg/publish.mxy:100:5");
+    if ((!m.version) || (!pkg_valid_semver(m.version))) {
+        MXY_HERE("src/cli/pkg/publish.mxy:100:9");
 #line 100 "src/cli/pkg/publish.mxy"
-    char *commit = NULL;
+        problem((&errors), "project.version must be MAJOR.MINOR.PATCH, optionally with -prerelease");
+    }
     MXY_HERE("src/cli/pkg/publish.mxy:101:5");
 #line 101 "src/cli/pkg/publish.mxy"
-    char *tag = NULL;
+    if ((!m.description) || (!(*m.description))) {
+        MXY_HERE("src/cli/pkg/publish.mxy:101:44");
+#line 101 "src/cli/pkg/publish.mxy"
+        problem((&errors), "project.description is missing");
+    }
     MXY_HERE("src/cli/pkg/publish.mxy:102:5");
 #line 102 "src/cli/pkg/publish.mxy"
-    if (!sh_capture(xfmt("git rev-parse --is-inside-work-tree 2>%s", sys_null()))) {
-        MXY_HERE("src/cli/pkg/publish.mxy:103:9");
+    if (((!m.has_license) || (!m.license)) || (!(*m.license))) {
+        MXY_HERE("src/cli/pkg/publish.mxy:102:54");
+#line 102 "src/cli/pkg/publish.mxy"
+        problem((&errors), "project.license is missing (set it explicitly)");
+    }
+    MXY_HERE("src/cli/pkg/publish.mxy:103:5");
 #line 103 "src/cli/pkg/publish.mxy"
-        problem((&errors), "this directory is not a git repository");
-    } else {
-        MXY_HERE("src/cli/pkg/publish.mxy:105:9");
-#line 105 "src/cli/pkg/publish.mxy"
-        char *dirty = sh_capture("git status --porcelain");
-        MXY_HERE("src/cli/pkg/publish.mxy:106:9");
+    if (moxy_min && (!pkg_valid_semver(moxy_min))) {
+        MXY_HERE("src/cli/pkg/publish.mxy:103:50");
+#line 103 "src/cli/pkg/publish.mxy"
+        problem((&errors), "--moxy must be a version such as 0.5.0");
+    }
+    MXY_HERE("src/cli/pkg/publish.mxy:106:5");
 #line 106 "src/cli/pkg/publish.mxy"
-        if (dirty && (*dirty)) {
-            MXY_HERE("src/cli/pkg/publish.mxy:106:30");
-#line 106 "src/cli/pkg/publish.mxy"
-            problem((&errors), "the working tree is not clean; commit or stash your changes");
-        }
-        MXY_HERE("src/cli/pkg/publish.mxy:107:9");
+    char *repo = NULL;
+    MXY_HERE("src/cli/pkg/publish.mxy:107:5");
 #line 107 "src/cli/pkg/publish.mxy"
-        char *origin = sh_capture(xfmt("git remote get-url origin 2>%s", sys_null()));
-        MXY_HERE("src/cli/pkg/publish.mxy:108:9");
+    char *commit = NULL;
+    MXY_HERE("src/cli/pkg/publish.mxy:108:5");
 #line 108 "src/cli/pkg/publish.mxy"
-        if ((!origin) || (!(*origin))) {
-            MXY_HERE("src/cli/pkg/publish.mxy:108:34");
-#line 108 "src/cli/pkg/publish.mxy"
-            problem((&errors), "no 'origin' remote; the index needs a repository URL");
-        } else {
-            MXY_HERE("src/cli/pkg/publish.mxy:109:19");
+    char *tag = NULL;
+    MXY_HERE("src/cli/pkg/publish.mxy:109:5");
 #line 109 "src/cli/pkg/publish.mxy"
-            (repo = public_url(origin));
-        }
+    if (!sh_capture(xfmt("git rev-parse --is-inside-work-tree 2>%s", sys_null()))) {
         MXY_HERE("src/cli/pkg/publish.mxy:110:9");
 #line 110 "src/cli/pkg/publish.mxy"
+        problem((&errors), "this directory is not a git repository");
+    } else {
+        MXY_HERE("src/cli/pkg/publish.mxy:112:9");
+#line 112 "src/cli/pkg/publish.mxy"
+        char *dirty = sh_capture("git status --porcelain");
+        MXY_HERE("src/cli/pkg/publish.mxy:113:9");
+#line 113 "src/cli/pkg/publish.mxy"
+        if (dirty && (*dirty)) {
+            MXY_HERE("src/cli/pkg/publish.mxy:113:30");
+#line 113 "src/cli/pkg/publish.mxy"
+            problem((&errors), "the working tree is not clean; commit your changes first");
+        }
+        MXY_HERE("src/cli/pkg/publish.mxy:114:9");
+#line 114 "src/cli/pkg/publish.mxy"
+        char *origin = sh_capture(xfmt("git remote get-url origin 2>%s", sys_null()));
+        MXY_HERE("src/cli/pkg/publish.mxy:115:9");
+#line 115 "src/cli/pkg/publish.mxy"
+        if ((!origin) || (!(*origin))) {
+            MXY_HERE("src/cli/pkg/publish.mxy:116:13");
+#line 116 "src/cli/pkg/publish.mxy"
+            problem((&errors), "no 'origin' remote; the index needs the repository's URL");
+        } else {
+            MXY_HERE("src/cli/pkg/publish.mxy:118:18");
+#line 118 "src/cli/pkg/publish.mxy"
+            (repo = public_url(origin));
+            MXY_HERE("src/cli/pkg/publish.mxy:119:13");
+#line 119 "src/cli/pkg/publish.mxy"
+            if (!pkg_valid_repo(repo)) {
+                MXY_HERE("src/cli/pkg/publish.mxy:120:17");
+#line 120 "src/cli/pkg/publish.mxy"
+                problem((&errors), xfmt("origin %s has no public https URL; the index needs one like https://github.com/user/name", origin));
+            }
+        }
+        MXY_HERE("src/cli/pkg/publish.mxy:122:9");
+#line 122 "src/cli/pkg/publish.mxy"
         if (m.version && (*m.version)) {
-            MXY_HERE("src/cli/pkg/publish.mxy:111:13");
-#line 111 "src/cli/pkg/publish.mxy"
+            MXY_HERE("src/cli/pkg/publish.mxy:123:13");
+#line 123 "src/cli/pkg/publish.mxy"
             char *cands[3] = {((char *)tag_arg), xfmt("v%s", m.version), xstrdup(m.version)};
-            MXY_HERE("src/cli/pkg/publish.mxy:112:13");
+            MXY_HERE("src/cli/pkg/publish.mxy:124:13");
             {
-                MXY_HERE("src/cli/pkg/publish.mxy:112:18");
-#line 112 "src/cli/pkg/publish.mxy"
+                MXY_HERE("src/cli/pkg/publish.mxy:124:18");
+#line 124 "src/cli/pkg/publish.mxy"
                 int i = 0;
-#line 112 "src/cli/pkg/publish.mxy"
-                for (; (i < 3) && (!commit); MXY_POST(ADD, ++, i, "src/cli/pkg/publish.mxy:112:48")) {
-                    MXY_HERE("src/cli/pkg/publish.mxy:113:17");
-#line 113 "src/cli/pkg/publish.mxy"
+#line 124 "src/cli/pkg/publish.mxy"
+                for (; (i < 3) && (!commit); MXY_POST(ADD, ++, i, "src/cli/pkg/publish.mxy:124:48")) {
+                    MXY_HERE("src/cli/pkg/publish.mxy:125:17");
+#line 125 "src/cli/pkg/publish.mxy"
                     if (!cands[i]) {
-#line 113 "src/cli/pkg/publish.mxy"
+#line 125 "src/cli/pkg/publish.mxy"
                         continue;
                     }
-                    MXY_HERE("src/cli/pkg/publish.mxy:114:17");
-#line 114 "src/cli/pkg/publish.mxy"
-                    char *cmd = xfmt("git rev-parse --verify --quiet %s 2>%s", sys_quote(xfmt("refs/tags/%s^{commit}", cands[i])), sys_null());
-                    MXY_HERE("src/cli/pkg/publish.mxy:115:24");
-#line 115 "src/cli/pkg/publish.mxy"
-                    (commit = sh_capture(cmd));
-                    MXY_HERE("src/cli/pkg/publish.mxy:116:17");
-#line 116 "src/cli/pkg/publish.mxy"
+                    MXY_HERE("src/cli/pkg/publish.mxy:126:17");
+#line 126 "src/cli/pkg/publish.mxy"
+                    char *ref = sys_quote(xfmt("refs/tags/%s^{commit}", cands[i]));
+                    MXY_HERE("src/cli/pkg/publish.mxy:127:24");
+#line 127 "src/cli/pkg/publish.mxy"
+                    (commit = sh_capture(xfmt("git rev-parse --verify --quiet %s 2>%s", ref, sys_null())));
+                    MXY_HERE("src/cli/pkg/publish.mxy:128:17");
+#line 128 "src/cli/pkg/publish.mxy"
                     if (commit && (*commit)) {
-                        MXY_HERE("src/cli/pkg/publish.mxy:116:44");
-#line 116 "src/cli/pkg/publish.mxy"
+                        MXY_HERE("src/cli/pkg/publish.mxy:128:44");
+#line 128 "src/cli/pkg/publish.mxy"
                         (tag = cands[i]);
                     } else {
-                        MXY_HERE("src/cli/pkg/publish.mxy:117:29");
-#line 117 "src/cli/pkg/publish.mxy"
+                        MXY_HERE("src/cli/pkg/publish.mxy:129:29");
+#line 129 "src/cli/pkg/publish.mxy"
                         (commit = NULL);
                     }
-                    MXY_HERE("src/cli/pkg/publish.mxy:118:17");
-#line 118 "src/cli/pkg/publish.mxy"
+                    MXY_HERE("src/cli/pkg/publish.mxy:130:17");
+#line 130 "src/cli/pkg/publish.mxy"
                     if (tag_arg) {
-#line 118 "src/cli/pkg/publish.mxy"
+#line 130 "src/cli/pkg/publish.mxy"
                         break;
                     }
                 }
             }
-            MXY_HERE("src/cli/pkg/publish.mxy:120:13");
-#line 120 "src/cli/pkg/publish.mxy"
+            MXY_HERE("src/cli/pkg/publish.mxy:132:13");
+#line 132 "src/cli/pkg/publish.mxy"
             if (!commit) {
-                MXY_HERE("src/cli/pkg/publish.mxy:120:26");
-#line 120 "src/cli/pkg/publish.mxy"
+                MXY_HERE("src/cli/pkg/publish.mxy:133:17");
+#line 133 "src/cli/pkg/publish.mxy"
                 problem((&errors), xfmt("no git tag for version %s (create it with `git tag v%s` and push it)", m.version, m.version));
             } else {
-                MXY_HERE("src/cli/pkg/publish.mxy:122:17");
-#line 122 "src/cli/pkg/publish.mxy"
-                char *head = sh_capture("git rev-parse HEAD");
-                MXY_HERE("src/cli/pkg/publish.mxy:123:17");
-#line 123 "src/cli/pkg/publish.mxy"
-                if (head && (strcmp(head, commit) != 0)) {
-                    MXY_HERE("src/cli/pkg/publish.mxy:124:21");
-#line 124 "src/cli/pkg/publish.mxy"
-                    fprintf(stderr, "warning: HEAD is not at %s; the entry points at the tagged commit\n", tag);
+                MXY_HERE("src/cli/pkg/publish.mxy:134:18");
+#line 134 "src/cli/pkg/publish.mxy"
+                if (!pkg_valid_tag(tag)) {
+                    MXY_HERE("src/cli/pkg/publish.mxy:134:43");
+#line 134 "src/cli/pkg/publish.mxy"
+                    problem((&errors), xfmt("tag '%s' has characters the index doesn't allow", tag));
+                } else {
+                    MXY_HERE("src/cli/pkg/publish.mxy:136:17");
+#line 136 "src/cli/pkg/publish.mxy"
+                    char *head = sh_capture("git rev-parse HEAD");
+                    MXY_HERE("src/cli/pkg/publish.mxy:137:17");
+#line 137 "src/cli/pkg/publish.mxy"
+                    if ((!head) || (strcmp(head, commit) != 0)) {
+                        MXY_HERE("src/cli/pkg/publish.mxy:138:21");
+#line 138 "src/cli/pkg/publish.mxy"
+                        fprintf(stderr, "note: HEAD is not at %s; the entry points at the tagged commit\n", tag);
+                    }
                 }
             }
         }
     }
-    MXY_HERE("src/cli/pkg/publish.mxy:128:5");
-#line 128 "src/cli/pkg/publish.mxy"
+    MXY_HERE("src/cli/pkg/publish.mxy:144:5");
+#line 144 "src/cli/pkg/publish.mxy"
+    PkgEntry e = {0};
+    MXY_HERE("src/cli/pkg/publish.mxy:145:5");
+#line 145 "src/cli/pkg/publish.mxy"
+    int have_old = (index_dir && (pkg_load_name(index_dir, (m.name ? m.name : ""), (&e)) == 0));
+    MXY_HERE("src/cli/pkg/publish.mxy:146:5");
+#line 146 "src/cli/pkg/publish.mxy"
+    if (have_old && owners) {
+        MXY_HERE("src/cli/pkg/publish.mxy:146:29");
+#line 146 "src/cli/pkg/publish.mxy"
+        fprintf(stderr, "note: --owner replaces the owners listed in the index\n");
+    }
+    MXY_HERE("src/cli/pkg/publish.mxy:147:5");
+#line 147 "src/cli/pkg/publish.mxy"
+    if (owners) {
+        MXY_HERE("src/cli/pkg/publish.mxy:147:17");
+#line 147 "src/cli/pkg/publish.mxy"
+        split_commas(owners, (&e.owners));
+    }
+    MXY_HERE("src/cli/pkg/publish.mxy:148:5");
+#line 148 "src/cli/pkg/publish.mxy"
+    if (e.owners.len == 0) {
+        MXY_HERE("src/cli/pkg/publish.mxy:149:9");
+#line 149 "src/cli/pkg/publish.mxy"
+        problem((&errors), "a new package needs --owner <login>: the GitHub accounts that may change its entry");
+    }
+    MXY_HERE("src/cli/pkg/publish.mxy:150:5");
+#line 150 "src/cli/pkg/publish.mxy"
     if (errors) {
-        MXY_HERE("src/cli/pkg/publish.mxy:129:9");
-#line 129 "src/cli/pkg/publish.mxy"
+        MXY_HERE("src/cli/pkg/publish.mxy:151:9");
+#line 151 "src/cli/pkg/publish.mxy"
         fprintf(stderr, "not publishable: %d problem%s\n", errors, ((errors == 1) ? ((mxy_str)__mxy_s1.s) : ((mxy_str)__mxy_s2.s)));
-        MXY_HERE("src/cli/pkg/publish.mxy:130:9");
-#line 130 "src/cli/pkg/publish.mxy"
+        MXY_HERE("src/cli/pkg/publish.mxy:152:9");
+#line 152 "src/cli/pkg/publish.mxy"
         return 1;
     }
-    MXY_HERE("src/cli/pkg/publish.mxy:133:5");
-#line 133 "src/cli/pkg/publish.mxy"
-    PkgEntry e = {0};
-    MXY_HERE("src/cli/pkg/publish.mxy:134:5");
-#line 134 "src/cli/pkg/publish.mxy"
-    PkgEntry old = {0};
-    MXY_HERE("src/cli/pkg/publish.mxy:135:5");
-#line 135 "src/cli/pkg/publish.mxy"
-    int have_old = (index_dir && (pkg_load_name(index_dir, m.name, (&old)) == 0));
-    MXY_HERE("src/cli/pkg/publish.mxy:136:5");
-#line 136 "src/cli/pkg/publish.mxy"
-    if (have_old) {
-        MXY_HERE("src/cli/pkg/publish.mxy:136:21");
-#line 136 "src/cli/pkg/publish.mxy"
-        (e = old);
-    }
-    MXY_HERE("src/cli/pkg/publish.mxy:137:12");
-#line 137 "src/cli/pkg/publish.mxy"
+    MXY_HERE("src/cli/pkg/publish.mxy:154:12");
+#line 154 "src/cli/pkg/publish.mxy"
     (e.name = m.name);
-    MXY_HERE("src/cli/pkg/publish.mxy:138:19");
-#line 138 "src/cli/pkg/publish.mxy"
-    (e.description = m.description);
-    MXY_HERE("src/cli/pkg/publish.mxy:139:18");
-#line 139 "src/cli/pkg/publish.mxy"
-    (e.repository = repo);
-    MXY_HERE("src/cli/pkg/publish.mxy:140:15");
-#line 140 "src/cli/pkg/publish.mxy"
-    (e.license = m.license);
-    MXY_HERE("src/cli/pkg/publish.mxy:141:5");
-#line 141 "src/cli/pkg/publish.mxy"
-    if (keywords) {
-        MXY_HERE("src/cli/pkg/publish.mxy:141:31");
-#line 141 "src/cli/pkg/publish.mxy"
-        (e.nkeywords = split_commas(keywords, (&e.keywords)));
-    }
-    MXY_HERE("src/cli/pkg/publish.mxy:142:5");
-#line 142 "src/cli/pkg/publish.mxy"
-    int at = pkg_find_tag((&e), tag);
-    MXY_HERE("src/cli/pkg/publish.mxy:143:5");
-#line 143 "src/cli/pkg/publish.mxy"
-    if (at >= 0) {
-        MXY_HERE("src/cli/pkg/publish.mxy:144:9");
-#line 144 "src/cli/pkg/publish.mxy"
-        if (strcmp(e.commits[at], commit) != 0) {
-            MXY_HERE("src/cli/pkg/publish.mxy:145:13");
-#line 145 "src/cli/pkg/publish.mxy"
-            fprintf(stderr, "error: the index already lists %s %s at %s; a published tag cannot move (now %s)\n", m.name, tag, e.commits[at], commit);
-            MXY_HERE("src/cli/pkg/publish.mxy:147:13");
-#line 147 "src/cli/pkg/publish.mxy"
-            return 1;
-        }
-    } else {
-        MXY_HERE("src/cli/pkg/publish.mxy:150:16");
-#line 150 "src/cli/pkg/publish.mxy"
-        (e.tags = xrealloc(e.tags, MXY_MUL(sizeof(char *), ((size_t)MXY_ADD(e.ntags, 1, "src/cli/pkg/publish.mxy:150:69")), "src/cli/pkg/publish.mxy:150:50")));
-        MXY_HERE("src/cli/pkg/publish.mxy:151:19");
-#line 151 "src/cli/pkg/publish.mxy"
-        (e.commits = xrealloc(e.commits, MXY_MUL(sizeof(char *), ((size_t)MXY_ADD(e.ntags, 1, "src/cli/pkg/publish.mxy:151:75")), "src/cli/pkg/publish.mxy:151:56")));
-        MXY_HERE("src/cli/pkg/publish.mxy:152:25");
-#line 152 "src/cli/pkg/publish.mxy"
-        (e.tags[e.ntags] = tag);
-        MXY_HERE("src/cli/pkg/publish.mxy:153:30");
-#line 153 "src/cli/pkg/publish.mxy"
-        (e.commits[MXY_POST(ADD, ++, e.ntags, "src/cli/pkg/publish.mxy:153:26")] = commit);
-    }
-    MXY_HERE("src/cli/pkg/publish.mxy:155:5");
+    MXY_HERE("src/cli/pkg/publish.mxy:155:19");
 #line 155 "src/cli/pkg/publish.mxy"
-    sort_versions((&e));
-    MXY_HERE("src/cli/pkg/publish.mxy:156:5");
+    (e.description = m.description);
+    MXY_HERE("src/cli/pkg/publish.mxy:156:18");
 #line 156 "src/cli/pkg/publish.mxy"
-    char *json = render((&e));
+    (e.repository = repo);
+    MXY_HERE("src/cli/pkg/publish.mxy:157:15");
+#line 157 "src/cli/pkg/publish.mxy"
+    (e.license = m.license);
     MXY_HERE("src/cli/pkg/publish.mxy:158:5");
 #line 158 "src/cli/pkg/publish.mxy"
-    if (!index_dir) {
-        MXY_HERE("src/cli/pkg/publish.mxy:159:9");
+    if (keywords) {
+        MXY_HERE("src/cli/pkg/publish.mxy:158:19");
+#line 158 "src/cli/pkg/publish.mxy"
+        split_commas(keywords, (&e.keywords));
+    }
+    MXY_HERE("src/cli/pkg/publish.mxy:159:5");
 #line 159 "src/cli/pkg/publish.mxy"
-        printf("%s", json);
-        MXY_HERE("src/cli/pkg/publish.mxy:160:9");
+    int at = pkg_find((&e), tag);
+    MXY_HERE("src/cli/pkg/publish.mxy:160:5");
 #line 160 "src/cli/pkg/publish.mxy"
-        fprintf(stderr, "\nSave this as packages/%s.json in the index repository and open a pull request.\n", m.name);
+    if ((at >= 0) && (strcmp(e.versions[at].tag, tag) == 0)) {
         MXY_HERE("src/cli/pkg/publish.mxy:161:9");
 #line 161 "src/cli/pkg/publish.mxy"
-        fprintf(stderr, "Or run again with --index-dir <checkout> to write it there.\n");
-        MXY_HERE("src/cli/pkg/publish.mxy:162:9");
+        if (strcmp(e.versions[at].commit, commit) != 0) {
+            MXY_HERE("src/cli/pkg/publish.mxy:162:13");
 #line 162 "src/cli/pkg/publish.mxy"
-        return 0;
-    }
-    MXY_HERE("src/cli/pkg/publish.mxy:164:5");
+            fprintf(stderr, "error: the index already lists %s %s at %s; a published tag cannot move (now %s)\n", m.name, tag, e.versions[at].commit, commit);
+            MXY_HERE("src/cli/pkg/publish.mxy:164:13");
 #line 164 "src/cli/pkg/publish.mxy"
-    if (!dir_exists(index_dir)) {
-        MXY_HERE("src/cli/pkg/publish.mxy:165:9");
-#line 165 "src/cli/pkg/publish.mxy"
-        fprintf(stderr, "error: --index-dir %s is not a directory\n", index_dir);
+            return 1;
+        }
         MXY_HERE("src/cli/pkg/publish.mxy:166:9");
 #line 166 "src/cli/pkg/publish.mxy"
-        return 1;
-    }
-    MXY_HERE("src/cli/pkg/publish.mxy:168:5");
+        if (moxy_min) {
+            MXY_HERE("src/cli/pkg/publish.mxy:166:43");
+#line 166 "src/cli/pkg/publish.mxy"
+            (e.versions[at].moxy = xstrdup(moxy_min));
+        }
+    } else {
+        MXY_HERE("src/cli/pkg/publish.mxy:167:12");
+#line 167 "src/cli/pkg/publish.mxy"
+        if (pkg_find((&e), m.version) >= 0) {
+            MXY_HERE("src/cli/pkg/publish.mxy:168:9");
 #line 168 "src/cli/pkg/publish.mxy"
-    char *pdir = xfmt("%s/packages", index_dir);
-    MXY_HERE("src/cli/pkg/publish.mxy:169:5");
+            fprintf(stderr, "error: the index already lists %s %s under another tag\n", m.name, m.version);
+            MXY_HERE("src/cli/pkg/publish.mxy:169:9");
 #line 169 "src/cli/pkg/publish.mxy"
-    dir_make(pdir);
-    MXY_HERE("src/cli/pkg/publish.mxy:170:5");
-#line 170 "src/cli/pkg/publish.mxy"
-    char *file = xfmt("%s/%s.json", pdir, m.name);
-    MXY_HERE("src/cli/pkg/publish.mxy:171:5");
+            return 1;
+        } else {
+            MXY_HERE("src/cli/pkg/publish.mxy:171:9");
 #line 171 "src/cli/pkg/publish.mxy"
-    if (file_write(file, json) != 0) {
-        MXY_HERE("src/cli/pkg/publish.mxy:172:9");
+            PkgVersion v = {.version = m.version, .tag = tag, .commit = commit, .moxy = xstrdup((moxy_min ? moxy_min : ""))};
+            MXY_HERE("src/cli/pkg/publish.mxy:172:9");
 #line 172 "src/cli/pkg/publish.mxy"
-        fprintf(stderr, "error: could not write %s\n", file);
-        MXY_HERE("src/cli/pkg/publish.mxy:173:9");
-#line 173 "src/cli/pkg/publish.mxy"
-        return 1;
+            pkg_add_version((&e), v);
+        }
     }
+    MXY_HERE("src/cli/pkg/publish.mxy:174:5");
+#line 174 "src/cli/pkg/publish.mxy"
+    pkg_sort((&e));
     MXY_HERE("src/cli/pkg/publish.mxy:175:5");
 #line 175 "src/cli/pkg/publish.mxy"
-    printf("Wrote %s\n\n", file);
+    StrList problems = {0};
     MXY_HERE("src/cli/pkg/publish.mxy:176:5");
 #line 176 "src/cli/pkg/publish.mxy"
-    printf("Next, from the index checkout (nothing has been pushed):\n");
+    pkg_check((&e), NULL, (&problems));
     MXY_HERE("src/cli/pkg/publish.mxy:177:5");
+    {
+        MXY_HERE("src/cli/pkg/publish.mxy:177:10");
 #line 177 "src/cli/pkg/publish.mxy"
-    printf("  cd %s\n", index_dir);
+        int i = 0;
+#line 177 "src/cli/pkg/publish.mxy"
+        for (; i < problems.len; (i++)) {
+            MXY_HERE("src/cli/pkg/publish.mxy:177:44");
+#line 177 "src/cli/pkg/publish.mxy"
+            fprintf(stderr, "error: %s\n", problems.items[i]);
+        }
+    }
     MXY_HERE("src/cli/pkg/publish.mxy:178:5");
 #line 178 "src/cli/pkg/publish.mxy"
-    printf("  git checkout -b %s-%s\n", m.name, tag);
-    MXY_HERE("src/cli/pkg/publish.mxy:179:5");
-#line 179 "src/cli/pkg/publish.mxy"
-    printf("  git add packages/%s.json\n", m.name);
-    MXY_HERE("src/cli/pkg/publish.mxy:180:5");
-#line 180 "src/cli/pkg/publish.mxy"
-    printf("  git commit -m \"%s %s\"\n", m.name, tag);
+    if (problems.len) {
+        MXY_HERE("src/cli/pkg/publish.mxy:178:23");
+#line 178 "src/cli/pkg/publish.mxy"
+        return 1;
+    }
     MXY_HERE("src/cli/pkg/publish.mxy:181:5");
 #line 181 "src/cli/pkg/publish.mxy"
-    printf("  git push origin %s-%s   # then open a pull request\n", m.name, tag);
-    MXY_HERE("src/cli/pkg/publish.mxy:182:5");
+    if ((!no_build) && (build_and_test(commit) != 0)) {
+        MXY_HERE("src/cli/pkg/publish.mxy:182:9");
 #line 182 "src/cli/pkg/publish.mxy"
+        fprintf(stderr, "error: the tagged commit doesn't build or its tests fail (--no-build skips this)\n");
+        MXY_HERE("src/cli/pkg/publish.mxy:183:9");
+#line 183 "src/cli/pkg/publish.mxy"
+        return 1;
+    }
+    MXY_HERE("src/cli/pkg/publish.mxy:185:5");
+#line 185 "src/cli/pkg/publish.mxy"
+    char *text = pkg_render((&e));
+    MXY_HERE("src/cli/pkg/publish.mxy:186:5");
+#line 186 "src/cli/pkg/publish.mxy"
+    if (!index_dir) {
+        MXY_HERE("src/cli/pkg/publish.mxy:187:9");
+#line 187 "src/cli/pkg/publish.mxy"
+        printf("%s", text);
+        MXY_HERE("src/cli/pkg/publish.mxy:188:9");
+#line 188 "src/cli/pkg/publish.mxy"
+        fprintf(stderr, "\nSave this as packages/%s.yaml in a fork of %s and open a pull request.\n", m.name, PKG_DEFAULT_INDEX);
+        MXY_HERE("src/cli/pkg/publish.mxy:189:9");
+#line 189 "src/cli/pkg/publish.mxy"
+        fprintf(stderr, "Or run again with --index-dir <checkout> to write it there.\n");
+        MXY_HERE("src/cli/pkg/publish.mxy:190:9");
+#line 190 "src/cli/pkg/publish.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/publish.mxy:192:5");
+#line 192 "src/cli/pkg/publish.mxy"
+    char *pdir = xfmt("%s/packages", index_dir);
+    MXY_HERE("src/cli/pkg/publish.mxy:193:5");
+#line 193 "src/cli/pkg/publish.mxy"
+    dir_make(pdir);
+    MXY_HERE("src/cli/pkg/publish.mxy:194:5");
+#line 194 "src/cli/pkg/publish.mxy"
+    char *file = xfmt("%s/%s.yaml", pdir, m.name);
+    MXY_HERE("src/cli/pkg/publish.mxy:195:5");
+#line 195 "src/cli/pkg/publish.mxy"
+    if (file_write(file, text) != 0) {
+        MXY_HERE("src/cli/pkg/publish.mxy:196:9");
+#line 196 "src/cli/pkg/publish.mxy"
+        fprintf(stderr, "error: could not write %s\n", file);
+        MXY_HERE("src/cli/pkg/publish.mxy:197:9");
+#line 197 "src/cli/pkg/publish.mxy"
+        return 1;
+    }
+    MXY_HERE("src/cli/pkg/publish.mxy:199:5");
+#line 199 "src/cli/pkg/publish.mxy"
+    char *branch = xfmt("%s-%s", m.name, m.version);
+    MXY_HERE("src/cli/pkg/publish.mxy:200:5");
+#line 200 "src/cli/pkg/publish.mxy"
+    printf("Wrote %s\n\n", file);
+    MXY_HERE("src/cli/pkg/publish.mxy:201:5");
+#line 201 "src/cli/pkg/publish.mxy"
+    printf("Next, from the index checkout (nothing has been pushed):\n");
+    MXY_HERE("src/cli/pkg/publish.mxy:202:5");
+#line 202 "src/cli/pkg/publish.mxy"
+    printf("  cd %s\n", index_dir);
+    MXY_HERE("src/cli/pkg/publish.mxy:203:5");
+#line 203 "src/cli/pkg/publish.mxy"
+    printf("  git checkout -b %s\n", branch);
+    MXY_HERE("src/cli/pkg/publish.mxy:204:5");
+#line 204 "src/cli/pkg/publish.mxy"
+    printf("  git add packages/%s.yaml\n", m.name);
+    MXY_HERE("src/cli/pkg/publish.mxy:205:5");
+#line 205 "src/cli/pkg/publish.mxy"
+    printf("  git commit -m \"%s %s\"\n", m.name, m.version);
+    MXY_HERE("src/cli/pkg/publish.mxy:206:5");
+#line 206 "src/cli/pkg/publish.mxy"
+    printf("  git push origin %s\n", branch);
+    MXY_HERE("src/cli/pkg/publish.mxy:207:5");
+#line 207 "src/cli/pkg/publish.mxy"
+    printf("Then open a pull request against %s from your fork.\n", PKG_DEFAULT_INDEX);
+    MXY_HERE("src/cli/pkg/publish.mxy:208:5");
+#line 208 "src/cli/pkg/publish.mxy"
     return 0;
+}
+
+#line 11 "src/cli/pkg/rules.mxy"
+static int all_of(const char *s, const char *extra) {
+    MXY_HERE("src/cli/pkg/rules.mxy:12:5");
+    {
+#line 12 "src/cli/pkg/rules.mxy"
+        for (; *s; (s++)) {
+            MXY_HERE("src/cli/pkg/rules.mxy:13:9");
+#line 13 "src/cli/pkg/rules.mxy"
+            if ((!isalnum(((unsigned char)(*s)))) && (!strchr(extra, (*s)))) {
+                MXY_HERE("src/cli/pkg/rules.mxy:13:64");
+#line 13 "src/cli/pkg/rules.mxy"
+                return 0;
+            }
+        }
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:14:5");
+#line 14 "src/cli/pkg/rules.mxy"
+    return 1;
+}
+
+#line 18 "src/cli/pkg/rules.mxy"
+int pkg_valid_name(const char *s) {
+    MXY_HERE("src/cli/pkg/rules.mxy:19:5");
+#line 19 "src/cli/pkg/rules.mxy"
+    size_t n = strlen(s);
+    MXY_HERE("src/cli/pkg/rules.mxy:20:5");
+#line 20 "src/cli/pkg/rules.mxy"
+    if (((n < 2) || (n > 40)) || (!islower(((unsigned char)(*s))))) {
+        MXY_HERE("src/cli/pkg/rules.mxy:20:57");
+#line 20 "src/cli/pkg/rules.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:21:5");
+    {
+#line 21 "src/cli/pkg/rules.mxy"
+        for (; *s; (s++)) {
+            MXY_HERE("src/cli/pkg/rules.mxy:22:9");
+#line 22 "src/cli/pkg/rules.mxy"
+            if ((!islower(((unsigned char)(*s)))) && (!isdigit(((unsigned char)(*s))))) {
+                MXY_HERE("src/cli/pkg/rules.mxy:22:73");
+#line 22 "src/cli/pkg/rules.mxy"
+                return 0;
+            }
+        }
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:23:5");
+#line 23 "src/cli/pkg/rules.mxy"
+    return 1;
+}
+
+#line 27 "src/cli/pkg/rules.mxy"
+int pkg_reserved(const char *s) {
+#line 28 "src/cli/pkg/rules.mxy"
+    static const char *names[15] = {"moxy", "std", "core", "runtime", "test", "tests", "packages", "build", "src", "main", "goose", "examples", "lib", "index", NULL};
+    MXY_HERE("src/cli/pkg/rules.mxy:30:5");
+    {
+        MXY_HERE("src/cli/pkg/rules.mxy:30:10");
+#line 30 "src/cli/pkg/rules.mxy"
+        int i = 0;
+#line 30 "src/cli/pkg/rules.mxy"
+        for (; names[i]; MXY_POST(ADD, ++, i, "src/cli/pkg/rules.mxy:30:32")) {
+            MXY_HERE("src/cli/pkg/rules.mxy:31:9");
+#line 31 "src/cli/pkg/rules.mxy"
+            if (strcmp(s, names[i]) == 0) {
+                MXY_HERE("src/cli/pkg/rules.mxy:31:39");
+#line 31 "src/cli/pkg/rules.mxy"
+                return 1;
+            }
+        }
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:32:5");
+#line 32 "src/cli/pkg/rules.mxy"
+    return 0;
+}
+
+#line 36 "src/cli/pkg/rules.mxy"
+int pkg_valid_login(const char *s) {
+    MXY_HERE("src/cli/pkg/rules.mxy:37:5");
+#line 37 "src/cli/pkg/rules.mxy"
+    size_t n = strlen(s);
+    MXY_HERE("src/cli/pkg/rules.mxy:38:5");
+#line 38 "src/cli/pkg/rules.mxy"
+    if (((((n == 0) || (n > 39)) || ((*s) == '-')) || (s[MXY_SUB(n, 1, "src/cli/pkg/rules.mxy:38:46")] == '-')) || strstr(s, "--")) {
+        MXY_HERE("src/cli/pkg/rules.mxy:38:78");
+#line 38 "src/cli/pkg/rules.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:39:5");
+#line 39 "src/cli/pkg/rules.mxy"
+    return all_of(s, "-");
+}
+
+#line 42 "src/cli/pkg/rules.mxy"
+static int semver_digits(const char **p) {
+    MXY_HERE("src/cli/pkg/rules.mxy:43:5");
+#line 43 "src/cli/pkg/rules.mxy"
+    if (!isdigit(((unsigned char)(*(*p))))) {
+        MXY_HERE("src/cli/pkg/rules.mxy:43:39");
+#line 43 "src/cli/pkg/rules.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:44:5");
+#line 44 "src/cli/pkg/rules.mxy"
+    if (((*(*p)) == '0') && isdigit(((unsigned char)(*p)[1]))) {
+        MXY_HERE("src/cli/pkg/rules.mxy:44:56");
+#line 44 "src/cli/pkg/rules.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:45:5");
+#line 45 "src/cli/pkg/rules.mxy"
+    while (isdigit(((unsigned char)(*(*p))))) {
+        MXY_HERE("src/cli/pkg/rules.mxy:45:45");
+#line 45 "src/cli/pkg/rules.mxy"
+        ((*p)++);
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:46:5");
+#line 46 "src/cli/pkg/rules.mxy"
+    return 1;
+}
+
+#line 50 "src/cli/pkg/rules.mxy"
+int pkg_valid_semver(const char *s) {
+    MXY_HERE("src/cli/pkg/rules.mxy:51:5");
+#line 51 "src/cli/pkg/rules.mxy"
+    if (((((!semver_digits((&s))) || ((*(s++)) != '.')) || (!semver_digits((&s)))) || ((*(s++)) != '.')) || (!semver_digits((&s)))) {
+        MXY_HERE("src/cli/pkg/rules.mxy:51:103");
+#line 51 "src/cli/pkg/rules.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:52:5");
+#line 52 "src/cli/pkg/rules.mxy"
+    if (!(*s)) {
+        MXY_HERE("src/cli/pkg/rules.mxy:52:14");
+#line 52 "src/cli/pkg/rules.mxy"
+        return 1;
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:53:5");
+#line 53 "src/cli/pkg/rules.mxy"
+    return ((((*s) == '-') && s[1]) && all_of((s + 1), ".-"));
+}
+
+#line 57 "src/cli/pkg/rules.mxy"
+int pkg_valid_tag(const char *s) {
+    MXY_HERE("src/cli/pkg/rules.mxy:58:5");
+#line 58 "src/cli/pkg/rules.mxy"
+    size_t n = strlen(s);
+    MXY_HERE("src/cli/pkg/rules.mxy:59:5");
+#line 59 "src/cli/pkg/rules.mxy"
+    if (((((((n == 0) || (n > 100)) || ((*s) == '-')) || ((*s) == '.')) || ((*s) == '/')) || (s[MXY_SUB(n, 1, "src/cli/pkg/rules.mxy:59:73")] == '/')) || (s[MXY_SUB(n, 1, "src/cli/pkg/rules.mxy:59:92")] == '.')) {
+        MXY_HERE("src/cli/pkg/rules.mxy:59:105");
+#line 59 "src/cli/pkg/rules.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:60:5");
+#line 60 "src/cli/pkg/rules.mxy"
+    if ((strstr(s, "..") || strstr(s, "//")) || str_ends(s, ".lock")) {
+        MXY_HERE("src/cli/pkg/rules.mxy:60:69");
+#line 60 "src/cli/pkg/rules.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:61:5");
+#line 61 "src/cli/pkg/rules.mxy"
+    return all_of(s, "._/+-");
+}
+
+#line 65 "src/cli/pkg/rules.mxy"
+int pkg_valid_sha(const char *s) {
+    MXY_HERE("src/cli/pkg/rules.mxy:66:5");
+#line 66 "src/cli/pkg/rules.mxy"
+    if (strlen(s) != 40) {
+        MXY_HERE("src/cli/pkg/rules.mxy:66:26");
+#line 66 "src/cli/pkg/rules.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:67:5");
+    {
+#line 67 "src/cli/pkg/rules.mxy"
+        for (; *s; (s++)) {
+            MXY_HERE("src/cli/pkg/rules.mxy:68:9");
+#line 68 "src/cli/pkg/rules.mxy"
+            if ((!isdigit(((unsigned char)(*s)))) && (!(((*s) >= 'a') && ((*s) <= 'f')))) {
+                MXY_HERE("src/cli/pkg/rules.mxy:68:71");
+#line 68 "src/cli/pkg/rules.mxy"
+                return 0;
+            }
+        }
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:69:5");
+#line 69 "src/cli/pkg/rules.mxy"
+    return 1;
+}
+
+#line 73 "src/cli/pkg/rules.mxy"
+int pkg_valid_repo(const char *s) {
+    MXY_HERE("src/cli/pkg/rules.mxy:74:5");
+#line 74 "src/cli/pkg/rules.mxy"
+    if ((!str_starts(s, "https://")) || (strlen(s) > 200)) {
+        MXY_HERE("src/cli/pkg/rules.mxy:74:56");
+#line 74 "src/cli/pkg/rules.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:75:5");
+#line 75 "src/cli/pkg/rules.mxy"
+    const char *host = (s + 8);
+    MXY_HERE("src/cli/pkg/rules.mxy:76:5");
+#line 76 "src/cli/pkg/rules.mxy"
+    const char *slash = strchr(host, '/');
+    MXY_HERE("src/cli/pkg/rules.mxy:77:5");
+#line 77 "src/cli/pkg/rules.mxy"
+    if ((((!slash) || (slash == host)) || (!slash[1])) || str_ends(s, "/")) {
+        MXY_HERE("src/cli/pkg/rules.mxy:77:67");
+#line 77 "src/cli/pkg/rules.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:78:5");
+#line 78 "src/cli/pkg/rules.mxy"
+    char *h = xstrndup(host, ((size_t)(slash - host)));
+    MXY_HERE("src/cli/pkg/rules.mxy:79:5");
+#line 79 "src/cli/pkg/rules.mxy"
+    int ok = (((strchr(h, '.') && all_of(h, ".-")) && ((*h) != '.')) && ((*h) != '-'));
+    MXY_HERE("src/cli/pkg/rules.mxy:80:5");
+#line 80 "src/cli/pkg/rules.mxy"
+    free(h);
+    MXY_HERE("src/cli/pkg/rules.mxy:81:5");
+#line 81 "src/cli/pkg/rules.mxy"
+    return (((ok && all_of(slash, "/._~-")) && (!strstr(slash, ".."))) && (!strstr(slash, "//")));
+}
+
+#line 84 "src/cli/pkg/rules.mxy"
+static int valid_license(const char *s) {
+    MXY_HERE("src/cli/pkg/rules.mxy:85:5");
+#line 85 "src/cli/pkg/rules.mxy"
+    return (((*s) && (strlen(s) <= 64)) && all_of(s, ".+-() "));
+}
+
+#line 88 "src/cli/pkg/rules.mxy"
+static int valid_keyword(const char *s) {
+    MXY_HERE("src/cli/pkg/rules.mxy:89:5");
+#line 89 "src/cli/pkg/rules.mxy"
+    size_t n = strlen(s);
+    MXY_HERE("src/cli/pkg/rules.mxy:90:5");
+#line 90 "src/cli/pkg/rules.mxy"
+    if (((n == 0) || (n > 24)) || ((*s) == '-')) {
+        MXY_HERE("src/cli/pkg/rules.mxy:90:40");
+#line 90 "src/cli/pkg/rules.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:91:5");
+    {
+#line 91 "src/cli/pkg/rules.mxy"
+        for (; *s; (s++)) {
+            MXY_HERE("src/cli/pkg/rules.mxy:92:9");
+#line 92 "src/cli/pkg/rules.mxy"
+            if (((!islower(((unsigned char)(*s)))) && (!isdigit(((unsigned char)(*s))))) && ((*s) != '-')) {
+                MXY_HERE("src/cli/pkg/rules.mxy:92:86");
+#line 92 "src/cli/pkg/rules.mxy"
+                return 0;
+            }
+        }
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:93:5");
+#line 93 "src/cli/pkg/rules.mxy"
+    return 1;
+}
+
+#line 96 "src/cli/pkg/rules.mxy"
+static int same_fold(const char *a, const char *b) {
+    MXY_HERE("src/cli/pkg/rules.mxy:97:5");
+#line 97 "src/cli/pkg/rules.mxy"
+    while ((*a) && (tolower(((unsigned char)(*a))) == tolower(((unsigned char)(*b))))) {
+        MXY_HERE("src/cli/pkg/rules.mxy:98:10");
+#line 98 "src/cli/pkg/rules.mxy"
+        (a++);
+        MXY_HERE("src/cli/pkg/rules.mxy:99:10");
+#line 99 "src/cli/pkg/rules.mxy"
+        (b++);
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:101:5");
+#line 101 "src/cli/pkg/rules.mxy"
+    return (tolower(((unsigned char)(*a))) == tolower(((unsigned char)(*b))));
+}
+
+#line 104 "src/cli/pkg/rules.mxy"
+static int dup_in(const StrList *xs, int upto, int fold) {
+    MXY_HERE("src/cli/pkg/rules.mxy:105:5");
+    {
+        MXY_HERE("src/cli/pkg/rules.mxy:105:10");
+#line 105 "src/cli/pkg/rules.mxy"
+        int j = 0;
+#line 105 "src/cli/pkg/rules.mxy"
+        for (; j < upto; (j++)) {
+            MXY_HERE("src/cli/pkg/rules.mxy:106:9");
+#line 106 "src/cli/pkg/rules.mxy"
+            if (fold ? same_fold(xs->items[j], xs->items[upto]) : (strcmp(xs->items[j], xs->items[upto]) == 0)) {
+                MXY_HERE("src/cli/pkg/rules.mxy:106:107");
+#line 106 "src/cli/pkg/rules.mxy"
+                return 1;
+            }
+        }
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:107:5");
+#line 107 "src/cli/pkg/rules.mxy"
+    return 0;
+}
+
+#line 110 "src/cli/pkg/rules.mxy"
+static void bad(StrList *problems, char *msg) {
+    MXY_HERE("src/cli/pkg/rules.mxy:110:49");
+#line 110 "src/cli/pkg/rules.mxy"
+    vec_push((*problems), msg);
+}
+
+#line 113 "src/cli/pkg/rules.mxy"
+void pkg_check(const PkgEntry *e, const char *file, StrList *problems) {
+    MXY_HERE("src/cli/pkg/rules.mxy:114:5");
+#line 114 "src/cli/pkg/rules.mxy"
+    if (!pkg_valid_name(e->name)) {
+        MXY_HERE("src/cli/pkg/rules.mxy:115:9");
+#line 115 "src/cli/pkg/rules.mxy"
+        bad(problems, xfmt("name '%s' must be 2 to 40 lowercase letters and digits, starting with a letter", e->name));
+    } else {
+        MXY_HERE("src/cli/pkg/rules.mxy:116:10");
+#line 116 "src/cli/pkg/rules.mxy"
+        if (pkg_reserved(e->name)) {
+            MXY_HERE("src/cli/pkg/rules.mxy:117:9");
+#line 117 "src/cli/pkg/rules.mxy"
+            bad(problems, xfmt("name '%s' is reserved", e->name));
+        }
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:118:5");
+#line 118 "src/cli/pkg/rules.mxy"
+    if (file) {
+        MXY_HERE("src/cli/pkg/rules.mxy:119:9");
+#line 119 "src/cli/pkg/rules.mxy"
+        const char *base = path_base(file);
+        MXY_HERE("src/cli/pkg/rules.mxy:120:9");
+#line 120 "src/cli/pkg/rules.mxy"
+        char *want = xfmt("%s.yaml", e->name);
+        MXY_HERE("src/cli/pkg/rules.mxy:121:9");
+#line 121 "src/cli/pkg/rules.mxy"
+        if (strcmp(base, want) != 0) {
+            MXY_HERE("src/cli/pkg/rules.mxy:121:38");
+#line 121 "src/cli/pkg/rules.mxy"
+            bad(problems, xfmt("the file is %s, but the name says %s", base, want));
+        }
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:123:5");
+#line 123 "src/cli/pkg/rules.mxy"
+    if (!(*e->description)) {
+        MXY_HERE("src/cli/pkg/rules.mxy:123:27");
+#line 123 "src/cli/pkg/rules.mxy"
+        bad(problems, xstrdup("description is missing"));
+    } else {
+        MXY_HERE("src/cli/pkg/rules.mxy:124:10");
+#line 124 "src/cli/pkg/rules.mxy"
+        if ((strlen(e->description) > 200) || strchr(e->description, '\n')) {
+            MXY_HERE("src/cli/pkg/rules.mxy:125:9");
+#line 125 "src/cli/pkg/rules.mxy"
+            bad(problems, xstrdup("description must be one line of at most 200 characters"));
+        }
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:126:5");
+#line 126 "src/cli/pkg/rules.mxy"
+    if (!pkg_valid_repo(e->repository)) {
+        MXY_HERE("src/cli/pkg/rules.mxy:127:9");
+#line 127 "src/cli/pkg/rules.mxy"
+        bad(problems, xfmt("repository '%s' must be an https URL such as https://github.com/user/name", e->repository));
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:128:5");
+#line 128 "src/cli/pkg/rules.mxy"
+    if (!valid_license(e->license)) {
+        MXY_HERE("src/cli/pkg/rules.mxy:129:9");
+#line 129 "src/cli/pkg/rules.mxy"
+        bad(problems, xfmt("license '%s' must be an SPDX expression such as MIT or Apache-2.0", e->license));
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:130:5");
+#line 130 "src/cli/pkg/rules.mxy"
+    if (e->keywords.len > 8) {
+        MXY_HERE("src/cli/pkg/rules.mxy:130:30");
+#line 130 "src/cli/pkg/rules.mxy"
+        bad(problems, xstrdup("at most 8 keywords"));
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:131:5");
+    {
+        MXY_HERE("src/cli/pkg/rules.mxy:131:10");
+#line 131 "src/cli/pkg/rules.mxy"
+        int i = 0;
+#line 131 "src/cli/pkg/rules.mxy"
+        for (; i < e->keywords.len; (i++)) {
+            MXY_HERE("src/cli/pkg/rules.mxy:132:9");
+#line 132 "src/cli/pkg/rules.mxy"
+            if (!valid_keyword(e->keywords.items[i])) {
+                MXY_HERE("src/cli/pkg/rules.mxy:133:13");
+#line 133 "src/cli/pkg/rules.mxy"
+                bad(problems, xfmt("keyword '%s' must be lowercase letters, digits and '-', at most 24", e->keywords.items[i]));
+            } else {
+                MXY_HERE("src/cli/pkg/rules.mxy:134:14");
+#line 134 "src/cli/pkg/rules.mxy"
+                if (dup_in((&e->keywords), i, 0)) {
+                    MXY_HERE("src/cli/pkg/rules.mxy:134:46");
+#line 134 "src/cli/pkg/rules.mxy"
+                    bad(problems, xfmt("keyword '%s' is listed twice", e->keywords.items[i]));
+                }
+            }
+        }
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:136:5");
+#line 136 "src/cli/pkg/rules.mxy"
+    if (e->owners.len == 0) {
+        MXY_HERE("src/cli/pkg/rules.mxy:136:29");
+#line 136 "src/cli/pkg/rules.mxy"
+        bad(problems, xstrdup("owners must list at least one GitHub login"));
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:137:5");
+#line 137 "src/cli/pkg/rules.mxy"
+    if (e->owners.len > 10) {
+        MXY_HERE("src/cli/pkg/rules.mxy:137:29");
+#line 137 "src/cli/pkg/rules.mxy"
+        bad(problems, xstrdup("at most 10 owners"));
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:138:5");
+    {
+        MXY_HERE("src/cli/pkg/rules.mxy:138:10");
+#line 138 "src/cli/pkg/rules.mxy"
+        int i = 0;
+#line 138 "src/cli/pkg/rules.mxy"
+        for (; i < e->owners.len; (i++)) {
+            MXY_HERE("src/cli/pkg/rules.mxy:139:9");
+#line 139 "src/cli/pkg/rules.mxy"
+            if (!pkg_valid_login(e->owners.items[i])) {
+                MXY_HERE("src/cli/pkg/rules.mxy:140:13");
+#line 140 "src/cli/pkg/rules.mxy"
+                bad(problems, xfmt("owner '%s' is not a GitHub login", e->owners.items[i]));
+            } else {
+                MXY_HERE("src/cli/pkg/rules.mxy:141:14");
+#line 141 "src/cli/pkg/rules.mxy"
+                if (dup_in((&e->owners), i, 1)) {
+                    MXY_HERE("src/cli/pkg/rules.mxy:141:44");
+#line 141 "src/cli/pkg/rules.mxy"
+                    bad(problems, xfmt("owner '%s' is listed twice", e->owners.items[i]));
+                }
+            }
+        }
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:143:5");
+#line 143 "src/cli/pkg/rules.mxy"
+    if (e->nversions == 0) {
+        MXY_HERE("src/cli/pkg/rules.mxy:143:28");
+#line 143 "src/cli/pkg/rules.mxy"
+        bad(problems, xstrdup("versions must list at least one version"));
+    }
+    MXY_HERE("src/cli/pkg/rules.mxy:144:5");
+    {
+        MXY_HERE("src/cli/pkg/rules.mxy:144:10");
+#line 144 "src/cli/pkg/rules.mxy"
+        int i = 0;
+#line 144 "src/cli/pkg/rules.mxy"
+        for (; i < e->nversions; (i++)) {
+            MXY_HERE("src/cli/pkg/rules.mxy:145:9");
+#line 145 "src/cli/pkg/rules.mxy"
+            const PkgVersion *v = (&e->versions[i]);
+            MXY_HERE("src/cli/pkg/rules.mxy:146:9");
+#line 146 "src/cli/pkg/rules.mxy"
+            const char *label = ((*v->version) ? v->version : xfmt("versions[%d]", i));
+            MXY_HERE("src/cli/pkg/rules.mxy:147:9");
+#line 147 "src/cli/pkg/rules.mxy"
+            if (!pkg_valid_semver(v->version)) {
+                MXY_HERE("src/cli/pkg/rules.mxy:148:13");
+#line 148 "src/cli/pkg/rules.mxy"
+                bad(problems, xfmt("version '%s' must be MAJOR.MINOR.PATCH, optionally with -prerelease", v->version));
+            }
+            MXY_HERE("src/cli/pkg/rules.mxy:149:9");
+#line 149 "src/cli/pkg/rules.mxy"
+            if (!pkg_valid_tag(v->tag)) {
+                MXY_HERE("src/cli/pkg/rules.mxy:149:37");
+#line 149 "src/cli/pkg/rules.mxy"
+                bad(problems, xfmt("%s: tag '%s' is missing or not a valid tag name", label, v->tag));
+            }
+            MXY_HERE("src/cli/pkg/rules.mxy:150:9");
+#line 150 "src/cli/pkg/rules.mxy"
+            if (!pkg_valid_sha(v->commit)) {
+                MXY_HERE("src/cli/pkg/rules.mxy:151:13");
+#line 151 "src/cli/pkg/rules.mxy"
+                bad(problems, xfmt("%s: commit '%s' must be the full 40-character lowercase sha", label, v->commit));
+            }
+            MXY_HERE("src/cli/pkg/rules.mxy:152:9");
+#line 152 "src/cli/pkg/rules.mxy"
+            if ((*v->moxy) && (!pkg_valid_semver(v->moxy))) {
+                MXY_HERE("src/cli/pkg/rules.mxy:153:13");
+#line 153 "src/cli/pkg/rules.mxy"
+                bad(problems, xfmt("%s: moxy '%s' must be a version such as 0.5.0", label, v->moxy));
+            }
+            MXY_HERE("src/cli/pkg/rules.mxy:154:9");
+            {
+                MXY_HERE("src/cli/pkg/rules.mxy:154:14");
+#line 154 "src/cli/pkg/rules.mxy"
+                int j = 0;
+#line 154 "src/cli/pkg/rules.mxy"
+                for (; j < i; (j++)) {
+                    MXY_HERE("src/cli/pkg/rules.mxy:155:13");
+#line 155 "src/cli/pkg/rules.mxy"
+                    if (strcmp(e->versions[j].version, v->version) == 0) {
+                        MXY_HERE("src/cli/pkg/rules.mxy:155:66");
+#line 155 "src/cli/pkg/rules.mxy"
+                        bad(problems, xfmt("version %s is listed twice", v->version));
+                    }
+                    MXY_HERE("src/cli/pkg/rules.mxy:156:13");
+#line 156 "src/cli/pkg/rules.mxy"
+                    if (strcmp(e->versions[j].tag, v->tag) == 0) {
+                        MXY_HERE("src/cli/pkg/rules.mxy:156:58");
+#line 156 "src/cli/pkg/rules.mxy"
+                        bad(problems, xfmt("tag %s is listed twice", v->tag));
+                    }
+                }
+            }
+            MXY_HERE("src/cli/pkg/rules.mxy:158:9");
+#line 158 "src/cli/pkg/rules.mxy"
+            if ((((i > 0) && pkg_valid_semver(v->version)) && pkg_valid_semver(e->versions[MXY_SUB(i, 1, "src/cli/pkg/rules.mxy:158:85")].version)) && (pkg_version_cmp(e->versions[MXY_SUB(i, 1, "src/cli/pkg/rules.mxy:159:43")].version, v->version) < 0)) {
+                MXY_HERE("src/cli/pkg/rules.mxy:160:13");
+#line 160 "src/cli/pkg/rules.mxy"
+                bad(problems, xfmt("versions must be listed newest first (%s comes before %s)", v->version, e->versions[MXY_SUB(i, 1, "src/cli/pkg/rules.mxy:160:119")].version));
+            }
+        }
+    }
 }
 
 #line 14 "src/cli/pkg/search.mxy"
@@ -102881,10 +103793,10 @@ static int rank_of(const PkgEntry *e, char **words, int nwords) {
 #line 32 "src/cli/pkg/search.mxy"
         int i = 0;
 #line 32 "src/cli/pkg/search.mxy"
-        for (; i < e->nkeywords; (i++)) {
-            MXY_HERE("src/cli/pkg/search.mxy:32:44");
+        for (; i < e->keywords.len; (i++)) {
+            MXY_HERE("src/cli/pkg/search.mxy:32:47");
 #line 32 "src/cli/pkg/search.mxy"
-            buf_fmt((&hay), " %s", e->keywords[i]);
+            buf_fmt((&hay), " %s", e->keywords.items[i]);
         }
     }
     MXY_HERE("src/cli/pkg/search.mxy:33:5");
@@ -102951,132 +103863,135 @@ int cmd_search(int argc, char **argv) {
                 printf("usage: moxy search [words...]\n");
                 MXY_HERE("src/cli/pkg/search.mxy:49:13");
 #line 49 "src/cli/pkg/search.mxy"
+                printf("  lists packages whose name, description or keywords contain every word\n");
+                MXY_HERE("src/cli/pkg/search.mxy:50:13");
+#line 50 "src/cli/pkg/search.mxy"
                 return 0;
             }
-            MXY_HERE("src/cli/pkg/search.mxy:51:25");
-#line 51 "src/cli/pkg/search.mxy"
-            (words[MXY_POST(ADD, ++, nwords, "src/cli/pkg/search.mxy:51:21")] = lower(argv[i]));
+            MXY_HERE("src/cli/pkg/search.mxy:52:25");
+#line 52 "src/cli/pkg/search.mxy"
+            (words[MXY_POST(ADD, ++, nwords, "src/cli/pkg/search.mxy:52:21")] = lower(argv[i]));
         }
     }
-    MXY_HERE("src/cli/pkg/search.mxy:53:5");
-#line 53 "src/cli/pkg/search.mxy"
-    char *dir = pkg_index_sync();
     MXY_HERE("src/cli/pkg/search.mxy:54:5");
 #line 54 "src/cli/pkg/search.mxy"
-    if (!dir) {
-        MXY_HERE("src/cli/pkg/search.mxy:54:15");
-#line 54 "src/cli/pkg/search.mxy"
-        return 1;
-    }
+    char *dir = pkg_index_sync();
     MXY_HERE("src/cli/pkg/search.mxy:55:5");
 #line 55 "src/cli/pkg/search.mxy"
-    char *pdir = xfmt("%s/packages", dir);
-    MXY_HERE("src/cli/pkg/search.mxy:56:5");
-#line 56 "src/cli/pkg/search.mxy"
-    DIR *d = opendir(pdir);
-    MXY_HERE("src/cli/pkg/search.mxy:57:5");
-#line 57 "src/cli/pkg/search.mxy"
-    if (!d) {
-        MXY_HERE("src/cli/pkg/search.mxy:58:9");
-#line 58 "src/cli/pkg/search.mxy"
-        fprintf(stderr, "error: the index has no packages/ directory\n");
-        MXY_HERE("src/cli/pkg/search.mxy:59:9");
-#line 59 "src/cli/pkg/search.mxy"
+    if (!dir) {
+        MXY_HERE("src/cli/pkg/search.mxy:55:15");
+#line 55 "src/cli/pkg/search.mxy"
         return 1;
     }
-    MXY_HERE("src/cli/pkg/search.mxy:61:5");
-#line 61 "src/cli/pkg/search.mxy"
-    Hit *hits = NULL;
-    MXY_HERE("src/cli/pkg/search.mxy:62:5");
-#line 62 "src/cli/pkg/search.mxy"
-    int nhits = 0;
-#line 63 "src/cli/pkg/search.mxy"
-    struct dirent *ent;
-    MXY_HERE("src/cli/pkg/search.mxy:64:5");
-#line 64 "src/cli/pkg/search.mxy"
-    while ((ent = readdir(d))) {
-        MXY_HERE("src/cli/pkg/search.mxy:65:9");
-#line 65 "src/cli/pkg/search.mxy"
-        if (!str_ends(ent->d_name, ".json")) {
-#line 65 "src/cli/pkg/search.mxy"
-            continue;
-        }
-        MXY_HERE("src/cli/pkg/search.mxy:66:9");
-#line 66 "src/cli/pkg/search.mxy"
-        char *text = file_read(xfmt("%s/%s", pdir, ent->d_name));
-#line 67 "src/cli/pkg/search.mxy"
-        PkgEntry e;
-        MXY_HERE("src/cli/pkg/search.mxy:68:9");
-#line 68 "src/cli/pkg/search.mxy"
-        if ((!text) || (pkg_load_text(text, (&e)) != 0)) {
-#line 68 "src/cli/pkg/search.mxy"
-            continue;
-        }
-        MXY_HERE("src/cli/pkg/search.mxy:69:9");
-#line 69 "src/cli/pkg/search.mxy"
-        int rank = rank_of((&e), words, nwords);
-        MXY_HERE("src/cli/pkg/search.mxy:70:9");
-#line 70 "src/cli/pkg/search.mxy"
-        if (rank < 0) {
-#line 70 "src/cli/pkg/search.mxy"
-            continue;
-        }
-        MXY_HERE("src/cli/pkg/search.mxy:71:14");
-#line 71 "src/cli/pkg/search.mxy"
-        (hits = xrealloc(hits, MXY_MUL(sizeof(Hit), ((size_t)MXY_ADD(nhits, 1, "src/cli/pkg/search.mxy:71:60")), "src/cli/pkg/search.mxy:71:43")));
-        MXY_HERE("src/cli/pkg/search.mxy:72:23");
-#line 72 "src/cli/pkg/search.mxy"
-        (hits[nhits].e = e);
-        MXY_HERE("src/cli/pkg/search.mxy:73:28");
-#line 73 "src/cli/pkg/search.mxy"
-        (hits[MXY_POST(ADD, ++, nhits, "src/cli/pkg/search.mxy:73:19")].rank = rank);
-    }
-    MXY_HERE("src/cli/pkg/search.mxy:75:5");
-#line 75 "src/cli/pkg/search.mxy"
-    closedir(d);
-    MXY_HERE("src/cli/pkg/search.mxy:76:5");
-#line 76 "src/cli/pkg/search.mxy"
-    if (nhits == 0) {
-        MXY_HERE("src/cli/pkg/search.mxy:77:9");
-#line 77 "src/cli/pkg/search.mxy"
-        printf("no packages match\n");
-        MXY_HERE("src/cli/pkg/search.mxy:78:9");
-#line 78 "src/cli/pkg/search.mxy"
+    MXY_HERE("src/cli/pkg/search.mxy:56:5");
+#line 56 "src/cli/pkg/search.mxy"
+    char *pdir = xfmt("%s/packages", dir);
+    MXY_HERE("src/cli/pkg/search.mxy:57:5");
+#line 57 "src/cli/pkg/search.mxy"
+    DIR *d = opendir(pdir);
+    MXY_HERE("src/cli/pkg/search.mxy:58:5");
+#line 58 "src/cli/pkg/search.mxy"
+    if (!d) {
+        MXY_HERE("src/cli/pkg/search.mxy:59:9");
+#line 59 "src/cli/pkg/search.mxy"
+        printf("the index has no packages yet\n");
+        MXY_HERE("src/cli/pkg/search.mxy:60:9");
+#line 60 "src/cli/pkg/search.mxy"
         return 0;
     }
-    MXY_HERE("src/cli/pkg/search.mxy:80:5");
-#line 80 "src/cli/pkg/search.mxy"
-    qsort(hits, ((size_t)nhits), sizeof(Hit), hit_cmp);
+    MXY_HERE("src/cli/pkg/search.mxy:62:5");
+#line 62 "src/cli/pkg/search.mxy"
+    Hit *hits = NULL;
+    MXY_HERE("src/cli/pkg/search.mxy:63:5");
+#line 63 "src/cli/pkg/search.mxy"
+    int nhits = 0;
+#line 64 "src/cli/pkg/search.mxy"
+    struct dirent *ent;
+    MXY_HERE("src/cli/pkg/search.mxy:65:5");
+#line 65 "src/cli/pkg/search.mxy"
+    while ((ent = readdir(d))) {
+        MXY_HERE("src/cli/pkg/search.mxy:66:9");
+#line 66 "src/cli/pkg/search.mxy"
+        if (!str_ends(ent->d_name, ".yaml")) {
+#line 66 "src/cli/pkg/search.mxy"
+            continue;
+        }
+        MXY_HERE("src/cli/pkg/search.mxy:67:9");
+#line 67 "src/cli/pkg/search.mxy"
+        char *text = file_read(xfmt("%s/%s", pdir, ent->d_name));
+#line 68 "src/cli/pkg/search.mxy"
+        PkgEntry e;
+        MXY_HERE("src/cli/pkg/search.mxy:69:9");
+#line 69 "src/cli/pkg/search.mxy"
+        if ((!text) || (pkg_parse(text, (&e), NULL) != 0)) {
+#line 69 "src/cli/pkg/search.mxy"
+            continue;
+        }
+        MXY_HERE("src/cli/pkg/search.mxy:70:9");
+#line 70 "src/cli/pkg/search.mxy"
+        int rank = rank_of((&e), words, nwords);
+        MXY_HERE("src/cli/pkg/search.mxy:71:9");
+#line 71 "src/cli/pkg/search.mxy"
+        if (rank < 0) {
+#line 71 "src/cli/pkg/search.mxy"
+            continue;
+        }
+        MXY_HERE("src/cli/pkg/search.mxy:72:14");
+#line 72 "src/cli/pkg/search.mxy"
+        (hits = xrealloc(hits, MXY_MUL(sizeof(Hit), ((size_t)MXY_ADD(nhits, 1, "src/cli/pkg/search.mxy:72:60")), "src/cli/pkg/search.mxy:72:43")));
+        MXY_HERE("src/cli/pkg/search.mxy:73:23");
+#line 73 "src/cli/pkg/search.mxy"
+        (hits[nhits].e = e);
+        MXY_HERE("src/cli/pkg/search.mxy:74:28");
+#line 74 "src/cli/pkg/search.mxy"
+        (hits[MXY_POST(ADD, ++, nhits, "src/cli/pkg/search.mxy:74:19")].rank = rank);
+    }
+    MXY_HERE("src/cli/pkg/search.mxy:76:5");
+#line 76 "src/cli/pkg/search.mxy"
+    closedir(d);
+    MXY_HERE("src/cli/pkg/search.mxy:77:5");
+#line 77 "src/cli/pkg/search.mxy"
+    if (nhits == 0) {
+        MXY_HERE("src/cli/pkg/search.mxy:78:9");
+#line 78 "src/cli/pkg/search.mxy"
+        printf("no packages match\n");
+        MXY_HERE("src/cli/pkg/search.mxy:79:9");
+#line 79 "src/cli/pkg/search.mxy"
+        return 0;
+    }
     MXY_HERE("src/cli/pkg/search.mxy:81:5");
+#line 81 "src/cli/pkg/search.mxy"
+    qsort(hits, ((size_t)nhits), sizeof(Hit), hit_cmp);
+    MXY_HERE("src/cli/pkg/search.mxy:82:5");
     {
-        MXY_HERE("src/cli/pkg/search.mxy:81:10");
-#line 81 "src/cli/pkg/search.mxy"
-        int i = 0;
-#line 81 "src/cli/pkg/search.mxy"
-        for (; i < nhits; (i++)) {
-            MXY_HERE("src/cli/pkg/search.mxy:82:9");
+        MXY_HERE("src/cli/pkg/search.mxy:82:10");
 #line 82 "src/cli/pkg/search.mxy"
-            int latest = pkg_latest((&hits[i].e));
+        int i = 0;
+#line 82 "src/cli/pkg/search.mxy"
+        for (; i < nhits; (i++)) {
             MXY_HERE("src/cli/pkg/search.mxy:83:9");
 #line 83 "src/cli/pkg/search.mxy"
-            mxy_str __v41;
-#line 83 "src/cli/pkg/search.mxy"
+            int latest = pkg_latest((&hits[i].e));
+            MXY_HERE("src/cli/pkg/search.mxy:84:9");
+#line 84 "src/cli/pkg/search.mxy"
+            mxy_str __v42;
+#line 84 "src/cli/pkg/search.mxy"
             if ((latest >= 0)) {
-#line 83 "src/cli/pkg/search.mxy"
-                __v41 = mxy_str_from(hits[i].e.tags[latest]);
-#line 83 "src/cli/pkg/search.mxy"
+#line 84 "src/cli/pkg/search.mxy"
+                __v42 = mxy_str_from(hits[i].e.versions[latest].version);
+#line 84 "src/cli/pkg/search.mxy"
             } else {
-#line 83 "src/cli/pkg/search.mxy"
-                __v41 = ((mxy_str)__mxy_s93.s);
-#line 83 "src/cli/pkg/search.mxy"
+#line 84 "src/cli/pkg/search.mxy"
+                __v42 = ((mxy_str)__mxy_s92.s);
+#line 84 "src/cli/pkg/search.mxy"
             }
-#line 83 "src/cli/pkg/search.mxy"
-            printf("%-20s %-10s %s\n", hits[i].e.name, __v41, hits[i].e.description);
-            mxy_str_release(__v41);
+#line 84 "src/cli/pkg/search.mxy"
+            printf("%-20s %-10s %s\n", hits[i].e.name, __v42, hits[i].e.description);
+            mxy_str_release(__v42);
         }
     }
-    MXY_HERE("src/cli/pkg/search.mxy:85:5");
-#line 85 "src/cli/pkg/search.mxy"
+    MXY_HERE("src/cli/pkg/search.mxy:86:5");
+#line 86 "src/cli/pkg/search.mxy"
     return 0;
 }
 
@@ -103118,10 +104033,10 @@ int sh_run(const char *cmd) {
 }
 
 #line 8 "src/cli/pkg/store.mxy"
-static int numeric_part(const char **p) {
+static long numeric_part(const char **p) {
     MXY_HERE("src/cli/pkg/store.mxy:9:5");
 #line 9 "src/cli/pkg/store.mxy"
-    int n = 0;
+    long n = 0;
     MXY_HERE("src/cli/pkg/store.mxy:10:5");
 #line 10 "src/cli/pkg/store.mxy"
     while (isdigit(((unsigned char)(*(*p))))) {
@@ -103134,349 +104049,662 @@ static int numeric_part(const char **p) {
     return n;
 }
 
+#line 14 "src/cli/pkg/store.mxy"
+static int all_digits(const char *s, size_t n) {
+    MXY_HERE("src/cli/pkg/store.mxy:15:5");
 #line 15 "src/cli/pkg/store.mxy"
-int pkg_version_cmp(const char *a, const char *b) {
-    MXY_HERE("src/cli/pkg/store.mxy:16:5");
-#line 16 "src/cli/pkg/store.mxy"
-    if (((*a) == 'v') || ((*a) == 'V')) {
-        MXY_HERE("src/cli/pkg/store.mxy:16:34");
-#line 16 "src/cli/pkg/store.mxy"
-        (a++);
+    if (n == 0) {
+        MXY_HERE("src/cli/pkg/store.mxy:15:17");
+#line 15 "src/cli/pkg/store.mxy"
+        return 0;
     }
-    MXY_HERE("src/cli/pkg/store.mxy:17:5");
+    MXY_HERE("src/cli/pkg/store.mxy:16:5");
+    {
+        MXY_HERE("src/cli/pkg/store.mxy:16:10");
+#line 16 "src/cli/pkg/store.mxy"
+        size_t i = 0;
+#line 16 "src/cli/pkg/store.mxy"
+        for (; i < n; (i++)) {
+            MXY_HERE("src/cli/pkg/store.mxy:17:9");
 #line 17 "src/cli/pkg/store.mxy"
-    if (((*b) == 'v') || ((*b) == 'V')) {
-        MXY_HERE("src/cli/pkg/store.mxy:17:34");
+            if (!isdigit(((unsigned char)s[i]))) {
+                MXY_HERE("src/cli/pkg/store.mxy:17:44");
 #line 17 "src/cli/pkg/store.mxy"
-        (b++);
+                return 0;
+            }
+        }
     }
     MXY_HERE("src/cli/pkg/store.mxy:18:5");
 #line 18 "src/cli/pkg/store.mxy"
-    while ((*a) || (*b)) {
-        MXY_HERE("src/cli/pkg/store.mxy:19:9");
-#line 19 "src/cli/pkg/store.mxy"
-        int x = numeric_part((&a));
-        MXY_HERE("src/cli/pkg/store.mxy:20:9");
-#line 20 "src/cli/pkg/store.mxy"
-        int y = numeric_part((&b));
-        MXY_HERE("src/cli/pkg/store.mxy:21:9");
-#line 21 "src/cli/pkg/store.mxy"
-        if (x != y) {
-            MXY_HERE("src/cli/pkg/store.mxy:21:21");
-#line 21 "src/cli/pkg/store.mxy"
-            return ((x < y) ? (-1) : 1);
-        }
-        MXY_HERE("src/cli/pkg/store.mxy:22:9");
-#line 22 "src/cli/pkg/store.mxy"
-        if ((*a) == '.') {
-            MXY_HERE("src/cli/pkg/store.mxy:22:25");
-#line 22 "src/cli/pkg/store.mxy"
-            (a++);
-        }
-        MXY_HERE("src/cli/pkg/store.mxy:23:9");
-#line 23 "src/cli/pkg/store.mxy"
-        if ((*b) == '.') {
-            MXY_HERE("src/cli/pkg/store.mxy:23:25");
-#line 23 "src/cli/pkg/store.mxy"
-            (b++);
-        }
-        MXY_HERE("src/cli/pkg/store.mxy:24:9");
-#line 24 "src/cli/pkg/store.mxy"
-        if (((*a) == '-') || ((*b) == '-')) {
-            MXY_HERE("src/cli/pkg/store.mxy:25:13");
-#line 25 "src/cli/pkg/store.mxy"
-            if ((*a) != '-') {
-                MXY_HERE("src/cli/pkg/store.mxy:25:28");
-#line 25 "src/cli/pkg/store.mxy"
-                return 1;
-            }
-            MXY_HERE("src/cli/pkg/store.mxy:26:13");
-#line 26 "src/cli/pkg/store.mxy"
-            if ((*b) != '-') {
-                MXY_HERE("src/cli/pkg/store.mxy:26:28");
-#line 26 "src/cli/pkg/store.mxy"
-                return (-1);
-            }
-            MXY_HERE("src/cli/pkg/store.mxy:27:13");
-#line 27 "src/cli/pkg/store.mxy"
-            return strcmp(a, b);
-        }
-        MXY_HERE("src/cli/pkg/store.mxy:29:9");
-#line 29 "src/cli/pkg/store.mxy"
-        if (((*a) && (!isdigit(((unsigned char)(*a))))) && ((*a) != '.')) {
-            MXY_HERE("src/cli/pkg/store.mxy:29:61");
-#line 29 "src/cli/pkg/store.mxy"
-            return strcmp(a, b);
-        }
-        MXY_HERE("src/cli/pkg/store.mxy:30:9");
-#line 30 "src/cli/pkg/store.mxy"
-        if (((*b) && (!isdigit(((unsigned char)(*b))))) && ((*b) != '.')) {
-            MXY_HERE("src/cli/pkg/store.mxy:30:61");
-#line 30 "src/cli/pkg/store.mxy"
-            return strcmp(a, b);
-        }
-    }
-    MXY_HERE("src/cli/pkg/store.mxy:32:5");
-#line 32 "src/cli/pkg/store.mxy"
-    return 0;
+    return 1;
 }
 
-#line 36 "src/cli/pkg/store.mxy"
-int pkg_latest(const PkgEntry *e) {
-    MXY_HERE("src/cli/pkg/store.mxy:37:5");
-#line 37 "src/cli/pkg/store.mxy"
-    int best = (-1);
-    MXY_HERE("src/cli/pkg/store.mxy:38:5");
+#line 23 "src/cli/pkg/store.mxy"
+static int ident_cmp(const char *a, size_t na, const char *b, size_t nb) {
+    MXY_HERE("src/cli/pkg/store.mxy:24:5");
+#line 24 "src/cli/pkg/store.mxy"
+    int da = all_digits(a, na);
+#line 24 "src/cli/pkg/store.mxy"
+    int db = all_digits(b, nb);
+    MXY_HERE("src/cli/pkg/store.mxy:25:5");
+#line 25 "src/cli/pkg/store.mxy"
+    if ((da && db) && (na != nb)) {
+        MXY_HERE("src/cli/pkg/store.mxy:25:31");
+#line 25 "src/cli/pkg/store.mxy"
+        return ((na < nb) ? (-1) : 1);
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:26:5");
+#line 26 "src/cli/pkg/store.mxy"
+    if (da != db) {
+        MXY_HERE("src/cli/pkg/store.mxy:26:19");
+#line 26 "src/cli/pkg/store.mxy"
+        return (da ? (-1) : 1);
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:27:5");
+#line 27 "src/cli/pkg/store.mxy"
+    int c = strncmp(a, b, ((na < nb) ? na : nb));
+    MXY_HERE("src/cli/pkg/store.mxy:28:5");
+#line 28 "src/cli/pkg/store.mxy"
+    if (c != 0) {
+        MXY_HERE("src/cli/pkg/store.mxy:28:17");
+#line 28 "src/cli/pkg/store.mxy"
+        return ((c < 0) ? (-1) : 1);
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:29:5");
+#line 29 "src/cli/pkg/store.mxy"
+    return ((na == nb) ? 0 : ((na < nb) ? (-1) : 1));
+}
+
+#line 33 "src/cli/pkg/store.mxy"
+int pkg_version_cmp(const char *a, const char *b) {
+    MXY_HERE("src/cli/pkg/store.mxy:34:5");
+#line 34 "src/cli/pkg/store.mxy"
+    if (((*a) == 'v') || ((*a) == 'V')) {
+        MXY_HERE("src/cli/pkg/store.mxy:34:34");
+#line 34 "src/cli/pkg/store.mxy"
+        (a++);
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:35:5");
+#line 35 "src/cli/pkg/store.mxy"
+    if (((*b) == 'v') || ((*b) == 'V')) {
+        MXY_HERE("src/cli/pkg/store.mxy:35:34");
+#line 35 "src/cli/pkg/store.mxy"
+        (b++);
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:36:5");
     {
-        MXY_HERE("src/cli/pkg/store.mxy:38:10");
+        MXY_HERE("src/cli/pkg/store.mxy:36:10");
+#line 36 "src/cli/pkg/store.mxy"
+        int k = 0;
+#line 36 "src/cli/pkg/store.mxy"
+        for (; k < 3; (k++)) {
+            MXY_HERE("src/cli/pkg/store.mxy:37:9");
+#line 37 "src/cli/pkg/store.mxy"
+            long x = numeric_part((&a));
+            MXY_HERE("src/cli/pkg/store.mxy:38:9");
 #line 38 "src/cli/pkg/store.mxy"
-        int i = 0;
-#line 38 "src/cli/pkg/store.mxy"
-        for (; i < e->ntags; (i++)) {
+            long y = numeric_part((&b));
             MXY_HERE("src/cli/pkg/store.mxy:39:9");
 #line 39 "src/cli/pkg/store.mxy"
-            if ((best < 0) || (pkg_version_cmp(e->tags[i], e->tags[best]) > 0)) {
-                MXY_HERE("src/cli/pkg/store.mxy:39:78");
+            if (x != y) {
+                MXY_HERE("src/cli/pkg/store.mxy:39:21");
 #line 39 "src/cli/pkg/store.mxy"
+                return ((x < y) ? (-1) : 1);
+            }
+            MXY_HERE("src/cli/pkg/store.mxy:40:9");
+#line 40 "src/cli/pkg/store.mxy"
+            if ((*a) == '.') {
+                MXY_HERE("src/cli/pkg/store.mxy:40:25");
+#line 40 "src/cli/pkg/store.mxy"
+                (a++);
+            }
+            MXY_HERE("src/cli/pkg/store.mxy:41:9");
+#line 41 "src/cli/pkg/store.mxy"
+            if ((*b) == '.') {
+                MXY_HERE("src/cli/pkg/store.mxy:41:25");
+#line 41 "src/cli/pkg/store.mxy"
+                (b++);
+            }
+        }
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:43:5");
+#line 43 "src/cli/pkg/store.mxy"
+    if ((*a) == '-') {
+        MXY_HERE("src/cli/pkg/store.mxy:43:21");
+#line 43 "src/cli/pkg/store.mxy"
+        (a++);
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:44:5");
+#line 44 "src/cli/pkg/store.mxy"
+    if ((*b) == '-') {
+        MXY_HERE("src/cli/pkg/store.mxy:44:21");
+#line 44 "src/cli/pkg/store.mxy"
+        (b++);
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:45:5");
+#line 45 "src/cli/pkg/store.mxy"
+    if ((!(*a)) || (!(*b))) {
+        MXY_HERE("src/cli/pkg/store.mxy:45:21");
+#line 45 "src/cli/pkg/store.mxy"
+        return ((*a) ? (-1) : ((*b) ? 1 : 0));
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:46:5");
+#line 46 "src/cli/pkg/store.mxy"
+    while ((*a) && (*b)) {
+        MXY_HERE("src/cli/pkg/store.mxy:47:9");
+#line 47 "src/cli/pkg/store.mxy"
+        size_t na = strcspn(a, ".");
+#line 47 "src/cli/pkg/store.mxy"
+        size_t nb = strcspn(b, ".");
+        MXY_HERE("src/cli/pkg/store.mxy:48:9");
+#line 48 "src/cli/pkg/store.mxy"
+        int c = ident_cmp(a, na, b, nb);
+        MXY_HERE("src/cli/pkg/store.mxy:49:9");
+#line 49 "src/cli/pkg/store.mxy"
+        if (c != 0) {
+            MXY_HERE("src/cli/pkg/store.mxy:49:21");
+#line 49 "src/cli/pkg/store.mxy"
+            return c;
+        }
+        MXY_HERE("src/cli/pkg/store.mxy:50:11");
+#line 50 "src/cli/pkg/store.mxy"
+        (a += na);
+        MXY_HERE("src/cli/pkg/store.mxy:51:11");
+#line 51 "src/cli/pkg/store.mxy"
+        (b += nb);
+        MXY_HERE("src/cli/pkg/store.mxy:52:9");
+#line 52 "src/cli/pkg/store.mxy"
+        if ((*a) == '.') {
+            MXY_HERE("src/cli/pkg/store.mxy:52:25");
+#line 52 "src/cli/pkg/store.mxy"
+            (a++);
+        }
+        MXY_HERE("src/cli/pkg/store.mxy:53:9");
+#line 53 "src/cli/pkg/store.mxy"
+        if ((*b) == '.') {
+            MXY_HERE("src/cli/pkg/store.mxy:53:25");
+#line 53 "src/cli/pkg/store.mxy"
+            (b++);
+        }
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:55:5");
+#line 55 "src/cli/pkg/store.mxy"
+    return ((*a) ? 1 : ((*b) ? (-1) : 0));
+}
+
+#line 59 "src/cli/pkg/store.mxy"
+int pkg_latest(const PkgEntry *e) {
+    MXY_HERE("src/cli/pkg/store.mxy:60:5");
+#line 60 "src/cli/pkg/store.mxy"
+    int best = (-1);
+    MXY_HERE("src/cli/pkg/store.mxy:61:5");
+    {
+        MXY_HERE("src/cli/pkg/store.mxy:61:10");
+#line 61 "src/cli/pkg/store.mxy"
+        int i = 0;
+#line 61 "src/cli/pkg/store.mxy"
+        for (; i < e->nversions; (i++)) {
+            MXY_HERE("src/cli/pkg/store.mxy:62:9");
+#line 62 "src/cli/pkg/store.mxy"
+            if ((!e->versions[i].yanked) && ((best < 0) || (pkg_version_cmp(e->versions[i].version, e->versions[best].version) > 0))) {
+                MXY_HERE("src/cli/pkg/store.mxy:63:18");
+#line 63 "src/cli/pkg/store.mxy"
                 (best = i);
             }
         }
     }
-    MXY_HERE("src/cli/pkg/store.mxy:40:5");
-#line 40 "src/cli/pkg/store.mxy"
+    MXY_HERE("src/cli/pkg/store.mxy:64:5");
+#line 64 "src/cli/pkg/store.mxy"
     return best;
 }
 
-#line 43 "src/cli/pkg/store.mxy"
-int pkg_find_tag(const PkgEntry *e, const char *tag) {
-    MXY_HERE("src/cli/pkg/store.mxy:44:5");
+#line 68 "src/cli/pkg/store.mxy"
+int pkg_find(const PkgEntry *e, const char *want) {
+    MXY_HERE("src/cli/pkg/store.mxy:69:5");
+#line 69 "src/cli/pkg/store.mxy"
+    const char *bare = (((((*want) == 'v') || ((*want) == 'V')) && isdigit(((unsigned char)want[1]))) ? (want + 1) : want);
+    MXY_HERE("src/cli/pkg/store.mxy:70:5");
     {
-        MXY_HERE("src/cli/pkg/store.mxy:44:10");
-#line 44 "src/cli/pkg/store.mxy"
+        MXY_HERE("src/cli/pkg/store.mxy:70:10");
+#line 70 "src/cli/pkg/store.mxy"
         int i = 0;
-#line 44 "src/cli/pkg/store.mxy"
-        for (; i < e->ntags; (i++)) {
-            MXY_HERE("src/cli/pkg/store.mxy:45:9");
-#line 45 "src/cli/pkg/store.mxy"
-            if (strcmp(e->tags[i], tag) == 0) {
-                MXY_HERE("src/cli/pkg/store.mxy:45:43");
-#line 45 "src/cli/pkg/store.mxy"
+#line 70 "src/cli/pkg/store.mxy"
+        for (; i < e->nversions; (i++)) {
+            MXY_HERE("src/cli/pkg/store.mxy:71:9");
+#line 71 "src/cli/pkg/store.mxy"
+            if (strcmp(e->versions[i].tag, want) == 0) {
+                MXY_HERE("src/cli/pkg/store.mxy:71:52");
+#line 71 "src/cli/pkg/store.mxy"
                 return i;
             }
         }
     }
-    MXY_HERE("src/cli/pkg/store.mxy:46:5");
-#line 46 "src/cli/pkg/store.mxy"
+    MXY_HERE("src/cli/pkg/store.mxy:72:5");
+    {
+        MXY_HERE("src/cli/pkg/store.mxy:72:10");
+#line 72 "src/cli/pkg/store.mxy"
+        int i = 0;
+#line 72 "src/cli/pkg/store.mxy"
+        for (; i < e->nversions; (i++)) {
+            MXY_HERE("src/cli/pkg/store.mxy:73:9");
+#line 73 "src/cli/pkg/store.mxy"
+            if (strcmp(e->versions[i].version, bare) == 0) {
+                MXY_HERE("src/cli/pkg/store.mxy:73:56");
+#line 73 "src/cli/pkg/store.mxy"
+                return i;
+            }
+        }
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:74:5");
+#line 74 "src/cli/pkg/store.mxy"
     return (-1);
 }
 
-#line 49 "src/cli/pkg/store.mxy"
-int pkg_load_text(const char *text, PkgEntry *e) {
-    MXY_HERE("src/cli/pkg/store.mxy:50:5");
-#line 50 "src/cli/pkg/store.mxy"
-    memset(e, 0, sizeof((*e)));
-    MXY_HERE("src/cli/pkg/store.mxy:51:13");
-#line 51 "src/cli/pkg/store.mxy"
-    (e->name = json_get_str(text, "name"));
-    MXY_HERE("src/cli/pkg/store.mxy:52:5");
-#line 52 "src/cli/pkg/store.mxy"
-    if (!e->name) {
-        MXY_HERE("src/cli/pkg/store.mxy:52:19");
-#line 52 "src/cli/pkg/store.mxy"
-        return (-1);
-    }
-    MXY_HERE("src/cli/pkg/store.mxy:53:20");
-#line 53 "src/cli/pkg/store.mxy"
-    (e->description = json_get_str(text, "description"));
-    MXY_HERE("src/cli/pkg/store.mxy:54:19");
-#line 54 "src/cli/pkg/store.mxy"
-    (e->repository = json_get_str(text, "repository"));
-    MXY_HERE("src/cli/pkg/store.mxy:55:16");
-#line 55 "src/cli/pkg/store.mxy"
-    (e->license = json_get_str(text, "license"));
-    MXY_HERE("src/cli/pkg/store.mxy:56:5");
-#line 56 "src/cli/pkg/store.mxy"
-    if (!e->description) {
-        MXY_HERE("src/cli/pkg/store.mxy:56:41");
-#line 56 "src/cli/pkg/store.mxy"
-        (e->description = xstrdup(""));
-    }
-    MXY_HERE("src/cli/pkg/store.mxy:57:5");
-#line 57 "src/cli/pkg/store.mxy"
-    if (!e->license) {
-        MXY_HERE("src/cli/pkg/store.mxy:57:33");
-#line 57 "src/cli/pkg/store.mxy"
-        (e->license = xstrdup(""));
-    }
-    MXY_HERE("src/cli/pkg/store.mxy:58:18");
-#line 58 "src/cli/pkg/store.mxy"
-    (e->nkeywords = json_get_strs(text, "keywords", (&e->keywords)));
-    MXY_HERE("src/cli/pkg/store.mxy:59:14");
-#line 59 "src/cli/pkg/store.mxy"
-    (e->ntags = json_get_map(text, "versions", (&e->tags), (&e->commits)));
-    MXY_HERE("src/cli/pkg/store.mxy:60:5");
-#line 60 "src/cli/pkg/store.mxy"
-    return 0;
-}
-
-#line 63 "src/cli/pkg/store.mxy"
+#line 77 "src/cli/pkg/store.mxy"
 int pkg_load_name(const char *dir, const char *name, PkgEntry *e) {
-    MXY_HERE("src/cli/pkg/store.mxy:64:5");
-#line 64 "src/cli/pkg/store.mxy"
-    char *file = xfmt("%s/packages/%s.json", dir, name);
-    MXY_HERE("src/cli/pkg/store.mxy:65:5");
-#line 65 "src/cli/pkg/store.mxy"
-    char *text = (file_exists(file) ? file_read(file) : NULL);
-    MXY_HERE("src/cli/pkg/store.mxy:66:5");
-#line 66 "src/cli/pkg/store.mxy"
-    if (!text) {
-        MXY_HERE("src/cli/pkg/store.mxy:66:16");
-#line 66 "src/cli/pkg/store.mxy"
-        return (-1);
-    }
-    MXY_HERE("src/cli/pkg/store.mxy:67:5");
-#line 67 "src/cli/pkg/store.mxy"
-    return pkg_load_text(text, e);
-}
-
-#line 70 "src/cli/pkg/store.mxy"
-char *pkg_index_url(void) {
-    MXY_HERE("src/cli/pkg/store.mxy:71:5");
-#line 71 "src/cli/pkg/store.mxy"
-    const char *env = getenv("MOXY_INDEX");
-    MXY_HERE("src/cli/pkg/store.mxy:72:5");
-#line 72 "src/cli/pkg/store.mxy"
-    if (env && (*env)) {
-        MXY_HERE("src/cli/pkg/store.mxy:72:22");
-#line 72 "src/cli/pkg/store.mxy"
-        return xstrdup(env);
-    }
-    MXY_HERE("src/cli/pkg/store.mxy:73:5");
-#line 73 "src/cli/pkg/store.mxy"
-    PkgMeta m = {0};
-    MXY_HERE("src/cli/pkg/store.mxy:74:5");
-#line 74 "src/cli/pkg/store.mxy"
-    if (((file_exists("moxy.yaml") && (project_meta((&m)) == 0)) && m.index) && (*m.index)) {
-        MXY_HERE("src/cli/pkg/store.mxy:74:83");
-#line 74 "src/cli/pkg/store.mxy"
-        return m.index;
-    }
-    MXY_HERE("src/cli/pkg/store.mxy:75:5");
-#line 75 "src/cli/pkg/store.mxy"
-    return xstrdup(PKG_DEFAULT_INDEX);
-}
-
+    MXY_HERE("src/cli/pkg/store.mxy:78:5");
 #line 78 "src/cli/pkg/store.mxy"
-static char *cache_dir(const char *url) {
+    char *file = xfmt("%s/packages/%s.yaml", dir, name);
     MXY_HERE("src/cli/pkg/store.mxy:79:5");
 #line 79 "src/cli/pkg/store.mxy"
-    char *base = cache_root_path();
+    char *text = (file_exists(file) ? file_read(file) : NULL);
     MXY_HERE("src/cli/pkg/store.mxy:80:5");
 #line 80 "src/cli/pkg/store.mxy"
-    if (!base) {
-        MXY_HERE("src/cli/pkg/store.mxy:80:21");
+    if (!text) {
+        MXY_HERE("src/cli/pkg/store.mxy:80:16");
 #line 80 "src/cli/pkg/store.mxy"
-        (base = xstrdup(".cache/moxy"));
+        return (-1);
     }
     MXY_HERE("src/cli/pkg/store.mxy:81:5");
 #line 81 "src/cli/pkg/store.mxy"
+    return pkg_parse(text, e, NULL);
+}
+
+#line 84 "src/cli/pkg/store.mxy"
+char *pkg_index_url(void) {
+    MXY_HERE("src/cli/pkg/store.mxy:85:5");
+#line 85 "src/cli/pkg/store.mxy"
+    const char *env = getenv("MOXY_INDEX");
+    MXY_HERE("src/cli/pkg/store.mxy:86:5");
+#line 86 "src/cli/pkg/store.mxy"
+    if (env && (*env)) {
+        MXY_HERE("src/cli/pkg/store.mxy:86:22");
+#line 86 "src/cli/pkg/store.mxy"
+        return xstrdup(env);
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:87:5");
+#line 87 "src/cli/pkg/store.mxy"
+    PkgMeta m = {0};
+    MXY_HERE("src/cli/pkg/store.mxy:88:5");
+#line 88 "src/cli/pkg/store.mxy"
+    if (((file_exists("moxy.yaml") && (project_meta((&m)) == 0)) && m.index) && (*m.index)) {
+        MXY_HERE("src/cli/pkg/store.mxy:88:83");
+#line 88 "src/cli/pkg/store.mxy"
+        return m.index;
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:89:5");
+#line 89 "src/cli/pkg/store.mxy"
+    return xstrdup(PKG_DEFAULT_INDEX);
+}
+
+#line 92 "src/cli/pkg/store.mxy"
+static char *cache_dir(const char *url) {
+    MXY_HERE("src/cli/pkg/store.mxy:93:5");
+#line 93 "src/cli/pkg/store.mxy"
+    char *base = cache_root_path();
+    MXY_HERE("src/cli/pkg/store.mxy:94:5");
+#line 94 "src/cli/pkg/store.mxy"
+    if (!base) {
+        MXY_HERE("src/cli/pkg/store.mxy:94:21");
+#line 94 "src/cli/pkg/store.mxy"
+        (base = xstrdup(".cache/moxy"));
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:95:5");
+#line 95 "src/cli/pkg/store.mxy"
     if (strcmp(url, PKG_DEFAULT_INDEX) == 0) {
-        MXY_HERE("src/cli/pkg/store.mxy:81:46");
-#line 81 "src/cli/pkg/store.mxy"
+        MXY_HERE("src/cli/pkg/store.mxy:95:46");
+#line 95 "src/cli/pkg/store.mxy"
         return xfmt("%s/index", base);
     }
-    MXY_HERE("src/cli/pkg/store.mxy:82:5");
-#line 82 "src/cli/pkg/store.mxy"
+    MXY_HERE("src/cli/pkg/store.mxy:96:5");
+#line 96 "src/cli/pkg/store.mxy"
     unsigned long h = 5381;
-    MXY_HERE("src/cli/pkg/store.mxy:83:5");
+    MXY_HERE("src/cli/pkg/store.mxy:97:5");
     {
-        MXY_HERE("src/cli/pkg/store.mxy:83:10");
-#line 83 "src/cli/pkg/store.mxy"
+        MXY_HERE("src/cli/pkg/store.mxy:97:10");
+#line 97 "src/cli/pkg/store.mxy"
         const char *p = url;
-#line 83 "src/cli/pkg/store.mxy"
+#line 97 "src/cli/pkg/store.mxy"
         for (; *p; (p++)) {
-            MXY_HERE("src/cli/pkg/store.mxy:83:42");
-#line 83 "src/cli/pkg/store.mxy"
+            MXY_HERE("src/cli/pkg/store.mxy:97:42");
+#line 97 "src/cli/pkg/store.mxy"
             (h = ((h * 33) + ((unsigned char)(*p))));
         }
     }
-    MXY_HERE("src/cli/pkg/store.mxy:84:5");
-#line 84 "src/cli/pkg/store.mxy"
+    MXY_HERE("src/cli/pkg/store.mxy:98:5");
+#line 98 "src/cli/pkg/store.mxy"
     return xfmt("%s/index%08lx", base, (h & 0xffffffffUL));
 }
 
-#line 88 "src/cli/pkg/store.mxy"
-char *pkg_index_sync(void) {
-    MXY_HERE("src/cli/pkg/store.mxy:89:5");
-#line 89 "src/cli/pkg/store.mxy"
-    char *url = pkg_index_url();
-    MXY_HERE("src/cli/pkg/store.mxy:90:5");
-#line 90 "src/cli/pkg/store.mxy"
-    char *dir = cache_dir(url);
-    MXY_HERE("src/cli/pkg/store.mxy:91:5");
-#line 91 "src/cli/pkg/store.mxy"
-    char *qdir = sys_quote(dir);
-    MXY_HERE("src/cli/pkg/store.mxy:92:5");
-#line 92 "src/cli/pkg/store.mxy"
-    char *qurl = sys_quote(url);
-    MXY_HERE("src/cli/pkg/store.mxy:93:5");
-#line 93 "src/cli/pkg/store.mxy"
-    char *git = xfmt("%s/.git", dir);
-    MXY_HERE("src/cli/pkg/store.mxy:94:5");
-#line 94 "src/cli/pkg/store.mxy"
-    if (dir_exists(git)) {
-        MXY_HERE("src/cli/pkg/store.mxy:95:9");
-#line 95 "src/cli/pkg/store.mxy"
-        char *cmd = xfmt("git -C %s fetch --quiet --depth 1 %s HEAD 2>%s && git -C %s reset --hard --quiet FETCH_HEAD", qdir, qurl, sys_null(), qdir);
-        MXY_HERE("src/cli/pkg/store.mxy:97:9");
-#line 97 "src/cli/pkg/store.mxy"
-        if (sh_run(cmd) == 0) {
-            MXY_HERE("src/cli/pkg/store.mxy:97:31");
-#line 97 "src/cli/pkg/store.mxy"
-            return dir;
-        }
-        MXY_HERE("src/cli/pkg/store.mxy:98:9");
-#line 98 "src/cli/pkg/store.mxy"
-        fprintf(stderr, "warning: could not update the package index from %s; using the cached copy\n", url);
-        MXY_HERE("src/cli/pkg/store.mxy:99:9");
-#line 99 "src/cli/pkg/store.mxy"
-        return dir;
-    }
-    MXY_HERE("src/cli/pkg/store.mxy:101:5");
-#line 101 "src/cli/pkg/store.mxy"
-    char *parent = path_dir(dir);
-    MXY_HERE("src/cli/pkg/store.mxy:102:5");
 #line 102 "src/cli/pkg/store.mxy"
-    dir_make(parent);
+char *pkg_index_sync(void) {
     MXY_HERE("src/cli/pkg/store.mxy:103:5");
 #line 103 "src/cli/pkg/store.mxy"
-    fprintf(stderr, "Fetching the package index from %s\n", url);
+    char *url = pkg_index_url();
     MXY_HERE("src/cli/pkg/store.mxy:104:5");
 #line 104 "src/cli/pkg/store.mxy"
-    char *cmd = xfmt("git clone --quiet --depth 1 %s %s", qurl, qdir);
+    char *dir = cache_dir(url);
     MXY_HERE("src/cli/pkg/store.mxy:105:5");
 #line 105 "src/cli/pkg/store.mxy"
-    if (sh_run(cmd) != 0) {
-        MXY_HERE("src/cli/pkg/store.mxy:106:9");
+    char *qdir = sys_quote(dir);
+    MXY_HERE("src/cli/pkg/store.mxy:106:5");
 #line 106 "src/cli/pkg/store.mxy"
-        fprintf(stderr, "error: could not fetch the package index from %s\n", url);
-        MXY_HERE("src/cli/pkg/store.mxy:107:9");
+    char *qurl = sys_quote(url);
+    MXY_HERE("src/cli/pkg/store.mxy:107:5");
 #line 107 "src/cli/pkg/store.mxy"
-        fprintf(stderr, "       set MOXY_INDEX or `index:` under build: in moxy.yaml to use another index\n");
-        MXY_HERE("src/cli/pkg/store.mxy:108:9");
+    char *git = xfmt("%s/.git", dir);
+    MXY_HERE("src/cli/pkg/store.mxy:108:5");
 #line 108 "src/cli/pkg/store.mxy"
+    if (dir_exists(git)) {
+        MXY_HERE("src/cli/pkg/store.mxy:109:9");
+#line 109 "src/cli/pkg/store.mxy"
+        char *cmd = xfmt("git -C %s fetch --quiet --depth 1 %s HEAD 2>%s && git -C %s reset --hard --quiet FETCH_HEAD", qdir, qurl, sys_null(), qdir);
+        MXY_HERE("src/cli/pkg/store.mxy:111:9");
+#line 111 "src/cli/pkg/store.mxy"
+        if (sh_run(cmd) == 0) {
+            MXY_HERE("src/cli/pkg/store.mxy:111:31");
+#line 111 "src/cli/pkg/store.mxy"
+            return dir;
+        }
+        MXY_HERE("src/cli/pkg/store.mxy:112:9");
+#line 112 "src/cli/pkg/store.mxy"
+        fprintf(stderr, "warning: could not update the package index from %s; using the cached copy\n", url);
+        MXY_HERE("src/cli/pkg/store.mxy:113:9");
+#line 113 "src/cli/pkg/store.mxy"
+        return dir;
+    }
+    MXY_HERE("src/cli/pkg/store.mxy:115:5");
+#line 115 "src/cli/pkg/store.mxy"
+    char *parent = path_dir(dir);
+    MXY_HERE("src/cli/pkg/store.mxy:116:5");
+#line 116 "src/cli/pkg/store.mxy"
+    dir_make(parent);
+    MXY_HERE("src/cli/pkg/store.mxy:117:5");
+#line 117 "src/cli/pkg/store.mxy"
+    fprintf(stderr, "Fetching the package index from %s\n", url);
+    MXY_HERE("src/cli/pkg/store.mxy:118:5");
+#line 118 "src/cli/pkg/store.mxy"
+    char *cmd = xfmt("git clone --quiet --depth 1 %s %s", qurl, qdir);
+    MXY_HERE("src/cli/pkg/store.mxy:119:5");
+#line 119 "src/cli/pkg/store.mxy"
+    if (sh_run(cmd) != 0) {
+        MXY_HERE("src/cli/pkg/store.mxy:120:9");
+#line 120 "src/cli/pkg/store.mxy"
+        fprintf(stderr, "error: could not fetch the package index from %s\n", url);
+        MXY_HERE("src/cli/pkg/store.mxy:121:9");
+#line 121 "src/cli/pkg/store.mxy"
+        fprintf(stderr, "       set MOXY_INDEX or `index:` under build: in moxy.yaml to use another index\n");
+        MXY_HERE("src/cli/pkg/store.mxy:122:9");
+#line 122 "src/cli/pkg/store.mxy"
         return NULL;
     }
-    MXY_HERE("src/cli/pkg/store.mxy:110:5");
-#line 110 "src/cli/pkg/store.mxy"
+    MXY_HERE("src/cli/pkg/store.mxy:124:5");
+#line 124 "src/cli/pkg/store.mxy"
     return dir;
 }
 
-#line 113 "src/cli/pkg/store.mxy"
+#line 127 "src/cli/pkg/store.mxy"
 const char *pkg_default_index(void) {
-    MXY_HERE("src/cli/pkg/store.mxy:114:5");
-#line 114 "src/cli/pkg/store.mxy"
-    return "https://github.com/moxylang/index";
+    MXY_HERE("src/cli/pkg/store.mxy:128:5");
+#line 128 "src/cli/pkg/store.mxy"
+    return "https://github.com/moxylang/packages";
+}
+
+#line 15 "src/cli/pkg/yaml.mxy"
+yaml_node_t *yml_load(const char *text, char **err) {
+    MXY_HERE("src/cli/pkg/yaml.mxy:16:5");
+#line 16 "src/cli/pkg/yaml.mxy"
+    if (yml_loaded) {
+        MXY_HERE("src/cli/pkg/yaml.mxy:16:21");
+#line 16 "src/cli/pkg/yaml.mxy"
+        yaml_document_delete((&yml_doc));
+    }
+    MXY_HERE("src/cli/pkg/yaml.mxy:17:16");
+#line 17 "src/cli/pkg/yaml.mxy"
+    (yml_loaded = 0);
+#line 18 "src/cli/pkg/yaml.mxy"
+    yaml_parser_t p;
+    MXY_HERE("src/cli/pkg/yaml.mxy:19:5");
+#line 19 "src/cli/pkg/yaml.mxy"
+    yaml_parser_initialize((&p));
+    MXY_HERE("src/cli/pkg/yaml.mxy:20:5");
+#line 20 "src/cli/pkg/yaml.mxy"
+    yaml_parser_set_input_string((&p), ((const unsigned char *)text), strlen(text));
+    MXY_HERE("src/cli/pkg/yaml.mxy:21:5");
+#line 21 "src/cli/pkg/yaml.mxy"
+    if (!yaml_parser_load((&p), (&yml_doc))) {
+        MXY_HERE("src/cli/pkg/yaml.mxy:22:14");
+#line 22 "src/cli/pkg/yaml.mxy"
+        ((*err) = xfmt("line %lu: %s", (((unsigned long)p.problem_mark.line) + 1), (p.problem ? p.problem : ((mxy_str)__mxy_s93.s))));
+        MXY_HERE("src/cli/pkg/yaml.mxy:23:9");
+#line 23 "src/cli/pkg/yaml.mxy"
+        yaml_parser_delete((&p));
+        MXY_HERE("src/cli/pkg/yaml.mxy:24:9");
+#line 24 "src/cli/pkg/yaml.mxy"
+        return NULL;
+    }
+    MXY_HERE("src/cli/pkg/yaml.mxy:26:5");
+#line 26 "src/cli/pkg/yaml.mxy"
+    yaml_parser_delete((&p));
+    MXY_HERE("src/cli/pkg/yaml.mxy:27:16");
+#line 27 "src/cli/pkg/yaml.mxy"
+    (yml_loaded = 1);
+    MXY_HERE("src/cli/pkg/yaml.mxy:28:5");
+#line 28 "src/cli/pkg/yaml.mxy"
+    yaml_node_t *root = yaml_document_get_root_node((&yml_doc));
+    MXY_HERE("src/cli/pkg/yaml.mxy:29:5");
+#line 29 "src/cli/pkg/yaml.mxy"
+    if (!root) {
+        MXY_HERE("src/cli/pkg/yaml.mxy:29:21");
+#line 29 "src/cli/pkg/yaml.mxy"
+        ((*err) = xstrdup("the file is empty"));
+    }
+    MXY_HERE("src/cli/pkg/yaml.mxy:30:5");
+#line 30 "src/cli/pkg/yaml.mxy"
+    return root;
+}
+
+#line 33 "src/cli/pkg/yaml.mxy"
+int yml_is_map(yaml_node_t *n) {
+    MXY_HERE("src/cli/pkg/yaml.mxy:33:34");
+#line 33 "src/cli/pkg/yaml.mxy"
+    return (n && (n->type == YAML_MAPPING_NODE));
+}
+
+#line 34 "src/cli/pkg/yaml.mxy"
+int yml_is_seq(yaml_node_t *n) {
+    MXY_HERE("src/cli/pkg/yaml.mxy:34:34");
+#line 34 "src/cli/pkg/yaml.mxy"
+    return (n && (n->type == YAML_SEQUENCE_NODE));
+}
+
+#line 35 "src/cli/pkg/yaml.mxy"
+int yml_is_scalar(yaml_node_t *n) {
+    MXY_HERE("src/cli/pkg/yaml.mxy:35:37");
+#line 35 "src/cli/pkg/yaml.mxy"
+    return (n && (n->type == YAML_SCALAR_NODE));
+}
+
+#line 38 "src/cli/pkg/yaml.mxy"
+char *yml_text(yaml_node_t *n) {
+    MXY_HERE("src/cli/pkg/yaml.mxy:39:5");
+#line 39 "src/cli/pkg/yaml.mxy"
+    if (!yml_is_scalar(n)) {
+        MXY_HERE("src/cli/pkg/yaml.mxy:39:28");
+#line 39 "src/cli/pkg/yaml.mxy"
+        return NULL;
+    }
+    MXY_HERE("src/cli/pkg/yaml.mxy:40:5");
+#line 40 "src/cli/pkg/yaml.mxy"
+    return xstrndup(((const char *)n->data.scalar.value), n->data.scalar.length);
+}
+
+#line 44 "src/cli/pkg/yaml.mxy"
+int yml_map_len(yaml_node_t *n) {
+    MXY_HERE("src/cli/pkg/yaml.mxy:45:5");
+#line 45 "src/cli/pkg/yaml.mxy"
+    if (!yml_is_map(n)) {
+        MXY_HERE("src/cli/pkg/yaml.mxy:45:25");
+#line 45 "src/cli/pkg/yaml.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/yaml.mxy:46:5");
+#line 46 "src/cli/pkg/yaml.mxy"
+    return ((int)(n->data.mapping.pairs.top - n->data.mapping.pairs.start));
+}
+
+#line 49 "src/cli/pkg/yaml.mxy"
+char *yml_map_key(yaml_node_t *n, int i) {
+    MXY_HERE("src/cli/pkg/yaml.mxy:50:5");
+#line 50 "src/cli/pkg/yaml.mxy"
+    yaml_node_pair_t *pr = (n->data.mapping.pairs.start + i);
+    MXY_HERE("src/cli/pkg/yaml.mxy:51:5");
+#line 51 "src/cli/pkg/yaml.mxy"
+    return yml_text(yaml_document_get_node((&yml_doc), pr->key));
+}
+
+#line 54 "src/cli/pkg/yaml.mxy"
+yaml_node_t *yml_map_val(yaml_node_t *n, int i) {
+    MXY_HERE("src/cli/pkg/yaml.mxy:55:5");
+#line 55 "src/cli/pkg/yaml.mxy"
+    yaml_node_pair_t *pr = (n->data.mapping.pairs.start + i);
+    MXY_HERE("src/cli/pkg/yaml.mxy:56:5");
+#line 56 "src/cli/pkg/yaml.mxy"
+    return yaml_document_get_node((&yml_doc), pr->value);
+}
+
+#line 60 "src/cli/pkg/yaml.mxy"
+yaml_node_t *yml_get(yaml_node_t *n, const char *key) {
+    MXY_HERE("src/cli/pkg/yaml.mxy:61:5");
+#line 61 "src/cli/pkg/yaml.mxy"
+    int len = yml_map_len(n);
+    MXY_HERE("src/cli/pkg/yaml.mxy:62:5");
+    {
+        MXY_HERE("src/cli/pkg/yaml.mxy:62:10");
+#line 62 "src/cli/pkg/yaml.mxy"
+        int i = 0;
+#line 62 "src/cli/pkg/yaml.mxy"
+        for (; i < len; (i++)) {
+            MXY_HERE("src/cli/pkg/yaml.mxy:63:9");
+#line 63 "src/cli/pkg/yaml.mxy"
+            char *k = yml_map_key(n, i);
+            MXY_HERE("src/cli/pkg/yaml.mxy:64:9");
+#line 64 "src/cli/pkg/yaml.mxy"
+            int hit = (k && (strcmp(k, key) == 0));
+            MXY_HERE("src/cli/pkg/yaml.mxy:65:9");
+#line 65 "src/cli/pkg/yaml.mxy"
+            free(k);
+            MXY_HERE("src/cli/pkg/yaml.mxy:66:9");
+#line 66 "src/cli/pkg/yaml.mxy"
+            if (hit) {
+                MXY_HERE("src/cli/pkg/yaml.mxy:66:18");
+#line 66 "src/cli/pkg/yaml.mxy"
+                return yml_map_val(n, i);
+            }
+        }
+    }
+    MXY_HERE("src/cli/pkg/yaml.mxy:68:5");
+#line 68 "src/cli/pkg/yaml.mxy"
+    return NULL;
+}
+
+#line 71 "src/cli/pkg/yaml.mxy"
+int yml_seq_len(yaml_node_t *n) {
+    MXY_HERE("src/cli/pkg/yaml.mxy:72:5");
+#line 72 "src/cli/pkg/yaml.mxy"
+    if (!yml_is_seq(n)) {
+        MXY_HERE("src/cli/pkg/yaml.mxy:72:25");
+#line 72 "src/cli/pkg/yaml.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/pkg/yaml.mxy:73:5");
+#line 73 "src/cli/pkg/yaml.mxy"
+    return ((int)(n->data.sequence.items.top - n->data.sequence.items.start));
+}
+
+#line 76 "src/cli/pkg/yaml.mxy"
+yaml_node_t *yml_seq_at(yaml_node_t *n, int i) {
+    MXY_HERE("src/cli/pkg/yaml.mxy:77:5");
+#line 77 "src/cli/pkg/yaml.mxy"
+    return yaml_document_get_node((&yml_doc), n->data.sequence.items.start[i]);
+}
+
+#line 81 "src/cli/pkg/yaml.mxy"
+char *yml_quote(const char *s) {
+    MXY_HERE("src/cli/pkg/yaml.mxy:82:5");
+#line 82 "src/cli/pkg/yaml.mxy"
+    Buf b = {0};
+    MXY_HERE("src/cli/pkg/yaml.mxy:83:5");
+#line 83 "src/cli/pkg/yaml.mxy"
+    buf_putc((&b), '"');
+    MXY_HERE("src/cli/pkg/yaml.mxy:84:5");
+    {
+        MXY_HERE("src/cli/pkg/yaml.mxy:84:10");
+#line 84 "src/cli/pkg/yaml.mxy"
+        const unsigned char *p = ((const unsigned char *)s);
+#line 84 "src/cli/pkg/yaml.mxy"
+        for (; *p; (p++)) {
+            MXY_HERE("src/cli/pkg/yaml.mxy:85:9");
+#line 85 "src/cli/pkg/yaml.mxy"
+            if ((*p) == '"') {
+                MXY_HERE("src/cli/pkg/yaml.mxy:85:24");
+#line 85 "src/cli/pkg/yaml.mxy"
+                buf_put((&b), "\\\"");
+            } else {
+                MXY_HERE("src/cli/pkg/yaml.mxy:86:14");
+#line 86 "src/cli/pkg/yaml.mxy"
+                if ((*p) == '\\') {
+                    MXY_HERE("src/cli/pkg/yaml.mxy:86:30");
+#line 86 "src/cli/pkg/yaml.mxy"
+                    buf_put((&b), "\\\\");
+                } else {
+                    MXY_HERE("src/cli/pkg/yaml.mxy:87:14");
+#line 87 "src/cli/pkg/yaml.mxy"
+                    if ((*p) == '\n') {
+                        MXY_HERE("src/cli/pkg/yaml.mxy:87:30");
+#line 87 "src/cli/pkg/yaml.mxy"
+                        buf_put((&b), "\\n");
+                    } else {
+                        MXY_HERE("src/cli/pkg/yaml.mxy:88:14");
+#line 88 "src/cli/pkg/yaml.mxy"
+                        if ((*p) == '\t') {
+                            MXY_HERE("src/cli/pkg/yaml.mxy:88:30");
+#line 88 "src/cli/pkg/yaml.mxy"
+                            buf_put((&b), "\\t");
+                        } else {
+                            MXY_HERE("src/cli/pkg/yaml.mxy:89:14");
+#line 89 "src/cli/pkg/yaml.mxy"
+                            if (((*p) < 0x20) || ((*p) == 0x7f)) {
+                                MXY_HERE("src/cli/pkg/yaml.mxy:89:43");
+#line 89 "src/cli/pkg/yaml.mxy"
+                                buf_fmt((&b), "\\x%02x", (*p));
+                            } else {
+                                MXY_HERE("src/cli/pkg/yaml.mxy:90:14");
+#line 90 "src/cli/pkg/yaml.mxy"
+                                buf_putc((&b), ((char)(*p)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    MXY_HERE("src/cli/pkg/yaml.mxy:92:5");
+#line 92 "src/cli/pkg/yaml.mxy"
+    buf_putc((&b), '"');
+    MXY_HERE("src/cli/pkg/yaml.mxy:93:5");
+#line 93 "src/cli/pkg/yaml.mxy"
+    return buf_take((&b));
 }
 
 #line 36 "src/cli/project.mxy"
@@ -103902,22 +105130,22 @@ static void emit_record_read(const char *path, const char *key, EmitRecord *r) {
     }
     MXY_HERE("src/cli/project.mxy:175:5");
 #line 175 "src/cli/project.mxy"
-    mxy_str __v42;
+    mxy_str __v43;
 #line 175 "src/cli/project.mxy"
     if (m.meta) {
 #line 175 "src/cli/project.mxy"
-        __v42 = mxy_str_from(m.meta);
+        __v43 = mxy_str_from(m.meta);
 #line 175 "src/cli/project.mxy"
     } else {
 #line 175 "src/cli/project.mxy"
-        __v42 = ((mxy_str)__mxy_s1.s);
+        __v43 = ((mxy_str)__mxy_s1.s);
 #line 175 "src/cli/project.mxy"
     }
 #line 175 "src/cli/project.mxy"
-    bool __c43 = ((sscanf(__v42, "threads=%d lib=%d", (&r->threads), (&r->is_lib)) != 2)) ? 1 : 0;
-    mxy_str_release(__v42);
+    bool __c44 = ((sscanf(__v43, "threads=%d lib=%d", (&r->threads), (&r->is_lib)) != 2)) ? 1 : 0;
+    mxy_str_release(__v43);
 #line 175 "src/cli/project.mxy"
-    if (__c43) {
+    if (__c44) {
 #line 175 "src/cli/project.mxy"
         return;
     }
@@ -105705,20 +106933,20 @@ int script_run(const char *file, int release, int sanitize, int force, int argc,
     if ((!s.entry) || (dir_make(s.entry) != 0)) {
         MXY_HERE("src/cli/script/run.mxy:73:9");
 #line 73 "src/cli/script/run.mxy"
-        mxy_str __v44;
+        mxy_str __v45;
 #line 73 "src/cli/script/run.mxy"
         if (s.entry) {
 #line 73 "src/cli/script/run.mxy"
-            __v44 = mxy_str_from(s.entry);
+            __v45 = mxy_str_from(s.entry);
 #line 73 "src/cli/script/run.mxy"
         } else {
 #line 73 "src/cli/script/run.mxy"
-            __v44 = ((mxy_str)__mxy_s103.s);
+            __v45 = ((mxy_str)__mxy_s103.s);
 #line 73 "src/cli/script/run.mxy"
         }
 #line 73 "src/cli/script/run.mxy"
-        fprintf(stderr, "moxy: cannot create %s\n", __v44);
-        mxy_str_release(__v44);
+        fprintf(stderr, "moxy: cannot create %s\n", __v45);
+        mxy_str_release(__v45);
         MXY_HERE("src/cli/script/run.mxy:74:9");
 #line 74 "src/cli/script/run.mxy"
         return 1;
@@ -107439,20 +108667,20 @@ void test_report(const char *label, Outcome r, const char *note, double t0) {
         MXY_POST(ADD, ++, tally.passed, "src/cli/test/report.mxy:91:21");
         MXY_HERE("src/cli/test/report.mxy:92:9");
 #line 92 "src/cli/test/report.mxy"
-        mxy_str __v45;
+        mxy_str __v46;
 #line 92 "src/cli/test/report.mxy"
         if (note) {
 #line 92 "src/cli/test/report.mxy"
-            __v45 = mxy_str_from(note);
+            __v46 = mxy_str_from(note);
 #line 92 "src/cli/test/report.mxy"
         } else {
 #line 92 "src/cli/test/report.mxy"
-            __v45 = ((mxy_str)__mxy_s1.s);
+            __v46 = ((mxy_str)__mxy_s1.s);
 #line 92 "src/cli/test/report.mxy"
         }
 #line 92 "src/cli/test/report.mxy"
-        printf("ok (%s%s%.0fms)\n", __v45, (note ? ((mxy_str)__mxy_s3.s) : ((mxy_str)__mxy_s1.s)), ms);
-        mxy_str_release(__v45);
+        printf("ok (%s%s%.0fms)\n", __v46, (note ? ((mxy_str)__mxy_s3.s) : ((mxy_str)__mxy_s1.s)), ms);
+        mxy_str_release(__v46);
     } else {
         MXY_HERE("src/cli/test/report.mxy:93:12");
 #line 93 "src/cli/test/report.mxy"
@@ -107469,20 +108697,20 @@ void test_report(const char *label, Outcome r, const char *note, double t0) {
             MXY_POST(ADD, ++, tally.failed, "src/cli/test/report.mxy:97:21");
             MXY_HERE("src/cli/test/report.mxy:98:9");
 #line 98 "src/cli/test/report.mxy"
-            mxy_str __v46;
+            mxy_str __v47;
 #line 98 "src/cli/test/report.mxy"
             if (note) {
 #line 98 "src/cli/test/report.mxy"
-                __v46 = mxy_str_from(note);
+                __v47 = mxy_str_from(note);
 #line 98 "src/cli/test/report.mxy"
             } else {
 #line 98 "src/cli/test/report.mxy"
-                __v46 = ((mxy_str)__mxy_s6.s);
+                __v47 = ((mxy_str)__mxy_s6.s);
 #line 98 "src/cli/test/report.mxy"
             }
 #line 98 "src/cli/test/report.mxy"
-            printf("FAILED (%s)\n", __v46);
-            mxy_str_release(__v46);
+            printf("FAILED (%s)\n", __v47);
+            mxy_str_release(__v47);
             MXY_HERE("src/cli/test/report.mxy:99:9");
 #line 99 "src/cli/test/report.mxy"
             vec_push(tally.failures, xstrdup(label));
@@ -107517,20 +108745,20 @@ int test_summary(double start, const char *target) {
     if (tally.built) {
         MXY_HERE("src/cli/test/report.mxy:109:22");
 #line 109 "src/cli/test/report.mxy"
-        mxy_str __v47;
+        mxy_str __v48;
 #line 109 "src/cli/test/report.mxy"
         if (target) {
 #line 109 "src/cli/test/report.mxy"
-            __v47 = mxy_str_from(target);
+            __v48 = mxy_str_from(target);
 #line 109 "src/cli/test/report.mxy"
         } else {
 #line 109 "src/cli/test/report.mxy"
-            __v47 = ((mxy_str)__mxy_s106.s);
+            __v48 = ((mxy_str)__mxy_s106.s);
 #line 109 "src/cli/test/report.mxy"
         }
 #line 109 "src/cli/test/report.mxy"
-        printf(", %d built for %s but not run", tally.built, __v47);
-        mxy_str_release(__v47);
+        printf(", %d built for %s but not run", tally.built, __v48);
+        mxy_str_release(__v48);
     }
     MXY_HERE("src/cli/test/report.mxy:110:5");
 #line 110 "src/cli/test/report.mxy"
@@ -107878,31 +109106,31 @@ Outcome test_build(Build *b, char **why) {
         Manifest m;
         MXY_HERE("src/cli/test/build.mxy:107:9");
 #line 109 "src/cli/test/build.mxy"
-        bool __c49 = ((manifest_read(emit_manifest, (&m)) && manifest_fresh((&m), key))) ? 1 : 0;
+        bool __c50 = ((manifest_read(emit_manifest, (&m)) && manifest_fresh((&m), key))) ? 1 : 0;
 #line 109 "src/cli/test/build.mxy"
-        if (__c49) {
+        if (__c50) {
 #line 109 "src/cli/test/build.mxy"
-            mxy_str __v48;
+            mxy_str __v49;
 #line 109 "src/cli/test/build.mxy"
             if (m.meta) {
 #line 109 "src/cli/test/build.mxy"
-                __v48 = mxy_str_from(m.meta);
+                __v49 = mxy_str_from(m.meta);
 #line 109 "src/cli/test/build.mxy"
             } else {
 #line 109 "src/cli/test/build.mxy"
-                __v48 = ((mxy_str)__mxy_s1.s);
+                __v49 = ((mxy_str)__mxy_s1.s);
 #line 109 "src/cli/test/build.mxy"
             }
 #line 109 "src/cli/test/build.mxy"
-            __c49 = ((sscanf(__v48, "threads=%d main=%d tests=%d", (&threads), (&b->has_main), (&ntests)) == 3)) ? 1 : 0;
+            __c50 = ((sscanf(__v49, "threads=%d main=%d tests=%d", (&threads), (&b->has_main), (&ntests)) == 3)) ? 1 : 0;
 #line 109 "src/cli/test/build.mxy"
-            mxy_str_release(__v48);
+            mxy_str_release(__v49);
 #line 109 "src/cli/test/build.mxy"
         }
 #line 109 "src/cli/test/build.mxy"
-        bool __c50 = (((__c49 && ((!(b->has_main || ntests)) || file_exists(cpath))) && names_read(names, ntests, (&b->tests)))) ? 1 : 0;
+        bool __c51 = (((__c50 && ((!(b->has_main || ntests)) || file_exists(cpath))) && names_read(names, ntests, (&b->tests)))) ? 1 : 0;
 #line 107 "src/cli/test/build.mxy"
-        if (__c50) {
+        if (__c51) {
             MXY_HERE("src/cli/test/build.mxy:110:19");
 #line 110 "src/cli/test/build.mxy"
             (fresh = 1);
@@ -108317,20 +109545,20 @@ static Outcome run_block(const Build *b, int i, const DocTest *doc, const char *
                         ((*why) = xstrdup("output differs from its // prints: comments"));
                         MXY_HERE("src/cli/test/blocks.mxy:65:9");
 #line 65 "src/cli/test/blocks.mxy"
-                        mxy_str __v51;
+                        mxy_str __v52;
 #line 65 "src/cli/test/blocks.mxy"
                         if (got) {
 #line 65 "src/cli/test/blocks.mxy"
-                            __v51 = mxy_str_from(got);
+                            __v52 = mxy_str_from(got);
 #line 65 "src/cli/test/blocks.mxy"
                         } else {
 #line 65 "src/cli/test/blocks.mxy"
-                            __v51 = ((mxy_str)__mxy_s1.s);
+                            __v52 = ((mxy_str)__mxy_s1.s);
 #line 65 "src/cli/test/blocks.mxy"
                         }
 #line 65 "src/cli/test/blocks.mxy"
-                        fprintf(stderr, "--- expected\n%s--- got\n%s", doc->prints, __v51);
-                        mxy_str_release(__v51);
+                        fprintf(stderr, "--- expected\n%s--- got\n%s", doc->prints, __v52);
+                        mxy_str_release(__v52);
                         MXY_HERE("src/cli/test/blocks.mxy:66:11");
 #line 66 "src/cli/test/blocks.mxy"
                         (r = T_FAIL);
@@ -109172,20 +110400,20 @@ static Outcome check_main(const Build *b, char **why) {
                         (result = T_FAIL);
                         MXY_HERE("src/cli/test/one.mxy:64:13");
 #line 64 "src/cli/test/one.mxy"
-                        mxy_str __v52;
+                        mxy_str __v53;
 #line 64 "src/cli/test/one.mxy"
                         if (got) {
 #line 64 "src/cli/test/one.mxy"
-                            __v52 = mxy_str_from(got);
+                            __v53 = mxy_str_from(got);
 #line 64 "src/cli/test/one.mxy"
                         } else {
 #line 64 "src/cli/test/one.mxy"
-                            __v52 = ((mxy_str)__mxy_s1.s);
+                            __v53 = ((mxy_str)__mxy_s1.s);
 #line 64 "src/cli/test/one.mxy"
                         }
 #line 64 "src/cli/test/one.mxy"
-                        fprintf(stderr, "--- expected\n%s--- got\n%s", want, __v52);
-                        mxy_str_release(__v52);
+                        fprintf(stderr, "--- expected\n%s--- got\n%s", want, __v53);
+                        mxy_str_release(__v53);
                     }
                 }
             }
@@ -109650,23 +110878,11 @@ static char *xcrun_key(const char *name) {
     const char *sdk = getenv("SDKROOT");
     MXY_HERE("src/cli/xcrun.mxy:37:5");
 #line 37 "src/cli/xcrun.mxy"
-    mxy_str __v53;
+    mxy_str __v54;
 #line 37 "src/cli/xcrun.mxy"
     if (dev) {
 #line 37 "src/cli/xcrun.mxy"
-        __v53 = mxy_str_from(dev);
-#line 37 "src/cli/xcrun.mxy"
-    } else {
-#line 37 "src/cli/xcrun.mxy"
-        __v53 = ((mxy_str)__mxy_s1.s);
-#line 37 "src/cli/xcrun.mxy"
-    }
-#line 37 "src/cli/xcrun.mxy"
-    mxy_str __v54;
-#line 37 "src/cli/xcrun.mxy"
-    if (chains) {
-#line 37 "src/cli/xcrun.mxy"
-        __v54 = mxy_str_from(chains);
+        __v54 = mxy_str_from(dev);
 #line 37 "src/cli/xcrun.mxy"
     } else {
 #line 37 "src/cli/xcrun.mxy"
@@ -109676,9 +110892,9 @@ static char *xcrun_key(const char *name) {
 #line 37 "src/cli/xcrun.mxy"
     mxy_str __v55;
 #line 37 "src/cli/xcrun.mxy"
-    if (sdk) {
+    if (chains) {
 #line 37 "src/cli/xcrun.mxy"
-        __v55 = mxy_str_from(sdk);
+        __v55 = mxy_str_from(chains);
 #line 37 "src/cli/xcrun.mxy"
     } else {
 #line 37 "src/cli/xcrun.mxy"
@@ -109686,12 +110902,24 @@ static char *xcrun_key(const char *name) {
 #line 37 "src/cli/xcrun.mxy"
     }
 #line 37 "src/cli/xcrun.mxy"
-    char *__ret56 = xfmt("%s|%s|%s|%s|%s", name, link, __v53, __v54, __v55);
+    mxy_str __v56;
+#line 37 "src/cli/xcrun.mxy"
+    if (sdk) {
+#line 37 "src/cli/xcrun.mxy"
+        __v56 = mxy_str_from(sdk);
+#line 37 "src/cli/xcrun.mxy"
+    } else {
+#line 37 "src/cli/xcrun.mxy"
+        __v56 = ((mxy_str)__mxy_s1.s);
+#line 37 "src/cli/xcrun.mxy"
+    }
+#line 37 "src/cli/xcrun.mxy"
+    char *__ret57 = xfmt("%s|%s|%s|%s|%s", name, link, __v54, __v55, __v56);
+    mxy_str_release(__v56);
     mxy_str_release(__v55);
     mxy_str_release(__v54);
-    mxy_str_release(__v53);
 #line 37 "src/cli/xcrun.mxy"
-    return __ret56;
+    return __ret57;
 }
 
 #endif
@@ -109996,10 +111224,10 @@ static void usage(void) {
     printf("  moxy build | run | test [--release] [--target triple] [-p member]\n");
     MXY_HERE("src/main.mxy:27:5");
 #line 27 "src/main.mxy"
-    printf("  moxy add <name|git-url> [--name n] [--version v] | remove <name> | update\n");
+    printf("  moxy add <name[@version]|git-url> [--name n] [--version v] | remove <name> | update\n");
     MXY_HERE("src/main.mxy:28:5");
 #line 28 "src/main.mxy"
-    printf("  moxy search [words] | publish [--index-dir dir] [--keywords a,b]\n");
+    printf("  moxy search [words] | publish [--index-dir dir] [--owner login] | publish --check <file>\n");
     MXY_HERE("src/main.mxy:29:5");
 #line 29 "src/main.mxy"
     printf("  moxy clean [--cache] [--dry-run]   remove build/ (and with --cache, ~/.cache/moxy)\n");
