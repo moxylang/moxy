@@ -86,10 +86,12 @@ void macros_init(void) {
     }
     strmap_free(&index);
 
-    /* only names that change need tracking */
+    /* only names that change need tracking. In C a macro can only change through an
+       #undef, so two #defines of one name are #if branches; programs track those too,
+       runtime headers don't, since they keep the branches around their definitions */
     for (int i = 0; i < all.len; i++) {
         MacroHist *h = &all.items[i];
-        if (h->dirs.len == 1 && !h->undefs) {
+        if ((h->dirs.len == 1 || gopts->runtime) && !h->undefs) {
             free(h->name);
             free(h->dirs.items);
             continue;

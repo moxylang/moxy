@@ -33,8 +33,10 @@ static char *params_decl(ParamList *params, TypeList *types, int variadic, const
 
 static const char *storage(Node *fn) {
     int nr = (fn->flags & F_NORETURN) != 0;
-    /* runtime/core.h's macros: every runtime function is static and may go unused */
+    /* runtime/core.h's macros: every runtime function is static and may go unused,
+       except an extern definition, which C code linked with the program can call */
     if (gopts->runtime) {
+        if (fn->flags & F_EXTERN) return fn->a ? (nr ? "MXY_NORETURN " : "") : (nr ? "extern MXY_NORETURN " : "extern ");
         if (fn->flags & F_INLINE) return nr ? "MXY_INLINE MXY_NORETURN " : "MXY_INLINE ";
         return nr ? "MXY_FN MXY_NORETURN " : "MXY_FN ";
     }

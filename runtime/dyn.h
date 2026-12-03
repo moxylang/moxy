@@ -35,24 +35,18 @@ MXY_FN mxy_dyn mxy_dyn_box(const void *src, size_t size, const void *vt) {
 }
 
 MXY_INLINE mxy_dyn mxy_dyn_retain(mxy_dyn d) {
-    if (d.p) {
-        mxy_rc_inc((&d.p->rc));
-    }
+    if (d.p) mxy_rc_inc((&d.p->rc));
     return d;
 }
 
 MXY_FN void mxy_dyn_finish(void *q) {
     mxy_box *p = ((mxy_box *)q);
-    if (p->vt->drop) {
-        (p->vt->drop)(MXY_BOX_DATA(p));
-    }
+    if (p->vt->drop) (p->vt->drop)(MXY_BOX_DATA(p));
     mxy_vfree(p);
 }
 
 MXY_INLINE void mxy_dyn_release(mxy_dyn d) {
-    if (d.p && mxy_rc_dec((&d.p->rc))) {
-        mxy_drop_deep(d.p, mxy_dyn_finish);
-    }
+    if (d.p && mxy_rc_dec((&d.p->rc))) mxy_drop_deep(d.p, mxy_dyn_finish);
 }
 
 MXY_FN void mxy_dyn_share_box(void *q) {
@@ -61,15 +55,11 @@ MXY_FN void mxy_dyn_share_box(void *q) {
 }
 
 MXY_FN void mxy_dyn_share(mxy_dyn d) {
-    if ((d.p && mxy_rc_mark((&d.p->rc))) && d.p->vt->share) {
-        mxy_share_deep(d.p, mxy_dyn_share_box);
-    }
+    if ((d.p && mxy_rc_mark((&d.p->rc))) && d.p->vt->share) mxy_share_deep(d.p, mxy_dyn_share_box);
 }
 
 MXY_FN mxy_dyn mxy_dyn_check(mxy_dyn d, const char *loc) {
-    if (!d.p) {
-        mxy_panic(loc, "call through an empty dyn value");
-    }
+    if (!d.p) mxy_panic(loc, "call through an empty dyn value");
     return d;
 }
 
@@ -84,11 +74,9 @@ MXY_FN void mxy_drop_dyn(void *p) {
 MXY_FN void mxy_fmtp_dyn(mxy_buf *b, const void *p, int nested) {
     ((void)nested);
     const mxy_dyn *d = ((const mxy_dyn *)p);
-    if (!d->p) {
-        mxy_buf_puts(b, "null");
-    } else {
+    if (!d->p) mxy_buf_puts(b, "null");
+    else
         (d->p->vt->fmt)(b, MXY_BOX_DATA(d->p));
-    }
 }
 
 MXY_FN void mxy_share_dyn(const void *p) {

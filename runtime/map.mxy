@@ -1,0 +1,284 @@
+/* moxy runtime: maps (insertion-ordered hash maps, copy-on-write; NULL is empty) */
+typedef struct {
+    u64 hash;
+    i64 live;
+} mxy_entry;
+
+typedef struct mxy_map {
+    i64 rc;
+    i64 len;    /* live entries */
+    i64 count;  /* used entry slots (live + removed) */
+    i64 cap;    /* entry slots */
+    const mxy_vw *kvw;
+    const mxy_vw *vvw;
+    usize koff;
+    usize voff;
+    usize esize;
+    char *entries;
+    i64 *index; /* -1 empty, -2 removed, otherwise entry slot */
+    i64 icap;
+} mxy_map;
+
+#define MXY_ALIGN8(n) (((n) + 7) & ~(size_t)7)
+#define MXY_ENTRY(m, i) ((mxy_entry *)((m)->entries + (size_t)(i) * (m)->esize))
+#define MXY_KEY(m, i) ((void *)((m)->entries + (size_t)(i) * (m)->esize + (m)->koff))
+#define MXY_VAL(m, i) ((void *)((m)->entries + (size_t)(i) * (m)->esize + (m)->voff))
+
+mxy_map *mxy_map_new(const mxy_vw *kvw, const mxy_vw *vvw, i64 cap) {
+    mxy_map *m = (mxy_map *)mxy_vzalloc(sizeof(mxy_map));
+    m->rc = 1;
+    m->kvw = kvw;
+    m->vvw = vvw;
+    m->koff = sizeof(mxy_entry);
+    m->voff = m->koff + MXY_ALIGN8(kvw->size);
+    m->esize = m->voff + MXY_ALIGN8(vvw->size);
+    m->cap = cap < 8 ? 8 : cap;
+    m->entries = (char *)mxy_valloc((usize)m->cap * m->esize);
+    m->icap = 16;
+    while (m->icap < m->cap * 2) m->icap *= 2;
+    m->index = (i64 *)mxy_valloc((usize)m->icap * sizeof(i64));
+    for (i64 i = 0; i < m->icap; i++) m->index[i] = -1;
+    return m;
+}
+
+inline mxy_map *mxy_map_retain(mxy_map *m) {
+    if (m) mxy_rc_inc(&m->rc);
+    return m;
+}
+
+/* frees a map's storage once its keys and values are dropped */
+void mxy_map_free(mxy_map *m) {
+    mxy_vfree(m->entries);
+    mxy_vfree(m->index);
+    mxy_vfree(m);
+}
+
+void mxy_map_finish(void *p) {
+    mxy_map *m = (mxy_map *)p;
+    for (i64 i = 0; i < m->count; i++) {
+        if (!MXY_ENTRY(m, i)->live) continue;
+        mxy_vw_drop(m->kvw, MXY_KEY(m, i));
+        mxy_vw_drop(m->vvw, MXY_VAL(m, i));
+    }
+    mxy_map_free(m);
+}
+
+inline void mxy_map_release(mxy_map *m) {
+    if (m && mxy_rc_dec(&m->rc)) mxy_drop_deep(m, mxy_map_finish);
+}
+
+inline i64 mxy_map_len(const mxy_map *m) { return m ? m->len : 0; }
+
+i64 mxy_map_find(const mxy_map *m, const void *key, u64 h) {
+    if (!m) return -1;
+    i64 mask = m->icap - 1;
+    for (i64 i = (i64)(h & (u64)mask);; i = (i + 1) & mask) {
+        i64 slot = m->index[i];
+        if (slot == -1) return -1;
+        if (slot >= 0 && MXY_ENTRY(m, slot)->hash == h && mxy_vw_eq(m->kvw, MXY_KEY(m, slot), key)) return slot;
+    }
+}
+
+void mxy_map_reindex(mxy_map *m, i64 icap) {
+    /* resized rather than replaced, so the index stays where the map lives (a gate or the heap) */
+    m->icap = icap;
+    m->index = (i64 *)mxy_vrealloc(m->index, (usize)icap * sizeof(i64));
+    for (i64 i = 0; i < icap; i++) m->index[i] = -1;
+    for (i64 s = 0; s < m->count; s++) {
+        if (!MXY_ENTRY(m, s)->live) continue;
+        i64 i = (i64)(MXY_ENTRY(m, s)->hash & (u64)(icap - 1));
+        while (m->index[i] != -1) i = (i + 1) & (icap - 1);
+        m->index[i] = s;
+    }
+}
+
+/* drop removed slots and grow so one more entry fits */
+void mxy_map_grow(mxy_map *m) {
+    if (m->count < m->cap) return;
+    i64 w = 0;
+    for (i64 s = 0; s < m->count; s++) {
+        if (!MXY_ENTRY(m, s)->live) continue;
+        if (w != s) memcpy(m->entries + (usize)w * m->esize, m->entries + (usize)s * m->esize, m->esize);
+        w++;
+    }
+    m->count = w;
+    if (m->count * 2 >= m->cap) {
+        m->cap *= 2;
+        m->entries = (char *)mxy_vrealloc(m->entries, (usize)m->cap * m->esize);
+    }
+    i64 icap = m->icap;
+    while (icap < m->cap * 2) icap *= 2;
+    mxy_map_reindex(m, icap);
+}
+
+mxy_map *mxy_map_clone(const mxy_map *src) {
+    mxy_map *m = mxy_map_new(src->kvw, src->vvw, src->len);
+    for (i64 s = 0; s < src->count; s++) {
+        if (!MXY_ENTRY(src, s)->live) continue;
+        i64 d = m->count++;
+        *MXY_ENTRY(m, d) = *MXY_ENTRY(src, s);
+        mxy_vw_copy(m->kvw, MXY_KEY(m, d), MXY_KEY(src, s));
+        mxy_vw_copy(m->vvw, MXY_VAL(m, d), MXY_VAL(src, s));
+        m->len++;
+    }
+    mxy_map_reindex(m, m->icap);
+    return m;
+}
+
+void mxy_map_unique(mxy_map **mp, const mxy_vw *kvw, const mxy_vw *vvw) {
+    if (!*mp) {
+        *mp = mxy_map_new(kvw, vvw, 8);
+        return;
+    }
+    if (mxy_rc_unique(&(*mp)->rc)) return;
+    mxy_map *c = mxy_map_clone(*mp);
+    mxy_map_release(*mp);
+    *mp = c;
+}
+
+/* a new live entry for hash h, its key and value still to be stored; returns its slot */
+i64 mxy_map_add(mxy_map *m, u64 h) {
+    mxy_map_grow(m);
+    i64 slot = m->count++;
+    MXY_ENTRY(m, slot)->hash = h;
+    MXY_ENTRY(m, slot)->live = 1;
+    m->len++;
+    i64 i = (i64)(h & (u64)(m->icap - 1));
+    while (m->index[i] >= 0) i = (i + 1) & (m->icap - 1);
+    m->index[i] = slot;
+    return slot;
+}
+
+void mxy_map_set(mxy_map **mp, const mxy_vw *kvw, const mxy_vw *vvw, const void *key, const void *val,
+                        int kmove, int vmove) {
+    mxy_map_unique(mp, kvw, vvw);
+    mxy_map *m = *mp;
+    u64 h = mxy_vw_hash(kvw, key);
+    i64 slot = mxy_map_find(m, key, h);
+    if (slot >= 0) {
+        if (kmove) mxy_vw_drop(kvw, (void *)key);
+        mxy_vw_drop(vvw, MXY_VAL(m, slot));
+        if (vmove) memcpy(MXY_VAL(m, slot), val, vvw->size);
+        else mxy_vw_copy(vvw, MXY_VAL(m, slot), val);
+        return;
+    }
+    slot = mxy_map_add(m, h);
+    if (kmove) memcpy(MXY_KEY(m, slot), key, kvw->size);
+    else mxy_vw_copy(kvw, MXY_KEY(m, slot), key);
+    if (vmove) memcpy(MXY_VAL(m, slot), val, vvw->size);
+    else mxy_vw_copy(vvw, MXY_VAL(m, slot), val);
+}
+
+_Noreturn void mxy_map_missing(const mxy_vw *kvw, const void *key, const char *loc) {
+    mxy_buf b = {0};
+    mxy_vw_fmt(kvw, &b, key, 1);
+    mxy_panic(loc, "key %s not found in map", b.data ? b.data : "");
+}
+
+void *mxy_map_get(const mxy_map *m, const mxy_vw *kvw, const void *key, const char *loc) {
+    i64 slot = mxy_map_find(m, key, mxy_vw_hash(kvw, key));
+    if (slot < 0) mxy_map_missing(kvw, key, loc);
+    return MXY_VAL(m, slot);
+}
+
+void *mxy_map_lookup(const mxy_map *m, const mxy_vw *kvw, const void *key) {
+    i64 slot = mxy_map_find(m, key, mxy_vw_hash(kvw, key));
+    return slot < 0 ? NULL : MXY_VAL(m, slot);
+}
+
+bool mxy_map_has(const mxy_map *m, const mxy_vw *kvw, const void *key) {
+    return mxy_map_find(m, key, mxy_vw_hash(kvw, key)) >= 0;
+}
+
+bool mxy_map_remove(mxy_map **mp, const mxy_vw *kvw, const mxy_vw *vvw, const void *key) {
+    if (!*mp || !mxy_map_has(*mp, kvw, key)) return false;
+    mxy_map_unique(mp, kvw, vvw);
+    mxy_map *m = *mp;
+    u64 h = mxy_vw_hash(kvw, key);
+    i64 mask = m->icap - 1;
+    for (i64 i = (i64)(h & (u64)mask);; i = (i + 1) & mask) {
+        i64 slot = m->index[i];
+        if (slot == -1) return false;
+        if (slot >= 0 && MXY_ENTRY(m, slot)->hash == h && mxy_vw_eq(kvw, MXY_KEY(m, slot), key)) {
+            mxy_vw_drop(kvw, MXY_KEY(m, slot));
+            mxy_vw_drop(vvw, MXY_VAL(m, slot));
+            MXY_ENTRY(m, slot)->live = 0;
+            m->index[i] = -2;
+            m->len--;
+            return true;
+        }
+    }
+}
+
+void mxy_map_clear(mxy_map **mp) {
+    mxy_map_release(*mp);
+    *mp = NULL;
+}
+
+mxy_list *mxy_map_keys(const mxy_map *m, const mxy_vw *kvw) {
+    mxy_list *l = mxy_list_new(kvw, mxy_map_len(m));
+    for (i64 s = 0; m && s < m->count; s++)
+        if (MXY_ENTRY(m, s)->live) mxy_list_push(&l, kvw, MXY_KEY(m, s), 0);
+    return l;
+}
+
+mxy_list *mxy_map_values(const mxy_map *m, const mxy_vw *vvw) {
+    mxy_list *l = mxy_list_new(vvw, mxy_map_len(m));
+    for (i64 s = 0; m && s < m->count; s++)
+        if (MXY_ENTRY(m, s)->live) mxy_list_push(&l, vvw, MXY_VAL(m, s), 0);
+    return l;
+}
+
+inline i64 mxy_map_slots(const mxy_map *m) { return m ? m->count : 0; }
+inline bool mxy_map_live(const mxy_map *m, i64 s) { return MXY_ENTRY(m, s)->live != 0; }
+
+bool mxy_map_eq(const mxy_map *a, const mxy_map *b) {
+    if (mxy_map_len(a) != mxy_map_len(b)) return false;
+    for (i64 s = 0; a && s < a->count; s++) {
+        if (!MXY_ENTRY(a, s)->live) continue;
+        void *v = mxy_map_lookup(b, a->kvw, MXY_KEY(a, s));
+        if (!v || !mxy_vw_eq(a->vvw, MXY_VAL(a, s), v)) return false;
+    }
+    return true;
+}
+
+void mxy_map_fmt(mxy_buf *b, const mxy_map *m) {
+    mxy_buf_putc(b, '{');
+    int first = 1;
+    for (i64 s = 0; m && s < m->count; s++) {
+        if (!MXY_ENTRY(m, s)->live) continue;
+        if (!first) mxy_buf_puts(b, ", ");
+        first = 0;
+        mxy_vw_fmt(m->kvw, b, MXY_KEY(m, s), 1);
+        mxy_buf_puts(b, ": ");
+        mxy_vw_fmt(m->vvw, b, MXY_VAL(m, s), 1);
+    }
+    mxy_buf_putc(b, '}');
+}
+
+void mxy_copy_map(void *dst, const void *src) { *(mxy_map **)dst = mxy_map_retain(*(mxy_map *const *)src); }
+void mxy_drop_map(void *p) { mxy_map_release(*(mxy_map **)p); }
+bool mxy_eq_map(const void *a, const void *b) { return mxy_map_eq(*(mxy_map *const *)a, *(mxy_map *const *)b); }
+void mxy_fmtp_map(mxy_buf *b, const void *p, int nested) {
+    (void)nested;
+    mxy_map_fmt(b, *(mxy_map *const *)p);
+}
+void mxy_map_share_items(void *p) {
+    mxy_map *m = (mxy_map *)p;
+    for (i64 i = 0; i < m->count; i++) {
+        if (!MXY_ENTRY(m, i)->live) continue;
+        mxy_vw_share(m->kvw, MXY_KEY(m, i));
+        mxy_vw_share(m->vvw, MXY_VAL(m, i));
+    }
+}
+void mxy_map_share(mxy_map *m) {
+    if (m && mxy_rc_mark(&m->rc) && (m->kvw->share || m->vvw->share)) mxy_share_deep(m, mxy_map_share_items);
+}
+void mxy_share_map(const void *p) { mxy_map_share(*(mxy_map *const *)p); }
+static const mxy_vw mxy_vw_map = {sizeof(mxy_map *), mxy_copy_map, mxy_drop_map, mxy_eq_map, NULL, NULL, mxy_fmtp_map, "map", mxy_share_map};
+
+void *mxy_map_get_mut(mxy_map **mp, const mxy_vw *kvw, const mxy_vw *vvw, const void *key, const char *loc) {
+    if (!mxy_map_has(*mp, kvw, key)) mxy_map_get(*mp, kvw, key, loc);
+    mxy_map_unique(mp, kvw, vvw);
+    return mxy_map_get(*mp, kvw, key, loc);
+}

@@ -13,7 +13,8 @@
 
 ### Runtime
 
-- The runtime is moving to Moxy. A runtime header with a `runtime/X.mxy` beside it is generated from it by `moxy emit --runtime`, which writes the source as a piece of the runtime: no program frame, `#line` or checks, every function `static` through the runtime's macros, `_Thread_local` as the runtime's `MXY_TLS`. The headers stay committed, so building from the seed needs no Moxy; `make runtime` regenerates them and `make verify` fails when one is stale. A ported header compiles to the same symbols, macros and machine code as the C it replaces, under every configuration. Ported: `dyn.h`.
+- The runtime is moving to Moxy. A runtime header with a `runtime/X.mxy` beside it is generated from it by `moxy emit --runtime`, which writes the source as a piece of the runtime: no program frame, `#line` or checks, every function `static` through the runtime's macros, `_Thread_local` as the runtime's `MXY_TLS`. The headers stay committed, so building from the seed needs no Moxy; `make runtime` regenerates them and `make verify` fails when one is stale. A ported header compiles to the same symbols, macros and machine code as the C it replaces, under every configuration. Ported: 23 of 28 headers, `core`, `str`, `list`, `slice`, `map`, `leak`, `obj`, `fn`, `dyn`, `arena`, `gate`, `cycle`, `pool`, `loop`, `future`, `chan`, `lock`, `catch`, `actor`, `par`, `io`, `process` and `fault` (about 6,000 of 7,000 lines). They stay identical but for one new macro (`MXY_EXTENT` in `str.h`) and the Windows fault filter's name (`mxy_on_exception`). `arith`, `fmt`, `win`, `thread` and `fiber` stay C (docs/book/architecture.md says why).
+- `p->f(x)` through a pointer to a C struct calls its function pointer field instead of failing with "has no method". A one-element `{0}` initializer of a C or named type is kept as written.
 
 ### Tooling
 

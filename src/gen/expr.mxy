@@ -325,7 +325,8 @@ CExpr gen_init(Node *n, Type *t, Ctx *c) {
         array_items(&b, n, u, c);
         return (CExpr){buf_take(&b), managed(u)};
     default:
-        if (n->list.len == 1) return gen_init(n->list.items[0], t, c);
+        /* a C type Moxy can't see into keeps its braces: `mxy_buf b = {0}` may be a struct */
+        if (n->list.len == 1 && u->kind != TY_UNKNOWN && u->kind != TY_NAMED) return gen_init(n->list.items[0], t, c);
         if (u->kind == TY_UNKNOWN || u->kind == TY_NAMED) {
             buf_putc(&b, '{');
             for (int i = 0; i < n->list.len; i++) {

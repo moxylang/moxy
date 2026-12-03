@@ -1,6 +1,14 @@
 /* moxy runtime: a piece for tests/runtime/run.sh */
 #define MXY_PIECE_HALF(x) ((x) / 2)
 
+/* two blocks that can't be one: the first defines what the second tests */
+#ifndef MXY_PIECE_WIDE
+#define MXY_PIECE_WIDE 0
+#endif
+#ifndef MXY_PIECE_WIDE
+#define MXY_PIECE_NARROW 1
+#endif
+
 typedef struct mxy_piece {
     i64 rc;
     const char *name;
@@ -21,8 +29,10 @@ mxy_piece *mxy_piece_new(void) {
     return p;
 }
 
+/* one #if block in the header */
 #ifdef MXY_THREADS
 void mxy_piece_set(mxy_piece *p) { mxy_piece_cur = p; }
+void mxy_piece_clear(void) { mxy_piece_cur = NULL; }
 #endif
 
 static const mxy_piece mxy_piece_none = {-1, "none"};

@@ -1,0 +1,14 @@
+/* p->f(x) through a pointer to a C type Moxy can't see into calls the field */
+#include <stdio.h>
+#include "fieldcall.h"
+
+@type ops;
+
+int twice(int x) { return 2 * x; }
+
+int main(void) {
+    ops o = { twice, 5 };
+    ops *p = &o;
+    printf("%d\n", p->apply(p->base));
+    return 0;
+}

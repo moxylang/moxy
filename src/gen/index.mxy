@@ -16,6 +16,9 @@ char *codegen(const GenOptions *opts);
 
 /* runtime.mxy: with GenOptions.runtime, the program as a runtime header */
 char *codegen_runtime(void);
+int runtime_in_place(Node *d);
+char *bare_body(Node *body, int indent, int else_follows, char **text);
+void bare_line(Buf *b, int indent, Node *at, Node *body, const char *head, const char *text);
 
 /* length of the last output's prefix: feature macros and the runtime, the same text
    for most programs, so debug builds can precompile it */

@@ -94,11 +94,110 @@ static void gen_macro_loop(Node *n, Buf *b, int indent) {
     ctx_free(&c);
 }
 
+/* A runtime header keeps C's `for (int i = 0; ...)`: a block around the loop ends the
+   variable's life elsewhere, and optimizers place code differently for it. Only a
+   one-line declaration or expression and a condition and step without preludes; 0 when
+   the loop needs the general form */
+/* where `name` is declared in a generated declaration line: the space before it and
+   its pointer stars */
+static const char *declared_at(const char *line, const char *name) {
+    size_t n = strlen(name);
+    for (const char *p = strchr(line, ' '); p; p = strchr(p + 1, ' ')) {
+        const char *q = p + 1;
+        while (*q == '*') q++;
+        if (strncmp(q, name, n) == 0 && (q[n] == ';' || strncmp(q + n, " = ", 3) == 0)) return p;
+    }
+    return NULL;
+}
+
+/* `int64_t i = 0;` and `int64_t j = n;` back as the source's `int64_t i = 0, j = n;`,
+   or NULL when the lines don't share their type */
+static char *join_decls(Node *decls, const char *text) {
+    Buf b = {0};
+    const char *line = text;
+    size_t tl = 0;
+    for (int k = 0; k < decls->list.len; k++) {
+        Node *v = decls->list.items[k];
+        const char *nl = strchr(line, '\n');
+        const char *at = v->kind == N_VAR && v->name && nl ? declared_at(line, v->name) : NULL;
+        if (!at || at > nl || nl[-1] != ';' || (k > 0 && ((size_t)(at - line) != tl || strncmp(line, text, tl) != 0))) {
+            buf_free(&b);
+            return NULL;
+        }
+        if (k == 0) {
+            tl = (size_t)(at - line);
+            buf_fmt(&b, "%.*s", (int)(nl - 1 - line), line);
+        } else {
+            buf_fmt(&b, ",%.*s", (int)(nl - 1 - at), at);
+        }
+        line = nl + 1;
+    }
+    if (*line) {
+        buf_free(&b);
+        return NULL;
+    }
+    buf_put(&b, ";\n");
+    return buf_take(&b);
+}
+
+static int gen_for_plain(Node *n, Buf *b, int indent) {
+    if (!gopts->runtime || n->op == FOR_MACRO) return 0;
+    if (n->a && n->a->kind != N_DECLS && n->a->kind != N_VAR && n->a->kind != N_EXPR) return 0;
+    gscope_push(GS_BLOCK);
+    Buf ib = {0};
+    if (n->a) gen_stmt(n->a, &ib, 0);
+    char *init = buf_take(&ib);
+    if (init && n->a && n->a->kind == N_DECLS && n->a->list.len > 1) {
+        char *one_decl = join_decls(n->a, init);
+        if (one_decl) {
+            free(init);
+            init = one_decl;
+        }
+    }
+    size_t il = init ? strlen(init) : 0;
+    int one = !n->a || (il >= 2 && strchr(init, '\n') == init + il - 1 && init[il - 2] == ';');
+    Ctx c;
+    ctx_init(&c, indent + 1);
+    char *cond = n->b ? gen_value(n->b, &c) : NULL;
+    char *step = n->c ? gen_expr(n->c, &c).s : NULL;
+    int clean = !dirty(&c);
+    ctx_free(&c);
+    if (!one || !clean) {
+        /* nothing was written to b: the general form generates it all again */
+        Buf none = {0};
+        gscope_pop(&none, 0);
+        buf_free(&none);
+        free(init);
+        return 0;
+    }
+    if (init) init[il - 2] = 0;
+    gscope_push(GS_LOOP);
+    vec_last(gscopes).continue_label = NULL;
+    char *body;
+    int bare = bare_body(n->d, indent + 1, 0, &body) != NULL;
+    char *head = xfmt(bare ? "for (%s; %s; %s)" : "for (%s; %s; %s) {", init ? init : "",
+                      cond ? cond_text(n->b, cond) : "", step ? step : "");
+    if (bare) {
+        bare_line(b, indent, n, n->d, head, body);
+    } else {
+        line_at(b, indent, n->loc, "%s", head);
+        buf_put(b, body);
+    }
+    free(head);
+    free(body);
+    if (!bare) raw_line(b, indent, "}");
+    gscope_pop(b, indent);
+    gscope_pop(b, indent);
+    free(init);
+    return 1;
+}
+
 static void gen_for(Node *n, Buf *b, int indent) {
     if (n->op == FOR_MACRO) {
         gen_macro_loop(n, b, indent);
         return;
     }
+    if (gen_for_plain(n, b, indent)) return;
     raw_line(b, indent, "{");
     gscope_push(GS_BLOCK);
     int in = indent + 1;

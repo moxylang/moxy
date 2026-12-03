@@ -9,11 +9,12 @@
 #   sh scripts/rtsame.sh [revision|dir] [cc]  # default HEAD and cc
 #   sh scripts/rtsame.sh HEAD x86_64-w64-mingw32-gcc
 set -u
+export LC_ALL=C
 rev=${1:-HEAD}
 cc=${2:-cc}
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+[ -n "${RTSAME_KEEP:-}" ] && echo "keeping $tmp" || trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/old/runtime"
 if [ -d "$rev" ]; then
   cp "$rev"/*.h "$tmp/old/runtime/"
@@ -34,7 +35,7 @@ kept() {
       -e 's/^#define MXY_INLINE static inline __attribute__((unused))/#define MXY_INLINE static inline __attribute__((used))/'
 }
 
-# each function's instructions, addresses blanked
+# each function on one line: its name, then its instructions with addresses blanked
 code() {
   objdump -d --no-show-raw-insn "$1" | awk '
     /^$/ || /Disassembly of|file format/ { next }
@@ -42,8 +43,11 @@ code() {
     {
       sub(/^ *[0-9a-f]+:[ \t]*/, "")
       gsub(/0x[0-9a-f]+/, "X"); gsub(/\+X>/, ">"); gsub(/[0-9a-f]+ </, "<")
-      print name "\t" $0
-    }' | sort -s -t '	' -k1,1
+      if ($1 == "adrp") sub(/ <[^>]*>$/, "")
+      sub(/[ \t]*# .*$/, "")
+      body[name] = body[name] ";" $0
+    }
+    END { for (f in body) print f "\t" body[f] }' | sort
 }
 
 bad=0
@@ -77,10 +81,10 @@ for cfg in "" "MXY_THREADS" "MXY_GATES" "MXY_THREADS MXY_GATES" "MXY_THREADS MXY
     cmp -s "$tmp/old.code" "$tmp/new.code" || what="$what code"
     if [ -n "$what" ]; then
       echo "[${cfg:-plain} $opt] differs in:$what"
-      diff "$tmp/old.code" "$tmp/new.code" | sed -n 's/^[<>] \([^	]*\)	.*/  \1/p' | sort -u | head -10
+      comm -3 "$tmp/old.code" "$tmp/new.code" | sed 's/^	//' | cut -f1 | sed 's/^/  /' | sort -u | head -10
       bad=1
     else
-      echo "[${cfg:-plain} $opt] same: $(wc -l < "$tmp/new.sym" | tr -d ' ') symbols, $(wc -l < "$tmp/new.code" | tr -d ' ') instructions"
+      echo "[${cfg:-plain} $opt] same: $(wc -l < "$tmp/new.sym" | tr -d ' ') symbols, $(wc -l < "$tmp/new.code" | tr -d ' ') functions"
     fi
   done
 done
