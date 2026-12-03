@@ -28,7 +28,30 @@ typedef struct {
 /* entries used this recently are never evicted: another process may be using them */
 #define CACHE_GRACE 60
 
+#ifdef _WIN32
+/* the C runtime's utime can't open a directory; Win32 can, with backup semantics.
+   Declared here instead of <windows.h> (see sys/win.mxy) */
+typedef struct {
+    unsigned long low, high;
+} CacheFileTime;
+void *CreateFileA(const char *name, unsigned long access, unsigned long share, void *security,
+                  unsigned long disposition, unsigned long flags, void *tmpl);
+int SetFileTime(void *file, const CacheFileTime *created, const CacheFileTime *accessed,
+                const CacheFileTime *written);
+void GetSystemTimeAsFileTime(CacheFileTime *now);
+
+void cache_touch(const char *path) {
+    /* FILE_WRITE_ATTRIBUTES; share read, write and delete; OPEN_EXISTING; FILE_FLAG_BACKUP_SEMANTICS */
+    void *h = CreateFileA(path, 0x100UL, 7UL, NULL, 3UL, 0x02000000UL, NULL);
+    if (h == (void *)(intptr_t)-1) return;
+    CacheFileTime now;
+    GetSystemTimeAsFileTime(&now);
+    SetFileTime(h, NULL, &now, &now);
+    CloseHandle(h);
+}
+#else
 void cache_touch(const char *path) { utime(path, NULL); }
+#endif
 
 int cache_drop(const char *dir, const char *name) {
     char *from = path_join(dir, name);
