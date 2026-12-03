@@ -233,9 +233,13 @@ jobs:
       - name: Build with AddressSanitizer
         run: make sanitize -j4
 
+      # the programs under test get detect_leaks=1 from moxy test; the suppressions
+      # are the matrix's, each entry a leak or null read a test makes on purpose
       - name: Test compiler and generated code under sanitizers
         env:
           ASAN_OPTIONS: detect_leaks=0
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/scripts/matrix/lsan.supp
+          UBSAN_OPTIONS: suppressions=${{ github.workspace }}/scripts/matrix/ubsan.supp
         run: ./build/asan/moxy test --sanitize tests
 
   # a short run of the fuzzers (tools/fuzz): libFuzzer on the parser and on the whole
