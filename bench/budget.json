@@ -51,10 +51,10 @@
     }
   },
   "linux": {
-    "note": "arm64 Debian 13 VM, gcc 14, 4 CPUs; binaries with 25% headroom since CI runs x86_64 Ubuntu; cache not measured there",
+    "note": "binaries and memory: arm64 Debian 13 VM, gcc 14, 4 CPUs, with 25% headroom since CI runs x86_64 Ubuntu; emit ratio: CI's x86_64 Ubuntu, 3.2x to 3.7x over its first runs",
     "emitRatio": {
-      "current": null,
-      "limit": 2
+      "current": 3.64,
+      "limit": 4
     },
     "emitWall": {
       "current": 500,

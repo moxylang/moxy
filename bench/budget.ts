@@ -3,7 +3,7 @@
 //
 //   bun bench/budget.ts               measure everything, fail on any limit exceeded
 //   bun bench/budget.ts --update      record this machine's values, with headroom, as its platform's limits
-//   bun bench/budget.ts --runs 21 --limit 1.8   (the emit ratio's limit, 2 by default)
+//   bun bench/budget.ts --runs 21 --limit 1.8   (the emit ratio's limit; default: the platform's, else 2)
 //
 // Measured: the compiler's peak memory and time emitting itself, the stripped
 // release binaries of a hello world and of an std/http server, the C that
@@ -16,7 +16,9 @@
 // the C lexer-only pass over src/ that the selfcompile benchmark uses. The
 // roadmap keeps compiling the compiler under 100 ms; on an Apple silicon Mac
 // the C pass takes about 45 ms, so 2x sits near that budget with room for
-// noise. Wall and CPU milliseconds are recorded but not checked. Thread
+// noise. The ratio still depends on the machine: on CI's x86_64 Ubuntu the C
+// pass is relatively faster and the same compiler measures 3.2x to 3.7x, so
+// each platform keeps its own ratio limit. Wall and CPU milliseconds are recorded but not checked. Thread
 // counts beyond the CPU count are checked, since the pool starts one worker
 // per CPU.
 
@@ -39,7 +41,7 @@ const value = (name: string, fallback: string) => {
 };
 
 const runs = Number(value("--runs", "15"));
-const ratioLimit = Number(value("--limit", "2"));
+const ratioFlag = value("--limit", "");
 const file = "bench/budget.json";
 const platform = process.platform;
 const out = "build/budget";
@@ -59,7 +61,7 @@ const plus = (k: number) => (v: number) => v + k;
 const none = () => null;
 
 const metrics: Metric[] = [
-  { id: "emitRatio", what: "self-compile emit / C lexer pass", unit: "x", headroom: () => ratioLimit },
+  { id: "emitRatio", what: "self-compile emit / C lexer pass", unit: "x", headroom: () => ratioLimit() },
   { id: "emitWall", what: "self-compile emit, wall", unit: "ms", headroom: none },
   { id: "emitCpu", what: "self-compile emit, CPU", unit: "ms", headroom: none },
   { id: "compilerRss", what: "compiler peak memory, self-compile", unit: "bytes", headroom: times(1.25) },
@@ -103,7 +105,7 @@ const emit = async () => {
   if (self.c.build) await build(self.c.build, self.c.run[0]);
   let moxy = await measure(self.moxy.run, runs);
   let c = await measure(self.c.run, runs);
-  if (moxy.ms / c.ms > ratioLimit) {
+  if (moxy.ms / c.ms > ratioLimit()) {
     moxy = await measure(self.moxy.run, runs * 3);
     c = await measure(self.c.run, runs * 3);
   }
@@ -135,14 +137,19 @@ const measureAll = async (): Promise<Record<string, number>> => {
   };
 };
 
+// --limit, else the platform's recorded limit, else 2
+let recordedRatio: number | null = null;
+const ratioLimit = (): number => (ratioFlag ? Number(ratioFlag) : (recordedRatio ?? 2));
+
 const main = async (): Promise<number> => {
   if (!existsSync("build/moxy")) {
     console.error("build/moxy not found: run `make` first");
     return 2;
   }
   const budgets: Budgets = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
-  const got = await measureAll();
   const mine = budgets[platform] ?? {};
+  recordedRatio = mine.emitRatio?.limit ?? null;
+  const got = await measureAll();
   let over = 0;
   console.log(`| ${platform} (${cpus().length} CPUs) | now | limit | |`);
   console.log("|---|---:|---:|---|");
