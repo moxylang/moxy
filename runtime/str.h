@@ -86,6 +86,19 @@ extern size_t malloc_usable_size(void *ptr);
 #define MXY_MALLOC_SIZE(p) ((size_t)0)
 #endif
 
+/* the block at p, now n bytes long as far as the compiler knows: it sized the
+   block by what was asked of malloc, and _FORTIFY_SOURCE=3 (the default at -O2
+   on Ubuntu) aborts a write into the slack MXY_MALLOC_SIZE reports past that.
+   Out of line, so the compiler can't see it changes nothing */
+#if defined(__GNUC__)
+static __attribute__((noinline, unused, alloc_size(2))) void *mxy_str_extent(void *p, size_t n) {
+    (void)n;
+    return p;
+}
+#else
+#define mxy_str_extent(p, n) (p)
+#endif
+
 /* *sp = *sp + parts[0] + ... + parts[n - 1]. When *sp is the only reference to
    a heap string (and no other thread can see it), its buffer grows in place, geometrically, so `s = s + x` in a
    loop is linear. Otherwise (shared, literal, null) it builds a new string as
@@ -107,6 +120,7 @@ MXY_FN void mxy_str_appendv(mxy_str *sp, int64_t n, const mxy_str *parts) {
         size_t have = MXY_MALLOC_SIZE(h);
 #endif
         if (have < need) h = (mxy_strhdr *)mxy_vrealloc(h, have ? need + need / 2 : need);
+        else h = (mxy_strhdr *)mxy_str_extent(h, have);
         h->len = total;
         s = (char *)(h + 1);
     } else {
