@@ -17,6 +17,7 @@ Moxy is C11 plus a small set of additions: managed strings, lists and maps, tagg
 - [Closures](#closures)
 - [Concurrency](#concurrency)
 - [Modules](#modules)
+- [Scripts](#scripts)
 - [Working with C](#working-with-c)
 - [Diagnostics](#diagnostics)
 - [Testing](#testing)
@@ -290,6 +291,8 @@ int main() { return 3; }                 // exit code 3
 void main(string[] args) { ... }         // args[0] is the program
 int main(int argc, char **argv) { ... }  // classic C
 ```
+
+A script (`.mxys`) has no `main` to write: its top-level statements are one (see [Scripts](#scripts)).
 
 ### Namespaces
 
@@ -1524,6 +1527,51 @@ void log(string s) { }
 #endif
 ```
 
+## Scripts
+
+A `.mxys` file is a MoxyScript: Moxy run as a script, the way Elixir runs `.exs` files next to `.ex`. Its top-level statements run in order, with no `main` to write:
+
+```c
+#!/usr/bin/env moxy
+#include "std/os.mxy"
+#include "report.mxy"            // any .mxy file, found as for programs
+
+struct Count { string name; int n; }
+
+int total(Count[] cs) {
+    int t = 0;
+    for c in cs { t += c.n; }
+    return t;
+}
+
+if (args.len < 2) {
+    report("usage: count.mxys <name>")
+    return 2
+}
+Count[] cs = [Count{ .name = "a", .n = 2 }, Count{ .name = "b", .n = 3 }];
+report("\(args[1]): \(total(cs))")
+if (has_env("VERBOSE")) print(cs)
+```
+
+```
+$ moxy count.mxys ann        # or: moxy run count.mxys ann
+ann: 5
+$ chmod +x count.mxys && ./count.mxys; echo $?
+usage: count.mxys <name>
+2
+```
+
+- **Statements and declarations.** Statements (`if`, `for`, `match`, `defer`, expression statements and the rest) and variable declarations at the top level of the script become, in order, the body of an implicit `int main(string[] args)`. Functions, structs, enums, typedefs, `impl`s, tests, namespaces and `#include`s stay declarations, and functions can be used before they're defined, as in any file. A top-level variable is a local of that body: it can be initialized from anything, it is released when the script ends, and functions don't see it. A `static` or `extern` variable stays a global, for state that functions share.
+- **Arguments.** `args` is the command line as a `string[]`, with the script's path as given first, as in `void main(string[] args)`. It hides `args()` from `std/os.mxy` in the script's statements; functions still see that one.
+- **Exit status.** 0 when the statements run to the end; a top-level `return n` or `exit(n)` sets it, and a panic exits with 101 and its location.
+- **`#!`.** A first line starting with `#!` is skipped, so `#!/usr/bin/env moxy` makes the file runnable. Line numbers count it, so errors point at the lines you see. A file without the extension also runs through its `#!` line when the line names moxy (`./deploy`, or a script on `PATH`).
+- **Includes.** A script includes `.mxy` files and the standard library as a program does. Statements are only collected from the script itself; an included `.mxy` file is ordinary Moxy. A script that defines `main` and has no statements of its own is a plain program; with both it is an error (E0239).
+- **Commands.** `moxy file.mxys [args]`, `moxy run [--release] [--sanitize] file.mxys [args]`, and `moxy build file.mxys -o prog` for a standalone program. `moxy check`, `moxy fmt`, `moxy lint`, `moxy fix` and `moxy doc` take `.mxys` files with the `.mxy` ones. A script can be a test file (see [Testing](#testing)).
+
+**The script cache.** A script is compiled the first time it runs and kept as a program in `~/.cache/moxy/scripts` (see [Disk use](#disk-use)), so later runs start it directly, a few milliseconds after `moxy` itself starts (5 ms in all for a hello world on an M-series Mac, of which the program takes 3). An entry's key is the content hash of the script, the compiler binary, the build flags (`--release`, `--sanitize`, `--cycles`, a `moxy.yaml` next to the script) and the `CC`, `CFLAGS`, `LDFLAGS`, `MOXY_TCC` and `MOXY_FAST` variables; the entry records the content hash of every file the build read (the script, the `.mxy` files it includes, and the C headers they include with quotes next to them), and a run that finds any of them changed builds again. A C header found only through an include path or a system directory is not tracked: after changing one, `moxy clean --cache` (or touching the script) rebuilds. A debug build uses tcc when one is installed (see [Debug builds](#debug-builds)), so a first run takes tens of milliseconds; without tcc it is a normal `cc` debug build. The program replaces the `moxy` process when it starts (on Windows `moxy` waits for it), so signals, the terminal and the exit status are the script's own. `MOXY_TIME=1` prints `cached` for a run that compiled nothing.
+
+The cache keeps the 32 most recently used scripts within 64 MB (`MOXY_SCRIPT_KEEP`, `MOXY_SCRIPT_CACHE_MB`), and drops an entry whose script no longer exists, whenever it compiles a new one. Each entry is the program and a list of its inputs, typically 50 to 150 KB.
+
 ## Packages
 
 A dependency is a git repository named in `moxy.yaml` (`moxy add <git-url>`). The package index maps short names to those repositories so you can write `moxy add geom` instead. It is a git repository with one JSON file per package, described in `docs/design/packages.md`. The index is only used by `moxy search`, `moxy add <name>` and `moxy publish`; a build never contacts it.
@@ -1613,7 +1661,7 @@ A crash inside the compiler is reported as `error: internal compiler error`, wit
 
 `moxy test [files|dirs] [--sanitize] [--release] [--cycles] [--target t] [--filter text]` runs three kinds of test.
 
-**Test files.** Every `.mxy` file under a `tests/` directory (or named `*.test.mxy`, or given on the command line) that has a `main` is built and run. It passes if it exits 0, with files next to it adding expectations: `name.out` (exact standard output), `name.code` (exit code), `name.err` (compile errors), `name.warn` (warnings), `name.stderr` (lines standard error must contain), `name.own` (ownership decisions) and `name.fix` (`moxy fix` output). A test also fails if it prints the debug leak report. A file that another file in the run includes is a part of that file, not a test of its own (`lib/util.mxy` under `tests/`, `std/nettcp.mxy` of `std/net.mxy`): it is built through its includer, and only its own test blocks and doc examples run.
+**Test files.** Every `.mxy` file under a `tests/` directory (or named `*.test.mxy`, or given on the command line) that has a `main` is built and run, and so is every script there (`.mxys`, or `*.test.mxys` elsewhere). It passes if it exits 0, with files next to it adding expectations: `name.out` (exact standard output), `name.code` (exit code), `name.err` (compile errors), `name.warn` (warnings), `name.stderr` (lines standard error must contain), `name.own` (ownership decisions) and `name.fix` (`moxy fix` output). A test also fails if it prints the debug leak report. A file that another file in the run includes is a part of that file, not a test of its own (`lib/util.mxy` under `tests/`, `std/nettcp.mxy` of `std/net.mxy`): it is built through its includer, and only its own test blocks and doc examples run.
 
 **Test blocks.** A `test "name" { ... }` block at file scope is a test written next to the code it tests:
 
@@ -1697,11 +1745,12 @@ Moxy keeps its footprint small and bounded: every cache it writes has a cap, and
 | `build/` in a project | generated C, objects, binaries, step records, one directory per build mode and `--target` | what the current configuration produces; stale files are pruned after each build that did work |
 | `build/<mode>/cache/tests` | each project test's C and binary, about 200 KB per test | tests that still exist, then 256 MB, least recently used first (`MOXY_TEST_CACHE_MB`) |
 | `~/.cache/moxy/pch` | precompiled runtimes for debug builds with clang, about 2 MB each (gcc gains too little from one, so it gets a marker of a few bytes) | the 8 most recently used (`MOXY_PCH_KEEP`) |
+| `~/.cache/moxy/scripts` | compiled [scripts](#scripts), each a program and the list of its inputs, about 50 to 150 KB | the 32 most recently used within 64 MB (`MOXY_SCRIPT_KEEP`, `MOXY_SCRIPT_CACHE_MB`), and only while the script exists |
 | `~/.cache/moxy/xcrun*` | the macOS compiler lookup | one line per compiler name |
 | `~/.cache/moxy/index*` | a shallow clone of each package index used | one per index URL |
 | `$TMPDIR/moxy<pid>.*` | scratch for `moxy run`, single-file `build` and `test` | removed when the command ends, including on errors and on SIGINT, SIGTERM or SIGHUP; one left by a killed or crashed process is removed the next time a precompiled runtime is built, or by `moxy clean --cache` |
 
-The user cache is `$MOXY_CACHE`, else `$XDG_CACHE_HOME/moxy`, else `~/.cache/moxy`. Eviction only runs when something new is written (a new precompiled runtime, the end of a test run, a build that did work), so a build that finds everything fresh pays nothing for it. An entry is removed by renaming it aside and then deleting it, and entries used in the last minute are never evicted, so concurrent builds sharing a cache see whole entries or none; a build whose precompiled runtime disappears under it retries without one.
+The user cache is `$MOXY_CACHE`, else `$XDG_CACHE_HOME/moxy`, else `~/.cache/moxy`. Eviction only runs when something new is written (a new precompiled runtime, a newly compiled script, the end of a test run, a build that did work), so a build that finds everything fresh pays nothing for it. An entry is removed by renaming it aside and then deleting it, and entries used in the last minute are never evicted, so concurrent builds sharing a cache see whole entries or none; a build whose precompiled runtime disappears under it retries without one.
 
 ```
 moxy clean                 remove build/ (and each workspace member's), show the cache size
