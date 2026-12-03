@@ -83724,293 +83724,310 @@ static int script_here_at(Node *n) {
 
 #line 25 "src/parse/script.mxy"
 static int script_function_ahead(void) {
-    MXY_HERE("src/parse/script.mxy:26:5");
-#line 26 "src/parse/script.mxy"
-    int i = 0;
     MXY_HERE("src/parse/script.mxy:27:5");
-    {
 #line 27 "src/parse/script.mxy"
-        for (; ; MXY_POST(ADD, ++, i, "src/parse/script.mxy:27:14")) {
-            MXY_HERE("src/parse/script.mxy:28:9");
+    TokKind first = peek()->kind;
+    MXY_HERE("src/parse/script.mxy:28:5");
 #line 28 "src/parse/script.mxy"
+    if ((((first == K_RETURN) || (first == K_FOR)) || (first == K_GOTO)) || (first == K_CASE)) {
+        MXY_HERE("src/parse/script.mxy:28:84");
+#line 28 "src/parse/script.mxy"
+        return 0;
+    }
+    MXY_HERE("src/parse/script.mxy:29:5");
+#line 29 "src/parse/script.mxy"
+    if ((at_word("defer") || at_word("await")) || at_word("match")) {
+        MXY_HERE("src/parse/script.mxy:29:67");
+#line 29 "src/parse/script.mxy"
+        return 0;
+    }
+    MXY_HERE("src/parse/script.mxy:30:5");
+#line 30 "src/parse/script.mxy"
+    int i = 0;
+    MXY_HERE("src/parse/script.mxy:31:5");
+    {
+#line 31 "src/parse/script.mxy"
+        for (; ; MXY_POST(ADD, ++, i, "src/parse/script.mxy:31:14")) {
+            MXY_HERE("src/parse/script.mxy:32:9");
+#line 32 "src/parse/script.mxy"
             TokKind k = peek_at(i)->kind;
-            MXY_HERE("src/parse/script.mxy:29:9");
-#line 29 "src/parse/script.mxy"
+            MXY_HERE("src/parse/script.mxy:33:9");
+#line 33 "src/parse/script.mxy"
             if (((k != T_IDENT) && (k != P_STAR)) && (!((k >= K_AUTO) && (k <= K_NULL)))) {
-#line 29 "src/parse/script.mxy"
+#line 33 "src/parse/script.mxy"
                 break;
             }
         }
     }
-    MXY_HERE("src/parse/script.mxy:31:5");
-#line 31 "src/parse/script.mxy"
-    if (((i < 2) || (peek_at(MXY_SUB(i, 1, "src/parse/script.mxy:31:28"))->kind != T_IDENT)) || (peek_at(i)->kind != P_LPAREN)) {
-        MXY_HERE("src/parse/script.mxy:31:83");
-#line 31 "src/parse/script.mxy"
-        return 0;
-    }
-    MXY_HERE("src/parse/script.mxy:32:5");
-#line 32 "src/parse/script.mxy"
-    int close = match_paren(MXY_ADD(P.pos, i, "src/parse/script.mxy:32:35"));
-    MXY_HERE("src/parse/script.mxy:33:5");
-#line 33 "src/parse/script.mxy"
-    if ((close < 0) || (MXY_ADD(close, 1, "src/parse/script.mxy:33:28") >= P.len)) {
-        MXY_HERE("src/parse/script.mxy:33:42");
-#line 33 "src/parse/script.mxy"
-        return 0;
-    }
-    MXY_HERE("src/parse/script.mxy:34:5");
-#line 34 "src/parse/script.mxy"
-    TokKind after = P.toks[MXY_ADD(close, 1, "src/parse/script.mxy:34:34")].kind;
     MXY_HERE("src/parse/script.mxy:35:5");
 #line 35 "src/parse/script.mxy"
+    if (((i < 2) || (peek_at(MXY_SUB(i, 1, "src/parse/script.mxy:35:28"))->kind != T_IDENT)) || (peek_at(i)->kind != P_LPAREN)) {
+        MXY_HERE("src/parse/script.mxy:35:83");
+#line 35 "src/parse/script.mxy"
+        return 0;
+    }
+    MXY_HERE("src/parse/script.mxy:36:5");
+#line 36 "src/parse/script.mxy"
+    int close = match_paren(MXY_ADD(P.pos, i, "src/parse/script.mxy:36:35"));
+    MXY_HERE("src/parse/script.mxy:37:5");
+#line 37 "src/parse/script.mxy"
+    if ((close < 0) || (MXY_ADD(close, 1, "src/parse/script.mxy:37:28") >= P.len)) {
+        MXY_HERE("src/parse/script.mxy:37:42");
+#line 37 "src/parse/script.mxy"
+        return 0;
+    }
+    MXY_HERE("src/parse/script.mxy:38:5");
+#line 38 "src/parse/script.mxy"
+    TokKind after = P.toks[MXY_ADD(close, 1, "src/parse/script.mxy:38:34")].kind;
+    MXY_HERE("src/parse/script.mxy:39:5");
+#line 39 "src/parse/script.mxy"
     return ((after == P_LBRACE) || (after == P_SEMI));
 }
 
-#line 39 "src/parse/script.mxy"
+#line 43 "src/parse/script.mxy"
 int script_stmt_ahead(void) {
-    MXY_HERE("src/parse/script.mxy:40:5");
-#line 40 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:44:5");
+#line 44 "src/parse/script.mxy"
     if (!script_here()) {
-        MXY_HERE("src/parse/script.mxy:40:25");
-#line 40 "src/parse/script.mxy"
+        MXY_HERE("src/parse/script.mxy:44:25");
+#line 44 "src/parse/script.mxy"
         return 0;
     }
-    MXY_HERE("src/parse/script.mxy:41:5");
-#line 41 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:45:5");
+#line 45 "src/parse/script.mxy"
     if ((decor_wrap_ahead() || async_qualifier_at(0)) || script_function_ahead()) {
-        MXY_HERE("src/parse/script.mxy:41:81");
-#line 41 "src/parse/script.mxy"
+        MXY_HERE("src/parse/script.mxy:45:81");
+#line 45 "src/parse/script.mxy"
         return 0;
     }
-    MXY_HERE("src/parse/script.mxy:42:5");
-#line 42 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:46:5");
+#line 46 "src/parse/script.mxy"
     return stmt_ahead();
 }
 
-#line 45 "src/parse/script.mxy"
+#line 49 "src/parse/script.mxy"
 static void script_push_cond(const char *text, Loc loc) {
-    MXY_HERE("src/parse/script.mxy:46:5");
-#line 46 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:50:5");
+#line 50 "src/parse/script.mxy"
     Node *d = mk(N_DIRECTIVE, loc);
-    MXY_HERE("src/parse/script.mxy:47:13");
-#line 47 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:51:13");
+#line 51 "src/parse/script.mxy"
     (d->text = xstrdup(text));
-    MXY_HERE("src/parse/script.mxy:48:5");
-#line 48 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:52:5");
+#line 52 "src/parse/script.mxy"
     vec_push(script_body, d);
 }
 
-#line 52 "src/parse/script.mxy"
+#line 56 "src/parse/script.mxy"
 void script_add(Node *stmt, const char *cond) {
-    MXY_HERE("src/parse/script.mxy:53:5");
-#line 53 "src/parse/script.mxy"
-    if (script_first.file < 0) {
-        MXY_HERE("src/parse/script.mxy:53:45");
-#line 53 "src/parse/script.mxy"
-        (script_first = stmt->loc);
-    }
-    MXY_HERE("src/parse/script.mxy:54:5");
-#line 54 "src/parse/script.mxy"
-    if (cond) {
-        MXY_HERE("src/parse/script.mxy:54:15");
-#line 54 "src/parse/script.mxy"
-        script_push_cond(xfmt("#if %s", cond), stmt->loc);
-    }
-    MXY_HERE("src/parse/script.mxy:55:5");
-#line 55 "src/parse/script.mxy"
-    vec_push(script_body, stmt);
-    MXY_HERE("src/parse/script.mxy:56:5");
-#line 56 "src/parse/script.mxy"
-    if (!cond) {
-#line 56 "src/parse/script.mxy"
-        return;
-    }
     MXY_HERE("src/parse/script.mxy:57:5");
 #line 57 "src/parse/script.mxy"
-    script_push_cond("#endif", stmt->loc);
+    if (script_first.file < 0) {
+        MXY_HERE("src/parse/script.mxy:57:45");
+#line 57 "src/parse/script.mxy"
+        (script_first = stmt->loc);
+    }
     MXY_HERE("src/parse/script.mxy:58:5");
+#line 58 "src/parse/script.mxy"
+    if (cond) {
+        MXY_HERE("src/parse/script.mxy:58:15");
+#line 58 "src/parse/script.mxy"
+        script_push_cond(xfmt("#if %s", cond), stmt->loc);
+    }
+    MXY_HERE("src/parse/script.mxy:59:5");
+#line 59 "src/parse/script.mxy"
+    vec_push(script_body, stmt);
+    MXY_HERE("src/parse/script.mxy:60:5");
+#line 60 "src/parse/script.mxy"
+    if (!cond) {
+#line 60 "src/parse/script.mxy"
+        return;
+    }
+    MXY_HERE("src/parse/script.mxy:61:5");
+#line 61 "src/parse/script.mxy"
+    script_push_cond("#endif", stmt->loc);
+    MXY_HERE("src/parse/script.mxy:62:5");
     {
-        MXY_HERE("src/parse/script.mxy:58:10");
-#line 58 "src/parse/script.mxy"
+        MXY_HERE("src/parse/script.mxy:62:10");
+#line 62 "src/parse/script.mxy"
         const char *p = cond;
-#line 58 "src/parse/script.mxy"
+#line 62 "src/parse/script.mxy"
         for (; (p = strstr(p, COND_NEST)); (p += strlen(COND_NEST))) {
-            MXY_HERE("src/parse/script.mxy:58:84");
-#line 58 "src/parse/script.mxy"
+            MXY_HERE("src/parse/script.mxy:62:84");
+#line 62 "src/parse/script.mxy"
             script_push_cond("#endif", stmt->loc);
         }
     }
 }
 
-#line 63 "src/parse/script.mxy"
+#line 67 "src/parse/script.mxy"
 int script_take_vars(Node *group, const char *cond) {
-    MXY_HERE("src/parse/script.mxy:64:5");
-#line 64 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:68:5");
+#line 68 "src/parse/script.mxy"
     if (!script_here_at(group)) {
-        MXY_HERE("src/parse/script.mxy:64:33");
-#line 64 "src/parse/script.mxy"
+        MXY_HERE("src/parse/script.mxy:68:33");
+#line 68 "src/parse/script.mxy"
         return 0;
     }
-    MXY_HERE("src/parse/script.mxy:65:5");
-#line 65 "src/parse/script.mxy"
-    Node *locals = NULL;
-    MXY_HERE("src/parse/script.mxy:66:5");
-#line 66 "src/parse/script.mxy"
-    int kept = 0;
-    MXY_HERE("src/parse/script.mxy:67:5");
-    {
-        MXY_HERE("src/parse/script.mxy:67:10");
-#line 67 "src/parse/script.mxy"
-        int i = 0;
-#line 67 "src/parse/script.mxy"
-        for (; i < group->list.len; (i++)) {
-            MXY_HERE("src/parse/script.mxy:68:9");
-#line 68 "src/parse/script.mxy"
-            Node *d = group->list.items[i];
-            MXY_HERE("src/parse/script.mxy:69:9");
+    MXY_HERE("src/parse/script.mxy:69:5");
 #line 69 "src/parse/script.mxy"
-            if ((d->kind == N_VAR) && (!(d->flags & (F_STATIC | F_EXTERN)))) {
-                MXY_HERE("src/parse/script.mxy:70:22");
+    Node *locals = NULL;
+    MXY_HERE("src/parse/script.mxy:70:5");
 #line 70 "src/parse/script.mxy"
+    int kept = 0;
+    MXY_HERE("src/parse/script.mxy:71:5");
+    {
+        MXY_HERE("src/parse/script.mxy:71:10");
+#line 71 "src/parse/script.mxy"
+        int i = 0;
+#line 71 "src/parse/script.mxy"
+        for (; i < group->list.len; (i++)) {
+            MXY_HERE("src/parse/script.mxy:72:9");
+#line 72 "src/parse/script.mxy"
+            Node *d = group->list.items[i];
+            MXY_HERE("src/parse/script.mxy:73:9");
+#line 73 "src/parse/script.mxy"
+            if ((d->kind == N_VAR) && (!(d->flags & (F_STATIC | F_EXTERN)))) {
+                MXY_HERE("src/parse/script.mxy:74:22");
+#line 74 "src/parse/script.mxy"
                 (d->flags &= (~F_GLOBAL));
-                MXY_HERE("src/parse/script.mxy:71:13");
-#line 71 "src/parse/script.mxy"
+                MXY_HERE("src/parse/script.mxy:75:13");
+#line 75 "src/parse/script.mxy"
                 if (!locals) {
-                    MXY_HERE("src/parse/script.mxy:71:33");
-#line 71 "src/parse/script.mxy"
+                    MXY_HERE("src/parse/script.mxy:75:33");
+#line 75 "src/parse/script.mxy"
                     (locals = mk(N_DECLS, d->loc));
                 }
-                MXY_HERE("src/parse/script.mxy:72:13");
-#line 72 "src/parse/script.mxy"
+                MXY_HERE("src/parse/script.mxy:76:13");
+#line 76 "src/parse/script.mxy"
                 vec_push(locals->list, d);
             } else {
-                MXY_HERE("src/parse/script.mxy:74:39");
-#line 74 "src/parse/script.mxy"
-                (group->list.items[MXY_POST(ADD, ++, kept, "src/parse/script.mxy:74:35")] = d);
+                MXY_HERE("src/parse/script.mxy:78:39");
+#line 78 "src/parse/script.mxy"
+                (group->list.items[MXY_POST(ADD, ++, kept, "src/parse/script.mxy:78:35")] = d);
             }
         }
     }
-    MXY_HERE("src/parse/script.mxy:77:21");
-#line 77 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:81:21");
+#line 81 "src/parse/script.mxy"
     (group->list.len = kept);
-    MXY_HERE("src/parse/script.mxy:78:5");
-#line 78 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:82:5");
+#line 82 "src/parse/script.mxy"
     if (locals) {
-        MXY_HERE("src/parse/script.mxy:78:17");
-#line 78 "src/parse/script.mxy"
+        MXY_HERE("src/parse/script.mxy:82:17");
+#line 82 "src/parse/script.mxy"
         script_add(locals, cond);
     }
-    MXY_HERE("src/parse/script.mxy:79:5");
-#line 79 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:83:5");
+#line 83 "src/parse/script.mxy"
     return (locals != NULL);
 }
 
-#line 84 "src/parse/script.mxy"
+#line 88 "src/parse/script.mxy"
 void script_finish(Node *prog) {
-    MXY_HERE("src/parse/script.mxy:85:5");
-#line 85 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:89:5");
+#line 89 "src/parse/script.mxy"
     if (lex_script_file < 0) {
-#line 85 "src/parse/script.mxy"
+#line 89 "src/parse/script.mxy"
         return;
     }
-    MXY_HERE("src/parse/script.mxy:86:5");
-#line 86 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:90:5");
+#line 90 "src/parse/script.mxy"
     Node *own = NULL;
-    MXY_HERE("src/parse/script.mxy:87:5");
+    MXY_HERE("src/parse/script.mxy:91:5");
     {
-        MXY_HERE("src/parse/script.mxy:87:10");
-#line 87 "src/parse/script.mxy"
+        MXY_HERE("src/parse/script.mxy:91:10");
+#line 91 "src/parse/script.mxy"
         int i = 0;
-#line 87 "src/parse/script.mxy"
-        for (; (i < prog->list.len) && (!own); MXY_POST(ADD, ++, i, "src/parse/script.mxy:87:50")) {
-            MXY_HERE("src/parse/script.mxy:88:9");
-#line 88 "src/parse/script.mxy"
+#line 91 "src/parse/script.mxy"
+        for (; (i < prog->list.len) && (!own); MXY_POST(ADD, ++, i, "src/parse/script.mxy:91:50")) {
+            MXY_HERE("src/parse/script.mxy:92:9");
+#line 92 "src/parse/script.mxy"
             Node *d = prog->list.items[i];
-            MXY_HERE("src/parse/script.mxy:89:9");
-#line 89 "src/parse/script.mxy"
+            MXY_HERE("src/parse/script.mxy:93:9");
+#line 93 "src/parse/script.mxy"
             if ((((d->kind == N_FUNC) && d->a) && (strcmp(d->name, "main") == 0)) && (!d->ns[0])) {
-                MXY_HERE("src/parse/script.mxy:89:89");
-#line 89 "src/parse/script.mxy"
+                MXY_HERE("src/parse/script.mxy:93:89");
+#line 93 "src/parse/script.mxy"
                 (own = d);
             }
         }
     }
-    MXY_HERE("src/parse/script.mxy:91:5");
-#line 91 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:95:5");
+#line 95 "src/parse/script.mxy"
     if (own) {
-        MXY_HERE("src/parse/script.mxy:92:9");
-#line 92 "src/parse/script.mxy"
+        MXY_HERE("src/parse/script.mxy:96:9");
+#line 96 "src/parse/script.mxy"
         if (script_first.file >= 0) {
-            MXY_HERE("src/parse/script.mxy:93:13");
-#line 93 "src/parse/script.mxy"
+            MXY_HERE("src/parse/script.mxy:97:13");
+#line 97 "src/parse/script.mxy"
             fail(script_first, "a script's top-level statements are its main, so it cannot also define main");
         }
-#line 94 "src/parse/script.mxy"
+#line 98 "src/parse/script.mxy"
         return;
     }
-    MXY_HERE("src/parse/script.mxy:96:5");
-#line 96 "src/parse/script.mxy"
-    Loc at = ((script_first.file >= 0) ? script_first : prog->loc);
-    MXY_HERE("src/parse/script.mxy:97:5");
-#line 97 "src/parse/script.mxy"
-    Node *fn = mk(N_FUNC, at);
-    MXY_HERE("src/parse/script.mxy:98:14");
-#line 98 "src/parse/script.mxy"
-    (fn->name = xstrdup("main"));
-    MXY_HERE("src/parse/script.mxy:99:12");
-#line 99 "src/parse/script.mxy"
-    (fn->ns = xstrdup(""));
-    MXY_HERE("src/parse/script.mxy:100:15");
+    MXY_HERE("src/parse/script.mxy:100:5");
 #line 100 "src/parse/script.mxy"
-    (fn->flags = F_STATIC);
-    MXY_HERE("src/parse/script.mxy:101:14");
+    Loc at = ((script_first.file >= 0) ? script_first : prog->loc);
+    MXY_HERE("src/parse/script.mxy:101:5");
 #line 101 "src/parse/script.mxy"
-    (fn->tref = tref_new(TR_NAME, at));
-    MXY_HERE("src/parse/script.mxy:102:20");
+    Node *fn = mk(N_FUNC, at);
+    MXY_HERE("src/parse/script.mxy:102:14");
 #line 102 "src/parse/script.mxy"
-    (fn->tref->name = xstrdup("int"));
-    MXY_HERE("src/parse/script.mxy:103:5");
+    (fn->name = xstrdup("main"));
+    MXY_HERE("src/parse/script.mxy:103:12");
 #line 103 "src/parse/script.mxy"
-    TypeRef *list = tref_new(TR_LIST, at);
-    MXY_HERE("src/parse/script.mxy:104:17");
+    (fn->ns = xstrdup(""));
+    MXY_HERE("src/parse/script.mxy:104:15");
 #line 104 "src/parse/script.mxy"
-    (list->inner = tref_new(TR_NAME, at));
-    MXY_HERE("src/parse/script.mxy:105:23");
+    (fn->flags = F_STATIC);
+    MXY_HERE("src/parse/script.mxy:105:14");
 #line 105 "src/parse/script.mxy"
-    (list->inner->name = xstrdup("string"));
-    MXY_HERE("src/parse/script.mxy:106:5");
+    (fn->tref = tref_new(TR_NAME, at));
+    MXY_HERE("src/parse/script.mxy:106:20");
 #line 106 "src/parse/script.mxy"
-    Param p = {xstrdup("args"), list, at, NULL};
+    (fn->tref->name = xstrdup("int"));
     MXY_HERE("src/parse/script.mxy:107:5");
 #line 107 "src/parse/script.mxy"
-    vec_push(fn->params, p);
-    MXY_HERE("src/parse/script.mxy:108:5");
+    TypeRef *list = tref_new(TR_LIST, at);
+    MXY_HERE("src/parse/script.mxy:108:17");
 #line 108 "src/parse/script.mxy"
+    (list->inner = tref_new(TR_NAME, at));
+    MXY_HERE("src/parse/script.mxy:109:23");
+#line 109 "src/parse/script.mxy"
+    (list->inner->name = xstrdup("string"));
+    MXY_HERE("src/parse/script.mxy:110:5");
+#line 110 "src/parse/script.mxy"
+    Param p = {xstrdup("args"), list, at, NULL};
+    MXY_HERE("src/parse/script.mxy:111:5");
+#line 111 "src/parse/script.mxy"
+    vec_push(fn->params, p);
+    MXY_HERE("src/parse/script.mxy:112:5");
+#line 112 "src/parse/script.mxy"
     Node *body = mk(N_BLOCK, at);
-    MXY_HERE("src/parse/script.mxy:109:5");
+    MXY_HERE("src/parse/script.mxy:113:5");
     {
-        MXY_HERE("src/parse/script.mxy:109:10");
-#line 109 "src/parse/script.mxy"
+        MXY_HERE("src/parse/script.mxy:113:10");
+#line 113 "src/parse/script.mxy"
         int i = 0;
-#line 109 "src/parse/script.mxy"
+#line 113 "src/parse/script.mxy"
         for (; i < script_body.len; (i++)) {
-            MXY_HERE("src/parse/script.mxy:109:47");
-#line 109 "src/parse/script.mxy"
+            MXY_HERE("src/parse/script.mxy:113:47");
+#line 113 "src/parse/script.mxy"
             vec_push(body->list, script_body.items[i]);
         }
     }
-    MXY_HERE("src/parse/script.mxy:110:11");
-#line 110 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:114:11");
+#line 114 "src/parse/script.mxy"
     (fn->a = body);
-    MXY_HERE("src/parse/script.mxy:111:13");
-#line 111 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:115:13");
+#line 115 "src/parse/script.mxy"
     (fn->pos = P.pos);
-    MXY_HERE("src/parse/script.mxy:112:5");
-#line 112 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:116:5");
+#line 116 "src/parse/script.mxy"
     vec_push(prog->list, fn);
-    MXY_HERE("src/parse/script.mxy:113:21");
-#line 113 "src/parse/script.mxy"
+    MXY_HERE("src/parse/script.mxy:117:21");
+#line 117 "src/parse/script.mxy"
     (script_body.len = 0);
 }
 
