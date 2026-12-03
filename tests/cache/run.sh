@@ -38,7 +38,7 @@ if [ $pch = 1 ]; then
   age "$MOXY_CACHE/pch"
   MOXY_PCH_KEEP=2 CFLAGS="-DV=1" step build hi.mxy -o hi
   [ "$(entries)" = 2 ] || fail "a hit should not add or evict"
-  test "$(./hi)" = "hi" || fail "wrong output"
+  test "$(./hi | tr -d '\r')" = "hi" || fail "wrong output"
 fi
 
 # temporary directories: gone after a failed compile, and after SIGTERM mid-run
