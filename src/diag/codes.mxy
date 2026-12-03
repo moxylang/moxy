@@ -74,6 +74,7 @@ static const DiagCode diag_codes[] = {
     {"E0237", "expected a name or '{' after '%s'"},
     {"E0238", "'%s' is not generic; it takes no type arguments"},
     {"E0239", "a script's top-level statements are its main, so it cannot also define main"},
+    {"E0240", "'using %s' belongs at file or namespace scope, not in a function"},
     /* E03xx: declarations and types */
     {"E0301", "'atomic' is only allowed on struct fields"},
     {"E0301", "'%s' is only allowed on struct fields"},
@@ -115,6 +116,7 @@ static const DiagCode diag_codes[] = {
     {"E0332", "'%s' is a function, and a struct holds only fields; define methods in impl %s { ... }"},
     {"E0333", "'%s' is a function, not a type"},
     {"E0334", "'%s' is a Moxy name, so it can't stand between the type and the name of '%s'"},
+    {"E0335", "'%s' is a local of the script's top level, which a function can't see"},
     /* E04xx: expressions, optionals and slices */
     {"E0401", "%s: this lambda captures '%s' and cannot become a plain C function pointer"},
     {"E0402", "%s: cannot use a C value of unknown type as %s"},
@@ -407,8 +409,8 @@ static const DiagCode diag_codes[] = {
     {"W0201", "this Future is dropped at once, which cancels the call"},
     {"W0202", "strong reference cycle: %s"},
     {"W0203", "'%s' uses goto together with managed values or defer; goto skips automatic cleanup"},
-    {"W0204", "'%s' may be null, but %s is not optional"},
-    {"W0205", "a value that may be null is used as a non-optional %s"},
+    {"W0204", "'%s' may be null, but %s is not optional (an error from 0.5)"},
+    {"W0205", "a value that may be null is used as a non-optional %s (an error from 0.5)"},
     {"W0206", "'%s' is not declared in Moxy code; assuming it comes from C"},
     {"W0207", "weak field '%s' may be null; reading '%s' through it panics if its object is gone (an error from 0.5)"},
     {"W0208", "unreachable match arm: the arms above already match every value it does"},

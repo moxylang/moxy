@@ -108,6 +108,13 @@ CExpr gen_conv(Node *n, Ctx *c) {
     case CV_TO_STRING: {
         char *b = stack_buf(c);
         char *bp = xfmt("&%s", b);
+        Type *u = type_unqual(n->a->type);
+        if (!type_is_char_ptr(u) && u->kind != TY_PTR && u->kind != TY_NULL && u->kind != TY_FUNC && !fmt_fn(u) &&
+            (type_is_unknownish(u) || u->kind == TY_NAMED)) {
+            /* a C value: a null C string converts to null, as assigning it does */
+            raw_line(&c->pre, c->indent, "MXY_FMT_ANYS(%s, %s);", bp, gen_borrow(n->a, c));
+            return own(xfmt("mxy_str_from_fmt(%s)", bp));
+        }
         fmt_into(c, bp, n->a, 0);
         return own(xfmt("mxy_str_from_buf(%s)", bp));
     }

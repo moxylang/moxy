@@ -240,8 +240,20 @@ static Node *parse_gate(Token *t) {
     return outer;
 }
 
+/* `using ns;` is a declaration of the file or a namespace; in a body it would read as
+   a variable of a type named using, and reach C as an undeclared name */
+static void using_in_body(void) {
+    if (!at_word("using") || types_has("using") || peek_at(1)->kind != T_IDENT) return;
+    TokKind k = peek_at(2)->kind;
+    if (k != P_SEMI && k != P_COLONCOLON) return;
+    diag_error(peek()->loc, "'using %s' belongs at file or namespace scope, not in a function", peek_at(1)->text);
+    diag_hint("move it above the function, or write the names in full: %s::name", peek_at(1)->text);
+    diag_bail();
+}
+
 static Node *stmt_inner(void) {
     Token *t = peek();
+    using_in_body();
     switch (t->kind) {
     case T_DIRECTIVE: {
         next();

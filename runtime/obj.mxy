@@ -211,7 +211,11 @@ void *mxy_obj_weak_load(void *p) {
 }
 
 _Noreturn void mxy_obj_unsendable(const mxy_obj *o) {
-    mxy_panic(mxy_here, "a plain ref struct %s crossed into another thread (%s); declare it `shared ref struct %s`",
+    /* the compiler stops every crossing it can see, so this one was inside a value it
+       can't see into */
+    mxy_panic(mxy_here,
+              "a plain ref struct %s crossed into another thread (%s) inside a closure or dyn value, such as a lambda "
+              "that captured it; declare it `shared ref struct %s`",
               o->type->name, mxy_share_why, o->type->name);
 }
 

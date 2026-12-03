@@ -35,7 +35,7 @@ Covered, because C code and build systems depend on it:
 | Names of functions and plain types that you define | A function `count_words` in a `.mxy` file is the external C symbol `count_words`. A namespaced name `geo::dist` is `geo__dist`. |
 | Plain C structs, unions and enums | Same layout as the C compiler gives the same declaration. They can be shared with C code through headers. |
 | Function signatures made of C types | The C function has the C types you wrote. A `const char *` parameter stays a `const char *`. |
-| The generated library header | For a `type: "lib"` project, `<name>.h` declares every function whose signature C can express with the declared name and types. A function with a Moxy value type in its signature stays out of the header, as now. |
+| The generated library header | For a `type: "lib"` project, `<name>.h` declares every function whose signature C can spell, with the declared name and types. A `string` is spelled `mxy_str` (`const char *`) and a list `mxy_list *`, both opaque Moxy values to C (see below); a function whose signature has a `Result`, or a struct with managed fields, is left as a comment naming it, as now. |
 | `#line` directives | Compiler and debugger messages point at the `.mxy` source. |
 | Compiler requirements | Generated C is C11 with the GNU builtins `__atomic_*` and `__attribute__`, which gcc and clang provide. A change to this list is a breaking change. |
 

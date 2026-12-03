@@ -62,6 +62,13 @@ MXY_FN const char *mxy_str_from_buf(mxy_buf *b) {
     return s;
 }
 
+MXY_FN const char *mxy_str_from_fmt(mxy_buf *b) {
+    if (b->len >= 0) return mxy_str_from_buf(b);
+    (b->len = 0);
+    mxy_buf_drop(b);
+    return NULL;
+}
+
 MXY_INLINE const char *mxy_str_retain(const char *s) {
     if (s) mxy_rc_inc((&MXY_STRHDR(s)->rc));
     return s;

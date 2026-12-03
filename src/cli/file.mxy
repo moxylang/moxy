@@ -23,32 +23,38 @@ typedef struct {
     int runtime; /* emit --runtime: a runtime source as a runtime header */
 } FileArgs;
 
+/* one option at argv[*i]; returns whether it was one */
+static int file_option(int argc, char **argv, int *i, FileArgs *a) {
+    const char *s = argv[*i];
+    if (strcmp(s, "--release") == 0 || strcmp(s, "-r") == 0) a->release = 1;
+    else if (strcmp(s, "--sanitize") == 0) a->sanitize = 1;
+    else if (strcmp(s, "--no-lines") == 0) a->lines = 0;
+    else if (strcmp(s, "--explain-ownership") == 0) a->explain |= 1;
+    else if (strcmp(s, "--explain-gates") == 0) a->explain |= 2;
+    else if (strcmp(s, "--runtime") == 0) a->runtime = 1;
+    else if (strcmp(s, "-o") == 0 && *i + 1 < argc) a->output = argv[++*i];
+    else if (target_arg(argc, argv, i, &a->target)) a->target_set = 1;
+    else if (str_starts(s, "--enable-")) return 1; /* accepted for compatibility */
+    else if (str_starts(s, "-I") && s[2]) load_add_include_dir(s + 2);
+    else return 0;
+    return 1;
+}
+
+/* options go before or after the file; with stop_at_file (run) what follows the
+   file is the program's. -1 without a file or on an argument that isn't one */
 static int parse_args(int argc, char **argv, FileArgs *a, int stop_at_file) {
     memset(a, 0, sizeof(*a));
     a->lines = 1;
     for (int i = 0; i < argc; i++) {
-        const char *s = argv[i];
-        if (!a->file && (strcmp(s, "--release") == 0 || strcmp(s, "-r") == 0)) a->release = 1;
-        else if (!a->file && strcmp(s, "--sanitize") == 0) a->sanitize = 1;
-        else if (!a->file && strcmp(s, "--no-lines") == 0) a->lines = 0;
-        else if (!a->file && strcmp(s, "--explain-ownership") == 0) a->explain |= 1;
-        else if (!a->file && strcmp(s, "--explain-gates") == 0) a->explain |= 2;
-        else if (!a->file && strcmp(s, "--runtime") == 0) a->runtime = 1;
-        else if (!a->file && strcmp(s, "-o") == 0 && i + 1 < argc) a->output = argv[++i];
-        else if (!a->file && target_arg(argc, argv, &i, &a->target)) a->target_set = 1;
-        else if (!a->file && str_starts(s, "--enable-")) continue; /* accepted for compatibility */
-        else if (!a->file && str_starts(s, "-I") && s[2]) load_add_include_dir(s + 2);
-        else if (!a->file) {
-            a->file = s;
+        if (file_option(argc, argv, &i, a)) continue;
+        if (!a->file) {
+            a->file = argv[i];
             a->rest = i + 1;
             if (stop_at_file) break;
-        } else if (strcmp(s, "-o") == 0 && i + 1 < argc) {
-            a->output = argv[++i];
-        } else if (strcmp(s, "--release") == 0 || strcmp(s, "-r") == 0) {
-            a->release = 1;
-        } else if (target_arg(argc, argv, &i, &a->target)) {
-            a->target_set = 1;
+            continue;
         }
+        fprintf(stderr, "moxy: unexpected argument '%s' after %s\n", argv[i], a->file);
+        return -1;
     }
     return a->file ? 0 : -1;
 }

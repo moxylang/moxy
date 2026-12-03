@@ -197,7 +197,7 @@ MXY_FN void *mxy_obj_weak_load(void *p) {
 }
 
 MXY_FN MXY_NORETURN void mxy_obj_unsendable(const mxy_obj *o) {
-    mxy_panic(mxy_here, "a plain ref struct %s crossed into another thread (%s); declare it `shared ref struct %s`", o->type->name, mxy_share_why, o->type->name);
+    mxy_panic(mxy_here, "a plain ref struct %s crossed into another thread (%s) inside a closure or dyn value, such as a lambda " "that captured it; declare it `shared ref struct %s`", o->type->name, mxy_share_why, o->type->name);
 }
 
 MXY_FN void mxy_obj_share_fields(void *p) {

@@ -7,10 +7,10 @@ Everything here is exercised by [`examples/adoption`](../../examples/adoption), 
 | Directory | What it is |
 |---|---|
 | `before/` | the plain C project, with a `Makefile` and a `CMakeLists.txt` |
-| `after/` | the same project with `words.c` replaced by `words.mxy`, with a `Makefile` and a `CMakeLists.txt` |
+| `after/` | the same project with `words.c` replaced by `words.mxy`, with a `Makefile`, a `CMakeLists.txt` and a `meson.build` |
 | `library/` | the same port built as a separate Moxy project that produces a static library |
 
-`sh examples/adoption/check.sh` builds all of them and checks that each prints the same output. Run it with `MOXY=/path/to/moxy`. Make and CMake were tested with CMake 4.5. Meson was not tested; see [Meson](#meson).
+`sh examples/adoption/check.sh` builds all of them and checks that each prints the same output. Run it with `MOXY=/path/to/moxy`. Make and CMake were tested with CMake 4.5, and Meson with Meson 1.12.1 and Ninja; the check skips CMake and Meson when they aren't installed.
 
 ## How the pieces fit
 
@@ -18,8 +18,8 @@ Everything here is exercised by [`examples/adoption`](../../examples/adoption), 
 
 Three consequences to plan around:
 
-- **Each emitted file carries its own copy of the runtime.** It is about 1,300 lines in the sample, all `static`, so copies in different files never collide at link time. It also means two separately emitted files do not share types. Pass only C types between them and between Moxy and C: integers, floats, pointers, plain structs, and `const char *`. To share Moxy values (`string[]`, `map`, `Result`) between files, put them in one translation unit by `#include`ing the `.mxy` files into a single entry file.
-- **A `const char *` that comes from C is not a Moxy `string`.** A Moxy `string` has a header in front of its bytes. If you declare a parameter as `string` and C passes a literal, `s.len` reads garbage. In a function that C calls, take `const char *s` and copy it into a managed value on the first line: `string text = s;`. The sample's `words.mxy` does this. Returning strings from Moxy to C is not covered here.
+- **Each emitted file carries its own copy of the runtime.** It is about 6,800 lines in the sample, all `static`, so copies in different files never collide at link time. It also means two separately emitted files do not share types. Pass only C types between them and between Moxy and C: integers, floats, pointers, plain structs, and `const char *`. To share Moxy values (`string[]`, `map`, `Result`) between files, put them in one translation unit by `#include`ing the `.mxy` files into a single entry file.
+- **A `const char *` that comes from C is not a Moxy `string`.** A Moxy `string` has a header in front of its bytes. If you declare a parameter as `string` and C passes a literal, `s.len` reads garbage. The C compiler won't stop it: a library header declares a `string` parameter as `mxy_str`, which is `typedef const char *`, so `greet("bob")` compiles without a warning and then reads memory in front of the literal. In a function that C calls, take `const char *s` and copy it into a managed value on the first line: `string text = s;`. The sample's `words.mxy` does this. Returning strings from Moxy to C is not covered here.
 - **Errors point at your `.mxy` file.** The generated C carries `#line` directives, so both Moxy and C compiler diagnostics (and debuggers) name `words.mxy:12`, not `words.c:812`.
 
 ## Step 0: install and check
@@ -84,7 +84,7 @@ Check the generated C before you wire anything up:
 moxy emit src/words.mxy | less
 ```
 
-The function comes out as a normal external function, `int count_words(mxy_str s)`, where `mxy_str` is `const char *`.
+The function comes out as a normal external function with the signature you wrote, `int count_words(const char *s)`. Had you declared the parameter `string`, it would come out as `mxy_str s`, a `typedef` for `const char *`, which C would then call with plain C strings; see the warning above.
 
 ## Make
 
@@ -163,9 +163,11 @@ The generated C compiles under whatever `CMAKE_C_FLAGS` you already set. The sam
 
 ## Meson
 
-**Untested.** Meson is not installed on the machine this guide was written on, so this recipe has not been run. It uses the same mechanism as the other two and should work with a `custom_target`:
+`after/meson.build` uses the same mechanism as the other two, a `custom_target`:
 
 ```meson
+project('app', 'c')
+
 moxy = find_program('moxy')
 
 words_c = custom_target('words',
@@ -178,7 +180,7 @@ executable('app', ['src/main.c', 'src/lower.c', words_c],
   include_directories: include_directories('src'))
 ```
 
-If you try it, send a fix to this page if anything differs.
+`meson setup build && meson compile -C build` builds `build/app`. `depend_files` lists the headers the `.mxy` file includes, so editing one regenerates the C.
 
 ## When the Moxy side grows: a static library
 
@@ -197,7 +199,16 @@ build:
     - "src"
 ```
 
-`library/moxy/src/lib.mxy` is the entry point and `#include`s the others. `moxy build` produces `build/debug/libwords.a` and a header `build/debug/words.h` that declares every function whose signature C can express, and marks the others with a comment. `moxy build --release` writes to `build/release/`.
+`library/moxy/src/lib.mxy` is the entry point and `#include`s the others. `moxy build` produces `build/debug/libwords.a` and a header `build/debug/words.h` that declares every function whose signature C can spell. That includes `string` and list parameters and results, spelled with the runtime's opaque types; only a function whose signature has a `Result` or a struct with managed fields is left as a comment:
+
+```c
+mxy_str greet(mxy_str s);          // string greet(string s)
+long total(mxy_list *xs);          // long total(long[] xs)
+/* parse: uses Moxy value types; call it from Moxy */
+int add(int a, int b);
+```
+
+Declared doesn't mean C can call it safely: an `mxy_str` must be a Moxy string, not a C literal (see [How the pieces fit](#how-the-pieces-fit)), and an `mxy_list *` can only come from Moxy. Functions C calls should take and return C types. `moxy build --release` writes to `build/release/`.
 
 The C project then needs one rule to run `moxy build` and one library on the link line. `library/Makefile`:
 

@@ -1,0 +1,5 @@
+int limit = 3;
+
+bool small(int x) { return x < limit; }
+
+print(small(2))

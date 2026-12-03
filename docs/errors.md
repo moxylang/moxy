@@ -1060,6 +1060,37 @@ Keep the statements and drop `main`, or move the statements into `main` (a scrip
 print("starting")
 ```
 
+### E0240
+
+`'using <namespace>' belongs at file or namespace scope, not in a function`
+
+`using` brings a namespace's names in for the rest of the file or namespace it stands in. It is a declaration, so it can't stand in a function body; there it would be read as a variable of a type named `using`, and reach the C compiler as an undeclared name.
+
+```c
+namespace geo {
+    int twice(int x) { return x * 2; }
+}
+
+void main() {
+    using geo;
+    print(twice(2));
+}
+```
+
+Move it above the function, or write the name in full (`geo::twice`):
+
+```c
+namespace geo {
+    int twice(int x) { return x * 2; }
+}
+
+using geo;
+
+void main() {
+    print(twice(2));
+}
+```
+
 ## Declarations and types
 
 ### E0301
@@ -1939,6 +1970,30 @@ int sleeper() { return from_a(); }
 void main() {
     print(sleeper());
 }
+```
+
+### E0335
+
+`'<name>' is a local of the script's top level, which a function can't see`
+
+A script's top-level statements, and its top-level variables with them, are the body of its implicit `main` (see [Scripts](book/reference.md#scripts)), so those variables are locals of `main`. A function the script declares can't see them, as a C function can't see another function's locals.
+
+```mxys
+int limit = 3;
+
+bool small(int x) { return x < limit; }
+
+print(small(2))
+```
+
+Pass the value in, or declare the variable `static`, which makes it a global that every function sees:
+
+```mxys
+static int limit = 3;
+
+bool small(int x) { return x < limit; }
+
+print(small(2))
 ```
 
 ## Expressions, optionals and slices
@@ -8672,9 +8727,9 @@ void main() {
 
 ### W0204
 
-`'<name>' may be null, but <T> is not optional`
+`'<name>' may be null, but <T> is not optional (an error from 0.5)`
 
-A non-optional `ref struct` variable, field, parameter or return value receives `null`, or a value that may be null. This is a warning for now and will become an error; the declaration should say `T?`.
+A non-optional `ref struct` variable, field, parameter or return value receives `null`, or a value that may be null. This is a warning in 0.4 and an error from 0.5; the declaration should say `T?`.
 
 ```c
 ref struct Node { string name; }
@@ -8698,9 +8753,9 @@ void main() {
 
 ### W0205
 
-`a value that may be null is used as a non-optional <T>`
+`a value that may be null is used as a non-optional <T> (an error from 0.5)`
 
-A `T?` value, which may be null, is stored where a non-optional `ref struct` is expected, with no declaration to blame: a list element, a pushed value, a lambda's result.
+A `T?` value, which may be null, is stored where a non-optional `ref struct` is expected, with no declaration to blame: a list element, a pushed value, a lambda's result. Like [W0204](#w0204), it becomes an error in 0.5.
 
 ```c
 ref struct Node { int v; }
@@ -8878,7 +8933,7 @@ panic: index 10 out of range for list of length 3
 | `select has no channel to wait on` | every channel in a `select` without `default` or `timeout` is `null`, so it would wait forever |
 | `select waits only on closed channels, in arms that need a value` | every arm of a `select` without `default` or `timeout` is `v = c.recv()` on a closed, empty channel (or a `null` one), so no arm can ever fire |
 | `values of type <type> cannot be sorted` | |
-| ``a plain ref struct <T> crossed into another thread (<how>); declare it `shared ref struct <T>` `` | a closure or `dyn` value holding a plain `ref struct` was passed to a task, returned from one, sent on a channel or stored in a `shared ref struct` (the compiler can't see inside those) |
+| ``a plain ref struct <T> crossed into another thread (<how>) inside a closure or dyn value, such as a lambda that captured it; declare it `shared ref struct <T>` `` | a closure or `dyn` value holding a plain `ref struct` was passed to a task, returned from one, sent on a channel or stored in a `shared ref struct`, such as a lambda capturing one given to `HttpServer.get` (the compiler can't see inside those) |
 | `out of memory` | allocation failed |
 | `out of memory for a task stack`, `cannot create a fiber for a task` | a worker couldn't get another stack to run on while a task waits (address space or, on Windows, fiber creation exhausted) |
 | `cannot start the timer thread` | the first timed wait inside a task (`select` with `timeout`, a socket timeout) couldn't start the thread that keeps deadlines |
@@ -8914,9 +8969,10 @@ leak: 3 Node objects still alive, allocated at src/main.mxy:12
 
 When panics were caught (in actor messages, spawn blocks or parallel loops), the report adds `= note: <n> panics were caught ...; what their unwound frames held was never released and may be listed here`.
 
-A failed assertion prints the condition (or your message) and exits with code 1:
+A failed assertion prints the condition, with both sides of a comparison, then your message on its own line if you gave one, and exits with code 1. `assert(total == 6, "sum of 1..3")` prints:
 
 ```
-assertion failed: assert(total == 6)
+assertion failed: total == 6 (left: 3, right: 6)
+  message: sum of 1..3
   at tests/sum.mxy:9:5
 ```

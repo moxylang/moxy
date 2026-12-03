@@ -7,7 +7,11 @@ void eprint(string msg) { fprintf(stderr, "%s\n", msg); }
 void eprintln(string msg) { eprint(msg); }
 
 // the next line from standard input, or null at end of input
-string readln() { return mxy_read_line(); }
+string? readln() {
+    string line = mxy_read_line();
+    if (line == null) return null;
+    return line;
+}
 
 Result<string> read_file(string path) {
     int ok = 0;

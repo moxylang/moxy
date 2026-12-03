@@ -1,0 +1,18 @@
+// a handler that captures a plain ref struct: the compiler can't see into the
+// closure the server keeps, so the crossing stops when serving starts
+#include "std/http.mxy"
+
+ref struct Counter { int n; }
+
+int main() {
+    Counter c = Counter{ .n = 0 };
+    HttpServer srv = HttpServer::bind("127.0.0.1:0").unwrap();
+    srv.get("/", (HttpRequest r) => {
+        c.n++;
+        return HttpResponse::text(200, "hi\n");
+    });
+    Future<int> running = http_serve(srv);
+    srv.stop();
+    await running;
+    return 0;
+}

@@ -1,0 +1,14 @@
+// readln() is string?: null at the end of input, and a loop that checks for it ends
+// (tests run with standard input at end of file)
+#include "std/io.mxy"
+
+void main() {
+    int lines = 0;
+    while (true) {
+        string? line = readln();
+        if (line == null) break;
+        lines++;
+        assert(lines < 1000);
+    }
+    assert(lines == 0);
+}

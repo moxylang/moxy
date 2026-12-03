@@ -16,6 +16,10 @@ grep -q "copy-out: stored into 'kept', declared outside the gate (string, flat)"
 $moxy emit --explain-gates -o "$out/basic.c" tests/gates/basic.mxy 2> "$out/explain"
 grep -q "basic.mxy:30:9: copies the Pair stored into 'p' out of the gate (deep)" "$out/explain" || { cat "$out/explain"; echo "gates: --explain-gates missed a decision" >&2; exit 1; }
 if grep -q "moves '" "$out/explain"; then echo "gates: --explain-gates printed ownership decisions" >&2; exit 1; fi
+# options also follow the file, as for build; an argument emit doesn't know is an error
+$moxy emit tests/gates/basic.mxy -o "$out/after.c" --explain-gates 2> "$out/after"
+cmp -s "$out/explain" "$out/after" || { echo "gates: --explain-gates after the file was ignored" >&2; exit 1; }
+if $moxy emit tests/gates/basic.mxy --explain-gate > /dev/null 2>&1; then echo "gates: emit took an unknown option" >&2; exit 1; fi
 
 # a program without gates gets none of their code: the runtime's gate parts
 # stay behind #ifdef MXY_GATES, and nothing after the runtime mentions them

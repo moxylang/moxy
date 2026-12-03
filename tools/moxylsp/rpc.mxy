@@ -21,7 +21,7 @@ string read_body(int n) {
 string? read_message() {
     int length = 0;
     while (true) {
-        string line = readln();
+        string? line = readln();
         if (line == null) return null;
         if (line.starts_with("Content-Length:")) length = lead_int(line.slice(15, line.len));
         if (line.len > 0) continue;

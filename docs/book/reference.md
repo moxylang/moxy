@@ -894,7 +894,7 @@ A null check on the field itself doesn't narrow it: `n.parent != null && n.paren
 A `Node` is never null. Fields of `ref struct` type that aren't optional must be set in the struct literal, and a `Node` variable needs a value. In the 0.4 release, a non-optional `ref struct` that may be null is a warning, not yet an error, reported at the declaration that should be optional, with a fix-it (also offered by the language server) that adds the `?`:
 
 ```
-warning[W0204]: 'next' may be null, but Node is not optional
+warning[W0204]: 'next' may be null, but Node is not optional (an error from 0.5)
   --> list.mxy:1:30
   = help: make it optional: Node? next
 note: it is left null here
@@ -1296,7 +1296,7 @@ string first = await race([mirror1(), mirror2()]);       // the first; the other
 string? quick = await fetch("/slow").timeout(100);        // null after 100 ms; fetch is cancelled
 ```
 
-- `f.result()` gives a `Future<Result<T>>`: `Ok` with `f`'s value, or `Err` with the panic that failed it (an actor's call or a `spawn` block, see [Crash isolation](#crash-isolation)), instead of raising that panic in the awaiter. For a `Future<void>` it is a `Future<Result<void>>`.
+- `f.result()` gives a `Future<Result<T>>`: `Ok` with `f`'s value, or `Err` with the panic that failed it (an actor's call or a `spawn` block, see [Crash isolation](#crash-isolation)), instead of raising that panic in the awaiter. For a `Future<void>` it is a `Future<Result<void>>`. Only those catch a panic: a `Future` function's task and an `async` call run outside any boundary, so a panic in one ends the program, `.result()` or not (`await boom().result()` with `Future<int> boom() { panic("boom"); ... }` exits with 101).
 - `all(fs)` takes a list or slice of `Future<T>` and gives a `Future<T[]>` of their results in the order given (`Future<void>` for `Future<void>`s). `race(fs)` gives a `Future<T>` of whichever finishes first and cancels the others; `race` of none panics. `f.timeout(ms)` gives a `Future<T?>` that is `f`'s result, or `null` if `f` hasn't finished within `ms` milliseconds, in which case `f` is cancelled (`Future<bool>`, whether it finished, for a `Future<void>`).
 - They work on async calls, pool futures and actor calls alike, and on a mix. Each is itself an async call: its `Future` stays on the calling thread, and it waits there without running any pool task in place (except `all`, which awaits each in turn). When one of the futures failed with a caught panic, `all`, `race` (when the failed one finishes first) and `timeout` fail with it.
 - Cancelling a `Future` it was given cancels it however many handles to it exist. The program can still await a race's loser or a timed-out future, and gets what the call returned once cancelled (the zero value of its type for a task that never started).
@@ -1410,7 +1410,7 @@ Future<void> work(Stats s) {
 - `Mutex.lock()` and `unlock()` (std/sync) held by hand are not a `lock (m)` block to the compiler.
 - Deadlocks: two tasks that lock two objects in opposite orders wait for each other forever.
 
-What the compiler can't see is checked as the value crosses: a closure or `dyn` value that holds a plain `ref struct` panics when it is passed to a task, returned from one or sent (`a plain ref struct Node crossed into another thread (passed to future run)`).
+What the compiler can't see is checked as the value crosses: a closure or `dyn` value that holds a plain `ref struct` panics when it is passed to a task, returned from one, sent or stored in a `shared ref struct` (`a plain ref struct Node crossed into another thread (passed to future run) inside a closure or dyn value, ...`). A handler given to `std/http`'s `HttpServer` is such a closure: the server is shared with its connection tasks, so a handler that captures a plain `ref struct` passes `moxy check` and panics when `http_serve` starts. Capture a `shared ref struct` there.
 
 Globals are reachable from every thread. A managed global written on one thread is safe to read from another after the writer's next crossing: starting a task, a channel send or close, the end of a task, or leaving a `lock`. Reading a global while another thread writes it is a data race, as in C, and a plain `ref struct` in a global is not checked.
 
@@ -1561,7 +1561,7 @@ usage: count.mxys <name>
 2
 ```
 
-- **Statements and declarations.** Statements (`if`, `for`, `match`, `defer`, expression statements and the rest) and variable declarations at the top level of the script become, in order, the body of an implicit `int main(string[] args)`. Functions, structs, enums, typedefs, `impl`s, tests, namespaces and `#include`s stay declarations, and functions can be used before they're defined, as in any file. A top-level variable is a local of that body: it can be initialized from anything, it is released when the script ends, and functions don't see it. A `static` or `extern` variable stays a global, for state that functions share.
+- **Statements and declarations.** Statements (`if`, `for`, `match`, `defer`, expression statements and the rest) and variable declarations at the top level of the script become, in order, the body of an implicit `int main(string[] args)`. Functions, structs, enums, typedefs, `impl`s, tests, namespaces and `#include`s stay declarations, and functions can be used before they're defined, as in any file. A top-level variable is a local of that body: it can be initialized from anything, it is released when the script ends, and functions don't see it (naming one in a function is E0335). A `static` or `extern` variable stays a global, for state that functions share.
 - **Arguments.** `args` is the command line as a `string[]`, with the script's path as given first, as in `void main(string[] args)`. It hides `args()` from `std/os.mxy` in the script's statements; functions still see that one.
 - **Exit status.** 0 when the statements run to the end; a top-level `return n` or `exit(n)` sets it, and a panic exits with 101 and its location.
 - **`#!`.** A first line starting with `#!` is skipped, so `#!/usr/bin/env moxy` makes the file runnable. Line numbers count it, so errors point at the lines you see. A file without the extension also runs through its `#!` line when the line names moxy (`./deploy`, or a script on `PATH`).
@@ -1959,7 +1959,7 @@ enum IoError {
 }
 ```
 
-`path` is what the failed call was given (the program name for `process`). `Other` carries the system error code and its message. `IoError` implements `Format` (`not found: a/b`), `==` works on it, and `io_error(errno, path)` builds one from an errno value. Match it with `match e { NotFound(p) => ..., Exists(p) => ..., _ => ... }`; patterns do not nest, so `Err(NotFound(p))` is written as a `match` on `r.error()`.
+`path` is what the failed call was given (the program name for `process`). `Other` carries the system error code and its message. `IoError` implements `Format` (`not found: a/b`), `==` works on it, and `io_error(errno, path)` builds one from an errno value. Match it with `match e { NotFound(p) => ..., Exists(p) => ..., _ => ... }`, or match the `Result` directly, since patterns nest: `match r { Ok(text) => ..., Err(NotFound(p)) => ..., Err(e) => ... }` (`Err(IoError::NotFound(p))` works too).
 
 ### std/path
 
