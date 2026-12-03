@@ -79950,782 +79950,799 @@ Node *parse_decl_group(int top) {
     MXY_HERE("src/parse/top.mxy:42:5");
 #line 42 "src/parse/top.mxy"
     Node *group = mk(N_DECLS, loc);
-    MXY_HERE("src/parse/top.mxy:43:5");
-#line 43 "src/parse/top.mxy"
-    if ((sp.base->kind == TR_TAG) && sp.base->def) {
-        MXY_HERE("src/parse/top.mxy:44:9");
+    MXY_HERE("src/parse/top.mxy:44:5");
 #line 44 "src/parse/top.mxy"
-        vec_push(group->list, sp.base->def);
-        MXY_HERE("src/parse/top.mxy:46:9");
+    TypeRef *inner = sp.base;
+    MXY_HERE("src/parse/top.mxy:45:5");
+#line 45 "src/parse/top.mxy"
+    while ((((inner->kind == TR_OPT) || (inner->kind == TR_LIST)) || (inner->kind == TR_SLICE)) && inner->inner) {
+        MXY_HERE("src/parse/top.mxy:46:15");
 #line 46 "src/parse/top.mxy"
-        if ((!at(P_SEMI)) && peek()->bol) {
-            MXY_HERE("src/parse/top.mxy:46:41");
-#line 46 "src/parse/top.mxy"
-            return group;
-        }
+        (inner = inner->inner);
+    }
+    MXY_HERE("src/parse/top.mxy:47:5");
+#line 47 "src/parse/top.mxy"
+    if (((inner != sp.base) && (inner->kind == TR_TAG)) && inner->def) {
+        MXY_HERE("src/parse/top.mxy:47:66");
+#line 47 "src/parse/top.mxy"
+        vec_push(group->list, inner->def);
     }
     MXY_HERE("src/parse/top.mxy:48:5");
 #line 48 "src/parse/top.mxy"
-    if (accept(P_SEMI)) {
+    if ((sp.base->kind == TR_TAG) && sp.base->def) {
         MXY_HERE("src/parse/top.mxy:49:9");
 #line 49 "src/parse/top.mxy"
-        if ((sp.base->kind == TR_TAG) && (!sp.base->def)) {
-            MXY_HERE("src/parse/top.mxy:50:13");
-#line 50 "src/parse/top.mxy"
-            Node *fwd = mk(((sp.base->tag == K_ENUM) ? N_CENUM : N_STRUCT), loc);
-            MXY_HERE("src/parse/top.mxy:51:23");
+        vec_push(group->list, sp.base->def);
+        MXY_HERE("src/parse/top.mxy:51:9");
 #line 51 "src/parse/top.mxy"
+        if ((!at(P_SEMI)) && peek()->bol) {
+            MXY_HERE("src/parse/top.mxy:51:41");
+#line 51 "src/parse/top.mxy"
+            return group;
+        }
+    }
+    MXY_HERE("src/parse/top.mxy:53:5");
+#line 53 "src/parse/top.mxy"
+    if (accept(P_SEMI)) {
+        MXY_HERE("src/parse/top.mxy:54:9");
+#line 54 "src/parse/top.mxy"
+        if ((sp.base->kind == TR_TAG) && (!sp.base->def)) {
+            MXY_HERE("src/parse/top.mxy:55:13");
+#line 55 "src/parse/top.mxy"
+            Node *fwd = mk(((sp.base->tag == K_ENUM) ? N_CENUM : N_STRUCT), loc);
+            MXY_HERE("src/parse/top.mxy:56:23");
+#line 56 "src/parse/top.mxy"
             (fwd->name = sp.base->name);
-            MXY_HERE("src/parse/top.mxy:52:13");
-#line 52 "src/parse/top.mxy"
+            MXY_HERE("src/parse/top.mxy:57:13");
+#line 57 "src/parse/top.mxy"
             if (sp.base->tag == K_UNION) {
-                MXY_HERE("src/parse/top.mxy:52:53");
-#line 52 "src/parse/top.mxy"
+                MXY_HERE("src/parse/top.mxy:57:53");
+#line 57 "src/parse/top.mxy"
                 (fwd->flags |= F_UNION);
             }
-            MXY_HERE("src/parse/top.mxy:53:13");
-#line 53 "src/parse/top.mxy"
+            MXY_HERE("src/parse/top.mxy:58:13");
+#line 58 "src/parse/top.mxy"
             vec_push(group->list, fwd);
         }
-        MXY_HERE("src/parse/top.mxy:55:9");
-#line 55 "src/parse/top.mxy"
+        MXY_HERE("src/parse/top.mxy:60:9");
+#line 60 "src/parse/top.mxy"
         return group;
     }
-    MXY_HERE("src/parse/top.mxy:57:5");
+    MXY_HERE("src/parse/top.mxy:62:5");
     {
-#line 57 "src/parse/top.mxy"
-        for (; ; ) {
-            MXY_HERE("src/parse/top.mxy:58:9");
-#line 58 "src/parse/top.mxy"
-            char *name = NULL;
-            MXY_HERE("src/parse/top.mxy:59:9");
-#line 59 "src/parse/top.mxy"
-            ParamList fparams = {0};
-            MXY_HERE("src/parse/top.mxy:60:9");
-#line 60 "src/parse/top.mxy"
-            Loc nloc = peek()->loc;
-            MXY_HERE("src/parse/top.mxy:61:16");
-#line 61 "src/parse/top.mxy"
-            (P.conv = NULL);
-            MXY_HERE("src/parse/top.mxy:62:9");
 #line 62 "src/parse/top.mxy"
-            TypeRef *t = parse_declarator(sp.base, (&name), (&fparams), (&nloc));
+        for (; ; ) {
             MXY_HERE("src/parse/top.mxy:63:9");
 #line 63 "src/parse/top.mxy"
-            if (!name) {
-                MXY_HERE("src/parse/top.mxy:63:20");
-#line 63 "src/parse/top.mxy"
-                fail(peek()->loc, "expected a name in declaration, found '%s'", peek()->text);
-            }
+            char *name = NULL;
             MXY_HERE("src/parse/top.mxy:64:9");
 #line 64 "src/parse/top.mxy"
-            if ((sp.storage & F_ASYNC) && (sp.is_typedef || (t->kind != TR_FUNC))) {
-                MXY_HERE("src/parse/top.mxy:65:13");
+            ParamList fparams = {0};
+            MXY_HERE("src/parse/top.mxy:65:9");
 #line 65 "src/parse/top.mxy"
-                fail(nloc, "'async' marks a function: async T name(...) { ... }");
-            }
-            MXY_HERE("src/parse/top.mxy:66:9");
+            Loc nloc = peek()->loc;
+            MXY_HERE("src/parse/top.mxy:66:16");
 #line 66 "src/parse/top.mxy"
-            if (sp.is_typedef) {
-                MXY_HERE("src/parse/top.mxy:67:13");
+            (P.conv = NULL);
+            MXY_HERE("src/parse/top.mxy:67:9");
 #line 67 "src/parse/top.mxy"
-                Node *td = mk(N_TYPEDEF, nloc);
-                MXY_HERE("src/parse/top.mxy:68:22");
+            TypeRef *t = parse_declarator(sp.base, (&name), (&fparams), (&nloc));
+            MXY_HERE("src/parse/top.mxy:68:9");
 #line 68 "src/parse/top.mxy"
-                (td->name = name);
-                MXY_HERE("src/parse/top.mxy:69:22");
+            if (!name) {
+                MXY_HERE("src/parse/top.mxy:68:20");
+#line 68 "src/parse/top.mxy"
+                fail(peek()->loc, "expected a name in declaration, found '%s'", peek()->text);
+            }
+            MXY_HERE("src/parse/top.mxy:69:9");
 #line 69 "src/parse/top.mxy"
-                (td->tref = t);
+            if ((sp.storage & F_ASYNC) && (sp.is_typedef || (t->kind != TR_FUNC))) {
                 MXY_HERE("src/parse/top.mxy:70:13");
 #line 70 "src/parse/top.mxy"
+                fail(nloc, "'async' marks a function: async T name(...) { ... }");
+            }
+            MXY_HERE("src/parse/top.mxy:71:9");
+#line 71 "src/parse/top.mxy"
+            if (sp.is_typedef) {
+                MXY_HERE("src/parse/top.mxy:72:13");
+#line 72 "src/parse/top.mxy"
+                Node *td = mk(N_TYPEDEF, nloc);
+                MXY_HERE("src/parse/top.mxy:73:22");
+#line 73 "src/parse/top.mxy"
+                (td->name = name);
+                MXY_HERE("src/parse/top.mxy:74:22");
+#line 74 "src/parse/top.mxy"
+                (td->tref = t);
+                MXY_HERE("src/parse/top.mxy:75:13");
+#line 75 "src/parse/top.mxy"
                 vec_push(group->list, td);
             } else {
-                MXY_HERE("src/parse/top.mxy:71:16");
-#line 71 "src/parse/top.mxy"
+                MXY_HERE("src/parse/top.mxy:76:16");
+#line 76 "src/parse/top.mxy"
                 if (t->kind == TR_FUNC) {
-                    MXY_HERE("src/parse/top.mxy:72:13");
-#line 72 "src/parse/top.mxy"
-                    Node *fn = mk(N_FUNC, nloc);
-                    MXY_HERE("src/parse/top.mxy:73:22");
-#line 73 "src/parse/top.mxy"
-                    (fn->name = name);
-                    MXY_HERE("src/parse/top.mxy:74:22");
-#line 74 "src/parse/top.mxy"
-                    (fn->tref = t->inner);
-                    MXY_HERE("src/parse/top.mxy:75:13");
-#line 75 "src/parse/top.mxy"
-                    if (sp.storage & F_ASYNC) {
-                        MXY_HERE("src/parse/top.mxy:77:17");
+                    MXY_HERE("src/parse/top.mxy:77:13");
 #line 77 "src/parse/top.mxy"
-                        TypeRef *fut = tref_new(TR_FUTURE, fn->tref->loc);
-                        MXY_HERE("src/parse/top.mxy:78:28");
+                    Node *fn = mk(N_FUNC, nloc);
+                    MXY_HERE("src/parse/top.mxy:78:22");
 #line 78 "src/parse/top.mxy"
-                        (fut->inner = fn->tref);
-                        MXY_HERE("src/parse/top.mxy:79:26");
+                    (fn->name = name);
+                    MXY_HERE("src/parse/top.mxy:79:22");
 #line 79 "src/parse/top.mxy"
+                    (fn->tref = t->inner);
+                    MXY_HERE("src/parse/top.mxy:80:13");
+#line 80 "src/parse/top.mxy"
+                    if (sp.storage & F_ASYNC) {
+                        MXY_HERE("src/parse/top.mxy:82:17");
+#line 82 "src/parse/top.mxy"
+                        TypeRef *fut = tref_new(TR_FUTURE, fn->tref->loc);
+                        MXY_HERE("src/parse/top.mxy:83:28");
+#line 83 "src/parse/top.mxy"
+                        (fut->inner = fn->tref);
+                        MXY_HERE("src/parse/top.mxy:84:26");
+#line 84 "src/parse/top.mxy"
                         (fn->tref = fut);
                     }
-                    MXY_HERE("src/parse/top.mxy:81:24");
-#line 81 "src/parse/top.mxy"
-                    (fn->params = fparams);
-                    MXY_HERE("src/parse/top.mxy:82:25");
-#line 82 "src/parse/top.mxy"
-                    (fn->tparams = generic_fn_take());
-                    MXY_HERE("src/parse/top.mxy:83:23");
-#line 83 "src/parse/top.mxy"
-                    (fn->flags = sp.storage);
-                    MXY_HERE("src/parse/top.mxy:85:13");
-#line 85 "src/parse/top.mxy"
-                    if (at_word("in") && word_at(1, "gate")) {
-                        MXY_HERE("src/parse/top.mxy:86:17");
+                    MXY_HERE("src/parse/top.mxy:86:24");
 #line 86 "src/parse/top.mxy"
-                        next();
-                        MXY_HERE("src/parse/top.mxy:87:17");
+                    (fn->params = fparams);
+                    MXY_HERE("src/parse/top.mxy:87:25");
 #line 87 "src/parse/top.mxy"
-                        next();
-                        MXY_HERE("src/parse/top.mxy:88:27");
+                    (fn->tparams = generic_fn_take());
+                    MXY_HERE("src/parse/top.mxy:88:23");
 #line 88 "src/parse/top.mxy"
+                    (fn->flags = sp.storage);
+                    MXY_HERE("src/parse/top.mxy:90:13");
+#line 90 "src/parse/top.mxy"
+                    if (at_word("in") && word_at(1, "gate")) {
+                        MXY_HERE("src/parse/top.mxy:91:17");
+#line 91 "src/parse/top.mxy"
+                        next();
+                        MXY_HERE("src/parse/top.mxy:92:17");
+#line 92 "src/parse/top.mxy"
+                        next();
+                        MXY_HERE("src/parse/top.mxy:93:27");
+#line 93 "src/parse/top.mxy"
                         (fn->flags |= F_INGATE);
                     }
-                    MXY_HERE("src/parse/top.mxy:90:23");
-#line 90 "src/parse/top.mxy"
+                    MXY_HERE("src/parse/top.mxy:95:23");
+#line 95 "src/parse/top.mxy"
                     (fn->name2 = wrap);
-                    MXY_HERE("src/parse/top.mxy:91:22");
-#line 91 "src/parse/top.mxy"
+                    MXY_HERE("src/parse/top.mxy:96:22");
+#line 96 "src/parse/top.mxy"
                     (fn->text = P.conv);
-                    MXY_HERE("src/parse/top.mxy:92:13");
-#line 92 "src/parse/top.mxy"
+                    MXY_HERE("src/parse/top.mxy:97:13");
+#line 97 "src/parse/top.mxy"
                     if (t->variadic) {
-                        MXY_HERE("src/parse/top.mxy:92:37");
-#line 92 "src/parse/top.mxy"
+                        MXY_HERE("src/parse/top.mxy:97:37");
+#line 97 "src/parse/top.mxy"
                         (fn->op = 1);
                     }
-                    MXY_HERE("src/parse/top.mxy:93:13");
-#line 93 "src/parse/top.mxy"
+                    MXY_HERE("src/parse/top.mxy:98:13");
+#line 98 "src/parse/top.mxy"
                     if (at(P_LBRACE)) {
-                        MXY_HERE("src/parse/top.mxy:94:17");
-#line 94 "src/parse/top.mxy"
+                        MXY_HERE("src/parse/top.mxy:99:17");
+#line 99 "src/parse/top.mxy"
                         if (!top) {
-                            MXY_HERE("src/parse/top.mxy:94:27");
-#line 94 "src/parse/top.mxy"
+                            MXY_HERE("src/parse/top.mxy:99:27");
+#line 99 "src/parse/top.mxy"
                             fail(nloc, "functions cannot be defined inside other functions");
                         }
-                        MXY_HERE("src/parse/top.mxy:95:23");
-#line 95 "src/parse/top.mxy"
+                        MXY_HERE("src/parse/top.mxy:100:23");
+#line 100 "src/parse/top.mxy"
                         (fn->a = parse_block());
-                        MXY_HERE("src/parse/top.mxy:96:17");
-#line 96 "src/parse/top.mxy"
+                        MXY_HERE("src/parse/top.mxy:101:17");
+#line 101 "src/parse/top.mxy"
                         vec_push(group->list, fn);
-                        MXY_HERE("src/parse/top.mxy:97:17");
-#line 97 "src/parse/top.mxy"
+                        MXY_HERE("src/parse/top.mxy:102:17");
+#line 102 "src/parse/top.mxy"
                         return group;
                     }
-                    MXY_HERE("src/parse/top.mxy:99:13");
-#line 99 "src/parse/top.mxy"
+                    MXY_HERE("src/parse/top.mxy:104:13");
+#line 104 "src/parse/top.mxy"
                     vec_push(group->list, fn);
                 } else {
-                    MXY_HERE("src/parse/top.mxy:101:13");
-#line 101 "src/parse/top.mxy"
-                    Node *v = mk(N_VAR, nloc);
-                    MXY_HERE("src/parse/top.mxy:102:21");
-#line 102 "src/parse/top.mxy"
-                    (v->name = name);
-                    MXY_HERE("src/parse/top.mxy:103:21");
-#line 103 "src/parse/top.mxy"
-                    (v->tref = t);
-                    MXY_HERE("src/parse/top.mxy:104:22");
-#line 104 "src/parse/top.mxy"
-                    (v->flags = (sp.storage | (top ? F_GLOBAL : 0)));
-                    MXY_HERE("src/parse/top.mxy:105:13");
-#line 105 "src/parse/top.mxy"
-                    if (sp.is_auto) {
-                        MXY_HERE("src/parse/top.mxy:105:35");
-#line 105 "src/parse/top.mxy"
-                        (v->op = 1);
-                    }
                     MXY_HERE("src/parse/top.mxy:106:13");
 #line 106 "src/parse/top.mxy"
+                    Node *v = mk(N_VAR, nloc);
+                    MXY_HERE("src/parse/top.mxy:107:21");
+#line 107 "src/parse/top.mxy"
+                    (v->name = name);
+                    MXY_HERE("src/parse/top.mxy:108:21");
+#line 108 "src/parse/top.mxy"
+                    (v->tref = t);
+                    MXY_HERE("src/parse/top.mxy:109:22");
+#line 109 "src/parse/top.mxy"
+                    (v->flags = (sp.storage | (top ? F_GLOBAL : 0)));
+                    MXY_HERE("src/parse/top.mxy:110:13");
+#line 110 "src/parse/top.mxy"
+                    if (sp.is_auto) {
+                        MXY_HERE("src/parse/top.mxy:110:35");
+#line 110 "src/parse/top.mxy"
+                        (v->op = 1);
+                    }
+                    MXY_HERE("src/parse/top.mxy:111:13");
+#line 111 "src/parse/top.mxy"
                     if (accept(P_ASSIGN)) {
-                        MXY_HERE("src/parse/top.mxy:106:40");
-#line 106 "src/parse/top.mxy"
+                        MXY_HERE("src/parse/top.mxy:111:40");
+#line 111 "src/parse/top.mxy"
                         (v->a = parse_initializer());
                     } else {
-                        MXY_HERE("src/parse/top.mxy:107:18");
-#line 107 "src/parse/top.mxy"
+                        MXY_HERE("src/parse/top.mxy:112:18");
+#line 112 "src/parse/top.mxy"
                         if (sp.is_auto) {
-                            MXY_HERE("src/parse/top.mxy:107:34");
-#line 107 "src/parse/top.mxy"
+                            MXY_HERE("src/parse/top.mxy:112:34");
+#line 112 "src/parse/top.mxy"
                             fail(nloc, "'auto' declarations need an initializer");
                         }
                     }
-                    MXY_HERE("src/parse/top.mxy:108:13");
-#line 108 "src/parse/top.mxy"
+                    MXY_HERE("src/parse/top.mxy:113:13");
+#line 113 "src/parse/top.mxy"
                     vec_push(group->list, v);
                 }
             }
-            MXY_HERE("src/parse/top.mxy:110:9");
-#line 110 "src/parse/top.mxy"
+            MXY_HERE("src/parse/top.mxy:115:9");
+#line 115 "src/parse/top.mxy"
             if (!accept(P_COMMA)) {
-#line 110 "src/parse/top.mxy"
+#line 115 "src/parse/top.mxy"
                 break;
             }
         }
     }
-    MXY_HERE("src/parse/top.mxy:112:5");
-#line 112 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:117:5");
+#line 117 "src/parse/top.mxy"
     expect(P_SEMI, "';'");
-    MXY_HERE("src/parse/top.mxy:113:5");
-#line 113 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:118:5");
+#line 118 "src/parse/top.mxy"
     return group;
 }
 
-#line 116 "src/parse/top.mxy"
-static char *directive_word(const char *text, const char **rest) {
-    MXY_HERE("src/parse/top.mxy:117:5");
-#line 117 "src/parse/top.mxy"
-    const char *p = (text + 1);
-    MXY_HERE("src/parse/top.mxy:118:5");
-#line 118 "src/parse/top.mxy"
-    while (((*p) == ' ') || ((*p) == '\t')) {
-        MXY_HERE("src/parse/top.mxy:118:38");
-#line 118 "src/parse/top.mxy"
-        (p++);
-    }
-    MXY_HERE("src/parse/top.mxy:119:5");
-#line 119 "src/parse/top.mxy"
-    const char *s = p;
-    MXY_HERE("src/parse/top.mxy:120:5");
-#line 120 "src/parse/top.mxy"
-    while (isalpha(((unsigned char)(*p)))) {
-        MXY_HERE("src/parse/top.mxy:120:41");
-#line 120 "src/parse/top.mxy"
-        (p++);
-    }
-    MXY_HERE("src/parse/top.mxy:121:5");
 #line 121 "src/parse/top.mxy"
-    char *w = xstrndup(s, ((size_t)(p - s)));
+static char *directive_word(const char *text, const char **rest) {
     MXY_HERE("src/parse/top.mxy:122:5");
 #line 122 "src/parse/top.mxy"
+    const char *p = (text + 1);
+    MXY_HERE("src/parse/top.mxy:123:5");
+#line 123 "src/parse/top.mxy"
     while (((*p) == ' ') || ((*p) == '\t')) {
-        MXY_HERE("src/parse/top.mxy:122:38");
-#line 122 "src/parse/top.mxy"
+        MXY_HERE("src/parse/top.mxy:123:38");
+#line 123 "src/parse/top.mxy"
         (p++);
     }
-    MXY_HERE("src/parse/top.mxy:123:11");
-#line 123 "src/parse/top.mxy"
-    ((*rest) = p);
     MXY_HERE("src/parse/top.mxy:124:5");
 #line 124 "src/parse/top.mxy"
+    const char *s = p;
+    MXY_HERE("src/parse/top.mxy:125:5");
+#line 125 "src/parse/top.mxy"
+    while (isalpha(((unsigned char)(*p)))) {
+        MXY_HERE("src/parse/top.mxy:125:41");
+#line 125 "src/parse/top.mxy"
+        (p++);
+    }
+    MXY_HERE("src/parse/top.mxy:126:5");
+#line 126 "src/parse/top.mxy"
+    char *w = xstrndup(s, ((size_t)(p - s)));
+    MXY_HERE("src/parse/top.mxy:127:5");
+#line 127 "src/parse/top.mxy"
+    while (((*p) == ' ') || ((*p) == '\t')) {
+        MXY_HERE("src/parse/top.mxy:127:38");
+#line 127 "src/parse/top.mxy"
+        (p++);
+    }
+    MXY_HERE("src/parse/top.mxy:128:11");
+#line 128 "src/parse/top.mxy"
+    ((*rest) = p);
+    MXY_HERE("src/parse/top.mxy:129:5");
+#line 129 "src/parse/top.mxy"
     return w;
 }
 
-#line 127 "src/parse/top.mxy"
+#line 132 "src/parse/top.mxy"
 static void top_directive(Token *t, NodeList *out, const char *ns) {
-#line 128 "src/parse/top.mxy"
+#line 133 "src/parse/top.mxy"
     const char *rest;
-    MXY_HERE("src/parse/top.mxy:129:5");
-#line 129 "src/parse/top.mxy"
-    char *w = directive_word(t->text, (&rest));
-    MXY_HERE("src/parse/top.mxy:130:5");
-#line 130 "src/parse/top.mxy"
-    if (((strcmp(w, "if") == 0) || (strcmp(w, "ifdef") == 0)) || (strcmp(w, "ifndef") == 0)) {
-        MXY_HERE("src/parse/top.mxy:131:9");
-#line 131 "src/parse/top.mxy"
-        char *c = ((strcmp(w, "if") == 0) ? xfmt("(%s)", rest) : ((strcmp(w, "ifdef") == 0) ? xfmt("defined(%s)", rest) : xfmt("!defined(%s)", rest)));
-        MXY_HERE("src/parse/top.mxy:134:9");
+    MXY_HERE("src/parse/top.mxy:134:5");
 #line 134 "src/parse/top.mxy"
-        CondFrame f = {xfmt("!%s", c), c};
-        MXY_HERE("src/parse/top.mxy:135:9");
+    char *w = directive_word(t->text, (&rest));
+    MXY_HERE("src/parse/top.mxy:135:5");
 #line 135 "src/parse/top.mxy"
+    if (((strcmp(w, "if") == 0) || (strcmp(w, "ifdef") == 0)) || (strcmp(w, "ifndef") == 0)) {
+        MXY_HERE("src/parse/top.mxy:136:9");
+#line 136 "src/parse/top.mxy"
+        char *c = ((strcmp(w, "if") == 0) ? xfmt("(%s)", rest) : ((strcmp(w, "ifdef") == 0) ? xfmt("defined(%s)", rest) : xfmt("!defined(%s)", rest)));
+        MXY_HERE("src/parse/top.mxy:139:9");
+#line 139 "src/parse/top.mxy"
+        CondFrame f = {xfmt("!%s", c), c};
+        MXY_HERE("src/parse/top.mxy:140:9");
+#line 140 "src/parse/top.mxy"
         vec_push(conds, f);
     } else {
-        MXY_HERE("src/parse/top.mxy:136:12");
-#line 136 "src/parse/top.mxy"
+        MXY_HERE("src/parse/top.mxy:141:12");
+#line 141 "src/parse/top.mxy"
         if ((strcmp(w, "elif") == 0) || (strcmp(w, "else") == 0)) {
-            MXY_HERE("src/parse/top.mxy:137:9");
-#line 137 "src/parse/top.mxy"
+            MXY_HERE("src/parse/top.mxy:142:9");
+#line 142 "src/parse/top.mxy"
             if (!conds.len) {
-                MXY_HERE("src/parse/top.mxy:137:25");
-#line 137 "src/parse/top.mxy"
+                MXY_HERE("src/parse/top.mxy:142:25");
+#line 142 "src/parse/top.mxy"
                 fail(t->loc, "#%s without #if", w);
             }
-            MXY_HERE("src/parse/top.mxy:138:9");
-#line 138 "src/parse/top.mxy"
+            MXY_HERE("src/parse/top.mxy:143:9");
+#line 143 "src/parse/top.mxy"
             CondFrame *f = (&vec_last(conds));
-            MXY_HERE("src/parse/top.mxy:139:9");
-#line 139 "src/parse/top.mxy"
+            MXY_HERE("src/parse/top.mxy:144:9");
+#line 144 "src/parse/top.mxy"
             if (strcmp(w, "else") == 0) {
-                MXY_HERE("src/parse/top.mxy:140:20");
-#line 140 "src/parse/top.mxy"
+                MXY_HERE("src/parse/top.mxy:145:20");
+#line 145 "src/parse/top.mxy"
                 (f->cur = f->none);
             } else {
-                MXY_HERE("src/parse/top.mxy:142:20");
-#line 142 "src/parse/top.mxy"
+                MXY_HERE("src/parse/top.mxy:147:20");
+#line 147 "src/parse/top.mxy"
                 (f->cur = xfmt("%s%s(%s)", f->none, COND_NEST, rest));
-                MXY_HERE("src/parse/top.mxy:143:21");
-#line 143 "src/parse/top.mxy"
+                MXY_HERE("src/parse/top.mxy:148:21");
+#line 148 "src/parse/top.mxy"
                 (f->none = xfmt("%s%s!(%s)", f->none, COND_NEST, rest));
             }
         } else {
-            MXY_HERE("src/parse/top.mxy:145:12");
-#line 145 "src/parse/top.mxy"
+            MXY_HERE("src/parse/top.mxy:150:12");
+#line 150 "src/parse/top.mxy"
             if (strcmp(w, "endif") == 0) {
-                MXY_HERE("src/parse/top.mxy:146:9");
-#line 146 "src/parse/top.mxy"
+                MXY_HERE("src/parse/top.mxy:151:9");
+#line 151 "src/parse/top.mxy"
                 if (!conds.len) {
-                    MXY_HERE("src/parse/top.mxy:146:25");
-#line 146 "src/parse/top.mxy"
+                    MXY_HERE("src/parse/top.mxy:151:25");
+#line 151 "src/parse/top.mxy"
                     fail(t->loc, "#endif without #if");
                 }
-                MXY_HERE("src/parse/top.mxy:147:18");
-#line 147 "src/parse/top.mxy"
-                MXY_POST(SUB, --, conds.len, "src/parse/top.mxy:147:18");
+                MXY_HERE("src/parse/top.mxy:152:18");
+#line 152 "src/parse/top.mxy"
+                MXY_POST(SUB, --, conds.len, "src/parse/top.mxy:152:18");
             } else {
-                MXY_HERE("src/parse/top.mxy:148:12");
-#line 148 "src/parse/top.mxy"
+                MXY_HERE("src/parse/top.mxy:153:12");
+#line 153 "src/parse/top.mxy"
                 if ((strcmp(w, "pragma") == 0) && str_starts(rest, "once")) {
                 } else {
-                    MXY_HERE("src/parse/top.mxy:151:9");
-#line 151 "src/parse/top.mxy"
-                    Node *d = mk(N_DIRECTIVE, t->loc);
-                    MXY_HERE("src/parse/top.mxy:152:17");
-#line 152 "src/parse/top.mxy"
-                    (d->text = xstrdup(t->text));
-                    MXY_HERE("src/parse/top.mxy:153:16");
-#line 153 "src/parse/top.mxy"
-                    (d->pos = MXY_SUB(P.pos, 1, "src/parse/top.mxy:153:24"));
-                    MXY_HERE("src/parse/top.mxy:154:17");
-#line 154 "src/parse/top.mxy"
-                    (d->cond = current_cond());
-                    MXY_HERE("src/parse/top.mxy:155:15");
-#line 155 "src/parse/top.mxy"
-                    (d->ns = xstrdup(ns));
                     MXY_HERE("src/parse/top.mxy:156:9");
 #line 156 "src/parse/top.mxy"
+                    Node *d = mk(N_DIRECTIVE, t->loc);
+                    MXY_HERE("src/parse/top.mxy:157:17");
+#line 157 "src/parse/top.mxy"
+                    (d->text = xstrdup(t->text));
+                    MXY_HERE("src/parse/top.mxy:158:16");
+#line 158 "src/parse/top.mxy"
+                    (d->pos = MXY_SUB(P.pos, 1, "src/parse/top.mxy:158:24"));
+                    MXY_HERE("src/parse/top.mxy:159:17");
+#line 159 "src/parse/top.mxy"
+                    (d->cond = current_cond());
+                    MXY_HERE("src/parse/top.mxy:160:15");
+#line 160 "src/parse/top.mxy"
+                    (d->ns = xstrdup(ns));
+                    MXY_HERE("src/parse/top.mxy:161:9");
+#line 161 "src/parse/top.mxy"
                     vec_push((*out), d);
                 }
             }
         }
     }
-    MXY_HERE("src/parse/top.mxy:158:5");
-#line 158 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:163:5");
+#line 163 "src/parse/top.mxy"
     free(w);
 }
 
-#line 161 "src/parse/top.mxy"
+#line 166 "src/parse/top.mxy"
 static void at_type(void) {
-    MXY_HERE("src/parse/top.mxy:162:5");
-#line 162 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:167:5");
+#line 167 "src/parse/top.mxy"
     next();
-    MXY_HERE("src/parse/top.mxy:163:5");
-#line 163 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:168:5");
+#line 168 "src/parse/top.mxy"
     next();
-    MXY_HERE("src/parse/top.mxy:164:5");
-#line 164 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:169:5");
+#line 169 "src/parse/top.mxy"
     while (at(T_IDENT)) {
-        MXY_HERE("src/parse/top.mxy:165:9");
-#line 165 "src/parse/top.mxy"
+        MXY_HERE("src/parse/top.mxy:170:9");
+#line 170 "src/parse/top.mxy"
         parse_register_type(next()->text);
-        MXY_HERE("src/parse/top.mxy:166:9");
-#line 166 "src/parse/top.mxy"
+        MXY_HERE("src/parse/top.mxy:171:9");
+#line 171 "src/parse/top.mxy"
         if (!accept(P_COMMA)) {
-#line 166 "src/parse/top.mxy"
+#line 171 "src/parse/top.mxy"
             break;
         }
     }
-    MXY_HERE("src/parse/top.mxy:168:5");
-#line 168 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:173:5");
+#line 173 "src/parse/top.mxy"
     accept(P_SEMI);
 }
 
-#line 173 "src/parse/top.mxy"
+#line 178 "src/parse/top.mxy"
 static void add_decl(NodeList *out, Node *n, const char *ns, int start) {
-    MXY_HERE("src/parse/top.mxy:174:12");
-#line 174 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:179:12");
+#line 179 "src/parse/top.mxy"
     (n->pos = start);
-    MXY_HERE("src/parse/top.mxy:175:13");
-#line 175 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:180:13");
+#line 180 "src/parse/top.mxy"
     (n->cond = current_cond());
-    MXY_HERE("src/parse/top.mxy:176:11");
-#line 176 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:181:11");
+#line 181 "src/parse/top.mxy"
     (n->ns = xstrdup(ns));
-    MXY_HERE("src/parse/top.mxy:177:5");
-#line 177 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:182:5");
+#line 182 "src/parse/top.mxy"
     vec_push((*out), n);
 }
 
-#line 180 "src/parse/top.mxy"
-static void parse_top_one(NodeList *out, const char *ns) {
-    MXY_HERE("src/parse/top.mxy:181:5");
-#line 181 "src/parse/top.mxy"
-    int start = P.pos;
-    MXY_HERE("src/parse/top.mxy:182:5");
-#line 182 "src/parse/top.mxy"
-    Token *t = peek();
-    MXY_HERE("src/parse/top.mxy:183:5");
-#line 183 "src/parse/top.mxy"
-    if (t->kind == T_DIRECTIVE) {
-        MXY_HERE("src/parse/top.mxy:184:9");
-#line 184 "src/parse/top.mxy"
-        next();
-        MXY_HERE("src/parse/top.mxy:185:9");
 #line 185 "src/parse/top.mxy"
-        top_directive(t, out, ns);
+static void parse_top_one(NodeList *out, const char *ns) {
+    MXY_HERE("src/parse/top.mxy:186:5");
 #line 186 "src/parse/top.mxy"
-        return;
-    }
+    int start = P.pos;
+    MXY_HERE("src/parse/top.mxy:187:5");
+#line 187 "src/parse/top.mxy"
+    Token *t = peek();
     MXY_HERE("src/parse/top.mxy:188:5");
 #line 188 "src/parse/top.mxy"
-    if (accept(P_SEMI)) {
-#line 188 "src/parse/top.mxy"
-        return;
-    }
-    MXY_HERE("src/parse/top.mxy:189:5");
+    if (t->kind == T_DIRECTIVE) {
+        MXY_HERE("src/parse/top.mxy:189:9");
 #line 189 "src/parse/top.mxy"
-    if ((t->kind == P_AT) && word_at(1, "type")) {
+        next();
         MXY_HERE("src/parse/top.mxy:190:9");
 #line 190 "src/parse/top.mxy"
-        at_type();
+        top_directive(t, out, ns);
 #line 191 "src/parse/top.mxy"
         return;
     }
     MXY_HERE("src/parse/top.mxy:193:5");
 #line 193 "src/parse/top.mxy"
-    if ((at_word("namespace") && (peek_at(1)->kind == T_IDENT)) && ((peek_at(2)->kind == P_LBRACE) || (peek_at(2)->kind == P_COLONCOLON))) {
+    if (accept(P_SEMI)) {
+#line 193 "src/parse/top.mxy"
+        return;
+    }
+    MXY_HERE("src/parse/top.mxy:194:5");
+#line 194 "src/parse/top.mxy"
+    if ((t->kind == P_AT) && word_at(1, "type")) {
         MXY_HERE("src/parse/top.mxy:195:9");
 #line 195 "src/parse/top.mxy"
-        next();
-        MXY_HERE("src/parse/top.mxy:196:9");
+        at_type();
 #line 196 "src/parse/top.mxy"
-        Buf path = {0};
-        MXY_HERE("src/parse/top.mxy:197:9");
-#line 197 "src/parse/top.mxy"
-        if (*ns) {
-            MXY_HERE("src/parse/top.mxy:198:13");
+        return;
+    }
+    MXY_HERE("src/parse/top.mxy:198:5");
 #line 198 "src/parse/top.mxy"
-            buf_put((&path), ns);
-            MXY_HERE("src/parse/top.mxy:199:13");
-#line 199 "src/parse/top.mxy"
-            buf_put((&path), "::");
-        }
+    if ((at_word("namespace") && (peek_at(1)->kind == T_IDENT)) && ((peek_at(2)->kind == P_LBRACE) || (peek_at(2)->kind == P_COLONCOLON))) {
+        MXY_HERE("src/parse/top.mxy:200:9");
+#line 200 "src/parse/top.mxy"
+        next();
         MXY_HERE("src/parse/top.mxy:201:9");
 #line 201 "src/parse/top.mxy"
-        buf_put((&path), next()->text);
+        Buf path = {0};
         MXY_HERE("src/parse/top.mxy:202:9");
 #line 202 "src/parse/top.mxy"
-        while (accept(P_COLONCOLON)) {
+        if (*ns) {
             MXY_HERE("src/parse/top.mxy:203:13");
 #line 203 "src/parse/top.mxy"
-            buf_put((&path), "::");
+            buf_put((&path), ns);
             MXY_HERE("src/parse/top.mxy:204:13");
 #line 204 "src/parse/top.mxy"
-            buf_put((&path), expect(T_IDENT, "a namespace name")->text);
+            buf_put((&path), "::");
         }
         MXY_HERE("src/parse/top.mxy:206:9");
 #line 206 "src/parse/top.mxy"
-        expect(P_LBRACE, "'{'");
+        buf_put((&path), next()->text);
         MXY_HERE("src/parse/top.mxy:207:9");
 #line 207 "src/parse/top.mxy"
-        char *inner = buf_take((&path));
-        MXY_HERE("src/parse/top.mxy:208:9");
-#line 208 "src/parse/top.mxy"
-        parse_top_list(out, inner, 1);
-        MXY_HERE("src/parse/top.mxy:209:9");
-#line 209 "src/parse/top.mxy"
-        expect(P_RBRACE, "'}' to close the namespace");
-        MXY_HERE("src/parse/top.mxy:210:9");
-#line 210 "src/parse/top.mxy"
-        free(inner);
-#line 211 "src/parse/top.mxy"
-        return;
-    }
-    MXY_HERE("src/parse/top.mxy:213:5");
-#line 213 "src/parse/top.mxy"
-    if ((at_word("using") && (peek_at(1)->kind == T_IDENT)) && ((peek_at(2)->kind == P_SEMI) || (peek_at(2)->kind == P_COLONCOLON))) {
-        MXY_HERE("src/parse/top.mxy:215:9");
-#line 215 "src/parse/top.mxy"
-        Token *kw = next();
-        MXY_HERE("src/parse/top.mxy:216:9");
-#line 216 "src/parse/top.mxy"
-        Buf path = {0};
-        MXY_HERE("src/parse/top.mxy:217:9");
-#line 217 "src/parse/top.mxy"
-        buf_put((&path), next()->text);
-        MXY_HERE("src/parse/top.mxy:218:9");
-#line 218 "src/parse/top.mxy"
         while (accept(P_COLONCOLON)) {
-            MXY_HERE("src/parse/top.mxy:219:13");
-#line 219 "src/parse/top.mxy"
+            MXY_HERE("src/parse/top.mxy:208:13");
+#line 208 "src/parse/top.mxy"
             buf_put((&path), "::");
-            MXY_HERE("src/parse/top.mxy:220:13");
-#line 220 "src/parse/top.mxy"
+            MXY_HERE("src/parse/top.mxy:209:13");
+#line 209 "src/parse/top.mxy"
             buf_put((&path), expect(T_IDENT, "a namespace name")->text);
         }
-        MXY_HERE("src/parse/top.mxy:222:9");
-#line 222 "src/parse/top.mxy"
-        expect(P_SEMI, "';'");
-        MXY_HERE("src/parse/top.mxy:223:9");
-#line 223 "src/parse/top.mxy"
-        Node *u = mk(N_USING, kw->loc);
-        MXY_HERE("src/parse/top.mxy:224:17");
-#line 224 "src/parse/top.mxy"
-        (u->name = buf_take((&path)));
-        MXY_HERE("src/parse/top.mxy:225:9");
-#line 225 "src/parse/top.mxy"
-        add_decl(out, u, ns, start);
-#line 226 "src/parse/top.mxy"
+        MXY_HERE("src/parse/top.mxy:211:9");
+#line 211 "src/parse/top.mxy"
+        expect(P_LBRACE, "'{'");
+        MXY_HERE("src/parse/top.mxy:212:9");
+#line 212 "src/parse/top.mxy"
+        char *inner = buf_take((&path));
+        MXY_HERE("src/parse/top.mxy:213:9");
+#line 213 "src/parse/top.mxy"
+        parse_top_list(out, inner, 1);
+        MXY_HERE("src/parse/top.mxy:214:9");
+#line 214 "src/parse/top.mxy"
+        expect(P_RBRACE, "'}' to close the namespace");
+        MXY_HERE("src/parse/top.mxy:215:9");
+#line 215 "src/parse/top.mxy"
+        free(inner);
+#line 216 "src/parse/top.mxy"
         return;
     }
-    MXY_HERE("src/parse/top.mxy:228:5");
+    MXY_HERE("src/parse/top.mxy:218:5");
+#line 218 "src/parse/top.mxy"
+    if ((at_word("using") && (peek_at(1)->kind == T_IDENT)) && ((peek_at(2)->kind == P_SEMI) || (peek_at(2)->kind == P_COLONCOLON))) {
+        MXY_HERE("src/parse/top.mxy:220:9");
+#line 220 "src/parse/top.mxy"
+        Token *kw = next();
+        MXY_HERE("src/parse/top.mxy:221:9");
+#line 221 "src/parse/top.mxy"
+        Buf path = {0};
+        MXY_HERE("src/parse/top.mxy:222:9");
+#line 222 "src/parse/top.mxy"
+        buf_put((&path), next()->text);
+        MXY_HERE("src/parse/top.mxy:223:9");
+#line 223 "src/parse/top.mxy"
+        while (accept(P_COLONCOLON)) {
+            MXY_HERE("src/parse/top.mxy:224:13");
+#line 224 "src/parse/top.mxy"
+            buf_put((&path), "::");
+            MXY_HERE("src/parse/top.mxy:225:13");
+#line 225 "src/parse/top.mxy"
+            buf_put((&path), expect(T_IDENT, "a namespace name")->text);
+        }
+        MXY_HERE("src/parse/top.mxy:227:9");
+#line 227 "src/parse/top.mxy"
+        expect(P_SEMI, "';'");
+        MXY_HERE("src/parse/top.mxy:228:9");
 #line 228 "src/parse/top.mxy"
-    if (test_ahead(ns)) {
-        MXY_HERE("src/parse/top.mxy:229:9");
+        Node *u = mk(N_USING, kw->loc);
+        MXY_HERE("src/parse/top.mxy:229:17");
 #line 229 "src/parse/top.mxy"
-        Node *fn = parse_test();
+        (u->name = buf_take((&path)));
         MXY_HERE("src/parse/top.mxy:230:9");
 #line 230 "src/parse/top.mxy"
-        if (fn) {
-            MXY_HERE("src/parse/top.mxy:230:17");
-#line 230 "src/parse/top.mxy"
-            add_decl(out, fn, ns, start);
-        }
+        add_decl(out, u, ns, start);
 #line 231 "src/parse/top.mxy"
         return;
     }
     MXY_HERE("src/parse/top.mxy:233:5");
 #line 233 "src/parse/top.mxy"
-    if (t->kind == K_STATIC_ASSERT) {
+    if (test_ahead(ns)) {
         MXY_HERE("src/parse/top.mxy:234:9");
 #line 234 "src/parse/top.mxy"
-        add_decl(out, parse_stmt(), ns, start);
+        Node *fn = parse_test();
+        MXY_HERE("src/parse/top.mxy:235:9");
 #line 235 "src/parse/top.mxy"
+        if (fn) {
+            MXY_HERE("src/parse/top.mxy:235:17");
+#line 235 "src/parse/top.mxy"
+            add_decl(out, fn, ns, start);
+        }
+#line 236 "src/parse/top.mxy"
         return;
     }
-    MXY_HERE("src/parse/top.mxy:237:5");
-#line 237 "src/parse/top.mxy"
-    if (impl_ahead()) {
-        MXY_HERE("src/parse/top.mxy:238:9");
+    MXY_HERE("src/parse/top.mxy:238:5");
 #line 238 "src/parse/top.mxy"
-        add_decl(out, parse_impl(), ns, start);
+    if (t->kind == K_STATIC_ASSERT) {
+        MXY_HERE("src/parse/top.mxy:239:9");
 #line 239 "src/parse/top.mxy"
+        add_decl(out, parse_stmt(), ns, start);
+#line 240 "src/parse/top.mxy"
         return;
     }
-    MXY_HERE("src/parse/top.mxy:241:5");
-#line 241 "src/parse/top.mxy"
-    if (interface_ahead()) {
-        MXY_HERE("src/parse/top.mxy:242:9");
+    MXY_HERE("src/parse/top.mxy:242:5");
 #line 242 "src/parse/top.mxy"
-        add_decl(out, parse_interface(), ns, start);
+    if (impl_ahead()) {
+        MXY_HERE("src/parse/top.mxy:243:9");
 #line 243 "src/parse/top.mxy"
+        add_decl(out, parse_impl(), ns, start);
+#line 244 "src/parse/top.mxy"
         return;
     }
-    MXY_HERE("src/parse/top.mxy:245:5");
-#line 245 "src/parse/top.mxy"
-    if (actor_ahead()) {
-        MXY_HERE("src/parse/top.mxy:246:9");
+    MXY_HERE("src/parse/top.mxy:246:5");
 #line 246 "src/parse/top.mxy"
-        NodeList two = {0};
+    if (interface_ahead()) {
         MXY_HERE("src/parse/top.mxy:247:9");
 #line 247 "src/parse/top.mxy"
+        add_decl(out, parse_interface(), ns, start);
+#line 248 "src/parse/top.mxy"
+        return;
+    }
+    MXY_HERE("src/parse/top.mxy:250:5");
+#line 250 "src/parse/top.mxy"
+    if (actor_ahead()) {
+        MXY_HERE("src/parse/top.mxy:251:9");
+#line 251 "src/parse/top.mxy"
+        NodeList two = {0};
+        MXY_HERE("src/parse/top.mxy:252:9");
+#line 252 "src/parse/top.mxy"
         parse_actor((&two));
-        MXY_HERE("src/parse/top.mxy:248:9");
+        MXY_HERE("src/parse/top.mxy:253:9");
         {
-            MXY_HERE("src/parse/top.mxy:248:14");
-#line 248 "src/parse/top.mxy"
+            MXY_HERE("src/parse/top.mxy:253:14");
+#line 253 "src/parse/top.mxy"
             int i = 0;
-#line 248 "src/parse/top.mxy"
+#line 253 "src/parse/top.mxy"
             for (; i < two.len; (i++)) {
-                MXY_HERE("src/parse/top.mxy:248:43");
-#line 248 "src/parse/top.mxy"
+                MXY_HERE("src/parse/top.mxy:253:43");
+#line 253 "src/parse/top.mxy"
                 add_decl(out, two.items[i], ns, start);
             }
         }
-        MXY_HERE("src/parse/top.mxy:249:9");
-#line 249 "src/parse/top.mxy"
-        free(two.items);
-#line 250 "src/parse/top.mxy"
-        return;
-    }
-    MXY_HERE("src/parse/top.mxy:252:5");
-#line 252 "src/parse/top.mxy"
-    int is_ref = 0;
-#line 252 "src/parse/top.mxy"
-    int is_shared = 0;
-    MXY_HERE("src/parse/top.mxy:253:5");
-#line 253 "src/parse/top.mxy"
-    if ((at_word("shared") && word_at(1, "ref")) && (peek_at(2)->kind == K_STRUCT)) {
         MXY_HERE("src/parse/top.mxy:254:9");
 #line 254 "src/parse/top.mxy"
-        next();
-        MXY_HERE("src/parse/top.mxy:255:19");
+        free(two.items);
 #line 255 "src/parse/top.mxy"
-        (is_shared = 1);
+        return;
     }
     MXY_HERE("src/parse/top.mxy:257:5");
 #line 257 "src/parse/top.mxy"
-    if (at_word("ref") && (peek_at(1)->kind == K_STRUCT)) {
-        MXY_HERE("src/parse/top.mxy:258:9");
+    int is_ref = 0;
+#line 257 "src/parse/top.mxy"
+    int is_shared = 0;
+    MXY_HERE("src/parse/top.mxy:258:5");
 #line 258 "src/parse/top.mxy"
-        next();
-        MXY_HERE("src/parse/top.mxy:259:16");
+    if ((at_word("shared") && word_at(1, "ref")) && (peek_at(2)->kind == K_STRUCT)) {
+        MXY_HERE("src/parse/top.mxy:259:9");
 #line 259 "src/parse/top.mxy"
+        next();
+        MXY_HERE("src/parse/top.mxy:260:19");
+#line 260 "src/parse/top.mxy"
+        (is_shared = 1);
+    }
+    MXY_HERE("src/parse/top.mxy:262:5");
+#line 262 "src/parse/top.mxy"
+    if (at_word("ref") && (peek_at(1)->kind == K_STRUCT)) {
+        MXY_HERE("src/parse/top.mxy:263:9");
+#line 263 "src/parse/top.mxy"
+        next();
+        MXY_HERE("src/parse/top.mxy:264:16");
+#line 264 "src/parse/top.mxy"
         (is_ref = 1);
     }
-    MXY_HERE("src/parse/top.mxy:261:5");
-#line 261 "src/parse/top.mxy"
-    if (moxy_enum_ahead()) {
-        MXY_HERE("src/parse/top.mxy:262:9");
-#line 262 "src/parse/top.mxy"
-        add_decl(out, parse_moxy_enum(), ns, start);
-#line 263 "src/parse/top.mxy"
-        return;
-    }
-    MXY_HERE("src/parse/top.mxy:265:5");
-#line 265 "src/parse/top.mxy"
-    int scope = (is_ref ? (-1) : generic_fn_begin());
     MXY_HERE("src/parse/top.mxy:266:5");
 #line 266 "src/parse/top.mxy"
-    Node *group = parse_decl_group(1);
-    MXY_HERE("src/parse/top.mxy:267:5");
+    if (moxy_enum_ahead()) {
+        MXY_HERE("src/parse/top.mxy:267:9");
 #line 267 "src/parse/top.mxy"
-    if (scope >= 0) {
-        MXY_HERE("src/parse/top.mxy:268:9");
+        add_decl(out, parse_moxy_enum(), ns, start);
 #line 268 "src/parse/top.mxy"
+        return;
+    }
+    MXY_HERE("src/parse/top.mxy:270:5");
+#line 270 "src/parse/top.mxy"
+    int scope = (is_ref ? (-1) : generic_fn_begin());
+    MXY_HERE("src/parse/top.mxy:271:5");
+#line 271 "src/parse/top.mxy"
+    Node *group = parse_decl_group(1);
+    MXY_HERE("src/parse/top.mxy:272:5");
+#line 272 "src/parse/top.mxy"
+    if (scope >= 0) {
+        MXY_HERE("src/parse/top.mxy:273:9");
+#line 273 "src/parse/top.mxy"
         tparams_pop(scope);
-        MXY_HERE("src/parse/top.mxy:269:9");
-#line 269 "src/parse/top.mxy"
+        MXY_HERE("src/parse/top.mxy:274:9");
+#line 274 "src/parse/top.mxy"
         generic_fn_take();
     }
-    MXY_HERE("src/parse/top.mxy:271:5");
+    MXY_HERE("src/parse/top.mxy:276:5");
     {
-        MXY_HERE("src/parse/top.mxy:271:10");
-#line 271 "src/parse/top.mxy"
+        MXY_HERE("src/parse/top.mxy:276:10");
+#line 276 "src/parse/top.mxy"
         int i = 0;
-#line 271 "src/parse/top.mxy"
+#line 276 "src/parse/top.mxy"
         for (; i < group->list.len; (i++)) {
-            MXY_HERE("src/parse/top.mxy:272:9");
-#line 272 "src/parse/top.mxy"
+            MXY_HERE("src/parse/top.mxy:277:9");
+#line 277 "src/parse/top.mxy"
             Node *d = group->list.items[i];
-            MXY_HERE("src/parse/top.mxy:273:9");
-#line 273 "src/parse/top.mxy"
+            MXY_HERE("src/parse/top.mxy:278:9");
+#line 278 "src/parse/top.mxy"
             if (is_ref && (d->kind == N_STRUCT)) {
-                MXY_HERE("src/parse/top.mxy:273:53");
-#line 273 "src/parse/top.mxy"
+                MXY_HERE("src/parse/top.mxy:278:53");
+#line 278 "src/parse/top.mxy"
                 (d->flags |= F_REF);
             }
-            MXY_HERE("src/parse/top.mxy:274:9");
-#line 274 "src/parse/top.mxy"
+            MXY_HERE("src/parse/top.mxy:279:9");
+#line 279 "src/parse/top.mxy"
             if (is_shared && (d->kind == N_STRUCT)) {
-                MXY_HERE("src/parse/top.mxy:274:56");
-#line 274 "src/parse/top.mxy"
+                MXY_HERE("src/parse/top.mxy:279:56");
+#line 279 "src/parse/top.mxy"
                 (d->flags |= F_SHARED);
             }
-            MXY_HERE("src/parse/top.mxy:275:9");
-#line 275 "src/parse/top.mxy"
+            MXY_HERE("src/parse/top.mxy:280:9");
+#line 280 "src/parse/top.mxy"
             add_decl(out, d, ns, start);
         }
     }
-    MXY_HERE("src/parse/top.mxy:277:5");
-#line 277 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:282:5");
+#line 282 "src/parse/top.mxy"
     free(group->list.items);
-    MXY_HERE("src/parse/top.mxy:278:5");
-#line 278 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:283:5");
+#line 283 "src/parse/top.mxy"
     free(group);
 }
 
-#line 281 "src/parse/top.mxy"
+#line 286 "src/parse/top.mxy"
 static void parse_top_list(NodeList *out, const char *ns, int until_brace) {
-    MXY_HERE("src/parse/top.mxy:282:5");
-#line 282 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:287:5");
+#line 287 "src/parse/top.mxy"
     while ((!at(T_EOF)) && (!(until_brace && at(P_RBRACE)))) {
-        MXY_HERE("src/parse/top.mxy:282:58");
-#line 282 "src/parse/top.mxy"
+        MXY_HERE("src/parse/top.mxy:287:58");
+#line 287 "src/parse/top.mxy"
         parse_top_one(out, ns);
     }
 }
 
-#line 285 "src/parse/top.mxy"
+#line 290 "src/parse/top.mxy"
 void parse_register_type(const char *name) {
-    MXY_HERE("src/parse/top.mxy:285:46");
-#line 285 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:290:46");
+#line 290 "src/parse/top.mxy"
     types_add(name);
 }
 
-#line 287 "src/parse/top.mxy"
-Node *parse_program(TokenVec toks) {
-    MXY_HERE("src/parse/top.mxy:288:5");
-#line 288 "src/parse/top.mxy"
-    memset((&P), 0, sizeof(P));
-    MXY_HERE("src/parse/top.mxy:289:12");
-#line 289 "src/parse/top.mxy"
-    (P.toks = toks.items);
-    MXY_HERE("src/parse/top.mxy:290:11");
-#line 290 "src/parse/top.mxy"
-    (P.len = toks.len);
-    MXY_HERE("src/parse/top.mxy:291:5");
-#line 291 "src/parse/top.mxy"
-    order_note(toks);
-    MXY_HERE("src/parse/top.mxy:292:15");
 #line 292 "src/parse/top.mxy"
-    (conds.len = 0);
-    MXY_HERE("src/parse/top.mxy:293:19");
+Node *parse_program(TokenVec toks) {
+    MXY_HERE("src/parse/top.mxy:293:5");
 #line 293 "src/parse/top.mxy"
-    (ast_tests.len = 0);
-    MXY_HERE("src/parse/top.mxy:294:5");
+    memset((&P), 0, sizeof(P));
+    MXY_HERE("src/parse/top.mxy:294:12");
 #line 294 "src/parse/top.mxy"
-    strmap_free((&ast_test_refs));
-    MXY_HERE("src/parse/top.mxy:295:5");
+    (P.toks = toks.items);
+    MXY_HERE("src/parse/top.mxy:295:11");
 #line 295 "src/parse/top.mxy"
-    types_reset();
+    (P.len = toks.len);
     MXY_HERE("src/parse/top.mxy:296:5");
 #line 296 "src/parse/top.mxy"
-    types_prescan();
-    MXY_HERE("src/parse/top.mxy:297:5");
+    order_note(toks);
+    MXY_HERE("src/parse/top.mxy:297:15");
 #line 297 "src/parse/top.mxy"
-    decor_prescan();
-    MXY_HERE("src/parse/top.mxy:298:5");
+    (conds.len = 0);
+    MXY_HERE("src/parse/top.mxy:298:19");
 #line 298 "src/parse/top.mxy"
-    aliases_prescan();
+    (ast_tests.len = 0);
     MXY_HERE("src/parse/top.mxy:299:5");
 #line 299 "src/parse/top.mxy"
-    chans_prescan();
+    strmap_free((&ast_test_refs));
     MXY_HERE("src/parse/top.mxy:300:5");
 #line 300 "src/parse/top.mxy"
-    generics_prescan();
+    types_reset();
     MXY_HERE("src/parse/top.mxy:301:5");
 #line 301 "src/parse/top.mxy"
-    ifaces_prescan();
+    types_prescan();
     MXY_HERE("src/parse/top.mxy:302:5");
 #line 302 "src/parse/top.mxy"
-    Node *prog = node_new(N_BLOCK, toks.items[0].loc);
+    decor_prescan();
     MXY_HERE("src/parse/top.mxy:303:5");
 #line 303 "src/parse/top.mxy"
-    parse_top_list((&prog->list), "", 0);
+    aliases_prescan();
     MXY_HERE("src/parse/top.mxy:304:5");
 #line 304 "src/parse/top.mxy"
-    if (conds.len) {
-        MXY_HERE("src/parse/top.mxy:304:20");
-#line 304 "src/parse/top.mxy"
-        fail(peek()->loc, "unterminated #if block");
-    }
+    chans_prescan();
     MXY_HERE("src/parse/top.mxy:305:5");
 #line 305 "src/parse/top.mxy"
+    generics_prescan();
+    MXY_HERE("src/parse/top.mxy:306:5");
+#line 306 "src/parse/top.mxy"
+    ifaces_prescan();
+    MXY_HERE("src/parse/top.mxy:307:5");
+#line 307 "src/parse/top.mxy"
+    Node *prog = node_new(N_BLOCK, toks.items[0].loc);
+    MXY_HERE("src/parse/top.mxy:308:5");
+#line 308 "src/parse/top.mxy"
+    parse_top_list((&prog->list), "", 0);
+    MXY_HERE("src/parse/top.mxy:309:5");
+#line 309 "src/parse/top.mxy"
+    if (conds.len) {
+        MXY_HERE("src/parse/top.mxy:309:20");
+#line 309 "src/parse/top.mxy"
+        fail(peek()->loc, "unterminated #if block");
+    }
+    MXY_HERE("src/parse/top.mxy:310:5");
+#line 310 "src/parse/top.mxy"
     return prog;
 }
 
-#line 308 "src/parse/top.mxy"
+#line 313 "src/parse/top.mxy"
 Node *parse_expression_tokens(TokenVec toks) {
-    MXY_HERE("src/parse/top.mxy:309:5");
-#line 309 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:314:5");
+#line 314 "src/parse/top.mxy"
     memset((&P), 0, sizeof(P));
-    MXY_HERE("src/parse/top.mxy:310:12");
-#line 310 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:315:12");
+#line 315 "src/parse/top.mxy"
     (P.toks = toks.items);
-    MXY_HERE("src/parse/top.mxy:311:11");
-#line 311 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:316:11");
+#line 316 "src/parse/top.mxy"
     (P.len = toks.len);
-    MXY_HERE("src/parse/top.mxy:312:5");
-#line 312 "src/parse/top.mxy"
+    MXY_HERE("src/parse/top.mxy:317:5");
+#line 317 "src/parse/top.mxy"
     return parse_expr();
 }
 
@@ -81573,737 +81590,741 @@ int parse_specifiers(Specs *out) {
 #line 245 "src/parse/types.mxy"
         (tr->quals |= quals_of(next()->kind));
     }
-    MXY_HERE("src/parse/types.mxy:246:8");
-#line 246 "src/parse/types.mxy"
-    (tr = list_suffix(tr));
-    MXY_HERE("src/parse/types.mxy:247:18");
+    MXY_HERE("src/parse/types.mxy:247:5");
 #line 247 "src/parse/types.mxy"
-    (out->storage |= weak);
-    MXY_HERE("src/parse/types.mxy:248:15");
+    if (!(((tr->kind == TR_TAG) && tr->def) && peek()->bol)) {
+        MXY_HERE("src/parse/types.mxy:247:61");
+#line 247 "src/parse/types.mxy"
+        (tr = list_suffix(tr));
+    }
+    MXY_HERE("src/parse/types.mxy:248:18");
 #line 248 "src/parse/types.mxy"
-    (out->base = tr);
-    MXY_HERE("src/parse/types.mxy:249:5");
+    (out->storage |= weak);
+    MXY_HERE("src/parse/types.mxy:249:15");
 #line 249 "src/parse/types.mxy"
+    (out->base = tr);
+    MXY_HERE("src/parse/types.mxy:250:5");
+#line 250 "src/parse/types.mxy"
     return 1;
 }
 
-#line 253 "src/parse/types.mxy"
-void parse_params(ParamList *out, TypeRefList *types, int *variadic) {
-    MXY_HERE("src/parse/types.mxy:254:15");
 #line 254 "src/parse/types.mxy"
-    ((*variadic) = 0);
-    MXY_HERE("src/parse/types.mxy:255:5");
+void parse_params(ParamList *out, TypeRefList *types, int *variadic) {
+    MXY_HERE("src/parse/types.mxy:255:15");
 #line 255 "src/parse/types.mxy"
-    if (at(K_VOID) && (peek_at(1)->kind == P_RPAREN)) {
-        MXY_HERE("src/parse/types.mxy:256:9");
+    ((*variadic) = 0);
+    MXY_HERE("src/parse/types.mxy:256:5");
 #line 256 "src/parse/types.mxy"
-        next();
+    if (at(K_VOID) && (peek_at(1)->kind == P_RPAREN)) {
         MXY_HERE("src/parse/types.mxy:257:9");
 #line 257 "src/parse/types.mxy"
-        expect(P_RPAREN, "')'");
+        next();
+        MXY_HERE("src/parse/types.mxy:258:9");
 #line 258 "src/parse/types.mxy"
+        expect(P_RPAREN, "')'");
+#line 259 "src/parse/types.mxy"
         return;
     }
-    MXY_HERE("src/parse/types.mxy:260:5");
-#line 260 "src/parse/types.mxy"
-    while (!at(P_RPAREN)) {
-        MXY_HERE("src/parse/types.mxy:261:9");
+    MXY_HERE("src/parse/types.mxy:261:5");
 #line 261 "src/parse/types.mxy"
-        if (accept(P_ELLIPSIS)) {
-            MXY_HERE("src/parse/types.mxy:262:23");
+    while (!at(P_RPAREN)) {
+        MXY_HERE("src/parse/types.mxy:262:9");
 #line 262 "src/parse/types.mxy"
-            ((*variadic) = 1);
+        if (accept(P_ELLIPSIS)) {
+            MXY_HERE("src/parse/types.mxy:263:23");
 #line 263 "src/parse/types.mxy"
+            ((*variadic) = 1);
+#line 264 "src/parse/types.mxy"
             break;
         }
-#line 265 "src/parse/types.mxy"
-        Specs sp;
-        MXY_HERE("src/parse/types.mxy:266:9");
 #line 266 "src/parse/types.mxy"
-        Loc ploc = peek()->loc;
+        Specs sp;
         MXY_HERE("src/parse/types.mxy:267:9");
 #line 267 "src/parse/types.mxy"
-        if (!parse_specifiers((&sp))) {
-            MXY_HERE("src/parse/types.mxy:267:37");
-#line 267 "src/parse/types.mxy"
-            fail(peek()->loc, "expected a parameter type");
-        }
+        Loc ploc = peek()->loc;
         MXY_HERE("src/parse/types.mxy:268:9");
 #line 268 "src/parse/types.mxy"
-        if (sp.storage & F_ATOMIC) {
-            MXY_HERE("src/parse/types.mxy:268:36");
+        if (!parse_specifiers((&sp))) {
+            MXY_HERE("src/parse/types.mxy:268:37");
 #line 268 "src/parse/types.mxy"
-            fail(ploc, "'atomic' is only allowed on struct fields");
+            fail(peek()->loc, "expected a parameter type");
         }
         MXY_HERE("src/parse/types.mxy:269:9");
 #line 269 "src/parse/types.mxy"
-        if (sp.storage & F_ASYNC) {
-            MXY_HERE("src/parse/types.mxy:269:35");
+        if (sp.storage & F_ATOMIC) {
+            MXY_HERE("src/parse/types.mxy:269:36");
 #line 269 "src/parse/types.mxy"
-            fail(ploc, "'async' marks a function, not a parameter");
+            fail(ploc, "'atomic' is only allowed on struct fields");
         }
         MXY_HERE("src/parse/types.mxy:270:9");
 #line 270 "src/parse/types.mxy"
-        char *name = NULL;
+        if (sp.storage & F_ASYNC) {
+            MXY_HERE("src/parse/types.mxy:270:35");
+#line 270 "src/parse/types.mxy"
+            fail(ploc, "'async' marks a function, not a parameter");
+        }
         MXY_HERE("src/parse/types.mxy:271:9");
 #line 271 "src/parse/types.mxy"
-        Loc nameloc = ploc;
+        char *name = NULL;
         MXY_HERE("src/parse/types.mxy:272:9");
 #line 272 "src/parse/types.mxy"
-        TypeRef *t = parse_declarator(sp.base, (&name), NULL, (&nameloc));
+        Loc nameloc = ploc;
         MXY_HERE("src/parse/types.mxy:273:9");
 #line 273 "src/parse/types.mxy"
-        if (out) {
-            MXY_HERE("src/parse/types.mxy:274:13");
+        TypeRef *t = parse_declarator(sp.base, (&name), NULL, (&nameloc));
+        MXY_HERE("src/parse/types.mxy:274:9");
 #line 274 "src/parse/types.mxy"
-            Param p = {name, t, nameloc, NULL};
+        if (out) {
             MXY_HERE("src/parse/types.mxy:275:13");
 #line 275 "src/parse/types.mxy"
+            Param p = {name, t, nameloc, NULL};
+            MXY_HERE("src/parse/types.mxy:276:13");
+#line 276 "src/parse/types.mxy"
             vec_push((*out), p);
-        }
-        MXY_HERE("src/parse/types.mxy:277:9");
-#line 277 "src/parse/types.mxy"
-        if (types) {
-            MXY_HERE("src/parse/types.mxy:277:20");
-#line 277 "src/parse/types.mxy"
-            vec_push((*types), t);
         }
         MXY_HERE("src/parse/types.mxy:278:9");
 #line 278 "src/parse/types.mxy"
-        if (!accept(P_COMMA)) {
+        if (types) {
+            MXY_HERE("src/parse/types.mxy:278:20");
 #line 278 "src/parse/types.mxy"
+            vec_push((*types), t);
+        }
+        MXY_HERE("src/parse/types.mxy:279:9");
+#line 279 "src/parse/types.mxy"
+        if (!accept(P_COMMA)) {
+#line 279 "src/parse/types.mxy"
             break;
         }
     }
-    MXY_HERE("src/parse/types.mxy:280:5");
-#line 280 "src/parse/types.mxy"
+    MXY_HERE("src/parse/types.mxy:281:5");
+#line 281 "src/parse/types.mxy"
     expect(P_RPAREN, "')'");
 }
 
-#line 283 "src/parse/types.mxy"
-static TypeRef *suffixes(TypeRef *base, ParamList *fparams) {
-    MXY_HERE("src/parse/types.mxy:284:5");
 #line 284 "src/parse/types.mxy"
-    if (at(P_LBRACKET)) {
-        MXY_HERE("src/parse/types.mxy:285:9");
+static TypeRef *suffixes(TypeRef *base, ParamList *fparams) {
+    MXY_HERE("src/parse/types.mxy:285:5");
 #line 285 "src/parse/types.mxy"
-        Loc loc = next()->loc;
+    if (at(P_LBRACKET)) {
         MXY_HERE("src/parse/types.mxy:286:9");
 #line 286 "src/parse/types.mxy"
-        Node *size = NULL;
+        Loc loc = next()->loc;
         MXY_HERE("src/parse/types.mxy:287:9");
 #line 287 "src/parse/types.mxy"
+        Node *size = NULL;
+        MXY_HERE("src/parse/types.mxy:288:9");
+#line 288 "src/parse/types.mxy"
         while ((accept(K_STATIC) || accept(K_CONST)) || accept(K_RESTRICT)) {
-        }
-        MXY_HERE("src/parse/types.mxy:289:9");
-#line 289 "src/parse/types.mxy"
-        if (!at(P_RBRACKET)) {
-            MXY_HERE("src/parse/types.mxy:289:35");
-#line 289 "src/parse/types.mxy"
-            (size = parse_assign());
         }
         MXY_HERE("src/parse/types.mxy:290:9");
 #line 290 "src/parse/types.mxy"
-        expect(P_RBRACKET, "']'");
+        if (!at(P_RBRACKET)) {
+            MXY_HERE("src/parse/types.mxy:290:35");
+#line 290 "src/parse/types.mxy"
+            (size = parse_assign());
+        }
         MXY_HERE("src/parse/types.mxy:291:9");
 #line 291 "src/parse/types.mxy"
-        TypeRef *elem = suffixes(base, NULL);
+        expect(P_RBRACKET, "']'");
         MXY_HERE("src/parse/types.mxy:292:9");
 #line 292 "src/parse/types.mxy"
-        TypeRef *arr = tref_new(TR_ARRAY, loc);
-        MXY_HERE("src/parse/types.mxy:293:20");
+        TypeRef *elem = suffixes(base, NULL);
+        MXY_HERE("src/parse/types.mxy:293:9");
 #line 293 "src/parse/types.mxy"
-        (arr->inner = elem);
-        MXY_HERE("src/parse/types.mxy:294:19");
+        TypeRef *arr = tref_new(TR_ARRAY, loc);
+        MXY_HERE("src/parse/types.mxy:294:20");
 #line 294 "src/parse/types.mxy"
-        (arr->size = size);
-        MXY_HERE("src/parse/types.mxy:295:9");
+        (arr->inner = elem);
+        MXY_HERE("src/parse/types.mxy:295:19");
 #line 295 "src/parse/types.mxy"
+        (arr->size = size);
+        MXY_HERE("src/parse/types.mxy:296:9");
+#line 296 "src/parse/types.mxy"
         return arr;
     }
-    MXY_HERE("src/parse/types.mxy:297:5");
-#line 297 "src/parse/types.mxy"
-    if (at(P_LPAREN)) {
-        MXY_HERE("src/parse/types.mxy:298:9");
+    MXY_HERE("src/parse/types.mxy:298:5");
 #line 298 "src/parse/types.mxy"
-        Loc loc = next()->loc;
+    if (at(P_LPAREN)) {
         MXY_HERE("src/parse/types.mxy:299:9");
 #line 299 "src/parse/types.mxy"
-        TypeRef *fn = tref_new(TR_FUNC, loc);
+        Loc loc = next()->loc;
         MXY_HERE("src/parse/types.mxy:300:9");
 #line 300 "src/parse/types.mxy"
-        ParamList params = {0};
+        TypeRef *fn = tref_new(TR_FUNC, loc);
         MXY_HERE("src/parse/types.mxy:301:9");
 #line 301 "src/parse/types.mxy"
-        parse_params((&params), (&fn->params), (&fn->variadic));
+        ParamList params = {0};
         MXY_HERE("src/parse/types.mxy:302:9");
 #line 302 "src/parse/types.mxy"
+        parse_params((&params), (&fn->params), (&fn->variadic));
+        MXY_HERE("src/parse/types.mxy:303:9");
+#line 303 "src/parse/types.mxy"
         if (fparams) {
-            MXY_HERE("src/parse/types.mxy:302:31");
-#line 302 "src/parse/types.mxy"
+            MXY_HERE("src/parse/types.mxy:303:31");
+#line 303 "src/parse/types.mxy"
             ((*fparams) = params);
         } else {
-            MXY_HERE("src/parse/types.mxy:303:14");
-#line 303 "src/parse/types.mxy"
+            MXY_HERE("src/parse/types.mxy:304:14");
+#line 304 "src/parse/types.mxy"
             free(params.items);
         }
-        MXY_HERE("src/parse/types.mxy:304:19");
-#line 304 "src/parse/types.mxy"
-        (fn->inner = suffixes(base, NULL));
-        MXY_HERE("src/parse/types.mxy:305:9");
+        MXY_HERE("src/parse/types.mxy:305:19");
 #line 305 "src/parse/types.mxy"
+        (fn->inner = suffixes(base, NULL));
+        MXY_HERE("src/parse/types.mxy:306:9");
+#line 306 "src/parse/types.mxy"
         return fn;
     }
-    MXY_HERE("src/parse/types.mxy:307:5");
-#line 307 "src/parse/types.mxy"
+    MXY_HERE("src/parse/types.mxy:308:5");
+#line 308 "src/parse/types.mxy"
     return base;
 }
 
-#line 310 "src/parse/types.mxy"
+#line 311 "src/parse/types.mxy"
 static int nested_declarator_ahead(void) {
-    MXY_HERE("src/parse/types.mxy:311:5");
-#line 311 "src/parse/types.mxy"
-    if (!at(P_LPAREN)) {
-        MXY_HERE("src/parse/types.mxy:311:24");
-#line 311 "src/parse/types.mxy"
-        return 0;
-    }
     MXY_HERE("src/parse/types.mxy:312:5");
 #line 312 "src/parse/types.mxy"
-    TokKind k = peek_at(1)->kind;
+    if (!at(P_LPAREN)) {
+        MXY_HERE("src/parse/types.mxy:312:24");
+#line 312 "src/parse/types.mxy"
+        return 0;
+    }
     MXY_HERE("src/parse/types.mxy:313:5");
 #line 313 "src/parse/types.mxy"
-    if ((k == P_STAR) || (k == P_LPAREN)) {
-        MXY_HERE("src/parse/types.mxy:313:39");
-#line 313 "src/parse/types.mxy"
-        return 1;
-    }
+    TokKind k = peek_at(1)->kind;
     MXY_HERE("src/parse/types.mxy:314:5");
 #line 314 "src/parse/types.mxy"
-    if (((k == T_IDENT) && (!is_type_start_at(1))) && (peek_at(2)->kind == P_RPAREN)) {
-        MXY_HERE("src/parse/types.mxy:314:79");
+    if ((k == P_STAR) || (k == P_LPAREN)) {
+        MXY_HERE("src/parse/types.mxy:314:39");
 #line 314 "src/parse/types.mxy"
         return 1;
     }
-    MXY_HERE("src/parse/types.mxy:316:5");
-#line 316 "src/parse/types.mxy"
-    if (((k == T_IDENT) && (!is_type_start_at(1))) && (peek_at(2)->kind == P_STAR)) {
-        MXY_HERE("src/parse/types.mxy:316:77");
-#line 316 "src/parse/types.mxy"
+    MXY_HERE("src/parse/types.mxy:315:5");
+#line 315 "src/parse/types.mxy"
+    if (((k == T_IDENT) && (!is_type_start_at(1))) && (peek_at(2)->kind == P_RPAREN)) {
+        MXY_HERE("src/parse/types.mxy:315:79");
+#line 315 "src/parse/types.mxy"
         return 1;
     }
     MXY_HERE("src/parse/types.mxy:317:5");
 #line 317 "src/parse/types.mxy"
+    if (((k == T_IDENT) && (!is_type_start_at(1))) && (peek_at(2)->kind == P_STAR)) {
+        MXY_HERE("src/parse/types.mxy:317:77");
+#line 317 "src/parse/types.mxy"
+        return 1;
+    }
+    MXY_HERE("src/parse/types.mxy:318:5");
+#line 318 "src/parse/types.mxy"
     return 0;
 }
 
-#line 320 "src/parse/types.mxy"
-TypeRef *parse_declarator(TypeRef *base, char **name, ParamList *fparams, Loc *nameloc) {
-    MXY_HERE("src/parse/types.mxy:321:5");
 #line 321 "src/parse/types.mxy"
-    while (at(P_STAR)) {
-        MXY_HERE("src/parse/types.mxy:322:9");
+TypeRef *parse_declarator(TypeRef *base, char **name, ParamList *fparams, Loc *nameloc) {
+    MXY_HERE("src/parse/types.mxy:322:5");
 #line 322 "src/parse/types.mxy"
-        Loc loc = next()->loc;
+    while (at(P_STAR)) {
         MXY_HERE("src/parse/types.mxy:323:9");
 #line 323 "src/parse/types.mxy"
-        TypeRef *p = tref_new(TR_PTR, loc);
-        MXY_HERE("src/parse/types.mxy:324:18");
+        Loc loc = next()->loc;
+        MXY_HERE("src/parse/types.mxy:324:9");
 #line 324 "src/parse/types.mxy"
+        TypeRef *p = tref_new(TR_PTR, loc);
+        MXY_HERE("src/parse/types.mxy:325:18");
+#line 325 "src/parse/types.mxy"
         (p->inner = base);
-        MXY_HERE("src/parse/types.mxy:325:9");
-#line 325 "src/parse/types.mxy"
+        MXY_HERE("src/parse/types.mxy:326:9");
+#line 326 "src/parse/types.mxy"
         while (quals_of(peek()->kind)) {
-            MXY_HERE("src/parse/types.mxy:325:49");
-#line 325 "src/parse/types.mxy"
+            MXY_HERE("src/parse/types.mxy:326:49");
+#line 326 "src/parse/types.mxy"
             (p->quals |= quals_of(next()->kind));
         }
-        MXY_HERE("src/parse/types.mxy:326:14");
-#line 326 "src/parse/types.mxy"
+        MXY_HERE("src/parse/types.mxy:327:14");
+#line 327 "src/parse/types.mxy"
         (base = p);
     }
-    MXY_HERE("src/parse/types.mxy:328:5");
-#line 328 "src/parse/types.mxy"
-    if (nested_declarator_ahead()) {
-        MXY_HERE("src/parse/types.mxy:329:9");
+    MXY_HERE("src/parse/types.mxy:329:5");
 #line 329 "src/parse/types.mxy"
+    if (nested_declarator_ahead()) {
+        MXY_HERE("src/parse/types.mxy:330:9");
+#line 330 "src/parse/types.mxy"
         next();
-        MXY_HERE("src/parse/types.mxy:331:9");
-#line 331 "src/parse/types.mxy"
-        if (at(T_IDENT) && (peek_at(1)->kind == P_STAR)) {
-            MXY_HERE("src/parse/types.mxy:331:56");
-#line 331 "src/parse/types.mxy"
-            next();
-        }
         MXY_HERE("src/parse/types.mxy:332:9");
 #line 332 "src/parse/types.mxy"
-        TypeRef *hole = tref_new(TR_NAME, peek()->loc);
-        MXY_HERE("src/parse/types.mxy:333:20");
+        if (at(T_IDENT) && (peek_at(1)->kind == P_STAR)) {
+            MXY_HERE("src/parse/types.mxy:332:56");
+#line 332 "src/parse/types.mxy"
+            next();
+        }
+        MXY_HERE("src/parse/types.mxy:333:9");
 #line 333 "src/parse/types.mxy"
-        (hole->name = xstrdup("__hole"));
-        MXY_HERE("src/parse/types.mxy:334:9");
+        TypeRef *hole = tref_new(TR_NAME, peek()->loc);
+        MXY_HERE("src/parse/types.mxy:334:20");
 #line 334 "src/parse/types.mxy"
-        ParamList inner_params = {0};
+        (hole->name = xstrdup("__hole"));
         MXY_HERE("src/parse/types.mxy:335:9");
 #line 335 "src/parse/types.mxy"
-        TypeRef *inner = parse_declarator(hole, name, (&inner_params), nameloc);
+        ParamList inner_params = {0};
         MXY_HERE("src/parse/types.mxy:336:9");
 #line 336 "src/parse/types.mxy"
-        expect(P_RPAREN, "')'");
+        TypeRef *inner = parse_declarator(hole, name, (&inner_params), nameloc);
         MXY_HERE("src/parse/types.mxy:337:9");
 #line 337 "src/parse/types.mxy"
-        TypeRef *outer = suffixes(base, ((inner_params.len || (!fparams)) ? NULL : fparams));
+        expect(P_RPAREN, "')'");
         MXY_HERE("src/parse/types.mxy:338:9");
 #line 338 "src/parse/types.mxy"
+        TypeRef *outer = suffixes(base, ((inner_params.len || (!fparams)) ? NULL : fparams));
+        MXY_HERE("src/parse/types.mxy:339:9");
+#line 339 "src/parse/types.mxy"
         if (fparams && inner_params.len) {
-            MXY_HERE("src/parse/types.mxy:338:51");
-#line 338 "src/parse/types.mxy"
+            MXY_HERE("src/parse/types.mxy:339:51");
+#line 339 "src/parse/types.mxy"
             ((*fparams) = inner_params);
         }
-        MXY_HERE("src/parse/types.mxy:339:15");
-#line 339 "src/parse/types.mxy"
-        ((*hole) = (*outer));
-        MXY_HERE("src/parse/types.mxy:340:9");
+        MXY_HERE("src/parse/types.mxy:340:15");
 #line 340 "src/parse/types.mxy"
+        ((*hole) = (*outer));
+        MXY_HERE("src/parse/types.mxy:341:9");
+#line 341 "src/parse/types.mxy"
         return inner;
-    }
-    MXY_HERE("src/parse/types.mxy:342:5");
-#line 342 "src/parse/types.mxy"
-    if (name && decor_conv_ahead()) {
-        MXY_HERE("src/parse/types.mxy:342:44");
-#line 342 "src/parse/types.mxy"
-        (P.conv = xstrdup(next()->text));
     }
     MXY_HERE("src/parse/types.mxy:343:5");
 #line 343 "src/parse/types.mxy"
-    if (name_at(0) && name) {
-        MXY_HERE("src/parse/types.mxy:344:9");
+    if (name && decor_conv_ahead()) {
+        MXY_HERE("src/parse/types.mxy:343:44");
+#line 343 "src/parse/types.mxy"
+        (P.conv = xstrdup(next()->text));
+    }
+    MXY_HERE("src/parse/types.mxy:344:5");
 #line 344 "src/parse/types.mxy"
-        Token *t = next();
-        MXY_HERE("src/parse/types.mxy:345:15");
+    if (name_at(0) && name) {
+        MXY_HERE("src/parse/types.mxy:345:9");
 #line 345 "src/parse/types.mxy"
+        Token *t = next();
+        MXY_HERE("src/parse/types.mxy:346:15");
+#line 346 "src/parse/types.mxy"
         ((*name) = xstrdup(t->text));
-        MXY_HERE("src/parse/types.mxy:346:9");
-#line 346 "src/parse/types.mxy"
-        if (nameloc) {
-            MXY_HERE("src/parse/types.mxy:346:31");
-#line 346 "src/parse/types.mxy"
-            ((*nameloc) = t->loc);
-        }
         MXY_HERE("src/parse/types.mxy:347:9");
 #line 347 "src/parse/types.mxy"
-        if (at(P_LT)) {
-            MXY_HERE("src/parse/types.mxy:347:23");
+        if (nameloc) {
+            MXY_HERE("src/parse/types.mxy:347:31");
 #line 347 "src/parse/types.mxy"
+            ((*nameloc) = t->loc);
+        }
+        MXY_HERE("src/parse/types.mxy:348:9");
+#line 348 "src/parse/types.mxy"
+        if (at(P_LT)) {
+            MXY_HERE("src/parse/types.mxy:348:23");
+#line 348 "src/parse/types.mxy"
             generic_fn_tparams();
         }
     }
-    MXY_HERE("src/parse/types.mxy:349:5");
-#line 349 "src/parse/types.mxy"
+    MXY_HERE("src/parse/types.mxy:350:5");
+#line 350 "src/parse/types.mxy"
     return suffixes(base, fparams);
 }
 
-#line 352 "src/parse/types.mxy"
-TypeRef *parse_type_name(void) {
 #line 353 "src/parse/types.mxy"
+TypeRef *parse_type_name(void) {
+#line 354 "src/parse/types.mxy"
     Specs sp;
-    MXY_HERE("src/parse/types.mxy:354:5");
-#line 354 "src/parse/types.mxy"
-    if (!parse_specifiers((&sp))) {
-        MXY_HERE("src/parse/types.mxy:354:33");
-#line 354 "src/parse/types.mxy"
-        fail(peek()->loc, "expected a type");
-    }
     MXY_HERE("src/parse/types.mxy:355:5");
 #line 355 "src/parse/types.mxy"
+    if (!parse_specifiers((&sp))) {
+        MXY_HERE("src/parse/types.mxy:355:33");
+#line 355 "src/parse/types.mxy"
+        fail(peek()->loc, "expected a type");
+    }
+    MXY_HERE("src/parse/types.mxy:356:5");
+#line 356 "src/parse/types.mxy"
     return parse_declarator(sp.base, NULL, NULL, NULL);
 }
 
-#line 358 "src/parse/types.mxy"
-Node *parse_struct_body(Node *s) {
-    MXY_HERE("src/parse/types.mxy:359:5");
 #line 359 "src/parse/types.mxy"
-    expect(P_LBRACE, "'{'");
-    MXY_HERE("src/parse/types.mxy:360:14");
+Node *parse_struct_body(Node *s) {
+    MXY_HERE("src/parse/types.mxy:360:5");
 #line 360 "src/parse/types.mxy"
-    (s->flags |= F_BODY);
-    MXY_HERE("src/parse/types.mxy:361:5");
+    expect(P_LBRACE, "'{'");
+    MXY_HERE("src/parse/types.mxy:361:14");
 #line 361 "src/parse/types.mxy"
-    while (!at(P_RBRACE)) {
-        MXY_HERE("src/parse/types.mxy:362:9");
+    (s->flags |= F_BODY);
+    MXY_HERE("src/parse/types.mxy:362:5");
 #line 362 "src/parse/types.mxy"
-        if (at(T_DIRECTIVE)) {
-            MXY_HERE("src/parse/types.mxy:363:13");
+    while (!at(P_RBRACE)) {
+        MXY_HERE("src/parse/types.mxy:363:9");
 #line 363 "src/parse/types.mxy"
-            Node *d = node_new(N_DIRECTIVE, peek()->loc);
-            MXY_HERE("src/parse/types.mxy:364:20");
+        if (at(T_DIRECTIVE)) {
+            MXY_HERE("src/parse/types.mxy:364:13");
 #line 364 "src/parse/types.mxy"
-            (d->pos = P.pos);
-            MXY_HERE("src/parse/types.mxy:365:21");
+            Node *d = node_new(N_DIRECTIVE, peek()->loc);
+            MXY_HERE("src/parse/types.mxy:365:20");
 #line 365 "src/parse/types.mxy"
-            (d->text = xstrdup(next()->text));
-            MXY_HERE("src/parse/types.mxy:366:13");
+            (d->pos = P.pos);
+            MXY_HERE("src/parse/types.mxy:366:21");
 #line 366 "src/parse/types.mxy"
-            vec_push(s->list, d);
+            (d->text = xstrdup(next()->text));
+            MXY_HERE("src/parse/types.mxy:367:13");
 #line 367 "src/parse/types.mxy"
-            continue;
-        }
-        MXY_HERE("src/parse/types.mxy:369:9");
-#line 369 "src/parse/types.mxy"
-        if (accept(P_SEMI)) {
-#line 369 "src/parse/types.mxy"
+            vec_push(s->list, d);
+#line 368 "src/parse/types.mxy"
             continue;
         }
         MXY_HERE("src/parse/types.mxy:370:9");
 #line 370 "src/parse/types.mxy"
+        if (accept(P_SEMI)) {
+#line 370 "src/parse/types.mxy"
+            continue;
+        }
+        MXY_HERE("src/parse/types.mxy:371:9");
+#line 371 "src/parse/types.mxy"
         parse_field_decl(s);
     }
-    MXY_HERE("src/parse/types.mxy:372:5");
-#line 372 "src/parse/types.mxy"
-    expect(P_RBRACE, "'}'");
     MXY_HERE("src/parse/types.mxy:373:5");
 #line 373 "src/parse/types.mxy"
+    expect(P_RBRACE, "'}'");
+    MXY_HERE("src/parse/types.mxy:374:5");
+#line 374 "src/parse/types.mxy"
     return s;
 }
 
-#line 377 "src/parse/types.mxy"
-void parse_field_decl(Node *s) {
 #line 378 "src/parse/types.mxy"
-    Specs sp;
-    MXY_HERE("src/parse/types.mxy:379:5");
+void parse_field_decl(Node *s) {
 #line 379 "src/parse/types.mxy"
-    Loc loc = peek()->loc;
+    Specs sp;
     MXY_HERE("src/parse/types.mxy:380:5");
 #line 380 "src/parse/types.mxy"
-    if (!parse_specifiers((&sp))) {
-        MXY_HERE("src/parse/types.mxy:380:33");
-#line 380 "src/parse/types.mxy"
-        fail(loc, "expected a field declaration");
-    }
+    Loc loc = peek()->loc;
     MXY_HERE("src/parse/types.mxy:381:5");
 #line 381 "src/parse/types.mxy"
-    if (sp.storage & F_ASYNC) {
-        MXY_HERE("src/parse/types.mxy:381:31");
+    if (!parse_specifiers((&sp))) {
+        MXY_HERE("src/parse/types.mxy:381:33");
 #line 381 "src/parse/types.mxy"
-        fail(loc, "'async' marks a function, not a field");
+        fail(loc, "expected a field declaration");
     }
     MXY_HERE("src/parse/types.mxy:382:5");
 #line 382 "src/parse/types.mxy"
+    if (sp.storage & F_ASYNC) {
+        MXY_HERE("src/parse/types.mxy:382:31");
+#line 382 "src/parse/types.mxy"
+        fail(loc, "'async' marks a function, not a field");
+    }
+    MXY_HERE("src/parse/types.mxy:383:5");
+#line 383 "src/parse/types.mxy"
     if (at(P_SEMI)) {
-        MXY_HERE("src/parse/types.mxy:384:9");
-#line 384 "src/parse/types.mxy"
-        Node *f = node_new(N_FIELD, loc);
-        MXY_HERE("src/parse/types.mxy:385:17");
+        MXY_HERE("src/parse/types.mxy:385:9");
 #line 385 "src/parse/types.mxy"
-        (f->tref = sp.base);
-        MXY_HERE("src/parse/types.mxy:386:9");
+        Node *f = node_new(N_FIELD, loc);
+        MXY_HERE("src/parse/types.mxy:386:17");
 #line 386 "src/parse/types.mxy"
-        vec_push(s->list, f);
+        (f->tref = sp.base);
         MXY_HERE("src/parse/types.mxy:387:9");
 #line 387 "src/parse/types.mxy"
-        next();
+        vec_push(s->list, f);
+        MXY_HERE("src/parse/types.mxy:388:9");
 #line 388 "src/parse/types.mxy"
+        next();
+#line 389 "src/parse/types.mxy"
         return;
     }
-    MXY_HERE("src/parse/types.mxy:390:5");
+    MXY_HERE("src/parse/types.mxy:391:5");
     {
-#line 390 "src/parse/types.mxy"
-        for (; ; ) {
-            MXY_HERE("src/parse/types.mxy:391:9");
 #line 391 "src/parse/types.mxy"
-            Node *f = node_new(N_FIELD, loc);
+        for (; ; ) {
             MXY_HERE("src/parse/types.mxy:392:9");
 #line 392 "src/parse/types.mxy"
-            char *name = NULL;
-            MXY_HERE("src/parse/types.mxy:393:17");
+            Node *f = node_new(N_FIELD, loc);
+            MXY_HERE("src/parse/types.mxy:393:9");
 #line 393 "src/parse/types.mxy"
-            (f->tref = parse_declarator(sp.base, (&name), NULL, (&f->loc)));
+            char *name = NULL;
             MXY_HERE("src/parse/types.mxy:394:17");
 #line 394 "src/parse/types.mxy"
-            (f->name = name);
-            MXY_HERE("src/parse/types.mxy:395:18");
+            (f->tref = parse_declarator(sp.base, (&name), NULL, (&f->loc)));
+            MXY_HERE("src/parse/types.mxy:395:17");
 #line 395 "src/parse/types.mxy"
+            (f->name = name);
+            MXY_HERE("src/parse/types.mxy:396:18");
+#line 396 "src/parse/types.mxy"
             (f->flags |= (sp.storage & F_FIELDQUAL));
-            MXY_HERE("src/parse/types.mxy:396:9");
-#line 396 "src/parse/types.mxy"
-            if (accept(P_COLON)) {
-                MXY_HERE("src/parse/types.mxy:396:35");
-#line 396 "src/parse/types.mxy"
-                (f->a = parse_ternary());
-            }
             MXY_HERE("src/parse/types.mxy:397:9");
 #line 397 "src/parse/types.mxy"
-            vec_push(s->list, f);
+            if (accept(P_COLON)) {
+                MXY_HERE("src/parse/types.mxy:397:35");
+#line 397 "src/parse/types.mxy"
+                (f->a = parse_ternary());
+            }
             MXY_HERE("src/parse/types.mxy:398:9");
 #line 398 "src/parse/types.mxy"
+            vec_push(s->list, f);
+            MXY_HERE("src/parse/types.mxy:399:9");
+#line 399 "src/parse/types.mxy"
             if (!accept(P_COMMA)) {
-#line 398 "src/parse/types.mxy"
+#line 399 "src/parse/types.mxy"
                 break;
             }
         }
     }
-    MXY_HERE("src/parse/types.mxy:400:5");
-#line 400 "src/parse/types.mxy"
+    MXY_HERE("src/parse/types.mxy:401:5");
+#line 401 "src/parse/types.mxy"
     expect(P_SEMI, "';'");
 }
 
-#line 403 "src/parse/types.mxy"
-Node *parse_cenum_body(Node *e) {
-    MXY_HERE("src/parse/types.mxy:404:5");
 #line 404 "src/parse/types.mxy"
-    expect(P_LBRACE, "'{'");
-    MXY_HERE("src/parse/types.mxy:405:14");
+Node *parse_cenum_body(Node *e) {
+    MXY_HERE("src/parse/types.mxy:405:5");
 #line 405 "src/parse/types.mxy"
-    (e->flags |= F_BODY);
-    MXY_HERE("src/parse/types.mxy:406:5");
+    expect(P_LBRACE, "'{'");
+    MXY_HERE("src/parse/types.mxy:406:14");
 #line 406 "src/parse/types.mxy"
-    while (!at(P_RBRACE)) {
-        MXY_HERE("src/parse/types.mxy:407:9");
+    (e->flags |= F_BODY);
+    MXY_HERE("src/parse/types.mxy:407:5");
 #line 407 "src/parse/types.mxy"
-        Token *n = expect(T_IDENT, "an enumerator name");
+    while (!at(P_RBRACE)) {
         MXY_HERE("src/parse/types.mxy:408:9");
 #line 408 "src/parse/types.mxy"
-        Node *en = node_new(N_ENUMERATOR, n->loc);
-        MXY_HERE("src/parse/types.mxy:409:18");
+        Token *n = expect(T_IDENT, "an enumerator name");
+        MXY_HERE("src/parse/types.mxy:409:9");
 #line 409 "src/parse/types.mxy"
+        Node *en = node_new(N_ENUMERATOR, n->loc);
+        MXY_HERE("src/parse/types.mxy:410:18");
+#line 410 "src/parse/types.mxy"
         (en->name = xstrdup(n->text));
-        MXY_HERE("src/parse/types.mxy:410:9");
-#line 410 "src/parse/types.mxy"
-        if (accept(P_ASSIGN)) {
-            MXY_HERE("src/parse/types.mxy:410:37");
-#line 410 "src/parse/types.mxy"
-            (en->a = parse_ternary());
-        }
         MXY_HERE("src/parse/types.mxy:411:9");
 #line 411 "src/parse/types.mxy"
-        vec_push(e->list, en);
+        if (accept(P_ASSIGN)) {
+            MXY_HERE("src/parse/types.mxy:411:37");
+#line 411 "src/parse/types.mxy"
+            (en->a = parse_ternary());
+        }
         MXY_HERE("src/parse/types.mxy:412:9");
 #line 412 "src/parse/types.mxy"
+        vec_push(e->list, en);
+        MXY_HERE("src/parse/types.mxy:413:9");
+#line 413 "src/parse/types.mxy"
         if (!accept(P_COMMA)) {
-#line 412 "src/parse/types.mxy"
+#line 413 "src/parse/types.mxy"
             break;
         }
     }
-    MXY_HERE("src/parse/types.mxy:414:5");
-#line 414 "src/parse/types.mxy"
-    expect(P_RBRACE, "'}'");
     MXY_HERE("src/parse/types.mxy:415:5");
 #line 415 "src/parse/types.mxy"
+    expect(P_RBRACE, "'}'");
+    MXY_HERE("src/parse/types.mxy:416:5");
+#line 416 "src/parse/types.mxy"
     return e;
 }
 
-#line 419 "src/parse/types.mxy"
+#line 420 "src/parse/types.mxy"
 int moxy_enum_ahead(void) {
-    MXY_HERE("src/parse/types.mxy:420:5");
-#line 420 "src/parse/types.mxy"
-    if ((at(K_ENUM) && (peek_at(1)->kind == T_IDENT)) && tparams_def_ahead(2)) {
-        MXY_HERE("src/parse/types.mxy:420:76");
-#line 420 "src/parse/types.mxy"
-        return 1;
-    }
     MXY_HERE("src/parse/types.mxy:421:5");
 #line 421 "src/parse/types.mxy"
-    if (((!at(K_ENUM)) || (peek_at(1)->kind != T_IDENT)) || (peek_at(2)->kind != P_LBRACE)) {
-        MXY_HERE("src/parse/types.mxy:421:85");
+    if ((at(K_ENUM) && (peek_at(1)->kind == T_IDENT)) && tparams_def_ahead(2)) {
+        MXY_HERE("src/parse/types.mxy:421:76");
 #line 421 "src/parse/types.mxy"
-        return 0;
+        return 1;
     }
     MXY_HERE("src/parse/types.mxy:422:5");
 #line 422 "src/parse/types.mxy"
-    int open = MXY_ADD(P.pos, 2, "src/parse/types.mxy:422:22");
-    MXY_HERE("src/parse/types.mxy:423:5");
-#line 423 "src/parse/types.mxy"
-    int close = match_paren(open);
-    MXY_HERE("src/parse/types.mxy:424:5");
-#line 424 "src/parse/types.mxy"
-    if (close < 0) {
-        MXY_HERE("src/parse/types.mxy:424:20");
-#line 424 "src/parse/types.mxy"
+    if (((!at(K_ENUM)) || (peek_at(1)->kind != T_IDENT)) || (peek_at(2)->kind != P_LBRACE)) {
+        MXY_HERE("src/parse/types.mxy:422:85");
+#line 422 "src/parse/types.mxy"
         return 0;
     }
+    MXY_HERE("src/parse/types.mxy:423:5");
+#line 423 "src/parse/types.mxy"
+    int open = MXY_ADD(P.pos, 2, "src/parse/types.mxy:423:22");
+    MXY_HERE("src/parse/types.mxy:424:5");
+#line 424 "src/parse/types.mxy"
+    int close = match_paren(open);
     MXY_HERE("src/parse/types.mxy:425:5");
 #line 425 "src/parse/types.mxy"
-    int depth = 0;
+    if (close < 0) {
+        MXY_HERE("src/parse/types.mxy:425:20");
+#line 425 "src/parse/types.mxy"
+        return 0;
+    }
     MXY_HERE("src/parse/types.mxy:426:5");
+#line 426 "src/parse/types.mxy"
+    int depth = 0;
+    MXY_HERE("src/parse/types.mxy:427:5");
     {
-        MXY_HERE("src/parse/types.mxy:426:10");
-#line 426 "src/parse/types.mxy"
-        int i = MXY_ADD(open, 1, "src/parse/types.mxy:426:23");
-#line 426 "src/parse/types.mxy"
-        for (; i < close; (i++)) {
-            MXY_HERE("src/parse/types.mxy:427:9");
+        MXY_HERE("src/parse/types.mxy:427:10");
 #line 427 "src/parse/types.mxy"
-            TokKind k = P.toks[i].kind;
+        int i = MXY_ADD(open, 1, "src/parse/types.mxy:427:23");
+#line 427 "src/parse/types.mxy"
+        for (; i < close; (i++)) {
             MXY_HERE("src/parse/types.mxy:428:9");
 #line 428 "src/parse/types.mxy"
+            TokKind k = P.toks[i].kind;
+            MXY_HERE("src/parse/types.mxy:429:9");
+#line 429 "src/parse/types.mxy"
             if (k == P_LPAREN) {
-                MXY_HERE("src/parse/types.mxy:429:13");
-#line 429 "src/parse/types.mxy"
+                MXY_HERE("src/parse/types.mxy:430:13");
+#line 430 "src/parse/types.mxy"
                 if (depth == 0) {
-                    MXY_HERE("src/parse/types.mxy:429:29");
-#line 429 "src/parse/types.mxy"
+                    MXY_HERE("src/parse/types.mxy:430:29");
+#line 430 "src/parse/types.mxy"
                     return 1;
                 }
-                MXY_HERE("src/parse/types.mxy:430:18");
-#line 430 "src/parse/types.mxy"
-                MXY_POST(ADD, ++, depth, "src/parse/types.mxy:430:18");
-            }
-            MXY_HERE("src/parse/types.mxy:432:9");
-#line 432 "src/parse/types.mxy"
-            if (k == P_RPAREN) {
-                MXY_HERE("src/parse/types.mxy:432:33");
-#line 432 "src/parse/types.mxy"
-                MXY_POST(SUB, --, depth, "src/parse/types.mxy:432:33");
+                MXY_HERE("src/parse/types.mxy:431:18");
+#line 431 "src/parse/types.mxy"
+                MXY_POST(ADD, ++, depth, "src/parse/types.mxy:431:18");
             }
             MXY_HERE("src/parse/types.mxy:433:9");
 #line 433 "src/parse/types.mxy"
-            if ((k == P_ASSIGN) && (depth == 0)) {
-                MXY_HERE("src/parse/types.mxy:433:42");
+            if (k == P_RPAREN) {
+                MXY_HERE("src/parse/types.mxy:433:33");
 #line 433 "src/parse/types.mxy"
+                MXY_POST(SUB, --, depth, "src/parse/types.mxy:433:33");
+            }
+            MXY_HERE("src/parse/types.mxy:434:9");
+#line 434 "src/parse/types.mxy"
+            if ((k == P_ASSIGN) && (depth == 0)) {
+                MXY_HERE("src/parse/types.mxy:434:42");
+#line 434 "src/parse/types.mxy"
                 return 0;
             }
         }
     }
-    MXY_HERE("src/parse/types.mxy:435:5");
-#line 435 "src/parse/types.mxy"
-    TokKind after = P.toks[MXY_ADD(close, 1, "src/parse/types.mxy:435:34")].kind;
     MXY_HERE("src/parse/types.mxy:436:5");
 #line 436 "src/parse/types.mxy"
+    TokKind after = P.toks[MXY_ADD(close, 1, "src/parse/types.mxy:436:34")].kind;
+    MXY_HERE("src/parse/types.mxy:437:5");
+#line 437 "src/parse/types.mxy"
     if (after == T_IDENT) {
-        MXY_HERE("src/parse/types.mxy:439:9");
-#line 439 "src/parse/types.mxy"
-        TokKind next = P.toks[MXY_ADD(close, 2, "src/parse/types.mxy:439:37")].kind;
         MXY_HERE("src/parse/types.mxy:440:9");
 #line 440 "src/parse/types.mxy"
+        TokKind next = P.toks[MXY_ADD(close, 2, "src/parse/types.mxy:440:37")].kind;
+        MXY_HERE("src/parse/types.mxy:441:9");
+#line 441 "src/parse/types.mxy"
         return (((((next != P_SEMI) && (next != P_COMMA)) && (next != P_ASSIGN)) && (next != P_LBRACKET)) && (next != P_LPAREN));
     }
-    MXY_HERE("src/parse/types.mxy:442:5");
-#line 442 "src/parse/types.mxy"
+    MXY_HERE("src/parse/types.mxy:443:5");
+#line 443 "src/parse/types.mxy"
     return ((after != P_SEMI) && (after != P_STAR));
 }
 
-#line 445 "src/parse/types.mxy"
-Node *parse_moxy_enum(void) {
-    MXY_HERE("src/parse/types.mxy:446:5");
 #line 446 "src/parse/types.mxy"
-    Token *kw = next();
+Node *parse_moxy_enum(void) {
     MXY_HERE("src/parse/types.mxy:447:5");
 #line 447 "src/parse/types.mxy"
-    Token *name = expect(T_IDENT, "an enum name");
+    Token *kw = next();
     MXY_HERE("src/parse/types.mxy:448:5");
 #line 448 "src/parse/types.mxy"
-    Node *e = node_new(N_ENUM, kw->loc);
-    MXY_HERE("src/parse/types.mxy:449:13");
+    Token *name = expect(T_IDENT, "an enum name");
+    MXY_HERE("src/parse/types.mxy:449:5");
 #line 449 "src/parse/types.mxy"
-    (e->name = xstrdup(name->text));
-    MXY_HERE("src/parse/types.mxy:450:5");
+    Node *e = node_new(N_ENUM, kw->loc);
+    MXY_HERE("src/parse/types.mxy:450:13");
 #line 450 "src/parse/types.mxy"
-    int scope = (-1);
+    (e->name = xstrdup(name->text));
     MXY_HERE("src/parse/types.mxy:451:5");
 #line 451 "src/parse/types.mxy"
-    if (at(P_LT)) {
-        MXY_HERE("src/parse/types.mxy:452:9");
+    int scope = (-1);
+    MXY_HERE("src/parse/types.mxy:452:5");
 #line 452 "src/parse/types.mxy"
-        parse_tparams((&e->tparams));
-        MXY_HERE("src/parse/types.mxy:453:15");
+    if (at(P_LT)) {
+        MXY_HERE("src/parse/types.mxy:453:9");
 #line 453 "src/parse/types.mxy"
+        parse_tparams((&e->tparams));
+        MXY_HERE("src/parse/types.mxy:454:15");
+#line 454 "src/parse/types.mxy"
         (scope = tparams_push((&e->tparams)));
     }
-    MXY_HERE("src/parse/types.mxy:455:5");
-#line 455 "src/parse/types.mxy"
-    expect(P_LBRACE, "'{'");
     MXY_HERE("src/parse/types.mxy:456:5");
 #line 456 "src/parse/types.mxy"
-    while (!at(P_RBRACE)) {
-        MXY_HERE("src/parse/types.mxy:457:9");
+    expect(P_LBRACE, "'{'");
+    MXY_HERE("src/parse/types.mxy:457:5");
 #line 457 "src/parse/types.mxy"
-        Token *vn = expect(T_IDENT, "a variant name");
+    while (!at(P_RBRACE)) {
         MXY_HERE("src/parse/types.mxy:458:9");
 #line 458 "src/parse/types.mxy"
-        Node *v = node_new(N_VARIANT, vn->loc);
-        MXY_HERE("src/parse/types.mxy:459:17");
+        Token *vn = expect(T_IDENT, "a variant name");
+        MXY_HERE("src/parse/types.mxy:459:9");
 #line 459 "src/parse/types.mxy"
-        (v->name = xstrdup(vn->text));
-        MXY_HERE("src/parse/types.mxy:460:9");
+        Node *v = node_new(N_VARIANT, vn->loc);
+        MXY_HERE("src/parse/types.mxy:460:17");
 #line 460 "src/parse/types.mxy"
-        if (accept(P_LPAREN)) {
-            MXY_HERE("src/parse/types.mxy:461:13");
+        (v->name = xstrdup(vn->text));
+        MXY_HERE("src/parse/types.mxy:461:9");
 #line 461 "src/parse/types.mxy"
-            int idx = 0;
+        if (accept(P_LPAREN)) {
             MXY_HERE("src/parse/types.mxy:462:13");
 #line 462 "src/parse/types.mxy"
-            while (!at(P_RPAREN)) {
-                MXY_HERE("src/parse/types.mxy:463:17");
+            int idx = 0;
+            MXY_HERE("src/parse/types.mxy:463:13");
 #line 463 "src/parse/types.mxy"
-                Loc loc = peek()->loc;
+            while (!at(P_RPAREN)) {
                 MXY_HERE("src/parse/types.mxy:464:17");
 #line 464 "src/parse/types.mxy"
-                TypeRef *t = parse_type_name();
+                Loc loc = peek()->loc;
                 MXY_HERE("src/parse/types.mxy:465:17");
 #line 465 "src/parse/types.mxy"
-                char *fname = NULL;
+                TypeRef *t = parse_type_name();
                 MXY_HERE("src/parse/types.mxy:466:17");
 #line 466 "src/parse/types.mxy"
-                Loc floc = loc;
+                char *fname = NULL;
                 MXY_HERE("src/parse/types.mxy:467:17");
 #line 467 "src/parse/types.mxy"
-                if (at(T_IDENT)) {
-                    MXY_HERE("src/parse/types.mxy:468:26");
+                Loc floc = loc;
+                MXY_HERE("src/parse/types.mxy:468:17");
 #line 468 "src/parse/types.mxy"
-                    (floc = peek()->loc);
-                    MXY_HERE("src/parse/types.mxy:469:27");
+                if (at(T_IDENT)) {
+                    MXY_HERE("src/parse/types.mxy:469:26");
 #line 469 "src/parse/types.mxy"
+                    (floc = peek()->loc);
+                    MXY_HERE("src/parse/types.mxy:470:27");
+#line 470 "src/parse/types.mxy"
                     (fname = xstrdup(next()->text));
                 } else {
-                    MXY_HERE("src/parse/types.mxy:471:27");
-#line 471 "src/parse/types.mxy"
+                    MXY_HERE("src/parse/types.mxy:472:27");
+#line 472 "src/parse/types.mxy"
                     (fname = xfmt("_%d", idx));
                 }
-                MXY_HERE("src/parse/types.mxy:473:17");
-#line 473 "src/parse/types.mxy"
-                Param p = {fname, t, floc, NULL};
                 MXY_HERE("src/parse/types.mxy:474:17");
 #line 474 "src/parse/types.mxy"
-                vec_push(v->params, p);
-                MXY_HERE("src/parse/types.mxy:475:20");
+                Param p = {fname, t, floc, NULL};
+                MXY_HERE("src/parse/types.mxy:475:17");
 #line 475 "src/parse/types.mxy"
-                MXY_POST(ADD, ++, idx, "src/parse/types.mxy:475:20");
-                MXY_HERE("src/parse/types.mxy:476:17");
+                vec_push(v->params, p);
+                MXY_HERE("src/parse/types.mxy:476:20");
 #line 476 "src/parse/types.mxy"
+                MXY_POST(ADD, ++, idx, "src/parse/types.mxy:476:20");
+                MXY_HERE("src/parse/types.mxy:477:17");
+#line 477 "src/parse/types.mxy"
                 if (!accept(P_COMMA)) {
-#line 476 "src/parse/types.mxy"
+#line 477 "src/parse/types.mxy"
                     break;
                 }
             }
-            MXY_HERE("src/parse/types.mxy:478:13");
-#line 478 "src/parse/types.mxy"
+            MXY_HERE("src/parse/types.mxy:479:13");
+#line 479 "src/parse/types.mxy"
             expect(P_RPAREN, "')'");
         }
-        MXY_HERE("src/parse/types.mxy:480:9");
-#line 480 "src/parse/types.mxy"
-        vec_push(e->list, v);
         MXY_HERE("src/parse/types.mxy:481:9");
 #line 481 "src/parse/types.mxy"
+        vec_push(e->list, v);
+        MXY_HERE("src/parse/types.mxy:482:9");
+#line 482 "src/parse/types.mxy"
         if (!accept(P_COMMA)) {
-#line 481 "src/parse/types.mxy"
+#line 482 "src/parse/types.mxy"
             break;
         }
     }
-    MXY_HERE("src/parse/types.mxy:483:5");
-#line 483 "src/parse/types.mxy"
-    expect(P_RBRACE, "'}'");
     MXY_HERE("src/parse/types.mxy:484:5");
 #line 484 "src/parse/types.mxy"
-    if (scope >= 0) {
-        MXY_HERE("src/parse/types.mxy:484:21");
-#line 484 "src/parse/types.mxy"
-        tparams_pop(scope);
-    }
+    expect(P_RBRACE, "'}'");
     MXY_HERE("src/parse/types.mxy:485:5");
 #line 485 "src/parse/types.mxy"
-    accept(P_SEMI);
+    if (scope >= 0) {
+        MXY_HERE("src/parse/types.mxy:485:21");
+#line 485 "src/parse/types.mxy"
+        tparams_pop(scope);
+    }
     MXY_HERE("src/parse/types.mxy:486:5");
 #line 486 "src/parse/types.mxy"
+    accept(P_SEMI);
+    MXY_HERE("src/parse/types.mxy:487:5");
+#line 487 "src/parse/types.mxy"
     return e;
 }
 
