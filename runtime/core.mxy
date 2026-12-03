@@ -340,11 +340,35 @@ inline u64 mxy_hash_u64(u64 x) {
     return x ^ (x >> 31);
 }
 
+/* eight bytes a step, the last eight read from the end; a key of 4 to 8
+   bytes is two overlapping 4-byte reads, a shorter one its first, middle and
+   last byte. With the length in the seed each read is a one-to-one encoding,
+   and a finalizer spreads every bit into the low ones a map's index takes.
+   FNV-1a's multiply per byte made hashing most of a string-keyed lookup once
+   keys passed a dozen bytes */
 inline u64 mxy_hash_bytes(const void *p, usize n) {
     const unsigned char *s = (const unsigned char *)p;
-    u64 h = 1469598103934665603ull;
-    for (usize i = 0; i < n; i++) h = (h ^ s[i]) * 1099511628211ull;
-    return h;
+    u64 h = 0x9e3779b97f4a7c15ull ^ ((u64)n * 0xff51afd7ed558ccdull);
+    u64 w;
+    if (n > 8) {
+        for (; n > 8; s += 8, n -= 8) {
+            memcpy(&w, s, 8);
+            h = (h ^ w) * 0xbf58476d1ce4e5b9ull;
+            h ^= h >> 31;
+        }
+        memcpy(&w, s + n - 8, 8);
+    } else if (n >= 4) {
+        u32 a, b;
+        memcpy(&a, s, 4);
+        memcpy(&b, s + n - 4, 4);
+        w = a | ((u64)b << 32);
+    } else {
+        w = n ? (u64)s[0] | ((u64)s[n >> 1] << 8) | ((u64)s[n - 1] << 16) : 0;
+    }
+    h = (h ^ w) * 0x94d049bb133111ebull;
+    h ^= h >> 29;
+    h *= 0xbf58476d1ce4e5b9ull;
+    return h ^ (h >> 32);
 }
 
 /* growable byte buffer used for formatting. A negative cap means data is the

@@ -323,9 +323,29 @@ MXY_INLINE uint64_t mxy_hash_u64(uint64_t x) {
 
 MXY_INLINE uint64_t mxy_hash_bytes(const void *p, size_t n) {
     const unsigned char *s = ((const unsigned char *)p);
-    uint64_t h = 1469598103934665603ull;
-    for (size_t i = 0; i < n; (i++)) (h = ((h ^ s[i]) * 1099511628211ull));
-    return h;
+    uint64_t h = (0x9e3779b97f4a7c15ull ^ (((uint64_t)n) * 0xff51afd7ed558ccdull));
+    uint64_t w;
+    if (n > 8) {
+        for (; n > 8; ((s += 8), (n -= 8))) {
+            memcpy((&w), s, 8);
+            (h = ((h ^ w) * 0xbf58476d1ce4e5b9ull));
+            (h ^= (h >> 31));
+        }
+        memcpy((&w), ((s + n) - 8), 8);
+    } else
+        if (n >= 4) {
+            uint32_t a;
+            uint32_t b;
+            memcpy((&a), s, 4);
+            memcpy((&b), ((s + n) - 4), 4);
+            (w = (a | (((uint64_t)b) << 32)));
+        } else {
+            (w = (n ? ((((uint64_t)s[0]) | (((uint64_t)s[(n >> 1)]) << 8)) | (((uint64_t)s[(n - 1)]) << 16)) : 0));
+        }
+    (h = ((h ^ w) * 0x94d049bb133111ebull));
+    (h ^= (h >> 29));
+    (h *= 0xbf58476d1ce4e5b9ull);
+    return (h ^ (h >> 32));
 }
 
 MXY_INLINE int64_t mxy_buf_room(const mxy_buf *b) {
