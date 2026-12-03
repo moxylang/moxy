@@ -1,4 +1,14 @@
 /* moxy runtime: process arguments and assertion support */
+#if defined(_WIN32)
+#define MXY_IN_LOCK()
+#define MXY_IN_UNLOCK()
+#define MXY_IN_GETC() fgetc(stdin)
+#endif
+#if !defined(_WIN32)
+#define MXY_IN_LOCK() flockfile(stdin)
+#define MXY_IN_UNLOCK() funlockfile(stdin)
+#define MXY_IN_GETC() getc_unlocked(stdin)
+#endif
 static int mxy_argc __attribute__((unused));
 static char **mxy_argv __attribute__((unused));
 MXY_FN mxy_list *mxy_args(void) {
@@ -34,13 +44,22 @@ MXY_FN MXY_NORETURN void mxy_assert_fail(const char *loc, const char *expr, mxy_
 
 MXY_FN mxy_str mxy_read_line(void) {
     mxy_buf b = {0};
+    char run[256];
+    int n = 0;
     int c;
     int any = 0;
-    while ((c = fgetc(stdin)) != EOF) {
+    MXY_IN_LOCK();
+    while ((c = MXY_IN_GETC()) != EOF) {
         (any = 1);
         if (c == '\n') break;
-        mxy_buf_putc((&b), ((char)c));
+        (run[(n++)] = ((char)c));
+        if (n == ((int)sizeof(run))) {
+            mxy_buf_put((&b), run, n);
+            (n = 0);
+        }
     }
+    MXY_IN_UNLOCK();
+    if (n) mxy_buf_put((&b), run, n);
     if (!any) {
         free(b.data);
         return NULL;
