@@ -1,2 +1,3 @@
 error[E0334]: 'from_a' is a Moxy name, so it can't stand between the type and the name of 'sleeper'
 error[E0334]: 'print' is a Moxy name, so it can't stand between the type and the name of 'twice'
+error[E0334]: 'main' is a Moxy name, so it can't stand between the type and the name of 'Point'

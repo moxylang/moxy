@@ -25,6 +25,8 @@
 - `extern` on a local declaration is kept, so two of them name the same global instead of being a C redefinition.
 - A prototype of `main` with no definition is left out of the C; it declared a second `main`.
 - String and char literals escape C trigraphs: `"??="` printed `#`, and now prints `??=`.
+- `string.find` checks its argument: an interpolated string there crashed the compiler, and a value that isn't a string reached C (found by the fuzz oracle). It is E0403 now.
+- An array designator's index must be an integer (E0428), a type given to `print` is E0406, and `main` between a function's type and its name is E0334.
 
 ### Tools
 

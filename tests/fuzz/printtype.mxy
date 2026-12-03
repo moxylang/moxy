@@ -1,0 +1,5 @@
+// a type given to print reached C as an argument (found by the fuzz oracle)
+void main() {
+    int[] xs = [1];
+    print(ssize_t, xs);
+}

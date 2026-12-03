@@ -275,7 +275,7 @@ void complete_enum(Node *n) {
 static void check_decor(Node *fn) {
     if (!fn->text) return;
     Sym *d = lookup_quiet(fn->text);
-    if ((d && d->kind != S_TYPE) || builtin_value_name(fn->text))
+    if ((d && d->kind != S_TYPE) || builtin_value_name(fn->text) || str_eq(fn->text, "main"))
         diag_error(fn->loc, "'%s' is a Moxy name, so it can't stand between the type and the name of '%s'", fn->text,
                    fn->name);
 }

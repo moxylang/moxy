@@ -131,7 +131,8 @@ static void init_array(Node *list, Type *t) {
     for (int i = 0; i < list->list.len; i++) {
         Node *item = list->list.items[i];
         if (item->kind == N_DESIG && item->a) {
-            check_expr(&item->a, NULL);
+            Type *it = check_expr(&item->a, NULL);
+            if (!type_is_integer(it) && !type_is_unknownish(it)) diag_error(item->a->loc, "index must be an integer");
             check_init(&item->b, u->base);
             coerce(&item->b, u->base, "array element");
         } else if (item->kind == N_DESIG || item->kind == N_KV) {

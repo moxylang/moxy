@@ -106,6 +106,12 @@ static Type *check_builtin(Node **slot, const char *name) {
     if (strcmp(name, "print") == 0) {
         n->builtin = B_PRINT;
         for (int i = 0; i < n->list.len; i++) {
+            if (n->list.items[i]->kind == N_TYPEARG) {
+                char *ts = type_str(resolve_type(n->list.items[i]->tref));
+                diag_error(n->list.items[i]->loc, "'%s' is a type, not a value", ts);
+                free(ts);
+                continue;
+            }
             Type *t = check_expr(&n->list.items[i], NULL);
             if (type_unqual(t)->kind == TY_VOID) diag_error(n->list.items[i]->loc, "cannot print a void value");
             slice_read(n->list.items[i]);

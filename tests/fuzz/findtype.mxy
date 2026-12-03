@@ -1,0 +1,5 @@
+// string.find takes a string (found by the fuzz oracle)
+void main() {
+    string s = "abc";
+    print(s.find(1.5));
+}

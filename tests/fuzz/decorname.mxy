@@ -7,4 +7,6 @@ int from_a sleeper() { return 1; }
 
 int print twice(int x) { return x * 2; }
 
+void main Point() {}
+
 void main() {}
