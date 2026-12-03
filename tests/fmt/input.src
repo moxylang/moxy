@@ -66,3 +66,63 @@ string[] tokens(string src)in gate{
   gate(1);
   return [];
 }
+
+// C-style code keeps its shape
+struct Point { int x; int y; } ? origin = null;
+struct Cell { int v; } [] cells;
+
+typedef enum {
+    K_ONE,   /* aligned comments keep their gap */
+    K_TWO,   /* so does this one */
+} Kind;
+
+static const char *names[] = {"one", "two",
+                              "three"};
+static const char *help =
+    "first line\n"
+    "second line\n";
+extern int *a,
+    *b;
+
+int c_style(int k, int (*cb)(int), int in) {
+    Cmd c = {{0}, {0}};
+    Cmd d = { { 0 }, { 0 } };
+    if (k > 1)
+    fail("too big");
+    while (k > 9)
+    k--;
+    for (int i = 0; i < k; i++)
+        if (i) k++;
+        else k--;
+    char *s = k == 1 ? "one"
+              : k == 2 ? "two"
+                       : "many";
+    const char *w = k == 1    ? "a"
+                    : k == 22 ? "b"
+                              : "c";
+    int t = k ?
+        1 :2;
+    if (k) (*cb)(k);
+    switch (k) {
+    case 1: case 2:
+        k += in + 1;
+        break;
+    case 3: {
+        k = 0;
+        break;
+    }
+    default:
+        break;
+    }
+    switch (k) {
+        case 1:
+        k++;
+        break;
+    }
+    int r = apply(3, (int x) => {
+            return x * 2;
+        });
+    return call(k,
+                in) +
+        r;
+}
