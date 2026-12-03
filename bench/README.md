@@ -21,7 +21,7 @@ make bench                            # same as: moxy bench/run.mxys
 moxy bench/run.mxys --runs 21         # more runs, steadier medians
 moxy bench/run.mxys --only nbody,wordcount
 moxy bench/run.mxys --langs moxy,c,rust,zig   # also build and time Rust and Zig
-moxy bench/run.mxys --langs moxy,c,rust,zig --runs 21 --page   # regenerate docs/benchmarks.md
+moxy bench/run.mxys --langs moxy,c,rust,zig --runs 21 --page   # regenerate docs/benchmarks.md (refuses above a load of 1.0: --max-load)
 moxy bench/run.mxys --render          # rewrite docs/benchmarks.md from the last results.json (after editing commentary.md)
 moxy bench/run.mxys --check           # fail on a regression (what CI runs)
 moxy bench/run.mxys --update          # rewrite bench/baseline.json from this run
@@ -29,7 +29,7 @@ moxy bench/run.mxys --update          # rewrite bench/baseline.json from this ru
 
 The runner and the other tools here are MoxyScripts (`.mxys`, run by `./build/moxy` itself; `bench/lib/` holds their shared parts). They need `cc` and `/usr/bin/time`, plus `rustc` and `zig` (0.14) for `--langs` (`time -l` on macOS, `time -v` on Linux; Debian and Ubuntu: `apt install time`). Build outputs go to `build/bench/`. The Moxy side is built with `moxy build --release`, the C side with `cc -O2`, Rust with `rustc -C opt-level=3`, Zig with `zig build-exe -O ReleaseFast -lc`. On macOS the Zig target is pinned to `macos.15.0`: Zig 0.14 cannot link libc on macOS 26 or newer.
 
-`bench/commentary.md` is the hand-written part of the benchmarks page; the tables, machine and toolchain versions are generated.
+`bench/commentary.md` is the hand-written part of the benchmarks page; the tables, machine and toolchain versions are generated. The page is published with every release from a quiet machine; [docs/release.md](../docs/release.md) says how to check that it is.
 
 ## Reading the table
 

@@ -1191,7 +1191,11 @@ The price is that two actors that await each other can't both go on. When actor 
 panic: deadlock: actor Back awaits actor Front at app.mxy:20:16, and actor Front awaits actor Back at app.mxy:10:16
 ```
 
-An actor awaiting a call to itself through a reference (`Cache me = self; await me.get(k)`) panics the same way; call `self.get(k)` instead. The panic fails that message like any other (below), which breaks the cycle. Cycles that pass through something other than actor calls (an actor awaiting a `Future` function that awaits the actor, a channel both sides wait on) are not detected and wait forever.
+An actor awaiting a call to itself through a reference (`Cache me = self; await me.get(k)`) panics the same way; call `self.get(k)` instead. The panic fails that message like any other (below), which breaks the cycle for now.
+
+It breaks only that round. The call the other actor already queued is a message like any other, so it still runs when its actor is free (messages are never cancelled), and its result is dropped if nobody awaits it any more. If that message awaits back in turn, the cycle closes again: two actors whose methods await each other in a cycle deadlock again on every round, each round failing one message with the panic, until the program exits. The fix is to not await in both directions. Let one direction be a `void` method (a cast, which returns at once), or call it without awaiting the result, or move the work both sides need into one actor or into a task outside both.
+
+Cycles that pass through something other than actor calls (an actor awaiting a `Future` function that awaits the actor, a channel both sides wait on) are not detected and wait forever.
 
 #### Crash isolation
 
@@ -1705,7 +1709,7 @@ int clamp(int x, int lo, int hi) { ... }
 
 **Time limits.** Every test file's `main`, test block and doc example runs in its own process group with standard input from the null device, under a time limit: `--timeout s` seconds, or `MOXY_TEST_TIMEOUT` when there is no flag, or 60 seconds (180 with `--sanitize`); 0 turns it off. A test still running at the limit is killed with everything it started and reported as `FAILED (timed out after 60s)`, and the run goes on. Processes a test leaves running when it exits are killed too, and so is a running test when `moxy test` is ended by SIGINT, SIGTERM or SIGHUP (on Linux also by SIGKILL, through the test's parent-death signal; its own children are not covered there). On Windows the test runs in a job object, ended as a whole at the limit.
 
-**Logs.** With `MOXY_TEST_LOGS=dir`, each failed test's standard output and standard error are also written to `dir/<label>.out` and `dir/<label>.err`, the label's characters other than letters, digits and dots made dots (`tests/async/interleave.mxy` gives `tests.async.interleave.mxy.out`). `scripts/matrix.sh` sets it for every cell, so CI's matrix artifacts carry the output of whatever failed.
+**Logs.** With `MOXY_TEST_LOGS=dir`, each failed test's standard output and standard error are also written to `dir/<label>.out` and `dir/<label>.err`, the label's characters other than letters, digits and dots made dots (`tests/async/interleave.mxy` gives `tests.async.interleave.mxy.out`). `scripts/matrix.mxys` sets it for every cell, so CI's matrix artifacts carry the output of whatever failed.
 
 **Cache.** In a project, test files, files with test blocks and the programs built for doc examples each keep a directory under `build/<mode>/cache/tests`, so an unchanged one is run without being rebuilt (see [Incremental builds](#incremental-builds)). An entry goes when its file is deleted, or no longer has the blocks or examples it was built for.
 
