@@ -1,0 +1,4 @@
+// a C enum naming one enumerator twice reached C (found by the fuzz oracle)
+enum { Flag_A = 1, Flag_B = 2, Flag_A };
+
+void main() {}

@@ -1,0 +1,12 @@
+// a function defined in two #if branches, static in one: its prototype took the
+// first branch's storage, so C saw a static definition after a non-static
+// declaration (found by the fuzz oracle)
+#ifdef MOXY_NEVER_DEFINED
+int mode() { return 1; }
+#else
+static int mode() { return 2; }
+#endif
+
+void main() {
+    print(mode());
+}

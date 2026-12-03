@@ -282,6 +282,11 @@ Type *define_cenum(Node *decl) {
         Scope *s = ns_scope(decl->ns);
         for (int i = 0; i < decl->list.len; i++) {
             Node *en = decl->list.items[i];
+            for (int j = 0; j < i; j++)
+                if (str_eq(decl->list.items[j]->name, en->name)) {
+                    diag_error(en->loc, "'%s' is already declared", en->name);
+                    break;
+                }
             Sym *c = sym_new(S_CONST, en->name, en->loc);
             c->type = ty_int;
             c->cname = cname_for(decl->ns, en->name);

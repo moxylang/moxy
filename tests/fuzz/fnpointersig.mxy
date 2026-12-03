@@ -1,0 +1,10 @@
+// a function stored in a pointer to a function of another signature reached C
+// (found by the fuzz oracle)
+int zero() { return 0; }
+int twice(int x) { return x * 2; }
+
+void main() {
+    int (*f)(int) = twice;
+    int (*g)(int) = zero;
+    print(f(2));
+}

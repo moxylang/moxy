@@ -1,0 +1,11 @@
+// a pointer plus a pointer, or plus a floating point number, reached C (found by
+// the fuzz oracle); a pointer minus a pointer is their distance
+void main() {
+    int xs[4] = {1, 2, 3, 4};
+    int *p = &xs[0];
+    int *q = p + 2;
+    long d = q - p;
+    int *r = p + q;
+    int *s = p + 1.5;
+    print(d);
+}

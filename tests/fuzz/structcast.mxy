@@ -1,0 +1,15 @@
+// a cast of a struct value, or of an enum with payloads, to a number or a pointer
+// reached C (found by the fuzz oracle)
+#include <time.h>
+
+struct Box { long v; }
+
+enum Shape { Circle(double r), Dot }
+
+void main() {
+    Box b = Box{ .v = 1 };
+    void *p = (void *)b;
+    struct timespec ts;
+    double d = (double)ts;
+    long n = (long)Shape::Dot;
+}

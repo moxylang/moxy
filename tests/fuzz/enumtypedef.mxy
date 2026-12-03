@@ -1,0 +1,9 @@
+// a C typedef naming a Moxy enum by a tag C doesn't have replaced the enum
+// (found by the fuzz oracle); a typedef of a Moxy struct's tag is fine
+enum Look { Plain }
+typedef enum Look Look;
+
+struct P { int x; }
+typedef struct P P;
+
+void main() {}

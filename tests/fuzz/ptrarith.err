@@ -1,0 +1,2 @@
+error[E0417]: '+' is not defined between int* and int*
+error[E0417]: '+' is not defined between int* and double

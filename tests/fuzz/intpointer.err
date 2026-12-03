@@ -1,0 +1,2 @@
+error[E0403]: initializer: expected int*, found int
+error[E0403]: assignment: expected int*, found int

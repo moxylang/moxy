@@ -156,6 +156,13 @@ static void declare_typedef(Node *td) {
         diag_error(td->loc, "'%s' is already declared", td->name);
         return;
     }
+    /* `typedef enum Look Look;` after `enum Look { ... }`: C has no enum Look tag, the
+       Moxy enum is a typedef of its own */
+    if (existing && existing->decl && existing->decl->kind == N_ENUM) {
+        diag_error(td->loc, "'%s' is already declared", td->name);
+        diag_hint("a Moxy enum is a type by its name already; remove the typedef");
+        return;
+    }
     Sym *sym = existing ? existing : sym_new(S_TYPE, td->name, td->loc);
     sym->decl = td;
     sym->type = NULL;

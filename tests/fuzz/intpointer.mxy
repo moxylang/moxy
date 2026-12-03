@@ -1,0 +1,9 @@
+// an integer stored in a pointer reached C, which takes only the literal 0 there
+// (found by the fuzz oracle)
+void main() {
+    int **xs = NULL;
+    int *p = 0;
+    int *q = 5;
+    int n = 3;
+    xs[0] = n * 3;
+}

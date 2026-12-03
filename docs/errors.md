@@ -1164,6 +1164,8 @@ Two different kinds of declaration, such as a global and a function, or a type a
 
 Locals get the same error when C would see them in one block: a local declared twice in a block, a local named like a parameter of its function, a parameter name repeated, and a local in a `for ... in` loop's body named like the loop's variable (`for x in xs { int x = 0; }`), which the body's block declares. Declarations in different `#if` branches may share a name, since only one is compiled, but a local holding a managed value (a string, list, map, ...) needs the same type in each: it is one C variable with one release.
 
+A `typedef` that names a Moxy enum again, as in `typedef enum Look Look;` after `enum Look { ... }`, is this error too: the enum is a type by its name already, and C has no `enum Look` tag for it.
+
 ```c
 int count = 0;
 
@@ -1924,9 +1926,9 @@ A field that holds a function is a pointer to one, `double (*area)(void);`, or a
 
 ### E0333
 
-`'<name>' is a function, not a type`
+`'<name>' is a function, not a type`, `'<name>' is a variable, not a type`
 
-The name of a function is used where a type is expected, such as a variable's or a function's type. C would read it as an unknown type.
+The name of a function is used where a type is expected, such as a variable's or a function's type. C would read it as an unknown type. A variable's name in a declaration's type, as in `k g;` with a local `k`, is `'k' is a variable, not a type`: C reads the line as an expression.
 
 ```c
 string zero(long long n) { return "0"; }
@@ -2084,7 +2086,9 @@ void main() {
 `<context>: expected <type>, found <type>`
 
 A value of the wrong type is used in an initializer, assignment, argument, return or element.
-The context at the start of the message says which.
+The context at the start of the message says which. C's conversions apply where Moxy can see
+both types, so a pointer takes an integer only as the literal `0`, and a pointer to a
+function takes only a function of the same signature; anything else needs a cast.
 
 ```c
 void main() {
@@ -2133,11 +2137,11 @@ void main() {
 
 ### E0405
 
-`a void value cannot be used as a condition`, `a <kind> cannot be used as a condition`, `a struct value cannot be used as a condition`, `a Result cannot be used as a condition`, `an optional <type> cannot be used as a condition`, `a value of type parameter <T> cannot be used as a condition`, `a <interface> value cannot be used as a condition`
+`a void value cannot be used as a condition`, `a <kind> cannot be used as a condition`, `a struct value cannot be used as a condition`, `a Result cannot be used as a condition`, `an optional <type> cannot be used as a condition`, `a value of type parameter <T> cannot be used as a condition`, `a <interface or enum> value cannot be used as a condition`
 
 A condition needs a number, pointer, string, closure or optional reference. A list, map,
-slice, struct value, Result, optional value type, unbounded type parameter or `dyn` value has
-no single truth value.
+slice, struct value, Result, optional value type, unbounded type parameter, `dyn` value or
+value of an enum with payloads (a struct in C) has no single truth value; match on the enum.
 
 ```c
 void main() {
@@ -2461,7 +2465,8 @@ void main() {
 The operator doesn't apply to this pair of types: for example arithmetic on a list or struct,
 `==` on a struct without `Eq`, or an operator on a type parameter whose bounds don't provide
 it. A function, or a pointer to one, is no number either: `f + 1` is this error, where `f()`
-was probably meant.
+was probably meant. A pointer moves by a whole number of elements, so a pointer plus a pointer
+or plus a `double` is this error too; a pointer minus a pointer is their distance.
 
 ```c
 void main() {
@@ -2782,7 +2787,7 @@ void main() {
 
 The cast has no meaning between these types: managed values (lists, maps, strings,
 optionals, structs) don't convert by cast, and a type parameter has no conversions.
-`(void)x` is the exception: it discards a value of any type. A call of a `void` function has no value to cast, so `(int)reset()` is `cannot cast void to int`.
+`(void)x` is the exception: it discards a value of any type. A call of a `void` function has no value to cast, so `(int)reset()` is `cannot cast void to int`, and a struct value (C's included) or an enum with payloads doesn't cast to a number or a pointer.
 
 ```c
 void main() {

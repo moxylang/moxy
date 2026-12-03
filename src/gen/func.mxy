@@ -93,7 +93,8 @@ static void prototype_to(Node *fn, Buf *b) {
         return;
     }
     char *name = fn == prog.main ? xstrdup("__mxy_main") : xstrdup(s->cname);
-    Node *d = s->decl ? s->decl : fn;
+    /* a definition in an #if branch declares itself: another branch's may be static */
+    Node *d = fn->a || !s->decl ? fn : s->decl;
     buf_fmt(b, "%s%s;\n", storage(d), fn_head(d, ft->base, name, params));
 }
 

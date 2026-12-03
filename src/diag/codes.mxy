@@ -115,6 +115,7 @@ static const DiagCode diag_codes[] = {
     {"E0331", "'%s' is ambiguous: it could be %s"},
     {"E0332", "'%s' is a function, and a struct holds only fields; define methods in impl %s { ... }"},
     {"E0333", "'%s' is a function, not a type"},
+    {"E0333", "'%s' is a variable, not a type"},
     {"E0334", "'%s' is a Moxy name, so it can't stand between the type and the name of '%s'"},
     {"E0335", "'%s' is a local of the script's top level, which a function can't see"},
     {"E0336", "'%s' is a C library function from <%s>, which the runtime includes; a %s can't take its name"},

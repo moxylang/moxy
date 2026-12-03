@@ -329,9 +329,17 @@ static Type *check_binary(Node *n) {
         }
         if (ua->kind == TY_PTR || ua->kind == TY_ARRAY) {
             if (op == P_MINUS && (ub->kind == TY_PTR || ub->kind == TY_ARRAY)) return ty_long;
-            return ua->kind == TY_ARRAY ? type_ptr(ua->base) : a;
+            /* a pointer moves by a whole number of elements: p + p and p + 1.5 mean nothing */
+            if (type_is_integer(ub) || type_is_unknownish(ub) || ub->kind == TY_CENUM)
+                return ua->kind == TY_ARRAY ? type_ptr(ua->base) : a;
+            break;
         }
-        if (ub->kind == TY_PTR || ub->kind == TY_ARRAY) return ub->kind == TY_ARRAY ? type_ptr(ub->base) : b;
+        if (ub->kind == TY_PTR || ub->kind == TY_ARRAY) {
+            if (op == P_MINUS && type_is_unknownish(ua)) return ty_long;
+            if (op == P_PLUS && (type_is_integer(ua) || type_is_unknownish(ua) || ua->kind == TY_CENUM))
+                return ub->kind == TY_ARRAY ? type_ptr(ub->base) : b;
+            break;
+        }
         break;
     case P_SHL: case P_SHR:
         if (type_is_integer(ua)) return type_rank(ua) < 4 ? ty_int : a;
@@ -543,6 +551,15 @@ static Type *check_cast(Node *n) {
     if (uf->kind == TY_VOID) {
         char *b = type_str(to);
         diag_error(n->loc, "cannot cast %s to %s", "void", b);
+        free(b);
+        return to;
+    }
+    /* a struct value, or an enum with payloads, is no number or pointer in C */
+    if (((uf->kind == TY_STRUCT && !uf->is_ref) || (uf->kind == TY_ENUM && !uf->simple)) &&
+        (type_is_arith(ut) || type_is_ptrlike(ut))) {
+        char *a = type_str(from), *b = type_str(to);
+        diag_error(n->loc, "cannot cast %s to %s", a, b);
+        free(a);
         free(b);
         return to;
     }
