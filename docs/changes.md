@@ -49,6 +49,18 @@
 - The bench runner, budget check and soak runner are MoxyScripts: `moxy bench/run.mxys`, `moxy bench/budget.mxys` and `moxy bench/soak.mxys` (also `make bench`, `make budget`, `make soak`) replace `bun bench/*.ts`, with the same flags, tables, `results.json`, `baseline.json`, `budget.json` and soak CSV columns. On macOS the soak and the budget read memory, threads and descriptors from the kernel directly (`proc_pid_rusage`, `proc_pidinfo`) instead of running `ps` and `lsof`, and a soak keeps each workload's output in `build/soak/<name>.log`. `bench/soak/sample.sh`, for Linux machines without Bun, is gone: nothing needs Bun. "C emitted for hello world" now counts bytes; the old count was UTF-16 code units, 2 fewer for the one em dash in a runtime comment. The fuzz oracle and reducer are `moxy tools/fuzz/oracle.mxys` and `moxy tools/fuzz/reduce.mxys`; the oracle's `--jobs` cases run as async calls on one thread.
 - The moxy.codes generator is a MoxyScript (`site/build.mxys`, run by `make site`) with its own markdown renderer, which follows the rules of marked, its old dependency, closely enough that the docs render byte for byte as before. The local server and the link checker (`make site-check`) are scripts too. bun is still used to bundle the browser scripts, and the site no longer has npm dependencies.
 
+### Performance
+
+Measured on an M1 Max under load from other work (load average 6 to 14), release builds, medians or ranges of three to seven runs; the commits carry the details.
+
+- A channel hand-off to a task on the pool no longer wakes every idle worker. Each worker sleeps on its own condition and a woken task wakes only the worker it belongs to; a worker holding parked tasks looks for work briefly before it sleeps. 200,000 round trips on an unbuffered channel took 7.1 s and now take 0.55 to 0.7 s (main and a task) or 0.14 to 0.7 s (two tasks). Two million tiny tasks awaited in order: unchanged at 10 and 4 workers, up to 14% slower with `MOXY_THREADS=2`.
+- `readln()` locks standard input once per line instead of once per character: 400,000 lines (14 MB) in 0.05 s instead of 0.30 s.
+- Printing a `double` or `float` starts the search for its shortest digits at 15 (6 for `float`) instead of 1, with the same text: three million lines with a double each in 0.95 s instead of 3.4 s.
+- A failed index check on a string, list or slice is reported from a cold, out-of-line function, and the check is one unsigned compare, so a scanning loop keeps its length in a register: a lexer-style scan of a 14 MB string with `s[i]` went from 0.32 s to 0.26 s (C: 0.23 s).
+- std/process looks a program up on `PATH` itself and starts it by path, instead of letting `posix_spawnp` try a spawn per directory: starting `sh` from a 30-entry `PATH` costs 0.23 ms instead of 1.12 ms, and the fuzz oracle runs 20% more cases a minute (5,700 against 4,800 in 20 s with 4 jobs; the TypeScript oracle it replaced ran 6,000).
+- Map keys (strings, and the bytes of struct keys) are hashed eight bytes at a time instead of one: 200,000 lookups and updates of 36-byte keys run in 0.6 to 0.7 s instead of 1.0 to 1.1 s; keys of a few bytes are within 1% of before. Maps keep insertion order, so no output changes.
+- Measured and left alone: start-up to `main` and exit is within 0.1 ms of C's hello world (the fault handler costs 0.6 microseconds); the first task starts the pool's threads, about 0.35 ms for 10 workers. Printing integers already matches C (three million lines in 0.33 s, as printf), and `for c in s` reads without checks.
+
 ### Standard library
 
 - `std/sha256.mxy` (`sha256`, `sha256_hex`, `sha256_bytes`, `sha256_raw`) and `std/base64.mxy` (`base64_encode`, `base64_encode_bytes`, `base64_decode`).
