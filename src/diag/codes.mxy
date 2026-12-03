@@ -276,6 +276,7 @@ static const DiagCode diag_codes[] = {
     {"E0647", "'?' on a Result needs the function to return a Result; %s returns %s"},
     {"E0648", "'?' on an optional needs the function to return an optional; %s returns %s"},
     {"E0649", "variant '%s' is declared twice"},
+    {"E0650", "an enum needs at least one variant"},
     /* E07xx: compile-time reflection */
     {"E0701", "'%s' is not a type reflection can read"},
     {"E0702", "%s is an enum; walk %s.variants instead"},

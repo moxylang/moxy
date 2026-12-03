@@ -1,0 +1,7 @@
+// an enum with no variants was accepted and became an empty C enum, which the
+// C compiler rejects (found by the fuzz oracle)
+enum Color {}
+
+void main() {
+    static for c in Color.variants { print(c.offset); }
+}

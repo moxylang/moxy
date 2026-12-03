@@ -20481,6 +20481,25 @@ static const ExplainEntry explain_entries[] = {
     "```\n"
     "\n"
     ""},
+    {"E0650",
+    "\n"
+    "`an enum needs at least one variant`\n"
+    "\n"
+    "An enum with nothing between its braces has no value to hold, and C rejects an empty enum. This holds for Moxy enums and for C enums alike.\n"
+    "\n"
+    "```c\n"
+    "enum Never {}\n"
+    "void main() {}\n"
+    "```\n"
+    "\n"
+    "Give it a variant, or remove it:\n"
+    "\n"
+    "```c\n"
+    "enum Never { Unreachable }\n"
+    "void main() {}\n"
+    "```\n"
+    "\n"
+    ""},
     {"E0701",
     "\n"
     "`'<name>' is not a type reflection can read`\n"
