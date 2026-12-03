@@ -15,7 +15,7 @@ static int valid_name(const char *s) {
 /* git@host:path and ssh://git@host/path become https://host/path */
 static char *public_url(const char *u) {
     if (str_starts(u, "git@")) {
-        char *colon = strchr(u, ':');
+        const char *colon = strchr(u, ':');
         if (colon) return xfmt("https://%.*s/%s", (int)(colon - u - 4), u + 4, colon + 1);
     }
     if (str_starts(u, "ssh://git@")) return xfmt("https://%s", u + 10);
