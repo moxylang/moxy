@@ -17,7 +17,7 @@ static char *left_out(const Build *b) {
     char *err = xfmt("%s/leftout.err", b->tmp);
     char *args[] = {b->bin, "--moxy-test-left-out", NULL};
     int sig = 0;
-    int rc = sys_spawn(b->bin, args, out, err, 0, &sig);
+    int rc = sys_spawn_test(b->bin, args, out, err, 0, &sig, test_limit(b->sanitize));
     char *text = rc == 0 && !sig ? file_read(out) : NULL;
     char *left = NULL;
     if (text) {
@@ -38,17 +38,20 @@ static char *left_out(const Build *b) {
 }
 
 /* runs block i in its own process, so a failed assert, a panic or a crash ends only it */
-static Outcome run_block(const Build *b, int i, const DocTest *doc, char **why) {
+static Outcome run_block(const Build *b, int i, const DocTest *doc, const char *label, char **why) {
     char *out = xfmt("%s/block.out", b->tmp);
     char *err = xfmt("%s/block.err", b->tmp);
     char *index = xfmt("%d", i);
     char *args[] = {b->bin, "--moxy-test", index, NULL};
     int sig = 0;
-    int rc = sys_spawn(b->bin, args, out, err, b->sanitize, &sig);
+    int rc = sys_spawn_test(b->bin, args, out, err, b->sanitize, &sig, test_limit(b->sanitize));
     char *errs = file_read(err);
     char *got = lf_only(file_read(out));
     Outcome r = T_PASS;
-    if (rc < 0) {
+    if (rc == SYS_TIMED_OUT) {
+        *why = timeout_reason(b->sanitize);
+        r = T_FAIL;
+    } else if (rc < 0) {
         *why = xstrdup("could not start the test binary");
         r = T_FAIL;
     } else if (rc != 0) {
@@ -65,6 +68,7 @@ static Outcome run_block(const Build *b, int i, const DocTest *doc, char **why) 
     if (r == T_FAIL) {
         if (got && *got && !(doc && doc->prints)) fputs(got, stderr);
         if (errs && *errs) fputs(errs, stderr);
+        test_keep_logs(label, out, err);
     }
     free(errs);
     free(got);
@@ -102,7 +106,7 @@ int test_blocks(const Build *b, const char *file, const DocTestList *docs) {
             continue;
         }
         char *why = NULL;
-        Outcome r = run_block(b, i, doc, &why);
+        Outcome r = run_block(b, i, doc, label, &why);
         test_report(label, r, why, t0);
     }
     free(left);

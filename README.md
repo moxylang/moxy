@@ -289,7 +289,7 @@ dependencies:
 | `moxy remove <name>`, `moxy update` | remove or refresh dependencies |
 | `moxy build [--release] [--cycles] [--target t]` | build `src/main.mxy` (bin) or `src/lib.mxy` (lib) |
 | `moxy run [--release] [--cycles] [-- args]` | build and run |
-| `moxy test [--cycles] [--target t] [--filter text]` | run `tests/`, the test blocks and doc examples in `src/` (only built, not run, for a target this machine can't run) |
+| `moxy test [--cycles] [--target t] [--filter text] [--timeout s]` | run `tests/`, the test blocks and doc examples in `src/` (only built, not run, for a target this machine can't run) |
 | `moxy clean [--cache] [--dry-run]` | remove `build/`; `--cache` also empties `~/.cache/moxy`; `--dry-run` shows what would go and its size |
 | `moxy install [--prefix dir]`, `moxy task <name>` | housekeeping |
 
@@ -327,7 +327,7 @@ test "below the range" {
 }
 ```
 
-`moxy test --filter text` runs the tests whose name contains `text`. See [Testing](docs/book/reference.md#testing).
+`moxy test --filter text` runs the tests whose name contains `text`. A test that runs past a time limit (`--timeout s`, default 60) is killed with everything it started and fails as timed out. See [Testing](docs/book/reference.md#testing).
 
 `moxy test --sanitize` runs the tests under AddressSanitizer and UndefinedBehaviorSanitizer. On Linux it also runs LeakSanitizer. `moxy test --cycles` builds them with the cycle collector.
 

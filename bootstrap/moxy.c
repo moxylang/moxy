@@ -6736,6 +6736,11 @@ MXY_FN void mxy_catch_faults(void) {}
 #include <mach-o/dyld.h>
 #endif
 #endif
+#if !defined(_WIN32)
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
+#endif
 #if defined(_WIN32)
 #include <dirent.h>
 #endif
@@ -6765,6 +6770,12 @@ MXY_FN void mxy_catch_faults(void) {}
 #endif
 #if defined(_WIN32)
 #include <time.h>
+#endif
+#if defined(_WIN32)
+#define SYS_WAIT_TIMEOUT 0x102UL
+#endif
+#if defined(_WIN32)
+#define SYS_INFINITE 0xFFFFFFFFUL
 #endif
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -7076,7 +7087,9 @@ MXY_FN void mxy_catch_faults(void) {}
 #include <string.h>
 #include <stdio.h>
 #include <string.h>
+#include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -7207,6 +7220,9 @@ MXY_LIT(__mxy_s97, "%s");
 MXY_LIT(__mxy_s98, "another target");
 
 /* types */
+enum {
+    SYS_TIMED_OUT = (-2),
+};
 typedef enum {
     T_EOF,
     T_IDENT,
@@ -8965,6 +8981,9 @@ static unsigned long long strmap_hash(const char *s);
 static void grow(StrMap *m);
 static void oom(void);
 int sys_spawn(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig);
+int sys_spawn_test(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig, int limit);
+void sys_stop_test(void);
+void sys_signals_arm(void);
 int sys_spawnp(char **argv, char **env, const char *err_path);
 int sys_shell(const char *cmd);
 char *sys_quote(const char *s);
@@ -8982,7 +9001,22 @@ long long sys_tree_size(const char *path);
 int sys_copy(const char *src, const char *dst_dir);
 double sys_now_ms(void);
 #if !defined(_WIN32)
+static void sys_exec(const char *path, char **args, const char *out_path, const char *err_path, int leak_check);
+#endif
+#if !defined(_WIN32)
+static int sys_status(int status, int *sig);
+#endif
+#if !defined(_WIN32)
 int sys_spawn(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig);
+#endif
+#if !defined(_WIN32)
+void sys_stop_test(void);
+#endif
+#if !defined(_WIN32)
+static void sys_on_alarm(int sig);
+#endif
+#if !defined(_WIN32)
+int sys_spawn_test(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig, int limit);
 #endif
 #if !defined(_WIN32)
 static char **sys_environ(char **env);
@@ -9046,6 +9080,24 @@ static void win_restore(int target, int saved);
 #endif
 #if defined(_WIN32)
 int sys_spawn(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig);
+#endif
+#if defined(_WIN32)
+int TerminateProcess(void *process, unsigned int exit_code);
+#endif
+#if defined(_WIN32)
+void *CreateJobObjectA(void *security, const char *name);
+#endif
+#if defined(_WIN32)
+int AssignProcessToJobObject(void *job, void *process);
+#endif
+#if defined(_WIN32)
+int TerminateJobObject(void *job, unsigned int exit_code);
+#endif
+#if defined(_WIN32)
+void sys_stop_test(void);
+#endif
+#if defined(_WIN32)
+int sys_spawn_test(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig, int limit);
 #endif
 #if defined(_WIN32)
 int sys_shell(const char *cmd);
@@ -9130,7 +9182,7 @@ int cmd_check(int argc, char **argv);
 void tests_cache_dir(const char *dir);
 int run_tests(StrList *paths, StrList *sources, int sanitize, int release, const char *target);
 int cmd_test_files(int argc, char **argv);
-void test_take_filter(int *argc, char **argv);
+void test_take_options(int *argc, char **argv);
 int cmd_explain(int argc, char **argv);
 int cmd_fmt(int argc, char **argv);
 int cmd_lint(int argc, char **argv);
@@ -10827,6 +10879,9 @@ int test_wanted(const char *label);
 void test_report(const char *label, Outcome r, const char *note, double t0);
 void test_count_skip(void);
 void test_count_filtered(void);
+int test_limit(int sanitize);
+char *timeout_reason(int sanitize);
+void test_keep_logs(const char *label, const char *out, const char *err);
 int test_summary(double start, const char *target);
 char *compile_captured(const char *path, CompileOpts *co, int *threads, int *has_main, const char *log);
 Outcome test_build(Build *b, char **why);
@@ -10839,12 +10894,14 @@ static int is_test_file(const char *path, int in_tests);
 static void sort_names(StrList *names);
 static void source_includes(const char *text, StrList *out);
 static int included_as(const char *inc, const char *dir, const char *path, const char *real);
+static int seconds_arg(const char *s);
+static void take_timeout(const char *value);
 static int test_entry_alive(const char *entry);
 static void names_write(const char *path, const StrList *names);
 static int names_read(const char *path, int n, StrList *out);
 static char *block_label(const char *file, const char *name, const DocTest *doc);
 static char *left_out(const Build *b);
-static Outcome run_block(const Build *b, int i, const DocTest *doc, char **why);
+static Outcome run_block(const Build *b, int i, const DocTest *doc, const char *label, char **why);
 static const char *doc_content(DocScan *s, const char *line, size_t n, size_t *len);
 static int fence_at(const char *p, size_t n);
 static int fence_open(DocScan *s, const char *p, size_t n);
@@ -10896,6 +10953,12 @@ static int with_member(int argc, char **argv);
 static void take_cycles(int *argc, char **argv);
 static int __mxy_main(int argc, char **argv);
 static unsigned long strmap_gen;
+#if !defined(_WIN32)
+static volatile sig_atomic_t sys_test_group;
+#endif
+#if !defined(_WIN32)
+static volatile sig_atomic_t sys_test_expired;
+#endif
 #if !defined(_WIN32)
 extern char **environ;
 #endif
@@ -11111,6 +11174,7 @@ static int loads;
 static const char *cli_target;
 static int cli_target_set;
 const char *test_filter;
+static int test_timeout = (-1);
 static __mxy_anon7 tally;
 const char *test_cache;
 
@@ -12349,86 +12413,70 @@ int str_distance(const char *a, const char *b) {
 }
 
 #if !defined(_WIN32)
-#line 22 "src/sys/posix.mxy"
-int sys_spawn(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig) {
-    MXY_HERE("src/sys/posix.mxy:23:5");
-#line 23 "src/sys/posix.mxy"
-    fflush(stdout);
-    MXY_HERE("src/sys/posix.mxy:24:5");
-#line 24 "src/sys/posix.mxy"
-    pid_t pid = fork();
-    MXY_HERE("src/sys/posix.mxy:25:5");
-#line 25 "src/sys/posix.mxy"
-    if (pid == 0) {
+#line 26 "src/sys/posix.mxy"
+static void sys_exec(const char *path, char **args, const char *out_path, const char *err_path, int leak_check) {
 #ifdef __linux__
-        MXY_HERE("src/sys/posix.mxy:28:9");
-#line 28 "src/sys/posix.mxy"
-        if (leak_check) {
-            MXY_HERE("src/sys/posix.mxy:28:25");
-#line 28 "src/sys/posix.mxy"
-            setenv("ASAN_OPTIONS", "detect_leaks=1", 1);
-        }
+    MXY_HERE("src/sys/posix.mxy:29:5");
+#line 29 "src/sys/posix.mxy"
+    if (leak_check) {
+        MXY_HERE("src/sys/posix.mxy:29:21");
+#line 29 "src/sys/posix.mxy"
+        setenv("ASAN_OPTIONS", "detect_leaks=1", 1);
+    }
 #else
-        MXY_HERE("src/sys/posix.mxy:30:9");
-#line 30 "src/sys/posix.mxy"
-        ((void)leak_check);
+    MXY_HERE("src/sys/posix.mxy:31:5");
+#line 31 "src/sys/posix.mxy"
+    ((void)leak_check);
 #endif
-        MXY_HERE("src/sys/posix.mxy:32:9");
-#line 32 "src/sys/posix.mxy"
-        if (out_path) {
-            MXY_HERE("src/sys/posix.mxy:33:13");
+    MXY_HERE("src/sys/posix.mxy:33:5");
 #line 33 "src/sys/posix.mxy"
-            int fd = open(out_path, ((O_WRONLY | O_CREAT) | O_TRUNC), 0644);
-            MXY_HERE("src/sys/posix.mxy:34:13");
+    if (out_path) {
+        MXY_HERE("src/sys/posix.mxy:34:9");
 #line 34 "src/sys/posix.mxy"
-            if (fd >= 0) {
-                MXY_HERE("src/sys/posix.mxy:35:17");
+        int fd = open(out_path, ((O_WRONLY | O_CREAT) | O_TRUNC), 0644);
+        MXY_HERE("src/sys/posix.mxy:35:9");
 #line 35 "src/sys/posix.mxy"
-                dup2(fd, 1);
-                MXY_HERE("src/sys/posix.mxy:36:17");
+        if (fd >= 0) {
+            MXY_HERE("src/sys/posix.mxy:36:13");
 #line 36 "src/sys/posix.mxy"
-                close(fd);
-            }
+            dup2(fd, 1);
+            MXY_HERE("src/sys/posix.mxy:37:13");
+#line 37 "src/sys/posix.mxy"
+            close(fd);
         }
-        MXY_HERE("src/sys/posix.mxy:39:9");
-#line 39 "src/sys/posix.mxy"
-        if (err_path) {
-            MXY_HERE("src/sys/posix.mxy:40:13");
+    }
+    MXY_HERE("src/sys/posix.mxy:40:5");
 #line 40 "src/sys/posix.mxy"
-            int fd = open(err_path, ((O_WRONLY | O_CREAT) | O_TRUNC), 0644);
-            MXY_HERE("src/sys/posix.mxy:41:13");
+    if (err_path) {
+        MXY_HERE("src/sys/posix.mxy:41:9");
 #line 41 "src/sys/posix.mxy"
-            if (fd >= 0) {
-                MXY_HERE("src/sys/posix.mxy:42:17");
+        int fd = open(err_path, ((O_WRONLY | O_CREAT) | O_TRUNC), 0644);
+        MXY_HERE("src/sys/posix.mxy:42:9");
 #line 42 "src/sys/posix.mxy"
-                dup2(fd, 2);
-                MXY_HERE("src/sys/posix.mxy:43:17");
+        if (fd >= 0) {
+            MXY_HERE("src/sys/posix.mxy:43:13");
 #line 43 "src/sys/posix.mxy"
-                close(fd);
-            }
+            dup2(fd, 2);
+            MXY_HERE("src/sys/posix.mxy:44:13");
+#line 44 "src/sys/posix.mxy"
+            close(fd);
         }
-        MXY_HERE("src/sys/posix.mxy:46:9");
-#line 46 "src/sys/posix.mxy"
-        execv(path, args);
-        MXY_HERE("src/sys/posix.mxy:47:9");
+    }
+    MXY_HERE("src/sys/posix.mxy:47:5");
 #line 47 "src/sys/posix.mxy"
-        perror("moxy: exec failed");
-        MXY_HERE("src/sys/posix.mxy:48:9");
+    execv(path, args);
+    MXY_HERE("src/sys/posix.mxy:48:5");
 #line 48 "src/sys/posix.mxy"
-        _exit(127);
-    }
-    MXY_HERE("src/sys/posix.mxy:50:5");
-#line 50 "src/sys/posix.mxy"
-    if (pid < 0) {
-        MXY_HERE("src/sys/posix.mxy:50:18");
-#line 50 "src/sys/posix.mxy"
-        return (-1);
-    }
-#line 51 "src/sys/posix.mxy"
-    int status;
-    MXY_HERE("src/sys/posix.mxy:52:5");
+    perror("moxy: exec failed");
+    MXY_HERE("src/sys/posix.mxy:49:5");
+#line 49 "src/sys/posix.mxy"
+    _exit(127);
+}
+
+#endif
+#if !defined(_WIN32)
 #line 52 "src/sys/posix.mxy"
-    waitpid(pid, (&status), 0);
+static int sys_status(int status, int *sig) {
     MXY_HERE("src/sys/posix.mxy:53:5");
 #line 53 "src/sys/posix.mxy"
     if (WIFEXITED(status)) {
@@ -12457,638 +12505,877 @@ int sys_spawn(const char *path, char **args, const char *out_path, const char *e
 
 #endif
 #if !defined(_WIN32)
+#line 61 "src/sys/posix.mxy"
+int sys_spawn(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig) {
+    MXY_HERE("src/sys/posix.mxy:62:5");
+#line 62 "src/sys/posix.mxy"
+    fflush(stdout);
+    MXY_HERE("src/sys/posix.mxy:63:5");
+#line 63 "src/sys/posix.mxy"
+    pid_t pid = fork();
+    MXY_HERE("src/sys/posix.mxy:64:5");
 #line 64 "src/sys/posix.mxy"
-static char **sys_environ(char **env) {
+    if (pid == 0) {
+        MXY_HERE("src/sys/posix.mxy:64:19");
+#line 64 "src/sys/posix.mxy"
+        sys_exec(path, args, out_path, err_path, leak_check);
+    }
     MXY_HERE("src/sys/posix.mxy:65:5");
 #line 65 "src/sys/posix.mxy"
-    int n = 0;
+    if (pid < 0) {
+        MXY_HERE("src/sys/posix.mxy:65:18");
 #line 65 "src/sys/posix.mxy"
-    int extra = 0;
-    MXY_HERE("src/sys/posix.mxy:66:5");
-#line 66 "src/sys/posix.mxy"
-    while (environ[n]) {
-        MXY_HERE("src/sys/posix.mxy:66:25");
-#line 66 "src/sys/posix.mxy"
-        MXY_POST(ADD, ++, n, "src/sys/posix.mxy:66:25");
+        return (-1);
     }
+#line 66 "src/sys/posix.mxy"
+    int status;
     MXY_HERE("src/sys/posix.mxy:67:5");
 #line 67 "src/sys/posix.mxy"
-    while (env[extra]) {
-        MXY_HERE("src/sys/posix.mxy:67:29");
-#line 67 "src/sys/posix.mxy"
-        MXY_POST(ADD, ++, extra, "src/sys/posix.mxy:67:29");
-    }
+    waitpid(pid, (&status), 0);
     MXY_HERE("src/sys/posix.mxy:68:5");
 #line 68 "src/sys/posix.mxy"
-    char **out = xcalloc(((size_t)MXY_ADD(MXY_ADD(n, extra, "src/sys/posix.mxy:68:37"), 1, "src/sys/posix.mxy:68:45")), sizeof(char *));
-    MXY_HERE("src/sys/posix.mxy:69:5");
-#line 69 "src/sys/posix.mxy"
-    int len = 0;
-    MXY_HERE("src/sys/posix.mxy:70:5");
-    {
-        MXY_HERE("src/sys/posix.mxy:70:10");
-#line 70 "src/sys/posix.mxy"
-        char **e = environ;
-#line 70 "src/sys/posix.mxy"
-        for (; *e; (e++)) {
-            MXY_HERE("src/sys/posix.mxy:71:9");
-#line 71 "src/sys/posix.mxy"
-            size_t k = strcspn((*e), "=");
-            MXY_HERE("src/sys/posix.mxy:72:9");
-#line 72 "src/sys/posix.mxy"
-            int replaced = 0;
-            MXY_HERE("src/sys/posix.mxy:73:9");
-            {
-                MXY_HERE("src/sys/posix.mxy:73:14");
-#line 73 "src/sys/posix.mxy"
-                int i = 0;
-#line 73 "src/sys/posix.mxy"
-                for (; (i < extra) && (!replaced); MXY_POST(ADD, ++, i, "src/sys/posix.mxy:73:50")) {
-                    MXY_HERE("src/sys/posix.mxy:73:63");
-#line 73 "src/sys/posix.mxy"
-                    (replaced = (strncmp(env[i], (*e), MXY_ADD(k, 1, "src/sys/posix.mxy:73:87")) == 0));
-                }
-            }
-            MXY_HERE("src/sys/posix.mxy:74:9");
-#line 74 "src/sys/posix.mxy"
-            if (!replaced) {
-                MXY_HERE("src/sys/posix.mxy:74:35");
-#line 74 "src/sys/posix.mxy"
-                (out[MXY_POST(ADD, ++, len, "src/sys/posix.mxy:74:31")] = (*e));
-            }
-        }
-    }
-    MXY_HERE("src/sys/posix.mxy:76:5");
-    {
-        MXY_HERE("src/sys/posix.mxy:76:10");
+    return sys_status(status, sig);
+}
+
+#endif
+#if !defined(_WIN32)
 #line 76 "src/sys/posix.mxy"
-        int i = 0;
-#line 76 "src/sys/posix.mxy"
-        for (; i < extra; (i++)) {
-            MXY_HERE("src/sys/posix.mxy:76:48");
-#line 76 "src/sys/posix.mxy"
-            (out[MXY_POST(ADD, ++, len, "src/sys/posix.mxy:76:44")] = env[i]);
-        }
-    }
+void sys_stop_test(void) {
     MXY_HERE("src/sys/posix.mxy:77:5");
 #line 77 "src/sys/posix.mxy"
+    pid_t group = ((pid_t)sys_test_group);
+    MXY_HERE("src/sys/posix.mxy:78:5");
+#line 78 "src/sys/posix.mxy"
+    if (group > 0) {
+        MXY_HERE("src/sys/posix.mxy:78:20");
+#line 78 "src/sys/posix.mxy"
+        kill((-group), SIGKILL);
+    }
+}
+
+#endif
+#if !defined(_WIN32)
+#line 81 "src/sys/posix.mxy"
+static void sys_on_alarm(int sig) {
+    MXY_HERE("src/sys/posix.mxy:82:5");
+#line 82 "src/sys/posix.mxy"
+    ((void)sig);
+    MXY_HERE("src/sys/posix.mxy:83:22");
+#line 83 "src/sys/posix.mxy"
+    (sys_test_expired = 1);
+    MXY_HERE("src/sys/posix.mxy:84:5");
+#line 84 "src/sys/posix.mxy"
+    sys_stop_test();
+}
+
+#endif
+#if !defined(_WIN32)
+#line 87 "src/sys/posix.mxy"
+int sys_spawn_test(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig, int limit) {
+    MXY_HERE("src/sys/posix.mxy:89:5");
+#line 89 "src/sys/posix.mxy"
+    sys_signals_arm();
+    MXY_HERE("src/sys/posix.mxy:90:5");
+#line 90 "src/sys/posix.mxy"
+    fflush(stdout);
+    MXY_HERE("src/sys/posix.mxy:91:5");
+#line 91 "src/sys/posix.mxy"
+    fflush(stderr);
+#line 93 "src/sys/posix.mxy"
+    sigset_t hold;
+#line 93 "src/sys/posix.mxy"
+    sigset_t saved;
+    MXY_HERE("src/sys/posix.mxy:94:5");
+#line 94 "src/sys/posix.mxy"
+    sigprocmask(SIG_SETMASK, NULL, (&saved));
+    MXY_HERE("src/sys/posix.mxy:95:10");
+#line 95 "src/sys/posix.mxy"
+    (hold = saved);
+    MXY_HERE("src/sys/posix.mxy:96:5");
+#line 96 "src/sys/posix.mxy"
+    sigaddset((&hold), SIGINT);
+    MXY_HERE("src/sys/posix.mxy:97:5");
+#line 97 "src/sys/posix.mxy"
+    sigaddset((&hold), SIGTERM);
+    MXY_HERE("src/sys/posix.mxy:98:5");
+#line 98 "src/sys/posix.mxy"
+    sigaddset((&hold), SIGHUP);
+    MXY_HERE("src/sys/posix.mxy:99:5");
+#line 99 "src/sys/posix.mxy"
+    sigaddset((&hold), SIGALRM);
+    MXY_HERE("src/sys/posix.mxy:100:5");
+#line 100 "src/sys/posix.mxy"
+    sigprocmask(SIG_SETMASK, (&hold), NULL);
+    MXY_HERE("src/sys/posix.mxy:101:5");
+#line 101 "src/sys/posix.mxy"
+    pid_t pid = fork();
+    MXY_HERE("src/sys/posix.mxy:102:5");
+#line 102 "src/sys/posix.mxy"
+    if (pid == 0) {
+        MXY_HERE("src/sys/posix.mxy:103:9");
+#line 103 "src/sys/posix.mxy"
+        setpgid(0, 0);
+#ifdef __linux__
+        MXY_HERE("src/sys/posix.mxy:106:9");
+#line 106 "src/sys/posix.mxy"
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+#endif
+        MXY_HERE("src/sys/posix.mxy:108:9");
+#line 108 "src/sys/posix.mxy"
+        sigprocmask(SIG_SETMASK, (&saved), NULL);
+        MXY_HERE("src/sys/posix.mxy:110:9");
+#line 110 "src/sys/posix.mxy"
+        int null = open("/dev/null", O_RDONLY);
+        MXY_HERE("src/sys/posix.mxy:111:9");
+#line 111 "src/sys/posix.mxy"
+        if (null >= 0) {
+            MXY_HERE("src/sys/posix.mxy:112:13");
+#line 112 "src/sys/posix.mxy"
+            dup2(null, 0);
+            MXY_HERE("src/sys/posix.mxy:113:13");
+#line 113 "src/sys/posix.mxy"
+            close(null);
+        }
+        MXY_HERE("src/sys/posix.mxy:115:9");
+#line 115 "src/sys/posix.mxy"
+        sys_exec(path, args, out_path, err_path, leak_check);
+    }
+    MXY_HERE("src/sys/posix.mxy:117:5");
+#line 117 "src/sys/posix.mxy"
+    if (pid < 0) {
+        MXY_HERE("src/sys/posix.mxy:118:9");
+#line 118 "src/sys/posix.mxy"
+        sigprocmask(SIG_SETMASK, (&saved), NULL);
+        MXY_HERE("src/sys/posix.mxy:119:9");
+#line 119 "src/sys/posix.mxy"
+        return (-1);
+    }
+    MXY_HERE("src/sys/posix.mxy:121:5");
+#line 121 "src/sys/posix.mxy"
+    setpgid(pid, pid);
+    MXY_HERE("src/sys/posix.mxy:122:20");
+#line 122 "src/sys/posix.mxy"
+    (sys_test_group = pid);
+    MXY_HERE("src/sys/posix.mxy:123:22");
+#line 123 "src/sys/posix.mxy"
+    (sys_test_expired = 0);
+#line 124 "src/sys/posix.mxy"
+    struct sigaction alarm;
+#line 124 "src/sys/posix.mxy"
+    struct sigaction before;
+    MXY_HERE("src/sys/posix.mxy:125:5");
+#line 125 "src/sys/posix.mxy"
+    if (limit > 0) {
+        MXY_HERE("src/sys/posix.mxy:126:9");
+#line 126 "src/sys/posix.mxy"
+        memset((&alarm), 0, sizeof(alarm));
+        MXY_HERE("src/sys/posix.mxy:127:26");
+#line 127 "src/sys/posix.mxy"
+        (alarm.sa_handler = sys_on_alarm);
+        MXY_HERE("src/sys/posix.mxy:128:24");
+#line 128 "src/sys/posix.mxy"
+        (alarm.sa_flags = SA_RESTART);
+        MXY_HERE("src/sys/posix.mxy:129:9");
+#line 129 "src/sys/posix.mxy"
+        sigemptyset((&alarm.sa_mask));
+        MXY_HERE("src/sys/posix.mxy:130:9");
+#line 130 "src/sys/posix.mxy"
+        sigaction(SIGALRM, (&alarm), (&before));
+#line 131 "src/sys/posix.mxy"
+        struct itimerval it;
+        MXY_HERE("src/sys/posix.mxy:132:9");
+#line 132 "src/sys/posix.mxy"
+        memset((&it), 0, sizeof(it));
+        MXY_HERE("src/sys/posix.mxy:133:28");
+#line 133 "src/sys/posix.mxy"
+        (it.it_value.tv_sec = limit);
+        MXY_HERE("src/sys/posix.mxy:134:9");
+#line 134 "src/sys/posix.mxy"
+        setitimer(ITIMER_REAL, (&it), NULL);
+    }
+    MXY_HERE("src/sys/posix.mxy:136:5");
+#line 136 "src/sys/posix.mxy"
+    sigprocmask(SIG_SETMASK, (&saved), NULL);
+    MXY_HERE("src/sys/posix.mxy:137:5");
+#line 137 "src/sys/posix.mxy"
+    int status = 0;
+    MXY_HERE("src/sys/posix.mxy:138:5");
+#line 138 "src/sys/posix.mxy"
+    while (waitpid(pid, (&status), 0) < 0) {
+        MXY_HERE("src/sys/posix.mxy:139:9");
+#line 139 "src/sys/posix.mxy"
+        if (errno != EINTR) {
+#line 139 "src/sys/posix.mxy"
+            break;
+        }
+    }
+    MXY_HERE("src/sys/posix.mxy:140:5");
+#line 140 "src/sys/posix.mxy"
+    if (limit > 0) {
+#line 141 "src/sys/posix.mxy"
+        struct itimerval off;
+        MXY_HERE("src/sys/posix.mxy:142:9");
+#line 142 "src/sys/posix.mxy"
+        memset((&off), 0, sizeof(off));
+        MXY_HERE("src/sys/posix.mxy:143:9");
+#line 143 "src/sys/posix.mxy"
+        setitimer(ITIMER_REAL, (&off), NULL);
+        MXY_HERE("src/sys/posix.mxy:144:9");
+#line 144 "src/sys/posix.mxy"
+        sigaction(SIGALRM, (&before), NULL);
+    }
+    MXY_HERE("src/sys/posix.mxy:147:5");
+#line 147 "src/sys/posix.mxy"
+    kill((-pid), SIGKILL);
+    MXY_HERE("src/sys/posix.mxy:148:20");
+#line 148 "src/sys/posix.mxy"
+    (sys_test_group = 0);
+    MXY_HERE("src/sys/posix.mxy:149:5");
+#line 149 "src/sys/posix.mxy"
+    if ((sys_test_expired && WIFSIGNALED(status)) && (WTERMSIG(status) == SIGKILL)) {
+        MXY_HERE("src/sys/posix.mxy:149:81");
+#line 149 "src/sys/posix.mxy"
+        return SYS_TIMED_OUT;
+    }
+    MXY_HERE("src/sys/posix.mxy:150:5");
+#line 150 "src/sys/posix.mxy"
+    return sys_status(status, sig);
+}
+
+#endif
+#if !defined(_WIN32)
+#line 156 "src/sys/posix.mxy"
+static char **sys_environ(char **env) {
+    MXY_HERE("src/sys/posix.mxy:157:5");
+#line 157 "src/sys/posix.mxy"
+    int n = 0;
+#line 157 "src/sys/posix.mxy"
+    int extra = 0;
+    MXY_HERE("src/sys/posix.mxy:158:5");
+#line 158 "src/sys/posix.mxy"
+    while (environ[n]) {
+        MXY_HERE("src/sys/posix.mxy:158:25");
+#line 158 "src/sys/posix.mxy"
+        MXY_POST(ADD, ++, n, "src/sys/posix.mxy:158:25");
+    }
+    MXY_HERE("src/sys/posix.mxy:159:5");
+#line 159 "src/sys/posix.mxy"
+    while (env[extra]) {
+        MXY_HERE("src/sys/posix.mxy:159:29");
+#line 159 "src/sys/posix.mxy"
+        MXY_POST(ADD, ++, extra, "src/sys/posix.mxy:159:29");
+    }
+    MXY_HERE("src/sys/posix.mxy:160:5");
+#line 160 "src/sys/posix.mxy"
+    char **out = xcalloc(((size_t)MXY_ADD(MXY_ADD(n, extra, "src/sys/posix.mxy:160:37"), 1, "src/sys/posix.mxy:160:45")), sizeof(char *));
+    MXY_HERE("src/sys/posix.mxy:161:5");
+#line 161 "src/sys/posix.mxy"
+    int len = 0;
+    MXY_HERE("src/sys/posix.mxy:162:5");
+    {
+        MXY_HERE("src/sys/posix.mxy:162:10");
+#line 162 "src/sys/posix.mxy"
+        char **e = environ;
+#line 162 "src/sys/posix.mxy"
+        for (; *e; (e++)) {
+            MXY_HERE("src/sys/posix.mxy:163:9");
+#line 163 "src/sys/posix.mxy"
+            size_t k = strcspn((*e), "=");
+            MXY_HERE("src/sys/posix.mxy:164:9");
+#line 164 "src/sys/posix.mxy"
+            int replaced = 0;
+            MXY_HERE("src/sys/posix.mxy:165:9");
+            {
+                MXY_HERE("src/sys/posix.mxy:165:14");
+#line 165 "src/sys/posix.mxy"
+                int i = 0;
+#line 165 "src/sys/posix.mxy"
+                for (; (i < extra) && (!replaced); MXY_POST(ADD, ++, i, "src/sys/posix.mxy:165:50")) {
+                    MXY_HERE("src/sys/posix.mxy:165:63");
+#line 165 "src/sys/posix.mxy"
+                    (replaced = (strncmp(env[i], (*e), MXY_ADD(k, 1, "src/sys/posix.mxy:165:87")) == 0));
+                }
+            }
+            MXY_HERE("src/sys/posix.mxy:166:9");
+#line 166 "src/sys/posix.mxy"
+            if (!replaced) {
+                MXY_HERE("src/sys/posix.mxy:166:35");
+#line 166 "src/sys/posix.mxy"
+                (out[MXY_POST(ADD, ++, len, "src/sys/posix.mxy:166:31")] = (*e));
+            }
+        }
+    }
+    MXY_HERE("src/sys/posix.mxy:168:5");
+    {
+        MXY_HERE("src/sys/posix.mxy:168:10");
+#line 168 "src/sys/posix.mxy"
+        int i = 0;
+#line 168 "src/sys/posix.mxy"
+        for (; i < extra; (i++)) {
+            MXY_HERE("src/sys/posix.mxy:168:48");
+#line 168 "src/sys/posix.mxy"
+            (out[MXY_POST(ADD, ++, len, "src/sys/posix.mxy:168:44")] = env[i]);
+        }
+    }
+    MXY_HERE("src/sys/posix.mxy:169:5");
+#line 169 "src/sys/posix.mxy"
     return out;
 }
 
 #endif
 #if !defined(_WIN32)
-#line 80 "src/sys/posix.mxy"
+#line 172 "src/sys/posix.mxy"
 int sys_spawnp(char **argv, char **env, const char *err_path) {
-    MXY_HERE("src/sys/posix.mxy:81:5");
-#line 81 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:173:5");
+#line 173 "src/sys/posix.mxy"
     char **envp = ((env && (*env)) ? sys_environ(env) : environ);
-#line 82 "src/sys/posix.mxy"
+#line 174 "src/sys/posix.mxy"
     posix_spawn_file_actions_t fa;
-    MXY_HERE("src/sys/posix.mxy:83:5");
-#line 83 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:175:5");
+#line 175 "src/sys/posix.mxy"
     posix_spawn_file_actions_init((&fa));
-    MXY_HERE("src/sys/posix.mxy:84:5");
-#line 84 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:176:5");
+#line 176 "src/sys/posix.mxy"
     if (err_path) {
-        MXY_HERE("src/sys/posix.mxy:84:19");
-#line 84 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:176:19");
+#line 176 "src/sys/posix.mxy"
         posix_spawn_file_actions_addopen((&fa), 2, err_path, ((O_WRONLY | O_CREAT) | O_TRUNC), 0644);
     }
-    MXY_HERE("src/sys/posix.mxy:85:5");
-#line 85 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:177:5");
+#line 177 "src/sys/posix.mxy"
     fflush(stdout);
-    MXY_HERE("src/sys/posix.mxy:86:5");
-#line 86 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:178:5");
+#line 178 "src/sys/posix.mxy"
     fflush(stderr);
-#line 87 "src/sys/posix.mxy"
+#line 179 "src/sys/posix.mxy"
     pid_t pid;
-    MXY_HERE("src/sys/posix.mxy:88:5");
-#line 88 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:180:5");
+#line 180 "src/sys/posix.mxy"
     int err = posix_spawnp((&pid), argv[0], (&fa), NULL, argv, envp);
-    MXY_HERE("src/sys/posix.mxy:89:5");
-#line 89 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:181:5");
+#line 181 "src/sys/posix.mxy"
     posix_spawn_file_actions_destroy((&fa));
-    MXY_HERE("src/sys/posix.mxy:90:5");
-#line 90 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:182:5");
+#line 182 "src/sys/posix.mxy"
     if (envp != environ) {
-        MXY_HERE("src/sys/posix.mxy:90:26");
-#line 90 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:182:26");
+#line 182 "src/sys/posix.mxy"
         free(envp);
     }
-    MXY_HERE("src/sys/posix.mxy:91:5");
-#line 91 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:183:5");
+#line 183 "src/sys/posix.mxy"
     if (err) {
-        MXY_HERE("src/sys/posix.mxy:92:9");
-#line 92 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:184:9");
+#line 184 "src/sys/posix.mxy"
         if (!err_path) {
-            MXY_HERE("src/sys/posix.mxy:92:24");
-#line 92 "src/sys/posix.mxy"
+            MXY_HERE("src/sys/posix.mxy:184:24");
+#line 184 "src/sys/posix.mxy"
             fprintf(stderr, "moxy: cannot run %s: %s\n", argv[0], strerror(err));
         }
-        MXY_HERE("src/sys/posix.mxy:93:9");
-#line 93 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:185:9");
+#line 185 "src/sys/posix.mxy"
         return 127;
     }
-#line 95 "src/sys/posix.mxy"
+#line 187 "src/sys/posix.mxy"
     int status;
-    MXY_HERE("src/sys/posix.mxy:96:5");
-#line 96 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:188:5");
+#line 188 "src/sys/posix.mxy"
     while (waitpid(pid, (&status), 0) < 0) {
-        MXY_HERE("src/sys/posix.mxy:97:9");
-#line 97 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:189:9");
+#line 189 "src/sys/posix.mxy"
         if (errno != EINTR) {
-            MXY_HERE("src/sys/posix.mxy:97:29");
-#line 97 "src/sys/posix.mxy"
+            MXY_HERE("src/sys/posix.mxy:189:29");
+#line 189 "src/sys/posix.mxy"
             return 1;
         }
     }
-    MXY_HERE("src/sys/posix.mxy:98:5");
-#line 98 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:190:5");
+#line 190 "src/sys/posix.mxy"
     return (WIFEXITED(status) ? WEXITSTATUS(status) : 1);
 }
 
 #endif
 #if !defined(_WIN32)
-#line 101 "src/sys/posix.mxy"
+#line 193 "src/sys/posix.mxy"
 int sys_shell(const char *cmd) {
-    MXY_HERE("src/sys/posix.mxy:102:5");
-#line 102 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:194:5");
+#line 194 "src/sys/posix.mxy"
     int status = system(cmd);
-    MXY_HERE("src/sys/posix.mxy:103:5");
-#line 103 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:195:5");
+#line 195 "src/sys/posix.mxy"
     if (status == (-1)) {
-        MXY_HERE("src/sys/posix.mxy:103:23");
-#line 103 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:195:23");
+#line 195 "src/sys/posix.mxy"
         return (-1);
     }
-    MXY_HERE("src/sys/posix.mxy:104:5");
-#line 104 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:196:5");
+#line 196 "src/sys/posix.mxy"
     return (WIFEXITED(status) ? WEXITSTATUS(status) : 1);
 }
 
 #endif
 #if !defined(_WIN32)
-#line 107 "src/sys/posix.mxy"
+#line 199 "src/sys/posix.mxy"
 char *sys_quote(const char *s) {
-    MXY_HERE("src/sys/posix.mxy:108:5");
-#line 108 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:200:5");
+#line 200 "src/sys/posix.mxy"
     Buf b = {0};
-    MXY_HERE("src/sys/posix.mxy:109:5");
-#line 109 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:201:5");
+#line 201 "src/sys/posix.mxy"
     buf_putc((&b), '\'');
-    MXY_HERE("src/sys/posix.mxy:110:5");
+    MXY_HERE("src/sys/posix.mxy:202:5");
     {
-        MXY_HERE("src/sys/posix.mxy:110:10");
-#line 110 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:202:10");
+#line 202 "src/sys/posix.mxy"
         const char *p = s;
-#line 110 "src/sys/posix.mxy"
+#line 202 "src/sys/posix.mxy"
         for (; *p; (p++)) {
-            MXY_HERE("src/sys/posix.mxy:111:9");
-#line 111 "src/sys/posix.mxy"
+            MXY_HERE("src/sys/posix.mxy:203:9");
+#line 203 "src/sys/posix.mxy"
             if ((*p) == '\'') {
-                MXY_HERE("src/sys/posix.mxy:111:25");
-#line 111 "src/sys/posix.mxy"
+                MXY_HERE("src/sys/posix.mxy:203:25");
+#line 203 "src/sys/posix.mxy"
                 buf_put((&b), "'\\''");
             } else {
-                MXY_HERE("src/sys/posix.mxy:112:14");
-#line 112 "src/sys/posix.mxy"
+                MXY_HERE("src/sys/posix.mxy:204:14");
+#line 204 "src/sys/posix.mxy"
                 buf_putc((&b), (*p));
             }
         }
     }
-    MXY_HERE("src/sys/posix.mxy:114:5");
-#line 114 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:206:5");
+#line 206 "src/sys/posix.mxy"
     buf_putc((&b), '\'');
-    MXY_HERE("src/sys/posix.mxy:115:5");
-#line 115 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:207:5");
+#line 207 "src/sys/posix.mxy"
     return buf_take((&b));
 }
 
 #endif
 #if !defined(_WIN32)
-#line 118 "src/sys/posix.mxy"
+#line 210 "src/sys/posix.mxy"
 int sys_not_found(int status) {
-    MXY_HERE("src/sys/posix.mxy:118:33");
-#line 118 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:210:33");
+#line 210 "src/sys/posix.mxy"
     return (status == 127);
 }
 
 #endif
 #if !defined(_WIN32)
-#line 120 "src/sys/posix.mxy"
+#line 212 "src/sys/posix.mxy"
 char *sys_capture(const char *cmd) {
-    MXY_HERE("src/sys/posix.mxy:121:5");
-#line 121 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:213:5");
+#line 213 "src/sys/posix.mxy"
     fflush(stdout);
-    MXY_HERE("src/sys/posix.mxy:122:5");
-#line 122 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:214:5");
+#line 214 "src/sys/posix.mxy"
     FILE *f = popen(cmd, "r");
-    MXY_HERE("src/sys/posix.mxy:123:5");
-#line 123 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:215:5");
+#line 215 "src/sys/posix.mxy"
     if (!f) {
-        MXY_HERE("src/sys/posix.mxy:123:13");
-#line 123 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:215:13");
+#line 215 "src/sys/posix.mxy"
         return NULL;
     }
-    MXY_HERE("src/sys/posix.mxy:124:5");
-#line 124 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:216:5");
+#line 216 "src/sys/posix.mxy"
     Buf b = {0};
-#line 125 "src/sys/posix.mxy"
+#line 217 "src/sys/posix.mxy"
     char chunk[512];
-#line 126 "src/sys/posix.mxy"
+#line 218 "src/sys/posix.mxy"
     size_t n;
-    MXY_HERE("src/sys/posix.mxy:127:5");
-#line 127 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:219:5");
+#line 219 "src/sys/posix.mxy"
     while ((n = fread(chunk, 1, sizeof(chunk), f)) > 0) {
-        MXY_HERE("src/sys/posix.mxy:127:57");
-#line 127 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:219:57");
+#line 219 "src/sys/posix.mxy"
         buf_putn((&b), chunk, n);
     }
-    MXY_HERE("src/sys/posix.mxy:128:5");
-#line 128 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:220:5");
+#line 220 "src/sys/posix.mxy"
     int status = pclose(f);
-    MXY_HERE("src/sys/posix.mxy:129:5");
-#line 129 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:221:5");
+#line 221 "src/sys/posix.mxy"
     char *out = buf_take((&b));
-    MXY_HERE("src/sys/posix.mxy:130:5");
-#line 130 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:222:5");
+#line 222 "src/sys/posix.mxy"
     if (((status == (-1)) || (!WIFEXITED(status))) || (WEXITSTATUS(status) != 0)) {
-        MXY_HERE("src/sys/posix.mxy:131:9");
-#line 131 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:223:9");
+#line 223 "src/sys/posix.mxy"
         free(out);
-        MXY_HERE("src/sys/posix.mxy:132:9");
-#line 132 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:224:9");
+#line 224 "src/sys/posix.mxy"
         return NULL;
     }
-    MXY_HERE("src/sys/posix.mxy:134:5");
-#line 134 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:226:5");
+#line 226 "src/sys/posix.mxy"
     return out;
 }
 
 #endif
 #if !defined(_WIN32)
-#line 137 "src/sys/posix.mxy"
+#line 229 "src/sys/posix.mxy"
 const char *sys_null(void) {
-    MXY_HERE("src/sys/posix.mxy:137:30");
-#line 137 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:229:30");
+#line 229 "src/sys/posix.mxy"
     return "/dev/null";
 }
 
 #endif
 #if !defined(_WIN32)
-#line 139 "src/sys/posix.mxy"
+#line 231 "src/sys/posix.mxy"
 char *sys_exe_path(void) {
-#line 140 "src/sys/posix.mxy"
+#line 232 "src/sys/posix.mxy"
     char path[4096];
 #ifdef __APPLE__
-    MXY_HERE("src/sys/posix.mxy:142:5");
-#line 142 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:234:5");
+#line 234 "src/sys/posix.mxy"
     uint32_t len = sizeof(path);
-    MXY_HERE("src/sys/posix.mxy:143:5");
-#line 143 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:235:5");
+#line 235 "src/sys/posix.mxy"
     if (_NSGetExecutablePath(path, (&len)) != 0) {
-        MXY_HERE("src/sys/posix.mxy:143:48");
-#line 143 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:235:48");
+#line 235 "src/sys/posix.mxy"
         return NULL;
     }
 #else
-    MXY_HERE("src/sys/posix.mxy:145:5");
-#line 145 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:237:5");
+#line 237 "src/sys/posix.mxy"
     ssize_t len = readlink("/proc/self/exe", path, (sizeof(path) - 1));
-    MXY_HERE("src/sys/posix.mxy:146:5");
-#line 146 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:238:5");
+#line 238 "src/sys/posix.mxy"
     if (len <= 0) {
-        MXY_HERE("src/sys/posix.mxy:146:19");
-#line 146 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:238:19");
+#line 238 "src/sys/posix.mxy"
         return NULL;
     }
-    MXY_HERE("src/sys/posix.mxy:147:15");
-#line 147 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:239:15");
+#line 239 "src/sys/posix.mxy"
     (path[len] = '\0');
 #endif
-    MXY_HERE("src/sys/posix.mxy:149:5");
-#line 149 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:241:5");
+#line 241 "src/sys/posix.mxy"
     return xstrdup(path);
 }
 
 #endif
 #if !defined(_WIN32)
-#line 152 "src/sys/posix.mxy"
+#line 244 "src/sys/posix.mxy"
 const char *sys_home(void) {
-    MXY_HERE("src/sys/posix.mxy:153:5");
-#line 153 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:245:5");
+#line 245 "src/sys/posix.mxy"
     const char *home = getenv("HOME");
-    MXY_HERE("src/sys/posix.mxy:154:5");
-#line 154 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:246:5");
+#line 246 "src/sys/posix.mxy"
     return ((home && (*home)) ? home : NULL);
 }
 
 #endif
 #if !defined(_WIN32)
-#line 157 "src/sys/posix.mxy"
+#line 249 "src/sys/posix.mxy"
 char *sys_temp_dir(void) {
-    MXY_HERE("src/sys/posix.mxy:158:5");
-#line 158 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:250:5");
+#line 250 "src/sys/posix.mxy"
     const char *base = getenv("TMPDIR");
-    MXY_HERE("src/sys/posix.mxy:159:5");
-#line 159 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:251:5");
+#line 251 "src/sys/posix.mxy"
     if ((!base) || (!(*base))) {
-        MXY_HERE("src/sys/posix.mxy:159:31");
-#line 159 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:251:31");
+#line 251 "src/sys/posix.mxy"
         (base = "/tmp");
     }
-    MXY_HERE("src/sys/posix.mxy:160:5");
-#line 160 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:252:5");
+#line 252 "src/sys/posix.mxy"
     char *tmpl = xfmt("%s/moxy%d.XXXXXX", base, ((int)getpid()));
-    MXY_HERE("src/sys/posix.mxy:161:5");
-#line 161 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:253:5");
+#line 253 "src/sys/posix.mxy"
     if (!mkdtemp(tmpl)) {
-        MXY_HERE("src/sys/posix.mxy:162:9");
-#line 162 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:254:9");
+#line 254 "src/sys/posix.mxy"
         free(tmpl);
-        MXY_HERE("src/sys/posix.mxy:163:9");
-#line 163 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:255:9");
+#line 255 "src/sys/posix.mxy"
         return NULL;
     }
-    MXY_HERE("src/sys/posix.mxy:165:5");
-#line 165 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:257:5");
+#line 257 "src/sys/posix.mxy"
     sys_temp_track(tmpl);
-    MXY_HERE("src/sys/posix.mxy:166:5");
-#line 166 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:258:5");
+#line 258 "src/sys/posix.mxy"
     return tmpl;
 }
 
 #endif
 #if !defined(_WIN32)
-#line 169 "src/sys/posix.mxy"
+#line 261 "src/sys/posix.mxy"
 static int temp_dead(const char *name, time_t now, int legacy, const struct stat *st) {
-    MXY_HERE("src/sys/posix.mxy:170:5");
-#line 170 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:262:5");
+#line 262 "src/sys/posix.mxy"
     const char *p = (name + 4);
-    MXY_HERE("src/sys/posix.mxy:171:5");
-#line 171 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:263:5");
+#line 263 "src/sys/posix.mxy"
     if (((*p) >= '0') && ((*p) <= '9')) {
-#line 172 "src/sys/posix.mxy"
+#line 264 "src/sys/posix.mxy"
         char *end;
-        MXY_HERE("src/sys/posix.mxy:173:9");
-#line 173 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:265:9");
+#line 265 "src/sys/posix.mxy"
         long pid = strtol(p, (&end), 10);
-        MXY_HERE("src/sys/posix.mxy:174:9");
-#line 174 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:266:9");
+#line 266 "src/sys/posix.mxy"
         if (((*end) != '.') || (pid <= 0)) {
-            MXY_HERE("src/sys/posix.mxy:174:38");
-#line 174 "src/sys/posix.mxy"
+            MXY_HERE("src/sys/posix.mxy:266:38");
+#line 266 "src/sys/posix.mxy"
             return 0;
         }
-        MXY_HERE("src/sys/posix.mxy:175:9");
-#line 175 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:267:9");
+#line 267 "src/sys/posix.mxy"
         return ((kill(((pid_t)pid), 0) != 0) && (errno == ESRCH));
     }
-    MXY_HERE("src/sys/posix.mxy:178:5");
-#line 178 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:270:5");
+#line 270 "src/sys/posix.mxy"
     if (((!legacy) || (strlen(name) != 10)) || ((now - st->st_mtime) < 86400)) {
-        MXY_HERE("src/sys/posix.mxy:178:70");
-#line 178 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:270:70");
+#line 270 "src/sys/posix.mxy"
         return 0;
     }
-    MXY_HERE("src/sys/posix.mxy:179:5");
+    MXY_HERE("src/sys/posix.mxy:271:5");
     {
-#line 179 "src/sys/posix.mxy"
+#line 271 "src/sys/posix.mxy"
         for (; *p; (p++)) {
-            MXY_HERE("src/sys/posix.mxy:180:9");
-#line 180 "src/sys/posix.mxy"
+            MXY_HERE("src/sys/posix.mxy:272:9");
+#line 272 "src/sys/posix.mxy"
             if (!isalnum(((unsigned char)(*p)))) {
-                MXY_HERE("src/sys/posix.mxy:180:42");
-#line 180 "src/sys/posix.mxy"
+                MXY_HERE("src/sys/posix.mxy:272:42");
+#line 272 "src/sys/posix.mxy"
                 return 0;
             }
         }
     }
-    MXY_HERE("src/sys/posix.mxy:181:5");
-#line 181 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:273:5");
+#line 273 "src/sys/posix.mxy"
     return 1;
 }
 
 #endif
 #if !defined(_WIN32)
-#line 184 "src/sys/posix.mxy"
+#line 276 "src/sys/posix.mxy"
 int sys_temp_sweep(int legacy, int dry, long long *bytes) {
-    MXY_HERE("src/sys/posix.mxy:185:5");
-#line 185 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:277:5");
+#line 277 "src/sys/posix.mxy"
     const char *base = getenv("TMPDIR");
-    MXY_HERE("src/sys/posix.mxy:186:5");
-#line 186 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:278:5");
+#line 278 "src/sys/posix.mxy"
     if ((!base) || (!(*base))) {
-        MXY_HERE("src/sys/posix.mxy:186:31");
-#line 186 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:278:31");
+#line 278 "src/sys/posix.mxy"
         (base = "/tmp");
     }
-    MXY_HERE("src/sys/posix.mxy:187:5");
-#line 187 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:279:5");
+#line 279 "src/sys/posix.mxy"
     DIR *d = opendir(base);
-    MXY_HERE("src/sys/posix.mxy:188:5");
-#line 188 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:280:5");
+#line 280 "src/sys/posix.mxy"
     if (!d) {
-        MXY_HERE("src/sys/posix.mxy:188:13");
-#line 188 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:280:13");
+#line 280 "src/sys/posix.mxy"
         return 0;
     }
-    MXY_HERE("src/sys/posix.mxy:189:5");
-#line 189 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:281:5");
+#line 281 "src/sys/posix.mxy"
     int n = 0;
-    MXY_HERE("src/sys/posix.mxy:190:5");
-#line 190 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:282:5");
+#line 282 "src/sys/posix.mxy"
     time_t now = time(NULL);
-    MXY_HERE("src/sys/posix.mxy:191:5");
-#line 191 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:283:5");
+#line 283 "src/sys/posix.mxy"
     uid_t me = getuid();
-#line 192 "src/sys/posix.mxy"
+#line 284 "src/sys/posix.mxy"
     struct dirent *e;
-    MXY_HERE("src/sys/posix.mxy:193:5");
-#line 193 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:285:5");
+#line 285 "src/sys/posix.mxy"
     while ((e = readdir(d))) {
-        MXY_HERE("src/sys/posix.mxy:194:9");
-#line 194 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:286:9");
+#line 286 "src/sys/posix.mxy"
         if (strncmp(e->d_name, "moxy", 4) != 0) {
-#line 194 "src/sys/posix.mxy"
+#line 286 "src/sys/posix.mxy"
             continue;
         }
-        MXY_HERE("src/sys/posix.mxy:195:9");
-#line 195 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:287:9");
+#line 287 "src/sys/posix.mxy"
         char *path = path_join(base, e->d_name);
-#line 196 "src/sys/posix.mxy"
+#line 288 "src/sys/posix.mxy"
         struct stat st;
-        MXY_HERE("src/sys/posix.mxy:197:9");
-#line 197 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:289:9");
+#line 289 "src/sys/posix.mxy"
         if ((((lstat(path, (&st)) == 0) && S_ISDIR(st.st_mode)) && (st.st_uid == me)) && temp_dead(e->d_name, now, legacy, (&st))) {
-            MXY_HERE("src/sys/posix.mxy:198:14");
-#line 198 "src/sys/posix.mxy"
-            MXY_POST(ADD, ++, n, "src/sys/posix.mxy:198:14");
-            MXY_HERE("src/sys/posix.mxy:199:13");
-#line 199 "src/sys/posix.mxy"
+            MXY_HERE("src/sys/posix.mxy:290:14");
+#line 290 "src/sys/posix.mxy"
+            MXY_POST(ADD, ++, n, "src/sys/posix.mxy:290:14");
+            MXY_HERE("src/sys/posix.mxy:291:13");
+#line 291 "src/sys/posix.mxy"
             if (bytes) {
-                MXY_HERE("src/sys/posix.mxy:199:31");
-#line 199 "src/sys/posix.mxy"
-                MXY_SET(ADD, +=, (*bytes), sys_tree_size(path), "src/sys/posix.mxy:199:31");
+                MXY_HERE("src/sys/posix.mxy:291:31");
+#line 291 "src/sys/posix.mxy"
+                MXY_SET(ADD, +=, (*bytes), sys_tree_size(path), "src/sys/posix.mxy:291:31");
             }
-            MXY_HERE("src/sys/posix.mxy:200:13");
-#line 200 "src/sys/posix.mxy"
+            MXY_HERE("src/sys/posix.mxy:292:13");
+#line 292 "src/sys/posix.mxy"
             if (!dry) {
-                MXY_HERE("src/sys/posix.mxy:200:23");
-#line 200 "src/sys/posix.mxy"
+                MXY_HERE("src/sys/posix.mxy:292:23");
+#line 292 "src/sys/posix.mxy"
                 sys_remove_tree(path);
             }
         }
-        MXY_HERE("src/sys/posix.mxy:202:9");
-#line 202 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:294:9");
+#line 294 "src/sys/posix.mxy"
         free(path);
     }
-    MXY_HERE("src/sys/posix.mxy:204:5");
-#line 204 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:296:5");
+#line 296 "src/sys/posix.mxy"
     closedir(d);
-    MXY_HERE("src/sys/posix.mxy:205:5");
-#line 205 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:297:5");
+#line 297 "src/sys/posix.mxy"
     return n;
 }
 
 #endif
 #if !defined(_WIN32)
-#line 208 "src/sys/posix.mxy"
+#line 300 "src/sys/posix.mxy"
 long long sys_tree_size(const char *path) {
-#line 209 "src/sys/posix.mxy"
+#line 301 "src/sys/posix.mxy"
     struct stat st;
-    MXY_HERE("src/sys/posix.mxy:210:5");
-#line 210 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:302:5");
+#line 302 "src/sys/posix.mxy"
     if (lstat(path, (&st)) != 0) {
-        MXY_HERE("src/sys/posix.mxy:210:32");
-#line 210 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:302:32");
+#line 302 "src/sys/posix.mxy"
         return 0;
     }
-    MXY_HERE("src/sys/posix.mxy:211:5");
-#line 211 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:303:5");
+#line 303 "src/sys/posix.mxy"
     if (!S_ISDIR(st.st_mode)) {
-        MXY_HERE("src/sys/posix.mxy:211:31");
-#line 211 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:303:31");
+#line 303 "src/sys/posix.mxy"
         return ((long long)st.st_size);
     }
-    MXY_HERE("src/sys/posix.mxy:212:5");
-#line 212 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:304:5");
+#line 304 "src/sys/posix.mxy"
     long long total = 0;
-    MXY_HERE("src/sys/posix.mxy:213:5");
-#line 213 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:305:5");
+#line 305 "src/sys/posix.mxy"
     DIR *d = opendir(path);
-    MXY_HERE("src/sys/posix.mxy:214:5");
-#line 214 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:306:5");
+#line 306 "src/sys/posix.mxy"
     if (!d) {
-        MXY_HERE("src/sys/posix.mxy:214:13");
-#line 214 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:306:13");
+#line 306 "src/sys/posix.mxy"
         return 0;
     }
-#line 215 "src/sys/posix.mxy"
+#line 307 "src/sys/posix.mxy"
     struct dirent *e;
-    MXY_HERE("src/sys/posix.mxy:216:5");
-#line 216 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:308:5");
+#line 308 "src/sys/posix.mxy"
     while ((e = readdir(d))) {
-        MXY_HERE("src/sys/posix.mxy:217:9");
-#line 217 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:309:9");
+#line 309 "src/sys/posix.mxy"
         if ((strcmp(e->d_name, ".") == 0) || (strcmp(e->d_name, "..") == 0)) {
-#line 217 "src/sys/posix.mxy"
+#line 309 "src/sys/posix.mxy"
             continue;
         }
-        MXY_HERE("src/sys/posix.mxy:218:9");
-#line 218 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:310:9");
+#line 310 "src/sys/posix.mxy"
         char *child = path_join(path, e->d_name);
-        MXY_HERE("src/sys/posix.mxy:219:15");
-#line 219 "src/sys/posix.mxy"
-        MXY_SET(ADD, +=, total, sys_tree_size(child), "src/sys/posix.mxy:219:15");
-        MXY_HERE("src/sys/posix.mxy:220:9");
-#line 220 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:311:15");
+#line 311 "src/sys/posix.mxy"
+        MXY_SET(ADD, +=, total, sys_tree_size(child), "src/sys/posix.mxy:311:15");
+        MXY_HERE("src/sys/posix.mxy:312:9");
+#line 312 "src/sys/posix.mxy"
         free(child);
     }
-    MXY_HERE("src/sys/posix.mxy:222:5");
-#line 222 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:314:5");
+#line 314 "src/sys/posix.mxy"
     closedir(d);
-    MXY_HERE("src/sys/posix.mxy:223:5");
-#line 223 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:315:5");
+#line 315 "src/sys/posix.mxy"
     return total;
 }
 
 #endif
 #if !defined(_WIN32)
-#line 226 "src/sys/posix.mxy"
+#line 318 "src/sys/posix.mxy"
 void sys_remove_tree(const char *path) {
-    MXY_HERE("src/sys/posix.mxy:227:5");
-#line 227 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:319:5");
+#line 319 "src/sys/posix.mxy"
     sys_temp_untrack(path);
-    MXY_HERE("src/sys/posix.mxy:228:5");
-#line 228 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:320:5");
+#line 320 "src/sys/posix.mxy"
     DIR *d = opendir(path);
-    MXY_HERE("src/sys/posix.mxy:229:5");
-#line 229 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:321:5");
+#line 321 "src/sys/posix.mxy"
     if (d) {
-#line 230 "src/sys/posix.mxy"
+#line 322 "src/sys/posix.mxy"
         struct dirent *e;
-        MXY_HERE("src/sys/posix.mxy:231:9");
-#line 231 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:323:9");
+#line 323 "src/sys/posix.mxy"
         while ((e = readdir(d))) {
-            MXY_HERE("src/sys/posix.mxy:232:13");
-#line 232 "src/sys/posix.mxy"
+            MXY_HERE("src/sys/posix.mxy:324:13");
+#line 324 "src/sys/posix.mxy"
             if ((strcmp(e->d_name, ".") == 0) || (strcmp(e->d_name, "..") == 0)) {
-#line 232 "src/sys/posix.mxy"
+#line 324 "src/sys/posix.mxy"
                 continue;
             }
-            MXY_HERE("src/sys/posix.mxy:233:13");
-#line 233 "src/sys/posix.mxy"
+            MXY_HERE("src/sys/posix.mxy:325:13");
+#line 325 "src/sys/posix.mxy"
             char *child = path_join(path, e->d_name);
-#line 234 "src/sys/posix.mxy"
+#line 326 "src/sys/posix.mxy"
             struct stat st;
-            MXY_HERE("src/sys/posix.mxy:235:13");
-#line 235 "src/sys/posix.mxy"
+            MXY_HERE("src/sys/posix.mxy:327:13");
+#line 327 "src/sys/posix.mxy"
             if ((lstat(child, (&st)) == 0) && S_ISDIR(st.st_mode)) {
-                MXY_HERE("src/sys/posix.mxy:235:64");
-#line 235 "src/sys/posix.mxy"
+                MXY_HERE("src/sys/posix.mxy:327:64");
+#line 327 "src/sys/posix.mxy"
                 sys_remove_tree(child);
             } else {
-                MXY_HERE("src/sys/posix.mxy:236:18");
-#line 236 "src/sys/posix.mxy"
+                MXY_HERE("src/sys/posix.mxy:328:18");
+#line 328 "src/sys/posix.mxy"
                 unlink(child);
             }
-            MXY_HERE("src/sys/posix.mxy:237:13");
-#line 237 "src/sys/posix.mxy"
+            MXY_HERE("src/sys/posix.mxy:329:13");
+#line 329 "src/sys/posix.mxy"
             free(child);
         }
-        MXY_HERE("src/sys/posix.mxy:239:9");
-#line 239 "src/sys/posix.mxy"
+        MXY_HERE("src/sys/posix.mxy:331:9");
+#line 331 "src/sys/posix.mxy"
         closedir(d);
     }
-    MXY_HERE("src/sys/posix.mxy:241:5");
-#line 241 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:333:5");
+#line 333 "src/sys/posix.mxy"
     rmdir(path);
 }
 
 #endif
 #if !defined(_WIN32)
-#line 244 "src/sys/posix.mxy"
+#line 336 "src/sys/posix.mxy"
 int sys_copy(const char *src, const char *dst_dir) {
-    MXY_HERE("src/sys/posix.mxy:245:5");
-#line 245 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:337:5");
+#line 337 "src/sys/posix.mxy"
     char *cmd = xfmt("cp %s %s", sys_quote(src), sys_quote(dst_dir));
-    MXY_HERE("src/sys/posix.mxy:246:5");
-#line 246 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:338:5");
+#line 338 "src/sys/posix.mxy"
     return ((sys_shell(cmd) == 0) ? 0 : (-1));
 }
 
 #endif
 #if !defined(_WIN32)
-#line 249 "src/sys/posix.mxy"
+#line 341 "src/sys/posix.mxy"
 double sys_now_ms(void) {
-#line 250 "src/sys/posix.mxy"
+#line 342 "src/sys/posix.mxy"
     struct timeval tv;
-    MXY_HERE("src/sys/posix.mxy:251:5");
-#line 251 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:343:5");
+#line 343 "src/sys/posix.mxy"
     gettimeofday((&tv), NULL);
-    MXY_HERE("src/sys/posix.mxy:252:5");
-#line 252 "src/sys/posix.mxy"
+    MXY_HERE("src/sys/posix.mxy:344:5");
+#line 344 "src/sys/posix.mxy"
     return ((tv.tv_sec * 1000.0) + (tv.tv_usec / 1000.0));
 }
 
@@ -13315,465 +13602,600 @@ int sys_spawn(const char *path, char **args, const char *out_path, const char *e
 
 #endif
 #if defined(_WIN32)
-#line 90 "src/sys/win.mxy"
+#line 103 "src/sys/win.mxy"
+void sys_stop_test(void) {
+}
+
+#endif
+#if defined(_WIN32)
+#line 105 "src/sys/win.mxy"
+int sys_spawn_test(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig, int limit) {
+    MXY_HERE("src/sys/win.mxy:107:5");
+#line 107 "src/sys/win.mxy"
+    ((void)leak_check);
+    MXY_HERE("src/sys/win.mxy:108:5");
+#line 108 "src/sys/win.mxy"
+    ((void)sig);
+    MXY_HERE("src/sys/win.mxy:109:5");
+#line 109 "src/sys/win.mxy"
+    int n = 0;
+    MXY_HERE("src/sys/win.mxy:110:5");
+#line 110 "src/sys/win.mxy"
+    while (args[n]) {
+        MXY_HERE("src/sys/win.mxy:110:22");
+#line 110 "src/sys/win.mxy"
+        MXY_POST(ADD, ++, n, "src/sys/win.mxy:110:22");
+    }
+    MXY_HERE("src/sys/win.mxy:111:5");
+#line 111 "src/sys/win.mxy"
+    char **quoted = xcalloc(MXY_ADD(((size_t)n), 1, "src/sys/win.mxy:111:39"), sizeof(char *));
+    MXY_HERE("src/sys/win.mxy:112:5");
+    {
+        MXY_HERE("src/sys/win.mxy:112:10");
+#line 112 "src/sys/win.mxy"
+        int i = 0;
+#line 112 "src/sys/win.mxy"
+        for (; i < n; (i++)) {
+            MXY_HERE("src/sys/win.mxy:112:43");
+#line 112 "src/sys/win.mxy"
+            (quoted[i] = win_arg(args[i]));
+        }
+    }
+    MXY_HERE("src/sys/win.mxy:113:5");
+#line 113 "src/sys/win.mxy"
+    fflush(stdout);
+    MXY_HERE("src/sys/win.mxy:114:5");
+#line 114 "src/sys/win.mxy"
+    fflush(stderr);
+    MXY_HERE("src/sys/win.mxy:115:5");
+#line 115 "src/sys/win.mxy"
+    int saved_out = win_redirect(1, out_path);
+    MXY_HERE("src/sys/win.mxy:116:5");
+#line 116 "src/sys/win.mxy"
+    int saved_err = win_redirect(2, err_path);
+    MXY_HERE("src/sys/win.mxy:117:5");
+#line 117 "src/sys/win.mxy"
+    intptr_t proc = _spawnv(_P_NOWAIT, path, ((const char *const *)quoted));
+    MXY_HERE("src/sys/win.mxy:118:5");
+#line 118 "src/sys/win.mxy"
+    win_restore(2, saved_err);
+    MXY_HERE("src/sys/win.mxy:119:5");
+#line 119 "src/sys/win.mxy"
+    win_restore(1, saved_out);
+    MXY_HERE("src/sys/win.mxy:120:5");
+    {
+        MXY_HERE("src/sys/win.mxy:120:10");
+#line 120 "src/sys/win.mxy"
+        int i = 0;
+#line 120 "src/sys/win.mxy"
+        for (; i < n; (i++)) {
+            MXY_HERE("src/sys/win.mxy:120:33");
+#line 120 "src/sys/win.mxy"
+            free(quoted[i]);
+        }
+    }
+    MXY_HERE("src/sys/win.mxy:121:5");
+#line 121 "src/sys/win.mxy"
+    free(quoted);
+    MXY_HERE("src/sys/win.mxy:122:5");
+#line 122 "src/sys/win.mxy"
+    if (proc == (-1)) {
+        MXY_HERE("src/sys/win.mxy:122:21");
+#line 122 "src/sys/win.mxy"
+        return (-1);
+    }
+    MXY_HERE("src/sys/win.mxy:123:5");
+#line 123 "src/sys/win.mxy"
+    void *job = CreateJobObjectA(NULL, NULL);
+    MXY_HERE("src/sys/win.mxy:124:5");
+#line 124 "src/sys/win.mxy"
+    if (job && (!AssignProcessToJobObject(job, ((void *)proc)))) {
+        MXY_HERE("src/sys/win.mxy:125:9");
+#line 125 "src/sys/win.mxy"
+        CloseHandle(job);
+        MXY_HERE("src/sys/win.mxy:126:13");
+#line 126 "src/sys/win.mxy"
+        (job = NULL);
+    }
+    MXY_HERE("src/sys/win.mxy:128:5");
+#line 128 "src/sys/win.mxy"
+    int expired = 0;
+    MXY_HERE("src/sys/win.mxy:129:5");
+#line 129 "src/sys/win.mxy"
+    if (WaitForSingleObject(((void *)proc), ((limit > 0) ? (((unsigned long)limit) * 1000UL) : SYS_INFINITE)) == SYS_WAIT_TIMEOUT) {
+        MXY_HERE("src/sys/win.mxy:130:17");
+#line 130 "src/sys/win.mxy"
+        (expired = 1);
+        MXY_HERE("src/sys/win.mxy:131:9");
+#line 131 "src/sys/win.mxy"
+        if ((!job) || (!TerminateJobObject(job, 1))) {
+            MXY_HERE("src/sys/win.mxy:131:50");
+#line 131 "src/sys/win.mxy"
+            TerminateProcess(((void *)proc), 1);
+        }
+    }
+    MXY_HERE("src/sys/win.mxy:133:5");
+#line 133 "src/sys/win.mxy"
+    int status = 0;
+    MXY_HERE("src/sys/win.mxy:134:5");
+#line 134 "src/sys/win.mxy"
+    _cwait((&status), proc, 0);
+    MXY_HERE("src/sys/win.mxy:135:5");
+#line 135 "src/sys/win.mxy"
+    if (job) {
+        MXY_HERE("src/sys/win.mxy:137:9");
+#line 137 "src/sys/win.mxy"
+        TerminateJobObject(job, 1);
+        MXY_HERE("src/sys/win.mxy:138:9");
+#line 138 "src/sys/win.mxy"
+        CloseHandle(job);
+    }
+    MXY_HERE("src/sys/win.mxy:140:5");
+#line 140 "src/sys/win.mxy"
+    return (expired ? SYS_TIMED_OUT : status);
+}
+
+#endif
+#if defined(_WIN32)
+#line 145 "src/sys/win.mxy"
 int sys_shell(const char *cmd) {
-    MXY_HERE("src/sys/win.mxy:91:5");
-#line 91 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:146:5");
+#line 146 "src/sys/win.mxy"
     const char *shell = getenv("COMSPEC");
-    MXY_HERE("src/sys/win.mxy:92:5");
-#line 92 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:147:5");
+#line 147 "src/sys/win.mxy"
     if ((!shell) || (!(*shell))) {
-        MXY_HERE("src/sys/win.mxy:92:34");
-#line 92 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:147:34");
+#line 147 "src/sys/win.mxy"
         (shell = "cmd.exe");
     }
-    MXY_HERE("src/sys/win.mxy:93:5");
-#line 93 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:148:5");
+#line 148 "src/sys/win.mxy"
     char *line = xfmt("\"%s\"", cmd);
-    MXY_HERE("src/sys/win.mxy:94:5");
-#line 94 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:149:5");
+#line 149 "src/sys/win.mxy"
     fflush(stdout);
-    MXY_HERE("src/sys/win.mxy:95:5");
-#line 95 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:150:5");
+#line 150 "src/sys/win.mxy"
     fflush(stderr);
-    MXY_HERE("src/sys/win.mxy:96:5");
-#line 96 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:151:5");
+#line 151 "src/sys/win.mxy"
     int status = ((int)_spawnl(_P_WAIT, shell, "cmd.exe", "/d", "/s", "/c", line, NULL));
-    MXY_HERE("src/sys/win.mxy:97:5");
-#line 97 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:152:5");
+#line 152 "src/sys/win.mxy"
     free(line);
-    MXY_HERE("src/sys/win.mxy:98:5");
-#line 98 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:153:5");
+#line 153 "src/sys/win.mxy"
     return status;
 }
 
 #endif
 #if defined(_WIN32)
-#line 101 "src/sys/win.mxy"
+#line 156 "src/sys/win.mxy"
 char *sys_quote(const char *s) {
-    MXY_HERE("src/sys/win.mxy:102:5");
-#line 102 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:157:5");
+#line 157 "src/sys/win.mxy"
     Buf b = {0};
-    MXY_HERE("src/sys/win.mxy:103:5");
-#line 103 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:158:5");
+#line 158 "src/sys/win.mxy"
     buf_putc((&b), '"');
-    MXY_HERE("src/sys/win.mxy:104:5");
+    MXY_HERE("src/sys/win.mxy:159:5");
     {
-        MXY_HERE("src/sys/win.mxy:104:10");
-#line 104 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:159:10");
+#line 159 "src/sys/win.mxy"
         const char *p = s;
-#line 104 "src/sys/win.mxy"
+#line 159 "src/sys/win.mxy"
         for (; *p; (p++)) {
-            MXY_HERE("src/sys/win.mxy:105:9");
-#line 105 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:160:9");
+#line 160 "src/sys/win.mxy"
             if ((*p) == '"') {
-                MXY_HERE("src/sys/win.mxy:105:24");
-#line 105 "src/sys/win.mxy"
+                MXY_HERE("src/sys/win.mxy:160:24");
+#line 160 "src/sys/win.mxy"
                 buf_putc((&b), '\\');
             }
-            MXY_HERE("src/sys/win.mxy:106:9");
-#line 106 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:161:9");
+#line 161 "src/sys/win.mxy"
             buf_putc((&b), (*p));
         }
     }
-    MXY_HERE("src/sys/win.mxy:108:5");
-#line 108 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:163:5");
+#line 163 "src/sys/win.mxy"
     buf_putc((&b), '"');
-    MXY_HERE("src/sys/win.mxy:109:5");
-#line 109 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:164:5");
+#line 164 "src/sys/win.mxy"
     return buf_take((&b));
 }
 
 #endif
 #if defined(_WIN32)
-#line 113 "src/sys/win.mxy"
+#line 168 "src/sys/win.mxy"
 int sys_not_found(int status) {
-    MXY_HERE("src/sys/win.mxy:113:33");
-#line 113 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:168:33");
+#line 168 "src/sys/win.mxy"
     return ((status == 9009) || (status == 127));
 }
 
 #endif
 #if defined(_WIN32)
-#line 115 "src/sys/win.mxy"
+#line 170 "src/sys/win.mxy"
 char *sys_capture(const char *cmd) {
-    MXY_HERE("src/sys/win.mxy:116:5");
-#line 116 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:171:5");
+#line 171 "src/sys/win.mxy"
     fflush(stdout);
-    MXY_HERE("src/sys/win.mxy:117:5");
-#line 117 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:172:5");
+#line 172 "src/sys/win.mxy"
     fflush(stderr);
-    MXY_HERE("src/sys/win.mxy:118:5");
-#line 118 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:173:5");
+#line 173 "src/sys/win.mxy"
     FILE *f = _popen(cmd, "rb");
-    MXY_HERE("src/sys/win.mxy:119:5");
-#line 119 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:174:5");
+#line 174 "src/sys/win.mxy"
     if (!f) {
-        MXY_HERE("src/sys/win.mxy:119:13");
-#line 119 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:174:13");
+#line 174 "src/sys/win.mxy"
         return NULL;
     }
-    MXY_HERE("src/sys/win.mxy:120:5");
-#line 120 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:175:5");
+#line 175 "src/sys/win.mxy"
     Buf b = {0};
-#line 121 "src/sys/win.mxy"
+#line 176 "src/sys/win.mxy"
     char chunk[512];
-#line 122 "src/sys/win.mxy"
+#line 177 "src/sys/win.mxy"
     size_t n;
-    MXY_HERE("src/sys/win.mxy:123:5");
-#line 123 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:178:5");
+#line 178 "src/sys/win.mxy"
     while ((n = fread(chunk, 1, sizeof(chunk), f)) > 0) {
-        MXY_HERE("src/sys/win.mxy:123:57");
-#line 123 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:178:57");
+#line 178 "src/sys/win.mxy"
         buf_putn((&b), chunk, n);
     }
-    MXY_HERE("src/sys/win.mxy:124:5");
-#line 124 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:179:5");
+#line 179 "src/sys/win.mxy"
     int status = _pclose(f);
-    MXY_HERE("src/sys/win.mxy:125:5");
-#line 125 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:180:5");
+#line 180 "src/sys/win.mxy"
     char *out = buf_take((&b));
-    MXY_HERE("src/sys/win.mxy:126:5");
-#line 126 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:181:5");
+#line 181 "src/sys/win.mxy"
     if (status != 0) {
-        MXY_HERE("src/sys/win.mxy:127:9");
-#line 127 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:182:9");
+#line 182 "src/sys/win.mxy"
         free(out);
-        MXY_HERE("src/sys/win.mxy:128:9");
-#line 128 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:183:9");
+#line 183 "src/sys/win.mxy"
         return NULL;
     }
-    MXY_HERE("src/sys/win.mxy:130:5");
-#line 130 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:185:5");
+#line 185 "src/sys/win.mxy"
     return out;
 }
 
 #endif
 #if defined(_WIN32)
-#line 133 "src/sys/win.mxy"
+#line 188 "src/sys/win.mxy"
 const char *sys_null(void) {
-    MXY_HERE("src/sys/win.mxy:133:30");
-#line 133 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:188:30");
+#line 188 "src/sys/win.mxy"
     return "NUL";
 }
 
 #endif
 #if defined(_WIN32)
-#line 135 "src/sys/win.mxy"
+#line 190 "src/sys/win.mxy"
 char *sys_exe_path(void) {
-    MXY_HERE("src/sys/win.mxy:136:5");
-#line 136 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:191:5");
+#line 191 "src/sys/win.mxy"
     char *path = NULL;
-    MXY_HERE("src/sys/win.mxy:137:5");
-#line 137 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:192:5");
+#line 192 "src/sys/win.mxy"
     if (((_get_pgmptr((&path)) != 0) || (!path)) || (!(*path))) {
-        MXY_HERE("src/sys/win.mxy:137:53");
-#line 137 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:192:53");
+#line 192 "src/sys/win.mxy"
         return NULL;
     }
-    MXY_HERE("src/sys/win.mxy:138:5");
-#line 138 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:193:5");
+#line 193 "src/sys/win.mxy"
     char *p = xstrdup(path);
-    MXY_HERE("src/sys/win.mxy:139:5");
+    MXY_HERE("src/sys/win.mxy:194:5");
     {
-        MXY_HERE("src/sys/win.mxy:139:10");
-#line 139 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:194:10");
+#line 194 "src/sys/win.mxy"
         char *q = p;
-#line 139 "src/sys/win.mxy"
+#line 194 "src/sys/win.mxy"
         for (; *q; (q++)) {
-            MXY_HERE("src/sys/win.mxy:140:9");
-#line 140 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:195:9");
+#line 195 "src/sys/win.mxy"
             if ((*q) == '\\') {
-                MXY_HERE("src/sys/win.mxy:140:28");
-#line 140 "src/sys/win.mxy"
+                MXY_HERE("src/sys/win.mxy:195:28");
+#line 195 "src/sys/win.mxy"
                 ((*q) = '/');
             }
         }
     }
-    MXY_HERE("src/sys/win.mxy:141:5");
-#line 141 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:196:5");
+#line 196 "src/sys/win.mxy"
     return p;
 }
 
 #endif
 #if defined(_WIN32)
-#line 144 "src/sys/win.mxy"
+#line 199 "src/sys/win.mxy"
 const char *sys_home(void) {
-    MXY_HERE("src/sys/win.mxy:145:5");
-#line 145 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:200:5");
+#line 200 "src/sys/win.mxy"
     const char *home = getenv("USERPROFILE");
-    MXY_HERE("src/sys/win.mxy:146:5");
-#line 146 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:201:5");
+#line 201 "src/sys/win.mxy"
     if ((!home) || (!(*home))) {
-        MXY_HERE("src/sys/win.mxy:146:31");
-#line 146 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:201:31");
+#line 201 "src/sys/win.mxy"
         (home = getenv("HOME"));
     }
-    MXY_HERE("src/sys/win.mxy:147:5");
-#line 147 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:202:5");
+#line 202 "src/sys/win.mxy"
     return ((home && (*home)) ? home : NULL);
 }
 
 #endif
 #if defined(_WIN32)
-#line 150 "src/sys/win.mxy"
+#line 205 "src/sys/win.mxy"
 char *sys_temp_dir(void) {
-    MXY_HERE("src/sys/win.mxy:151:5");
-#line 151 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:206:5");
+#line 206 "src/sys/win.mxy"
     const char *base = getenv("TEMP");
-    MXY_HERE("src/sys/win.mxy:152:5");
-#line 152 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:207:5");
+#line 207 "src/sys/win.mxy"
     if ((!base) || (!(*base))) {
-        MXY_HERE("src/sys/win.mxy:152:31");
-#line 152 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:207:31");
+#line 207 "src/sys/win.mxy"
         (base = getenv("TMP"));
     }
-    MXY_HERE("src/sys/win.mxy:153:5");
-#line 153 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:208:5");
+#line 208 "src/sys/win.mxy"
     if ((!base) || (!(*base))) {
-        MXY_HERE("src/sys/win.mxy:153:31");
-#line 153 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:208:31");
+#line 208 "src/sys/win.mxy"
         (base = ".");
     }
-#line 154 "src/sys/win.mxy"
+#line 209 "src/sys/win.mxy"
     static unsigned int counter;
-    MXY_HERE("src/sys/win.mxy:155:5");
+    MXY_HERE("src/sys/win.mxy:210:5");
     {
-        MXY_HERE("src/sys/win.mxy:155:10");
-#line 155 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:210:10");
+#line 210 "src/sys/win.mxy"
         int i = 0;
-#line 155 "src/sys/win.mxy"
+#line 210 "src/sys/win.mxy"
         for (; i < 1000; (i++)) {
-            MXY_HERE("src/sys/win.mxy:156:9");
-#line 156 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:211:9");
+#line 211 "src/sys/win.mxy"
             char *p = xfmt("%s/moxy%d.%u.%u", base, _getpid(), ((unsigned int)time(NULL)), (counter++));
-            MXY_HERE("src/sys/win.mxy:157:9");
+            MXY_HERE("src/sys/win.mxy:212:9");
             {
-                MXY_HERE("src/sys/win.mxy:157:14");
-#line 157 "src/sys/win.mxy"
+                MXY_HERE("src/sys/win.mxy:212:14");
+#line 212 "src/sys/win.mxy"
                 char *q = p;
-#line 157 "src/sys/win.mxy"
+#line 212 "src/sys/win.mxy"
                 for (; *q; (q++)) {
-                    MXY_HERE("src/sys/win.mxy:158:13");
-#line 158 "src/sys/win.mxy"
+                    MXY_HERE("src/sys/win.mxy:213:13");
+#line 213 "src/sys/win.mxy"
                     if ((*q) == '\\') {
-                        MXY_HERE("src/sys/win.mxy:158:32");
-#line 158 "src/sys/win.mxy"
+                        MXY_HERE("src/sys/win.mxy:213:32");
+#line 213 "src/sys/win.mxy"
                         ((*q) = '/');
                     }
                 }
             }
-            MXY_HERE("src/sys/win.mxy:159:9");
-#line 159 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:214:9");
+#line 214 "src/sys/win.mxy"
             if (_mkdir(p) == 0) {
-                MXY_HERE("src/sys/win.mxy:160:13");
-#line 160 "src/sys/win.mxy"
+                MXY_HERE("src/sys/win.mxy:215:13");
+#line 215 "src/sys/win.mxy"
                 sys_temp_track(p);
-                MXY_HERE("src/sys/win.mxy:161:13");
-#line 161 "src/sys/win.mxy"
+                MXY_HERE("src/sys/win.mxy:216:13");
+#line 216 "src/sys/win.mxy"
                 return p;
             }
-            MXY_HERE("src/sys/win.mxy:163:9");
-#line 163 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:218:9");
+#line 218 "src/sys/win.mxy"
             free(p);
         }
     }
-    MXY_HERE("src/sys/win.mxy:165:5");
-#line 165 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:220:5");
+#line 220 "src/sys/win.mxy"
     return NULL;
 }
 
 #endif
 #if defined(_WIN32)
-#line 170 "src/sys/win.mxy"
+#line 225 "src/sys/win.mxy"
 int sys_temp_sweep(int legacy, int dry, long long *bytes) {
-    MXY_HERE("src/sys/win.mxy:171:5");
-#line 171 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:226:5");
+#line 226 "src/sys/win.mxy"
     ((void)legacy);
-    MXY_HERE("src/sys/win.mxy:172:5");
-#line 172 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:227:5");
+#line 227 "src/sys/win.mxy"
     ((void)dry);
-    MXY_HERE("src/sys/win.mxy:173:5");
-#line 173 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:228:5");
+#line 228 "src/sys/win.mxy"
     ((void)bytes);
-    MXY_HERE("src/sys/win.mxy:174:5");
-#line 174 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:229:5");
+#line 229 "src/sys/win.mxy"
     return 0;
 }
 
 #endif
 #if defined(_WIN32)
-#line 177 "src/sys/win.mxy"
+#line 232 "src/sys/win.mxy"
 long long sys_tree_size(const char *path) {
-#line 178 "src/sys/win.mxy"
+#line 233 "src/sys/win.mxy"
     struct stat st;
-    MXY_HERE("src/sys/win.mxy:179:5");
-#line 179 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:234:5");
+#line 234 "src/sys/win.mxy"
     if (stat(path, (&st)) != 0) {
-        MXY_HERE("src/sys/win.mxy:179:31");
-#line 179 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:234:31");
+#line 234 "src/sys/win.mxy"
         return 0;
     }
-    MXY_HERE("src/sys/win.mxy:180:5");
-#line 180 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:235:5");
+#line 235 "src/sys/win.mxy"
     if (!(st.st_mode & S_IFDIR)) {
-        MXY_HERE("src/sys/win.mxy:180:34");
-#line 180 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:235:34");
+#line 235 "src/sys/win.mxy"
         return ((long long)st.st_size);
     }
-    MXY_HERE("src/sys/win.mxy:181:5");
-#line 181 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:236:5");
+#line 236 "src/sys/win.mxy"
     long long total = 0;
-    MXY_HERE("src/sys/win.mxy:182:5");
-#line 182 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:237:5");
+#line 237 "src/sys/win.mxy"
     DIR *d = opendir(path);
-    MXY_HERE("src/sys/win.mxy:183:5");
-#line 183 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:238:5");
+#line 238 "src/sys/win.mxy"
     if (!d) {
-        MXY_HERE("src/sys/win.mxy:183:13");
-#line 183 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:238:13");
+#line 238 "src/sys/win.mxy"
         return 0;
     }
-#line 184 "src/sys/win.mxy"
+#line 239 "src/sys/win.mxy"
     struct dirent *e;
-    MXY_HERE("src/sys/win.mxy:185:5");
-#line 185 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:240:5");
+#line 240 "src/sys/win.mxy"
     while ((e = readdir(d))) {
-        MXY_HERE("src/sys/win.mxy:186:9");
-#line 186 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:241:9");
+#line 241 "src/sys/win.mxy"
         if ((strcmp(e->d_name, ".") == 0) || (strcmp(e->d_name, "..") == 0)) {
-#line 186 "src/sys/win.mxy"
+#line 241 "src/sys/win.mxy"
             continue;
         }
-        MXY_HERE("src/sys/win.mxy:187:9");
-#line 187 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:242:9");
+#line 242 "src/sys/win.mxy"
         char *child = path_join(path, e->d_name);
-        MXY_HERE("src/sys/win.mxy:188:15");
-#line 188 "src/sys/win.mxy"
-        MXY_SET(ADD, +=, total, sys_tree_size(child), "src/sys/win.mxy:188:15");
-        MXY_HERE("src/sys/win.mxy:189:9");
-#line 189 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:243:15");
+#line 243 "src/sys/win.mxy"
+        MXY_SET(ADD, +=, total, sys_tree_size(child), "src/sys/win.mxy:243:15");
+        MXY_HERE("src/sys/win.mxy:244:9");
+#line 244 "src/sys/win.mxy"
         free(child);
     }
-    MXY_HERE("src/sys/win.mxy:191:5");
-#line 191 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:246:5");
+#line 246 "src/sys/win.mxy"
     closedir(d);
-    MXY_HERE("src/sys/win.mxy:192:5");
-#line 192 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:247:5");
+#line 247 "src/sys/win.mxy"
     return total;
 }
 
 #endif
 #if defined(_WIN32)
-#line 195 "src/sys/win.mxy"
+#line 250 "src/sys/win.mxy"
 void sys_remove_tree(const char *path) {
-    MXY_HERE("src/sys/win.mxy:196:5");
-#line 196 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:251:5");
+#line 251 "src/sys/win.mxy"
     sys_temp_untrack(path);
-    MXY_HERE("src/sys/win.mxy:197:5");
-#line 197 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:252:5");
+#line 252 "src/sys/win.mxy"
     DIR *d = opendir(path);
-    MXY_HERE("src/sys/win.mxy:198:5");
-#line 198 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:253:5");
+#line 253 "src/sys/win.mxy"
     if (d) {
-#line 199 "src/sys/win.mxy"
+#line 254 "src/sys/win.mxy"
         struct dirent *e;
-        MXY_HERE("src/sys/win.mxy:200:9");
-#line 200 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:255:9");
+#line 255 "src/sys/win.mxy"
         while ((e = readdir(d))) {
-            MXY_HERE("src/sys/win.mxy:201:13");
-#line 201 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:256:13");
+#line 256 "src/sys/win.mxy"
             if ((strcmp(e->d_name, ".") == 0) || (strcmp(e->d_name, "..") == 0)) {
-#line 201 "src/sys/win.mxy"
+#line 256 "src/sys/win.mxy"
                 continue;
             }
-            MXY_HERE("src/sys/win.mxy:202:13");
-#line 202 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:257:13");
+#line 257 "src/sys/win.mxy"
             char *child = path_join(path, e->d_name);
-            MXY_HERE("src/sys/win.mxy:203:13");
-#line 203 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:258:13");
+#line 258 "src/sys/win.mxy"
             if (dir_exists(child)) {
-                MXY_HERE("src/sys/win.mxy:203:36");
-#line 203 "src/sys/win.mxy"
+                MXY_HERE("src/sys/win.mxy:258:36");
+#line 258 "src/sys/win.mxy"
                 sys_remove_tree(child);
             } else {
-                MXY_HERE("src/sys/win.mxy:204:18");
-#line 204 "src/sys/win.mxy"
+                MXY_HERE("src/sys/win.mxy:259:18");
+#line 259 "src/sys/win.mxy"
                 _unlink(child);
             }
-            MXY_HERE("src/sys/win.mxy:205:13");
-#line 205 "src/sys/win.mxy"
+            MXY_HERE("src/sys/win.mxy:260:13");
+#line 260 "src/sys/win.mxy"
             free(child);
         }
-        MXY_HERE("src/sys/win.mxy:207:9");
-#line 207 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:262:9");
+#line 262 "src/sys/win.mxy"
         closedir(d);
     }
-    MXY_HERE("src/sys/win.mxy:209:5");
-#line 209 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:264:5");
+#line 264 "src/sys/win.mxy"
     _rmdir(path);
 }
 
 #endif
 #if defined(_WIN32)
-#line 212 "src/sys/win.mxy"
+#line 267 "src/sys/win.mxy"
 int sys_copy(const char *src, const char *dst_dir) {
-    MXY_HERE("src/sys/win.mxy:213:5");
-#line 213 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:268:5");
+#line 268 "src/sys/win.mxy"
     char *dst = path_join(dst_dir, path_base(src));
-    MXY_HERE("src/sys/win.mxy:214:5");
-#line 214 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:269:5");
+#line 269 "src/sys/win.mxy"
     FILE *in = fopen(src, "rb");
-    MXY_HERE("src/sys/win.mxy:215:5");
-#line 215 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:270:5");
+#line 270 "src/sys/win.mxy"
     FILE *out = (in ? fopen(dst, "wb") : NULL);
-    MXY_HERE("src/sys/win.mxy:216:5");
-#line 216 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:271:5");
+#line 271 "src/sys/win.mxy"
     free(dst);
-    MXY_HERE("src/sys/win.mxy:217:5");
-#line 217 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:272:5");
+#line 272 "src/sys/win.mxy"
     int ok = (in && out);
-#line 218 "src/sys/win.mxy"
+#line 273 "src/sys/win.mxy"
     char chunk[8192];
-#line 219 "src/sys/win.mxy"
+#line 274 "src/sys/win.mxy"
     size_t n;
-    MXY_HERE("src/sys/win.mxy:220:5");
-#line 220 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:275:5");
+#line 275 "src/sys/win.mxy"
     while (ok && ((n = fread(chunk, 1, sizeof(chunk), in)) > 0)) {
-        MXY_HERE("src/sys/win.mxy:220:67");
-#line 220 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:275:67");
+#line 275 "src/sys/win.mxy"
         (ok = (fwrite(chunk, 1, n, out) == n));
     }
-    MXY_HERE("src/sys/win.mxy:221:5");
-#line 221 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:276:5");
+#line 276 "src/sys/win.mxy"
     if (in) {
-        MXY_HERE("src/sys/win.mxy:221:13");
-#line 221 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:276:13");
+#line 276 "src/sys/win.mxy"
         fclose(in);
     }
-    MXY_HERE("src/sys/win.mxy:222:5");
-#line 222 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:277:5");
+#line 277 "src/sys/win.mxy"
     if (out && (fclose(out) != 0)) {
-        MXY_HERE("src/sys/win.mxy:222:37");
-#line 222 "src/sys/win.mxy"
+        MXY_HERE("src/sys/win.mxy:277:37");
+#line 277 "src/sys/win.mxy"
         (ok = 0);
     }
-    MXY_HERE("src/sys/win.mxy:223:5");
-#line 223 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:278:5");
+#line 278 "src/sys/win.mxy"
     return (ok ? 0 : (-1));
 }
 
 #endif
 #if defined(_WIN32)
-#line 226 "src/sys/win.mxy"
+#line 281 "src/sys/win.mxy"
 double sys_now_ms(void) {
-#line 227 "src/sys/win.mxy"
+#line 282 "src/sys/win.mxy"
     struct timespec ts;
-    MXY_HERE("src/sys/win.mxy:228:5");
-#line 228 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:283:5");
+#line 283 "src/sys/win.mxy"
     timespec_get((&ts), TIME_UTC);
-    MXY_HERE("src/sys/win.mxy:229:5");
-#line 229 "src/sys/win.mxy"
+    MXY_HERE("src/sys/win.mxy:284:5");
+#line 284 "src/sys/win.mxy"
     return ((((double)ts.tv_sec) * 1000.0) + (((double)ts.tv_nsec) / 1000000.0));
 }
 
@@ -13802,148 +14224,160 @@ static void sys_temps_at_exit(void) {
 #line 31 "src/sys/temps.mxy"
 static void sys_temps_on_signal(int sig) {
     MXY_HERE("src/sys/temps.mxy:32:5");
+#line 32 "src/sys/temps.mxy"
+    sys_stop_test();
+    MXY_HERE("src/sys/temps.mxy:33:5");
     {
-        MXY_HERE("src/sys/temps.mxy:32:10");
-#line 32 "src/sys/temps.mxy"
+        MXY_HERE("src/sys/temps.mxy:33:10");
+#line 33 "src/sys/temps.mxy"
         int i = 0;
-#line 32 "src/sys/temps.mxy"
-        for (; i < SYS_TEMPS; MXY_POST(ADD, ++, i, "src/sys/temps.mxy:32:37")) {
-            MXY_HERE("src/sys/temps.mxy:33:9");
 #line 33 "src/sys/temps.mxy"
-            if ((!sys_temps[i][0]) || (!strstr(sys_temps[i], "/moxy"))) {
-#line 33 "src/sys/temps.mxy"
-                continue;
-            }
+        for (; i < SYS_TEMPS; MXY_POST(ADD, ++, i, "src/sys/temps.mxy:33:37")) {
             MXY_HERE("src/sys/temps.mxy:34:9");
 #line 34 "src/sys/temps.mxy"
-            pid_t pid = fork();
+            if ((!sys_temps[i][0]) || (!strstr(sys_temps[i], "/moxy"))) {
+#line 34 "src/sys/temps.mxy"
+                continue;
+            }
             MXY_HERE("src/sys/temps.mxy:35:9");
 #line 35 "src/sys/temps.mxy"
-            if (pid == 0) {
-                MXY_HERE("src/sys/temps.mxy:36:13");
+            pid_t pid = fork();
+            MXY_HERE("src/sys/temps.mxy:36:9");
 #line 36 "src/sys/temps.mxy"
-                execl("/bin/rm", "rm", "-rf", sys_temps[i], ((char *)NULL));
+            if (pid == 0) {
                 MXY_HERE("src/sys/temps.mxy:37:13");
 #line 37 "src/sys/temps.mxy"
+                execl("/bin/rm", "rm", "-rf", sys_temps[i], ((char *)NULL));
+                MXY_HERE("src/sys/temps.mxy:38:13");
+#line 38 "src/sys/temps.mxy"
                 _exit(127);
             }
-            MXY_HERE("src/sys/temps.mxy:39:9");
-#line 39 "src/sys/temps.mxy"
+            MXY_HERE("src/sys/temps.mxy:40:9");
+#line 40 "src/sys/temps.mxy"
             if (pid > 0) {
-                MXY_HERE("src/sys/temps.mxy:39:22");
-#line 39 "src/sys/temps.mxy"
+                MXY_HERE("src/sys/temps.mxy:40:22");
+#line 40 "src/sys/temps.mxy"
                 waitpid(pid, NULL, 0);
             }
         }
     }
-    MXY_HERE("src/sys/temps.mxy:41:5");
-#line 41 "src/sys/temps.mxy"
-    signal(sig, SIG_DFL);
     MXY_HERE("src/sys/temps.mxy:42:5");
 #line 42 "src/sys/temps.mxy"
+    signal(sig, SIG_DFL);
+    MXY_HERE("src/sys/temps.mxy:43:5");
+#line 43 "src/sys/temps.mxy"
     raise(sig);
 }
 
 #endif
 #if !defined(_WIN32)
-#line 45 "src/sys/temps.mxy"
-static void sys_temps_catch(int sig) {
 #line 46 "src/sys/temps.mxy"
+static void sys_temps_catch(int sig) {
+#line 47 "src/sys/temps.mxy"
     struct sigaction old;
-    MXY_HERE("src/sys/temps.mxy:47:5");
-#line 47 "src/sys/temps.mxy"
+    MXY_HERE("src/sys/temps.mxy:48:5");
+#line 48 "src/sys/temps.mxy"
     if ((sigaction(sig, NULL, (&old)) != 0) || (old.sa_handler != SIG_DFL)) {
-#line 47 "src/sys/temps.mxy"
+#line 48 "src/sys/temps.mxy"
         return;
     }
-#line 48 "src/sys/temps.mxy"
-    struct sigaction sa;
-    MXY_HERE("src/sys/temps.mxy:49:5");
 #line 49 "src/sys/temps.mxy"
-    memset((&sa), 0, sizeof(sa));
-    MXY_HERE("src/sys/temps.mxy:50:19");
+    struct sigaction sa;
+    MXY_HERE("src/sys/temps.mxy:50:5");
 #line 50 "src/sys/temps.mxy"
-    (sa.sa_handler = sys_temps_on_signal);
-    MXY_HERE("src/sys/temps.mxy:51:5");
+    memset((&sa), 0, sizeof(sa));
+    MXY_HERE("src/sys/temps.mxy:51:19");
 #line 51 "src/sys/temps.mxy"
-    sigemptyset((&sa.sa_mask));
+    (sa.sa_handler = sys_temps_on_signal);
     MXY_HERE("src/sys/temps.mxy:52:5");
 #line 52 "src/sys/temps.mxy"
+    sigemptyset((&sa.sa_mask));
+    MXY_HERE("src/sys/temps.mxy:53:5");
+#line 53 "src/sys/temps.mxy"
     sigaction(sig, (&sa), NULL);
 }
 
 #endif
-#line 56 "src/sys/temps.mxy"
-void sys_temp_track(const char *path) {
-    MXY_HERE("src/sys/temps.mxy:57:5");
 #line 57 "src/sys/temps.mxy"
-    if (!sys_temps_armed) {
-        MXY_HERE("src/sys/temps.mxy:58:25");
+void sys_signals_arm(void) {
+    MXY_HERE("src/sys/temps.mxy:58:5");
 #line 58 "src/sys/temps.mxy"
-        (sys_temps_armed = 1);
-        MXY_HERE("src/sys/temps.mxy:59:9");
-#line 59 "src/sys/temps.mxy"
-        atexit(sys_temps_at_exit);
-#ifndef _WIN32
-        MXY_HERE("src/sys/temps.mxy:61:9");
-#line 61 "src/sys/temps.mxy"
-        sys_temps_catch(SIGINT);
-        MXY_HERE("src/sys/temps.mxy:62:9");
-#line 62 "src/sys/temps.mxy"
-        sys_temps_catch(SIGTERM);
-        MXY_HERE("src/sys/temps.mxy:63:9");
-#line 63 "src/sys/temps.mxy"
-        sys_temps_catch(SIGHUP);
-#endif
-    }
-    MXY_HERE("src/sys/temps.mxy:66:5");
-#line 66 "src/sys/temps.mxy"
-    if (strlen(path) >= SYS_TEMP_PATH) {
-#line 66 "src/sys/temps.mxy"
+    if (sys_temps_armed) {
+#line 58 "src/sys/temps.mxy"
         return;
     }
-    MXY_HERE("src/sys/temps.mxy:67:5");
+    MXY_HERE("src/sys/temps.mxy:59:21");
+#line 59 "src/sys/temps.mxy"
+    (sys_temps_armed = 1);
+    MXY_HERE("src/sys/temps.mxy:60:5");
+#line 60 "src/sys/temps.mxy"
+    atexit(sys_temps_at_exit);
+#ifndef _WIN32
+    MXY_HERE("src/sys/temps.mxy:62:5");
+#line 62 "src/sys/temps.mxy"
+    sys_temps_catch(SIGINT);
+    MXY_HERE("src/sys/temps.mxy:63:5");
+#line 63 "src/sys/temps.mxy"
+    sys_temps_catch(SIGTERM);
+    MXY_HERE("src/sys/temps.mxy:64:5");
+#line 64 "src/sys/temps.mxy"
+    sys_temps_catch(SIGHUP);
+#endif
+}
+
+#line 68 "src/sys/temps.mxy"
+void sys_temp_track(const char *path) {
+    MXY_HERE("src/sys/temps.mxy:69:5");
+#line 69 "src/sys/temps.mxy"
+    sys_signals_arm();
+    MXY_HERE("src/sys/temps.mxy:70:5");
+#line 70 "src/sys/temps.mxy"
+    if (strlen(path) >= SYS_TEMP_PATH) {
+#line 70 "src/sys/temps.mxy"
+        return;
+    }
+    MXY_HERE("src/sys/temps.mxy:71:5");
     {
-        MXY_HERE("src/sys/temps.mxy:67:10");
-#line 67 "src/sys/temps.mxy"
+        MXY_HERE("src/sys/temps.mxy:71:10");
+#line 71 "src/sys/temps.mxy"
         int i = 0;
-#line 67 "src/sys/temps.mxy"
-        for (; i < SYS_TEMPS; MXY_POST(ADD, ++, i, "src/sys/temps.mxy:67:37")) {
-            MXY_HERE("src/sys/temps.mxy:68:9");
-#line 68 "src/sys/temps.mxy"
+#line 71 "src/sys/temps.mxy"
+        for (; i < SYS_TEMPS; MXY_POST(ADD, ++, i, "src/sys/temps.mxy:71:37")) {
+            MXY_HERE("src/sys/temps.mxy:72:9");
+#line 72 "src/sys/temps.mxy"
             if (sys_temps[i][0]) {
-#line 68 "src/sys/temps.mxy"
+#line 72 "src/sys/temps.mxy"
                 continue;
             }
-            MXY_HERE("src/sys/temps.mxy:70:9");
-#line 70 "src/sys/temps.mxy"
+            MXY_HERE("src/sys/temps.mxy:74:9");
+#line 74 "src/sys/temps.mxy"
             strcpy((sys_temps[i] + 1), (path + 1));
-            MXY_HERE("src/sys/temps.mxy:71:9");
-#line 71 "src/sys/temps.mxy"
+            MXY_HERE("src/sys/temps.mxy:75:9");
+#line 75 "src/sys/temps.mxy"
             atomic_signal_fence(memory_order_seq_cst);
-            MXY_HERE("src/sys/temps.mxy:72:25");
-#line 72 "src/sys/temps.mxy"
+            MXY_HERE("src/sys/temps.mxy:76:25");
+#line 76 "src/sys/temps.mxy"
             (sys_temps[i][0] = path[0]);
-#line 73 "src/sys/temps.mxy"
+#line 77 "src/sys/temps.mxy"
             return;
         }
     }
 }
 
-#line 77 "src/sys/temps.mxy"
+#line 81 "src/sys/temps.mxy"
 void sys_temp_untrack(const char *path) {
-    MXY_HERE("src/sys/temps.mxy:78:5");
+    MXY_HERE("src/sys/temps.mxy:82:5");
     {
-        MXY_HERE("src/sys/temps.mxy:78:10");
-#line 78 "src/sys/temps.mxy"
+        MXY_HERE("src/sys/temps.mxy:82:10");
+#line 82 "src/sys/temps.mxy"
         int i = 0;
-#line 78 "src/sys/temps.mxy"
-        for (; i < SYS_TEMPS; MXY_POST(ADD, ++, i, "src/sys/temps.mxy:78:37")) {
-            MXY_HERE("src/sys/temps.mxy:79:9");
-#line 79 "src/sys/temps.mxy"
+#line 82 "src/sys/temps.mxy"
+        for (; i < SYS_TEMPS; MXY_POST(ADD, ++, i, "src/sys/temps.mxy:82:37")) {
+            MXY_HERE("src/sys/temps.mxy:83:9");
+#line 83 "src/sys/temps.mxy"
             if (sys_temps[i][0] && (strcmp(sys_temps[i], path) == 0)) {
-                MXY_HERE("src/sys/temps.mxy:79:81");
-#line 79 "src/sys/temps.mxy"
+                MXY_HERE("src/sys/temps.mxy:83:81");
+#line 83 "src/sys/temps.mxy"
                 (sys_temps[i][0] = '\0');
             }
         }
@@ -102940,198 +103374,369 @@ char *failure_reason(const char *err, int rc, int sig) {
     return buf_take((&b));
 }
 
-#line 18 "src/cli/test/report.mxy"
+#line 23 "src/cli/test/report.mxy"
 int test_wanted(const char *label) {
-    MXY_HERE("src/cli/test/report.mxy:18:38");
-#line 18 "src/cli/test/report.mxy"
+    MXY_HERE("src/cli/test/report.mxy:23:38");
+#line 23 "src/cli/test/report.mxy"
     return ((!test_filter) || (strstr(label, test_filter) != NULL));
 }
 
-#line 20 "src/cli/test/report.mxy"
-void test_take_filter(int *argc, char **argv) {
-    MXY_HERE("src/cli/test/report.mxy:21:5");
-#line 21 "src/cli/test/report.mxy"
-    int n = 2;
-    MXY_HERE("src/cli/test/report.mxy:22:5");
+#line 25 "src/cli/test/report.mxy"
+static int seconds_arg(const char *s) {
+    MXY_HERE("src/cli/test/report.mxy:26:5");
+#line 26 "src/cli/test/report.mxy"
+    if (!(*s)) {
+        MXY_HERE("src/cli/test/report.mxy:26:14");
+#line 26 "src/cli/test/report.mxy"
+        return (-1);
+    }
+    MXY_HERE("src/cli/test/report.mxy:27:5");
     {
-        MXY_HERE("src/cli/test/report.mxy:22:10");
-#line 22 "src/cli/test/report.mxy"
+        MXY_HERE("src/cli/test/report.mxy:27:10");
+#line 27 "src/cli/test/report.mxy"
+        const char *p = s;
+#line 27 "src/cli/test/report.mxy"
+        for (; *p; (p++)) {
+            MXY_HERE("src/cli/test/report.mxy:28:9");
+#line 28 "src/cli/test/report.mxy"
+            if (!isdigit(((unsigned char)(*p)))) {
+                MXY_HERE("src/cli/test/report.mxy:28:42");
+#line 28 "src/cli/test/report.mxy"
+                return (-1);
+            }
+        }
+    }
+    MXY_HERE("src/cli/test/report.mxy:29:5");
+#line 29 "src/cli/test/report.mxy"
+    return atoi(s);
+}
+
+#line 32 "src/cli/test/report.mxy"
+static void take_timeout(const char *value) {
+    MXY_HERE("src/cli/test/report.mxy:33:18");
+#line 33 "src/cli/test/report.mxy"
+    (test_timeout = seconds_arg(value));
+    MXY_HERE("src/cli/test/report.mxy:34:5");
+#line 34 "src/cli/test/report.mxy"
+    if (test_timeout < 0) {
+        MXY_HERE("src/cli/test/report.mxy:35:9");
+#line 35 "src/cli/test/report.mxy"
+        fprintf(stderr, "moxy test: --timeout takes whole seconds (0 for none), not '%s'\n", value);
+        MXY_HERE("src/cli/test/report.mxy:36:9");
+#line 36 "src/cli/test/report.mxy"
+        exit(2);
+    }
+}
+
+#line 40 "src/cli/test/report.mxy"
+void test_take_options(int *argc, char **argv) {
+    MXY_HERE("src/cli/test/report.mxy:41:5");
+#line 41 "src/cli/test/report.mxy"
+    int n = 2;
+    MXY_HERE("src/cli/test/report.mxy:42:5");
+    {
+        MXY_HERE("src/cli/test/report.mxy:42:10");
+#line 42 "src/cli/test/report.mxy"
         int i = 2;
-#line 22 "src/cli/test/report.mxy"
-        for (; i < (*argc); MXY_POST(ADD, ++, i, "src/cli/test/report.mxy:22:33")) {
-            MXY_HERE("src/cli/test/report.mxy:23:9");
-#line 23 "src/cli/test/report.mxy"
-            if ((strcmp(argv[i], "--filter") == 0) && (MXY_ADD(i, 1, "src/cli/test/report.mxy:23:51") < (*argc))) {
-                MXY_HERE("src/cli/test/report.mxy:23:76");
-#line 23 "src/cli/test/report.mxy"
-                (test_filter = argv[MXY_PRE(ADD, ++, i, "src/cli/test/report.mxy:23:83")]);
+#line 42 "src/cli/test/report.mxy"
+        for (; i < (*argc); MXY_POST(ADD, ++, i, "src/cli/test/report.mxy:42:33")) {
+            MXY_HERE("src/cli/test/report.mxy:43:9");
+#line 43 "src/cli/test/report.mxy"
+            if ((strcmp(argv[i], "--filter") == 0) && (MXY_ADD(i, 1, "src/cli/test/report.mxy:43:51") < (*argc))) {
+                MXY_HERE("src/cli/test/report.mxy:43:76");
+#line 43 "src/cli/test/report.mxy"
+                (test_filter = argv[MXY_PRE(ADD, ++, i, "src/cli/test/report.mxy:43:83")]);
             } else {
-                MXY_HERE("src/cli/test/report.mxy:24:14");
-#line 24 "src/cli/test/report.mxy"
+                MXY_HERE("src/cli/test/report.mxy:44:14");
+#line 44 "src/cli/test/report.mxy"
                 if (str_starts(argv[i], "--filter=")) {
-                    MXY_HERE("src/cli/test/report.mxy:24:64");
-#line 24 "src/cli/test/report.mxy"
+                    MXY_HERE("src/cli/test/report.mxy:44:64");
+#line 44 "src/cli/test/report.mxy"
                     (test_filter = (argv[i] + 9));
                 } else {
-                    MXY_HERE("src/cli/test/report.mxy:25:24");
-#line 25 "src/cli/test/report.mxy"
-                    (argv[MXY_POST(ADD, ++, n, "src/cli/test/report.mxy:25:20")] = argv[i]);
+                    MXY_HERE("src/cli/test/report.mxy:45:14");
+#line 45 "src/cli/test/report.mxy"
+                    if ((strcmp(argv[i], "--timeout") == 0) && (MXY_ADD(i, 1, "src/cli/test/report.mxy:45:57") < (*argc))) {
+                        MXY_HERE("src/cli/test/report.mxy:45:70");
+#line 45 "src/cli/test/report.mxy"
+                        take_timeout(argv[MXY_PRE(ADD, ++, i, "src/cli/test/report.mxy:45:88")]);
+                    } else {
+                        MXY_HERE("src/cli/test/report.mxy:46:14");
+#line 46 "src/cli/test/report.mxy"
+                        if (str_starts(argv[i], "--timeout=")) {
+                            MXY_HERE("src/cli/test/report.mxy:46:53");
+#line 46 "src/cli/test/report.mxy"
+                            take_timeout((argv[i] + 10));
+                        } else {
+                            MXY_HERE("src/cli/test/report.mxy:47:24");
+#line 47 "src/cli/test/report.mxy"
+                            (argv[MXY_POST(ADD, ++, n, "src/cli/test/report.mxy:47:20")] = argv[i]);
+                        }
+                    }
                 }
             }
         }
     }
-    MXY_HERE("src/cli/test/report.mxy:27:5");
-#line 27 "src/cli/test/report.mxy"
+    MXY_HERE("src/cli/test/report.mxy:49:5");
+#line 49 "src/cli/test/report.mxy"
     if (n < (*argc)) {
-        MXY_HERE("src/cli/test/report.mxy:27:28");
-#line 27 "src/cli/test/report.mxy"
+        MXY_HERE("src/cli/test/report.mxy:49:28");
+#line 49 "src/cli/test/report.mxy"
         (argv[n] = NULL);
     }
-    MXY_HERE("src/cli/test/report.mxy:28:11");
-#line 28 "src/cli/test/report.mxy"
+    MXY_HERE("src/cli/test/report.mxy:50:11");
+#line 50 "src/cli/test/report.mxy"
     ((*argc) = n);
 }
 
-#line 31 "src/cli/test/report.mxy"
-void test_report(const char *label, Outcome r, const char *note, double t0) {
-    MXY_HERE("src/cli/test/report.mxy:32:5");
-#line 32 "src/cli/test/report.mxy"
-    printf("  test %s ... ", label);
-    MXY_HERE("src/cli/test/report.mxy:33:5");
-#line 33 "src/cli/test/report.mxy"
-    double ms = (sys_now_ms() - t0);
-    MXY_HERE("src/cli/test/report.mxy:34:5");
-#line 34 "src/cli/test/report.mxy"
-    if (r == T_PASS) {
-        MXY_HERE("src/cli/test/report.mxy:35:21");
-#line 35 "src/cli/test/report.mxy"
-        MXY_POST(ADD, ++, tally.passed, "src/cli/test/report.mxy:35:21");
-        MXY_HERE("src/cli/test/report.mxy:36:9");
-#line 36 "src/cli/test/report.mxy"
-        mxy_str __v39;
-#line 36 "src/cli/test/report.mxy"
-        if (note) {
-#line 36 "src/cli/test/report.mxy"
-            __v39 = mxy_str_from(note);
-#line 36 "src/cli/test/report.mxy"
-        } else {
-#line 36 "src/cli/test/report.mxy"
-            __v39 = ((mxy_str)__mxy_s1.s);
-#line 36 "src/cli/test/report.mxy"
-        }
-#line 36 "src/cli/test/report.mxy"
-        printf("ok (%s%s%.0fms)\n", __v39, (note ? ((mxy_str)__mxy_s3.s) : ((mxy_str)__mxy_s1.s)), ms);
-        mxy_str_release(__v39);
-    } else {
-        MXY_HERE("src/cli/test/report.mxy:37:12");
-#line 37 "src/cli/test/report.mxy"
-        if (r == T_BUILT) {
-            MXY_HERE("src/cli/test/report.mxy:38:20");
-#line 38 "src/cli/test/report.mxy"
-            MXY_POST(ADD, ++, tally.built, "src/cli/test/report.mxy:38:20");
-            MXY_HERE("src/cli/test/report.mxy:39:9");
-#line 39 "src/cli/test/report.mxy"
-            printf("built (%.0fms)\n", ms);
-        } else {
-            MXY_HERE("src/cli/test/report.mxy:41:21");
-#line 41 "src/cli/test/report.mxy"
-            MXY_POST(ADD, ++, tally.failed, "src/cli/test/report.mxy:41:21");
-            MXY_HERE("src/cli/test/report.mxy:42:9");
-#line 42 "src/cli/test/report.mxy"
-            mxy_str __v40;
-#line 42 "src/cli/test/report.mxy"
-            if (note) {
-#line 42 "src/cli/test/report.mxy"
-                __v40 = mxy_str_from(note);
-#line 42 "src/cli/test/report.mxy"
-            } else {
-#line 42 "src/cli/test/report.mxy"
-                __v40 = ((mxy_str)__mxy_s6.s);
-#line 42 "src/cli/test/report.mxy"
-            }
-#line 42 "src/cli/test/report.mxy"
-            printf("FAILED (%s)\n", __v40);
-            mxy_str_release(__v40);
-            MXY_HERE("src/cli/test/report.mxy:43:9");
-#line 43 "src/cli/test/report.mxy"
-            vec_push(tally.failures, xstrdup(label));
-        }
-    }
-    MXY_HERE("src/cli/test/report.mxy:45:5");
-#line 45 "src/cli/test/report.mxy"
-    fflush(stdout);
-}
-
-#line 48 "src/cli/test/report.mxy"
-void test_count_skip(void) {
-    MXY_HERE("src/cli/test/report.mxy:48:43");
-#line 48 "src/cli/test/report.mxy"
-    MXY_POST(ADD, ++, tally.skipped, "src/cli/test/report.mxy:48:43");
-}
-
-#line 49 "src/cli/test/report.mxy"
-void test_count_filtered(void) {
-    MXY_HERE("src/cli/test/report.mxy:49:48");
-#line 49 "src/cli/test/report.mxy"
-    MXY_POST(ADD, ++, tally.filtered, "src/cli/test/report.mxy:49:48");
-}
-
-#line 51 "src/cli/test/report.mxy"
-int test_summary(double start, const char *target) {
-    MXY_HERE("src/cli/test/report.mxy:52:5");
-#line 52 "src/cli/test/report.mxy"
-    printf("\n  %d passed, %d failed", tally.passed, tally.failed);
-    MXY_HERE("src/cli/test/report.mxy:53:5");
-#line 53 "src/cli/test/report.mxy"
-    if (tally.built) {
-        MXY_HERE("src/cli/test/report.mxy:53:22");
-#line 53 "src/cli/test/report.mxy"
-        mxy_str __v41;
-#line 53 "src/cli/test/report.mxy"
-        if (target) {
-#line 53 "src/cli/test/report.mxy"
-            __v41 = mxy_str_from(target);
-#line 53 "src/cli/test/report.mxy"
-        } else {
-#line 53 "src/cli/test/report.mxy"
-            __v41 = ((mxy_str)__mxy_s98.s);
-#line 53 "src/cli/test/report.mxy"
-        }
-#line 53 "src/cli/test/report.mxy"
-        printf(", %d built for %s but not run", tally.built, __v41);
-        mxy_str_release(__v41);
-    }
-    MXY_HERE("src/cli/test/report.mxy:54:5");
 #line 54 "src/cli/test/report.mxy"
-    if (tally.skipped) {
-        MXY_HERE("src/cli/test/report.mxy:54:24");
-#line 54 "src/cli/test/report.mxy"
-        printf(", %d skipped (no main)", tally.skipped);
-    }
+int test_limit(int sanitize) {
     MXY_HERE("src/cli/test/report.mxy:55:5");
 #line 55 "src/cli/test/report.mxy"
-    if (tally.filtered) {
-        MXY_HERE("src/cli/test/report.mxy:55:25");
+    if (test_timeout >= 0) {
+        MXY_HERE("src/cli/test/report.mxy:55:28");
 #line 55 "src/cli/test/report.mxy"
-        printf(", %d filtered out", tally.filtered);
+        return test_timeout;
     }
     MXY_HERE("src/cli/test/report.mxy:56:5");
 #line 56 "src/cli/test/report.mxy"
-    printf(" in %.1fs\n", ((sys_now_ms() - start) / 1000.0));
+    const char *env = getenv("MOXY_TEST_TIMEOUT");
     MXY_HERE("src/cli/test/report.mxy:57:5");
+#line 57 "src/cli/test/report.mxy"
+    int s = (env ? seconds_arg(env) : (-1));
+    MXY_HERE("src/cli/test/report.mxy:58:5");
+#line 58 "src/cli/test/report.mxy"
+    if (s >= 0) {
+        MXY_HERE("src/cli/test/report.mxy:58:17");
+#line 58 "src/cli/test/report.mxy"
+        return s;
+    }
+    MXY_HERE("src/cli/test/report.mxy:59:5");
+#line 59 "src/cli/test/report.mxy"
+    return (sanitize ? 180 : 60);
+}
+
+#line 62 "src/cli/test/report.mxy"
+char *timeout_reason(int sanitize) {
+    MXY_HERE("src/cli/test/report.mxy:62:38");
+#line 62 "src/cli/test/report.mxy"
+    return xfmt("timed out after %ds", test_limit(sanitize));
+}
+
+#line 66 "src/cli/test/report.mxy"
+void test_keep_logs(const char *label, const char *out, const char *err) {
+    MXY_HERE("src/cli/test/report.mxy:67:5");
+#line 67 "src/cli/test/report.mxy"
+    const char *dir = getenv("MOXY_TEST_LOGS");
+    MXY_HERE("src/cli/test/report.mxy:68:5");
+#line 68 "src/cli/test/report.mxy"
+    if ((!dir) || (!(*dir))) {
+#line 68 "src/cli/test/report.mxy"
+        return;
+    }
+    MXY_HERE("src/cli/test/report.mxy:69:5");
+#line 69 "src/cli/test/report.mxy"
+    dir_make(dir);
+    MXY_HERE("src/cli/test/report.mxy:70:5");
+#line 70 "src/cli/test/report.mxy"
+    char *name = xstrdup(label);
+    MXY_HERE("src/cli/test/report.mxy:71:5");
     {
-        MXY_HERE("src/cli/test/report.mxy:57:10");
-#line 57 "src/cli/test/report.mxy"
+        MXY_HERE("src/cli/test/report.mxy:71:10");
+#line 71 "src/cli/test/report.mxy"
+        char *p = name;
+#line 71 "src/cli/test/report.mxy"
+        for (; *p; (p++)) {
+            MXY_HERE("src/cli/test/report.mxy:72:9");
+#line 72 "src/cli/test/report.mxy"
+            if ((!isalnum(((unsigned char)(*p)))) && ((*p) != '.')) {
+                MXY_HERE("src/cli/test/report.mxy:72:58");
+#line 72 "src/cli/test/report.mxy"
+                ((*p) = '.');
+            }
+        }
+    }
+    MXY_HERE("src/cli/test/report.mxy:73:5");
+#line 73 "src/cli/test/report.mxy"
+    const char *paths[2] = {out, err};
+    MXY_HERE("src/cli/test/report.mxy:74:5");
+#line 74 "src/cli/test/report.mxy"
+    const char *exts[2] = {"out", "err"};
+    MXY_HERE("src/cli/test/report.mxy:75:5");
+    {
+        MXY_HERE("src/cli/test/report.mxy:75:10");
+#line 75 "src/cli/test/report.mxy"
         int i = 0;
-#line 57 "src/cli/test/report.mxy"
+#line 75 "src/cli/test/report.mxy"
+        for (; i < 2; (i++)) {
+            MXY_HERE("src/cli/test/report.mxy:76:9");
+#line 76 "src/cli/test/report.mxy"
+            char *text = (paths[i] ? file_read(paths[i]) : NULL);
+            MXY_HERE("src/cli/test/report.mxy:77:9");
+#line 77 "src/cli/test/report.mxy"
+            if (!text) {
+#line 77 "src/cli/test/report.mxy"
+                continue;
+            }
+            MXY_HERE("src/cli/test/report.mxy:78:9");
+#line 78 "src/cli/test/report.mxy"
+            char *dst = xfmt("%s/%s.%s", dir, name, exts[i]);
+            MXY_HERE("src/cli/test/report.mxy:79:9");
+#line 79 "src/cli/test/report.mxy"
+            file_write(dst, text);
+            MXY_HERE("src/cli/test/report.mxy:80:9");
+#line 80 "src/cli/test/report.mxy"
+            free(dst);
+            MXY_HERE("src/cli/test/report.mxy:81:9");
+#line 81 "src/cli/test/report.mxy"
+            free(text);
+        }
+    }
+    MXY_HERE("src/cli/test/report.mxy:83:5");
+#line 83 "src/cli/test/report.mxy"
+    free(name);
+}
+
+#line 86 "src/cli/test/report.mxy"
+void test_report(const char *label, Outcome r, const char *note, double t0) {
+    MXY_HERE("src/cli/test/report.mxy:87:5");
+#line 87 "src/cli/test/report.mxy"
+    printf("  test %s ... ", label);
+    MXY_HERE("src/cli/test/report.mxy:88:5");
+#line 88 "src/cli/test/report.mxy"
+    double ms = (sys_now_ms() - t0);
+    MXY_HERE("src/cli/test/report.mxy:89:5");
+#line 89 "src/cli/test/report.mxy"
+    if (r == T_PASS) {
+        MXY_HERE("src/cli/test/report.mxy:90:21");
+#line 90 "src/cli/test/report.mxy"
+        MXY_POST(ADD, ++, tally.passed, "src/cli/test/report.mxy:90:21");
+        MXY_HERE("src/cli/test/report.mxy:91:9");
+#line 91 "src/cli/test/report.mxy"
+        mxy_str __v39;
+#line 91 "src/cli/test/report.mxy"
+        if (note) {
+#line 91 "src/cli/test/report.mxy"
+            __v39 = mxy_str_from(note);
+#line 91 "src/cli/test/report.mxy"
+        } else {
+#line 91 "src/cli/test/report.mxy"
+            __v39 = ((mxy_str)__mxy_s1.s);
+#line 91 "src/cli/test/report.mxy"
+        }
+#line 91 "src/cli/test/report.mxy"
+        printf("ok (%s%s%.0fms)\n", __v39, (note ? ((mxy_str)__mxy_s3.s) : ((mxy_str)__mxy_s1.s)), ms);
+        mxy_str_release(__v39);
+    } else {
+        MXY_HERE("src/cli/test/report.mxy:92:12");
+#line 92 "src/cli/test/report.mxy"
+        if (r == T_BUILT) {
+            MXY_HERE("src/cli/test/report.mxy:93:20");
+#line 93 "src/cli/test/report.mxy"
+            MXY_POST(ADD, ++, tally.built, "src/cli/test/report.mxy:93:20");
+            MXY_HERE("src/cli/test/report.mxy:94:9");
+#line 94 "src/cli/test/report.mxy"
+            printf("built (%.0fms)\n", ms);
+        } else {
+            MXY_HERE("src/cli/test/report.mxy:96:21");
+#line 96 "src/cli/test/report.mxy"
+            MXY_POST(ADD, ++, tally.failed, "src/cli/test/report.mxy:96:21");
+            MXY_HERE("src/cli/test/report.mxy:97:9");
+#line 97 "src/cli/test/report.mxy"
+            mxy_str __v40;
+#line 97 "src/cli/test/report.mxy"
+            if (note) {
+#line 97 "src/cli/test/report.mxy"
+                __v40 = mxy_str_from(note);
+#line 97 "src/cli/test/report.mxy"
+            } else {
+#line 97 "src/cli/test/report.mxy"
+                __v40 = ((mxy_str)__mxy_s6.s);
+#line 97 "src/cli/test/report.mxy"
+            }
+#line 97 "src/cli/test/report.mxy"
+            printf("FAILED (%s)\n", __v40);
+            mxy_str_release(__v40);
+            MXY_HERE("src/cli/test/report.mxy:98:9");
+#line 98 "src/cli/test/report.mxy"
+            vec_push(tally.failures, xstrdup(label));
+        }
+    }
+    MXY_HERE("src/cli/test/report.mxy:100:5");
+#line 100 "src/cli/test/report.mxy"
+    fflush(stdout);
+}
+
+#line 103 "src/cli/test/report.mxy"
+void test_count_skip(void) {
+    MXY_HERE("src/cli/test/report.mxy:103:43");
+#line 103 "src/cli/test/report.mxy"
+    MXY_POST(ADD, ++, tally.skipped, "src/cli/test/report.mxy:103:43");
+}
+
+#line 104 "src/cli/test/report.mxy"
+void test_count_filtered(void) {
+    MXY_HERE("src/cli/test/report.mxy:104:48");
+#line 104 "src/cli/test/report.mxy"
+    MXY_POST(ADD, ++, tally.filtered, "src/cli/test/report.mxy:104:48");
+}
+
+#line 106 "src/cli/test/report.mxy"
+int test_summary(double start, const char *target) {
+    MXY_HERE("src/cli/test/report.mxy:107:5");
+#line 107 "src/cli/test/report.mxy"
+    printf("\n  %d passed, %d failed", tally.passed, tally.failed);
+    MXY_HERE("src/cli/test/report.mxy:108:5");
+#line 108 "src/cli/test/report.mxy"
+    if (tally.built) {
+        MXY_HERE("src/cli/test/report.mxy:108:22");
+#line 108 "src/cli/test/report.mxy"
+        mxy_str __v41;
+#line 108 "src/cli/test/report.mxy"
+        if (target) {
+#line 108 "src/cli/test/report.mxy"
+            __v41 = mxy_str_from(target);
+#line 108 "src/cli/test/report.mxy"
+        } else {
+#line 108 "src/cli/test/report.mxy"
+            __v41 = ((mxy_str)__mxy_s98.s);
+#line 108 "src/cli/test/report.mxy"
+        }
+#line 108 "src/cli/test/report.mxy"
+        printf(", %d built for %s but not run", tally.built, __v41);
+        mxy_str_release(__v41);
+    }
+    MXY_HERE("src/cli/test/report.mxy:109:5");
+#line 109 "src/cli/test/report.mxy"
+    if (tally.skipped) {
+        MXY_HERE("src/cli/test/report.mxy:109:24");
+#line 109 "src/cli/test/report.mxy"
+        printf(", %d skipped (no main)", tally.skipped);
+    }
+    MXY_HERE("src/cli/test/report.mxy:110:5");
+#line 110 "src/cli/test/report.mxy"
+    if (tally.filtered) {
+        MXY_HERE("src/cli/test/report.mxy:110:25");
+#line 110 "src/cli/test/report.mxy"
+        printf(", %d filtered out", tally.filtered);
+    }
+    MXY_HERE("src/cli/test/report.mxy:111:5");
+#line 111 "src/cli/test/report.mxy"
+    printf(" in %.1fs\n", ((sys_now_ms() - start) / 1000.0));
+    MXY_HERE("src/cli/test/report.mxy:112:5");
+    {
+        MXY_HERE("src/cli/test/report.mxy:112:10");
+#line 112 "src/cli/test/report.mxy"
+        int i = 0;
+#line 112 "src/cli/test/report.mxy"
         for (; i < tally.failures.len; (i++)) {
-            MXY_HERE("src/cli/test/report.mxy:57:50");
-#line 57 "src/cli/test/report.mxy"
+            MXY_HERE("src/cli/test/report.mxy:112:50");
+#line 112 "src/cli/test/report.mxy"
             printf("    failed: %s\n", tally.failures.items[i]);
         }
     }
-    MXY_HERE("src/cli/test/report.mxy:58:5");
-#line 58 "src/cli/test/report.mxy"
+    MXY_HERE("src/cli/test/report.mxy:113:5");
+#line 113 "src/cli/test/report.mxy"
     return (tally.failed ? 1 : 0);
 }
 
@@ -103744,7 +104349,7 @@ static char *left_out(const Build *b) {
     int sig = 0;
     MXY_HERE("src/cli/test/blocks.mxy:20:5");
 #line 20 "src/cli/test/blocks.mxy"
-    int rc = sys_spawn(b->bin, args, out, err, 0, (&sig));
+    int rc = sys_spawn_test(b->bin, args, out, err, 0, (&sig), test_limit(b->sanitize));
     MXY_HERE("src/cli/test/blocks.mxy:21:5");
 #line 21 "src/cli/test/blocks.mxy"
     char *text = (((rc == 0) && (!sig)) ? file_read(out) : NULL);
@@ -103810,7 +104415,7 @@ static char *left_out(const Build *b) {
 }
 
 #line 41 "src/cli/test/blocks.mxy"
-static Outcome run_block(const Build *b, int i, const DocTest *doc, char **why) {
+static Outcome run_block(const Build *b, int i, const DocTest *doc, const char *label, char **why) {
     MXY_HERE("src/cli/test/blocks.mxy:42:5");
 #line 42 "src/cli/test/blocks.mxy"
     char *out = xfmt("%s/block.out", b->tmp);
@@ -103828,7 +104433,7 @@ static Outcome run_block(const Build *b, int i, const DocTest *doc, char **why) 
     int sig = 0;
     MXY_HERE("src/cli/test/blocks.mxy:47:5");
 #line 47 "src/cli/test/blocks.mxy"
-    int rc = sys_spawn(b->bin, args, out, err, b->sanitize, (&sig));
+    int rc = sys_spawn_test(b->bin, args, out, err, b->sanitize, (&sig), test_limit(b->sanitize));
     MXY_HERE("src/cli/test/blocks.mxy:48:5");
 #line 48 "src/cli/test/blocks.mxy"
     char *errs = file_read(err);
@@ -103840,184 +104445,198 @@ static Outcome run_block(const Build *b, int i, const DocTest *doc, char **why) 
     Outcome r = T_PASS;
     MXY_HERE("src/cli/test/blocks.mxy:51:5");
 #line 51 "src/cli/test/blocks.mxy"
-    if (rc < 0) {
+    if (rc == SYS_TIMED_OUT) {
         MXY_HERE("src/cli/test/blocks.mxy:52:14");
 #line 52 "src/cli/test/blocks.mxy"
-        ((*why) = xstrdup("could not start the test binary"));
+        ((*why) = timeout_reason(b->sanitize));
         MXY_HERE("src/cli/test/blocks.mxy:53:11");
 #line 53 "src/cli/test/blocks.mxy"
         (r = T_FAIL);
     } else {
         MXY_HERE("src/cli/test/blocks.mxy:54:12");
 #line 54 "src/cli/test/blocks.mxy"
-        if (rc != 0) {
+        if (rc < 0) {
             MXY_HERE("src/cli/test/blocks.mxy:55:14");
 #line 55 "src/cli/test/blocks.mxy"
-            ((*why) = failure_reason(errs, rc, sig));
+            ((*why) = xstrdup("could not start the test binary"));
             MXY_HERE("src/cli/test/blocks.mxy:56:11");
 #line 56 "src/cli/test/blocks.mxy"
             (r = T_FAIL);
         } else {
             MXY_HERE("src/cli/test/blocks.mxy:57:12");
 #line 57 "src/cli/test/blocks.mxy"
-            if (reports_leak(errs)) {
+            if (rc != 0) {
                 MXY_HERE("src/cli/test/blocks.mxy:58:14");
 #line 58 "src/cli/test/blocks.mxy"
-                ((*why) = xstrdup("ref objects still alive after the test (see the leak report)"));
+                ((*why) = failure_reason(errs, rc, sig));
                 MXY_HERE("src/cli/test/blocks.mxy:59:11");
 #line 59 "src/cli/test/blocks.mxy"
                 (r = T_FAIL);
             } else {
                 MXY_HERE("src/cli/test/blocks.mxy:60:12");
 #line 60 "src/cli/test/blocks.mxy"
-                if ((doc && doc->prints) && (!str_eq(doc->prints, (got ? got : "")))) {
+                if (reports_leak(errs)) {
                     MXY_HERE("src/cli/test/blocks.mxy:61:14");
 #line 61 "src/cli/test/blocks.mxy"
-                    ((*why) = xstrdup("output differs from its // prints: comments"));
-                    MXY_HERE("src/cli/test/blocks.mxy:62:9");
+                    ((*why) = xstrdup("ref objects still alive after the test (see the leak report)"));
+                    MXY_HERE("src/cli/test/blocks.mxy:62:11");
 #line 62 "src/cli/test/blocks.mxy"
-                    mxy_str __v45;
-#line 62 "src/cli/test/blocks.mxy"
-                    if (got) {
-#line 62 "src/cli/test/blocks.mxy"
-                        __v45 = mxy_str_from(got);
-#line 62 "src/cli/test/blocks.mxy"
-                    } else {
-#line 62 "src/cli/test/blocks.mxy"
-                        __v45 = ((mxy_str)__mxy_s1.s);
-#line 62 "src/cli/test/blocks.mxy"
-                    }
-#line 62 "src/cli/test/blocks.mxy"
-                    fprintf(stderr, "--- expected\n%s--- got\n%s", doc->prints, __v45);
-                    mxy_str_release(__v45);
-                    MXY_HERE("src/cli/test/blocks.mxy:63:11");
-#line 63 "src/cli/test/blocks.mxy"
                     (r = T_FAIL);
+                } else {
+                    MXY_HERE("src/cli/test/blocks.mxy:63:12");
+#line 63 "src/cli/test/blocks.mxy"
+                    if ((doc && doc->prints) && (!str_eq(doc->prints, (got ? got : "")))) {
+                        MXY_HERE("src/cli/test/blocks.mxy:64:14");
+#line 64 "src/cli/test/blocks.mxy"
+                        ((*why) = xstrdup("output differs from its // prints: comments"));
+                        MXY_HERE("src/cli/test/blocks.mxy:65:9");
+#line 65 "src/cli/test/blocks.mxy"
+                        mxy_str __v45;
+#line 65 "src/cli/test/blocks.mxy"
+                        if (got) {
+#line 65 "src/cli/test/blocks.mxy"
+                            __v45 = mxy_str_from(got);
+#line 65 "src/cli/test/blocks.mxy"
+                        } else {
+#line 65 "src/cli/test/blocks.mxy"
+                            __v45 = ((mxy_str)__mxy_s1.s);
+#line 65 "src/cli/test/blocks.mxy"
+                        }
+#line 65 "src/cli/test/blocks.mxy"
+                        fprintf(stderr, "--- expected\n%s--- got\n%s", doc->prints, __v45);
+                        mxy_str_release(__v45);
+                        MXY_HERE("src/cli/test/blocks.mxy:66:11");
+#line 66 "src/cli/test/blocks.mxy"
+                        (r = T_FAIL);
+                    }
                 }
             }
         }
     }
-    MXY_HERE("src/cli/test/blocks.mxy:65:5");
-#line 65 "src/cli/test/blocks.mxy"
+    MXY_HERE("src/cli/test/blocks.mxy:68:5");
+#line 68 "src/cli/test/blocks.mxy"
     if (r == T_FAIL) {
-        MXY_HERE("src/cli/test/blocks.mxy:66:9");
-#line 66 "src/cli/test/blocks.mxy"
+        MXY_HERE("src/cli/test/blocks.mxy:69:9");
+#line 69 "src/cli/test/blocks.mxy"
         if ((got && (*got)) && (!(doc && doc->prints))) {
-            MXY_HERE("src/cli/test/blocks.mxy:66:51");
-#line 66 "src/cli/test/blocks.mxy"
+            MXY_HERE("src/cli/test/blocks.mxy:69:51");
+#line 69 "src/cli/test/blocks.mxy"
             fputs(got, stderr);
         }
-        MXY_HERE("src/cli/test/blocks.mxy:67:9");
-#line 67 "src/cli/test/blocks.mxy"
+        MXY_HERE("src/cli/test/blocks.mxy:70:9");
+#line 70 "src/cli/test/blocks.mxy"
         if (errs && (*errs)) {
-            MXY_HERE("src/cli/test/blocks.mxy:67:28");
-#line 67 "src/cli/test/blocks.mxy"
+            MXY_HERE("src/cli/test/blocks.mxy:70:28");
+#line 70 "src/cli/test/blocks.mxy"
             fputs(errs, stderr);
         }
-    }
-    MXY_HERE("src/cli/test/blocks.mxy:69:5");
-#line 69 "src/cli/test/blocks.mxy"
-    free(errs);
-    MXY_HERE("src/cli/test/blocks.mxy:70:5");
-#line 70 "src/cli/test/blocks.mxy"
-    free(got);
-    MXY_HERE("src/cli/test/blocks.mxy:71:5");
+        MXY_HERE("src/cli/test/blocks.mxy:71:9");
 #line 71 "src/cli/test/blocks.mxy"
+        test_keep_logs(label, out, err);
+    }
+    MXY_HERE("src/cli/test/blocks.mxy:73:5");
+#line 73 "src/cli/test/blocks.mxy"
+    free(errs);
+    MXY_HERE("src/cli/test/blocks.mxy:74:5");
+#line 74 "src/cli/test/blocks.mxy"
+    free(got);
+    MXY_HERE("src/cli/test/blocks.mxy:75:5");
+#line 75 "src/cli/test/blocks.mxy"
     return r;
 }
 
-#line 75 "src/cli/test/blocks.mxy"
+#line 79 "src/cli/test/blocks.mxy"
 int test_blocks(const Build *b, const char *file, const DocTestList *docs) {
-    MXY_HERE("src/cli/test/blocks.mxy:76:5");
-#line 76 "src/cli/test/blocks.mxy"
-    int seen = 0;
-    MXY_HERE("src/cli/test/blocks.mxy:77:5");
-#line 77 "src/cli/test/blocks.mxy"
-    char *left = NULL;
-    MXY_HERE("src/cli/test/blocks.mxy:78:5");
-#line 78 "src/cli/test/blocks.mxy"
-    int asked = 0;
-    MXY_HERE("src/cli/test/blocks.mxy:79:5");
-    {
-        MXY_HERE("src/cli/test/blocks.mxy:79:10");
-#line 79 "src/cli/test/blocks.mxy"
-        int i = 0;
-#line 79 "src/cli/test/blocks.mxy"
-        for (; i < b->tests.len; (i++)) {
-            MXY_HERE("src/cli/test/blocks.mxy:80:9");
+    MXY_HERE("src/cli/test/blocks.mxy:80:5");
 #line 80 "src/cli/test/blocks.mxy"
-            const DocTest *doc = ((docs && (i < docs->len)) ? (&docs->items[i]) : NULL);
-            MXY_HERE("src/cli/test/blocks.mxy:81:9");
+    int seen = 0;
+    MXY_HERE("src/cli/test/blocks.mxy:81:5");
 #line 81 "src/cli/test/blocks.mxy"
-            char *label = block_label(file, b->tests.items[i], doc);
-            MXY_HERE("src/cli/test/blocks.mxy:82:9");
+    char *left = NULL;
+    MXY_HERE("src/cli/test/blocks.mxy:82:5");
 #line 82 "src/cli/test/blocks.mxy"
-            if (!test_wanted(label)) {
-                MXY_HERE("src/cli/test/blocks.mxy:83:13");
+    int asked = 0;
+    MXY_HERE("src/cli/test/blocks.mxy:83:5");
+    {
+        MXY_HERE("src/cli/test/blocks.mxy:83:10");
 #line 83 "src/cli/test/blocks.mxy"
-                test_count_filtered();
+        int i = 0;
+#line 83 "src/cli/test/blocks.mxy"
+        for (; i < b->tests.len; (i++)) {
+            MXY_HERE("src/cli/test/blocks.mxy:84:9");
 #line 84 "src/cli/test/blocks.mxy"
-                continue;
-            }
-            MXY_HERE("src/cli/test/blocks.mxy:86:13");
+            const DocTest *doc = ((docs && (i < docs->len)) ? (&docs->items[i]) : NULL);
+            MXY_HERE("src/cli/test/blocks.mxy:85:9");
+#line 85 "src/cli/test/blocks.mxy"
+            char *label = block_label(file, b->tests.items[i], doc);
+            MXY_HERE("src/cli/test/blocks.mxy:86:9");
 #line 86 "src/cli/test/blocks.mxy"
-            MXY_POST(ADD, ++, seen, "src/cli/test/blocks.mxy:86:13");
-            MXY_HERE("src/cli/test/blocks.mxy:87:9");
+            if (!test_wanted(label)) {
+                MXY_HERE("src/cli/test/blocks.mxy:87:13");
 #line 87 "src/cli/test/blocks.mxy"
-            double t0 = sys_now_ms();
-            MXY_HERE("src/cli/test/blocks.mxy:88:9");
+                test_count_filtered();
 #line 88 "src/cli/test/blocks.mxy"
-            if (doc && doc->norun) {
-                MXY_HERE("src/cli/test/blocks.mxy:89:13");
-#line 89 "src/cli/test/blocks.mxy"
-                test_report(label, T_PASS, "norun", t0);
-#line 90 "src/cli/test/blocks.mxy"
                 continue;
             }
+            MXY_HERE("src/cli/test/blocks.mxy:90:13");
+#line 90 "src/cli/test/blocks.mxy"
+            MXY_POST(ADD, ++, seen, "src/cli/test/blocks.mxy:90:13");
+            MXY_HERE("src/cli/test/blocks.mxy:91:9");
+#line 91 "src/cli/test/blocks.mxy"
+            double t0 = sys_now_ms();
             MXY_HERE("src/cli/test/blocks.mxy:92:9");
 #line 92 "src/cli/test/blocks.mxy"
-            if (!asked) {
-                MXY_HERE("src/cli/test/blocks.mxy:93:18");
+            if (doc && doc->norun) {
+                MXY_HERE("src/cli/test/blocks.mxy:93:13");
 #line 93 "src/cli/test/blocks.mxy"
-                (left = left_out(b));
-                MXY_HERE("src/cli/test/blocks.mxy:94:19");
+                test_report(label, T_PASS, "norun", t0);
 #line 94 "src/cli/test/blocks.mxy"
-                (asked = 1);
+                continue;
             }
             MXY_HERE("src/cli/test/blocks.mxy:96:9");
 #line 96 "src/cli/test/blocks.mxy"
-            if (!left) {
-                MXY_HERE("src/cli/test/blocks.mxy:97:13");
+            if (!asked) {
+                MXY_HERE("src/cli/test/blocks.mxy:97:18");
 #line 97 "src/cli/test/blocks.mxy"
-                test_report(label, T_FAIL, "the test binary could not list its blocks", t0);
+                (left = left_out(b));
+                MXY_HERE("src/cli/test/blocks.mxy:98:19");
 #line 98 "src/cli/test/blocks.mxy"
-                continue;
+                (asked = 1);
             }
             MXY_HERE("src/cli/test/blocks.mxy:100:9");
 #line 100 "src/cli/test/blocks.mxy"
-            if (left[i]) {
+            if (!left) {
                 MXY_HERE("src/cli/test/blocks.mxy:101:13");
 #line 101 "src/cli/test/blocks.mxy"
-                test_report(label, T_PASS, "left out by #if", t0);
+                test_report(label, T_FAIL, "the test binary could not list its blocks", t0);
 #line 102 "src/cli/test/blocks.mxy"
                 continue;
             }
             MXY_HERE("src/cli/test/blocks.mxy:104:9");
 #line 104 "src/cli/test/blocks.mxy"
-            char *why = NULL;
-            MXY_HERE("src/cli/test/blocks.mxy:105:9");
+            if (left[i]) {
+                MXY_HERE("src/cli/test/blocks.mxy:105:13");
 #line 105 "src/cli/test/blocks.mxy"
-            Outcome r = run_block(b, i, doc, (&why));
-            MXY_HERE("src/cli/test/blocks.mxy:106:9");
+                test_report(label, T_PASS, "left out by #if", t0);
 #line 106 "src/cli/test/blocks.mxy"
+                continue;
+            }
+            MXY_HERE("src/cli/test/blocks.mxy:108:9");
+#line 108 "src/cli/test/blocks.mxy"
+            char *why = NULL;
+            MXY_HERE("src/cli/test/blocks.mxy:109:9");
+#line 109 "src/cli/test/blocks.mxy"
+            Outcome r = run_block(b, i, doc, label, (&why));
+            MXY_HERE("src/cli/test/blocks.mxy:110:9");
+#line 110 "src/cli/test/blocks.mxy"
             test_report(label, r, why, t0);
         }
     }
-    MXY_HERE("src/cli/test/blocks.mxy:108:5");
-#line 108 "src/cli/test/blocks.mxy"
+    MXY_HERE("src/cli/test/blocks.mxy:112:5");
+#line 112 "src/cli/test/blocks.mxy"
     free(left);
-    MXY_HERE("src/cli/test/blocks.mxy:109:5");
-#line 109 "src/cli/test/blocks.mxy"
+    MXY_HERE("src/cli/test/blocks.mxy:113:5");
+#line 113 "src/cli/test/blocks.mxy"
     return seen;
 }
 
@@ -104573,10 +105192,10 @@ static int run_capture(const char *bin, const char *out_path, const char *err_pa
     char *args[2] = {((char *)bin), NULL};
     MXY_HERE("src/cli/test/one.mxy:10:5");
 #line 10 "src/cli/test/one.mxy"
-    int rc = sys_spawn(bin, args, out_path, err_path, sanitize, NULL);
+    int rc = sys_spawn_test(bin, args, out_path, err_path, sanitize, NULL, test_limit(sanitize));
     MXY_HERE("src/cli/test/one.mxy:11:5");
 #line 11 "src/cli/test/one.mxy"
-    return ((rc < 0) ? 127 : rc);
+    return ((rc == (-1)) ? 127 : rc);
 }
 
 #line 15 "src/cli/test/one.mxy"
@@ -104682,444 +105301,462 @@ static Outcome check_main(const Build *b, char **why) {
     Outcome result = T_PASS;
     MXY_HERE("src/cli/test/one.mxy:50:5");
 #line 50 "src/cli/test/one.mxy"
-    if (rc != want_rc) {
+    if (rc == SYS_TIMED_OUT) {
         MXY_HERE("src/cli/test/one.mxy:51:14");
 #line 51 "src/cli/test/one.mxy"
-        ((*why) = xfmt("exit code %d, expected %d", rc, want_rc));
+        ((*why) = timeout_reason(b->sanitize));
         MXY_HERE("src/cli/test/one.mxy:52:16");
 #line 52 "src/cli/test/one.mxy"
         (result = T_FAIL);
     } else {
         MXY_HERE("src/cli/test/one.mxy:53:12");
 #line 53 "src/cli/test/one.mxy"
-        if (reports_leak(errs)) {
+        if (rc != want_rc) {
             MXY_HERE("src/cli/test/one.mxy:54:14");
 #line 54 "src/cli/test/one.mxy"
-            ((*why) = xstrdup("ref objects still alive at exit (see the leak report)"));
+            ((*why) = xfmt("exit code %d, expected %d", rc, want_rc));
             MXY_HERE("src/cli/test/one.mxy:55:16");
 #line 55 "src/cli/test/one.mxy"
             (result = T_FAIL);
         } else {
             MXY_HERE("src/cli/test/one.mxy:56:12");
 #line 56 "src/cli/test/one.mxy"
-            if (file_exists(exp_path)) {
-                MXY_HERE("src/cli/test/one.mxy:57:9");
+            if (reports_leak(errs)) {
+                MXY_HERE("src/cli/test/one.mxy:57:14");
 #line 57 "src/cli/test/one.mxy"
-                char *want = lf_only(file_read(exp_path));
-                MXY_HERE("src/cli/test/one.mxy:58:9");
+                ((*why) = xstrdup("ref objects still alive at exit (see the leak report)"));
+                MXY_HERE("src/cli/test/one.mxy:58:16");
 #line 58 "src/cli/test/one.mxy"
-                if (!str_eq(want, (got ? got : ""))) {
-                    MXY_HERE("src/cli/test/one.mxy:59:18");
+                (result = T_FAIL);
+            } else {
+                MXY_HERE("src/cli/test/one.mxy:59:12");
 #line 59 "src/cli/test/one.mxy"
-                    ((*why) = xfmt("output differs from %s", exp_path));
-                    MXY_HERE("src/cli/test/one.mxy:60:20");
+                if (file_exists(exp_path)) {
+                    MXY_HERE("src/cli/test/one.mxy:60:9");
 #line 60 "src/cli/test/one.mxy"
-                    (result = T_FAIL);
-                    MXY_HERE("src/cli/test/one.mxy:61:13");
+                    char *want = lf_only(file_read(exp_path));
+                    MXY_HERE("src/cli/test/one.mxy:61:9");
 #line 61 "src/cli/test/one.mxy"
-                    mxy_str __v46;
-#line 61 "src/cli/test/one.mxy"
-                    if (got) {
-#line 61 "src/cli/test/one.mxy"
-                        __v46 = mxy_str_from(got);
-#line 61 "src/cli/test/one.mxy"
-                    } else {
-#line 61 "src/cli/test/one.mxy"
-                        __v46 = ((mxy_str)__mxy_s1.s);
-#line 61 "src/cli/test/one.mxy"
+                    if (!str_eq(want, (got ? got : ""))) {
+                        MXY_HERE("src/cli/test/one.mxy:62:18");
+#line 62 "src/cli/test/one.mxy"
+                        ((*why) = xfmt("output differs from %s", exp_path));
+                        MXY_HERE("src/cli/test/one.mxy:63:20");
+#line 63 "src/cli/test/one.mxy"
+                        (result = T_FAIL);
+                        MXY_HERE("src/cli/test/one.mxy:64:13");
+#line 64 "src/cli/test/one.mxy"
+                        mxy_str __v46;
+#line 64 "src/cli/test/one.mxy"
+                        if (got) {
+#line 64 "src/cli/test/one.mxy"
+                            __v46 = mxy_str_from(got);
+#line 64 "src/cli/test/one.mxy"
+                        } else {
+#line 64 "src/cli/test/one.mxy"
+                            __v46 = ((mxy_str)__mxy_s1.s);
+#line 64 "src/cli/test/one.mxy"
+                        }
+#line 64 "src/cli/test/one.mxy"
+                        fprintf(stderr, "--- expected\n%s--- got\n%s", want, __v46);
+                        mxy_str_release(__v46);
                     }
-#line 61 "src/cli/test/one.mxy"
-                    fprintf(stderr, "--- expected\n%s--- got\n%s", want, __v46);
-                    mxy_str_release(__v46);
                 }
             }
         }
     }
-    MXY_HERE("src/cli/test/one.mxy:64:5");
-#line 64 "src/cli/test/one.mxy"
-    if ((result == T_PASS) && check_stderr) {
-        MXY_HERE("src/cli/test/one.mxy:65:9");
-#line 65 "src/cli/test/one.mxy"
-        char *line = missing_line(file_read(stderr_path), errs);
-        MXY_HERE("src/cli/test/one.mxy:66:9");
-#line 66 "src/cli/test/one.mxy"
-        if (line) {
-            MXY_HERE("src/cli/test/one.mxy:67:18");
+    MXY_HERE("src/cli/test/one.mxy:67:5");
 #line 67 "src/cli/test/one.mxy"
-            ((*why) = xfmt("missing on stderr: %s", line));
-            MXY_HERE("src/cli/test/one.mxy:68:20");
+    if ((result == T_PASS) && check_stderr) {
+        MXY_HERE("src/cli/test/one.mxy:68:9");
 #line 68 "src/cli/test/one.mxy"
+        char *line = missing_line(file_read(stderr_path), errs);
+        MXY_HERE("src/cli/test/one.mxy:69:9");
+#line 69 "src/cli/test/one.mxy"
+        if (line) {
+            MXY_HERE("src/cli/test/one.mxy:70:18");
+#line 70 "src/cli/test/one.mxy"
+            ((*why) = xfmt("missing on stderr: %s", line));
+            MXY_HERE("src/cli/test/one.mxy:71:20");
+#line 71 "src/cli/test/one.mxy"
             (result = T_FAIL);
         }
     }
-    MXY_HERE("src/cli/test/one.mxy:71:5");
-#line 71 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:74:5");
+#line 74 "src/cli/test/one.mxy"
     if ((((result == T_FAIL) && check_stderr) && errs) && (*errs)) {
-        MXY_HERE("src/cli/test/one.mxy:71:60");
-#line 71 "src/cli/test/one.mxy"
+        MXY_HERE("src/cli/test/one.mxy:74:60");
+#line 74 "src/cli/test/one.mxy"
         fputs(errs, stderr);
     }
-    MXY_HERE("src/cli/test/one.mxy:72:5");
-#line 72 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:75:5");
+#line 75 "src/cli/test/one.mxy"
     if ((((result == T_FAIL) && got) && (*got)) && (!file_exists(exp_path))) {
-        MXY_HERE("src/cli/test/one.mxy:72:68");
-#line 72 "src/cli/test/one.mxy"
+        MXY_HERE("src/cli/test/one.mxy:75:68");
+#line 75 "src/cli/test/one.mxy"
         fputs(got, stderr);
     }
-    MXY_HERE("src/cli/test/one.mxy:73:5");
-#line 73 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:76:5");
+#line 76 "src/cli/test/one.mxy"
+    if (result == T_FAIL) {
+        MXY_HERE("src/cli/test/one.mxy:76:27");
+#line 76 "src/cli/test/one.mxy"
+        test_keep_logs(path, out, err);
+    }
+    MXY_HERE("src/cli/test/one.mxy:77:5");
+#line 77 "src/cli/test/one.mxy"
     return result;
 }
 
-#line 80 "src/cli/test/one.mxy"
-static Outcome run_one(const char *path, const char *tmp, int run_main, int sanitize, int release, const char *target, Build *b, char **why) {
-    MXY_HERE("src/cli/test/one.mxy:82:10");
-#line 82 "src/cli/test/one.mxy"
-    ((*why) = NULL);
-    MXY_HERE("src/cli/test/one.mxy:83:5");
-#line 83 "src/cli/test/one.mxy"
-    char *dir = path_dir(path);
-    MXY_HERE("src/cli/test/one.mxy:84:5");
 #line 84 "src/cli/test/one.mxy"
-    int mark = load_dirs_mark();
-    MXY_HERE("src/cli/test/one.mxy:85:5");
-#line 85 "src/cli/test/one.mxy"
-    load_add_include_dir(dir);
-    MXY_HERE("src/cli/test/one.mxy:86:5");
+static Outcome run_one(const char *path, const char *tmp, int run_main, int sanitize, int release, const char *target, Build *b, char **why) {
+    MXY_HERE("src/cli/test/one.mxy:86:10");
 #line 86 "src/cli/test/one.mxy"
-    char *errfile = test_sibling(path, ".err");
+    ((*why) = NULL);
     MXY_HERE("src/cli/test/one.mxy:87:5");
 #line 87 "src/cli/test/one.mxy"
-    if (file_exists(errfile)) {
-        MXY_HERE("src/cli/test/one.mxy:88:9");
+    char *dir = path_dir(path);
+    MXY_HERE("src/cli/test/one.mxy:88:5");
 #line 88 "src/cli/test/one.mxy"
-        char *log = xfmt("%s/stderr", tmp);
-        MXY_HERE("src/cli/test/one.mxy:89:9");
+    int mark = load_dirs_mark();
+    MXY_HERE("src/cli/test/one.mxy:89:5");
 #line 89 "src/cli/test/one.mxy"
-        Outcome r = ((!run_main) ? T_NONE : (expect_failure(path, errfile, log, why) ? T_PASS : T_FAIL));
-        MXY_HERE("src/cli/test/one.mxy:90:9");
+    load_add_include_dir(dir);
+    MXY_HERE("src/cli/test/one.mxy:90:5");
 #line 90 "src/cli/test/one.mxy"
-        load_dirs_restore(mark);
-        MXY_HERE("src/cli/test/one.mxy:91:9");
+    char *errfile = test_sibling(path, ".err");
+    MXY_HERE("src/cli/test/one.mxy:91:5");
 #line 91 "src/cli/test/one.mxy"
+    if (file_exists(errfile)) {
+        MXY_HERE("src/cli/test/one.mxy:92:9");
+#line 92 "src/cli/test/one.mxy"
+        char *log = xfmt("%s/stderr", tmp);
+        MXY_HERE("src/cli/test/one.mxy:93:9");
+#line 93 "src/cli/test/one.mxy"
+        Outcome r = ((!run_main) ? T_NONE : (expect_failure(path, errfile, log, why) ? T_PASS : T_FAIL));
+        MXY_HERE("src/cli/test/one.mxy:94:9");
+#line 94 "src/cli/test/one.mxy"
+        load_dirs_restore(mark);
+        MXY_HERE("src/cli/test/one.mxy:95:9");
+#line 95 "src/cli/test/one.mxy"
         return r;
     }
-    MXY_HERE("src/cli/test/one.mxy:93:5");
-#line 93 "src/cli/test/one.mxy"
-    int kind = (run_main ? BUILD_FILE : BUILD_BLOCKS);
-    MXY_HERE("src/cli/test/one.mxy:94:5");
-#line 94 "src/cli/test/one.mxy"
-    Build fresh = {path, path, dir, target, sanitize, release, NULL, tmp, kind, NULL, 0, {0}};
-    MXY_HERE("src/cli/test/one.mxy:95:8");
-#line 95 "src/cli/test/one.mxy"
-    ((*b) = fresh);
-    MXY_HERE("src/cli/test/one.mxy:96:5");
-#line 96 "src/cli/test/one.mxy"
-    Outcome result = test_build(b, why);
     MXY_HERE("src/cli/test/one.mxy:97:5");
 #line 97 "src/cli/test/one.mxy"
+    int kind = (run_main ? BUILD_FILE : BUILD_BLOCKS);
+    MXY_HERE("src/cli/test/one.mxy:98:5");
+#line 98 "src/cli/test/one.mxy"
+    Build fresh = {path, path, dir, target, sanitize, release, NULL, tmp, kind, NULL, 0, {0}};
+    MXY_HERE("src/cli/test/one.mxy:99:8");
+#line 99 "src/cli/test/one.mxy"
+    ((*b) = fresh);
+    MXY_HERE("src/cli/test/one.mxy:100:5");
+#line 100 "src/cli/test/one.mxy"
+    Outcome result = test_build(b, why);
+    MXY_HERE("src/cli/test/one.mxy:101:5");
+#line 101 "src/cli/test/one.mxy"
     if (result == T_PASS) {
-        MXY_HERE("src/cli/test/one.mxy:98:9");
-#line 98 "src/cli/test/one.mxy"
+        MXY_HERE("src/cli/test/one.mxy:102:9");
+#line 102 "src/cli/test/one.mxy"
         if (b->has_main && run_main) {
-            MXY_HERE("src/cli/test/one.mxy:98:45");
-#line 98 "src/cli/test/one.mxy"
+            MXY_HERE("src/cli/test/one.mxy:102:45");
+#line 102 "src/cli/test/one.mxy"
             (result = check_main(b, why));
         } else {
-            MXY_HERE("src/cli/test/one.mxy:99:21");
-#line 99 "src/cli/test/one.mxy"
+            MXY_HERE("src/cli/test/one.mxy:103:21");
+#line 103 "src/cli/test/one.mxy"
             (result = (b->tests.len ? T_NONE : T_SKIP));
         }
     }
-    MXY_HERE("src/cli/test/one.mxy:101:5");
-#line 101 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:105:5");
+#line 105 "src/cli/test/one.mxy"
     if ((result == T_PASS) && fix_test(path, sanitize, release, b->target, rerun_test, why)) {
-        MXY_HERE("src/cli/test/one.mxy:101:99");
-#line 101 "src/cli/test/one.mxy"
+        MXY_HERE("src/cli/test/one.mxy:105:99");
+#line 105 "src/cli/test/one.mxy"
         (result = T_FAIL);
     }
-    MXY_HERE("src/cli/test/one.mxy:102:5");
-#line 102 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:106:5");
+#line 106 "src/cli/test/one.mxy"
     load_dirs_restore(mark);
-    MXY_HERE("src/cli/test/one.mxy:103:5");
-#line 103 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:107:5");
+#line 107 "src/cli/test/one.mxy"
     return result;
 }
 
-#line 107 "src/cli/test/one.mxy"
-static int rerun_test(const char *path, int sanitize, int release, const char *target, char **why) {
-    MXY_HERE("src/cli/test/one.mxy:108:5");
-#line 108 "src/cli/test/one.mxy"
-    const char *saved = test_cache;
-    MXY_HERE("src/cli/test/one.mxy:109:16");
-#line 109 "src/cli/test/one.mxy"
-    (test_cache = NULL);
-    MXY_HERE("src/cli/test/one.mxy:110:5");
-#line 110 "src/cli/test/one.mxy"
-    char *tmp = sys_temp_dir();
 #line 111 "src/cli/test/one.mxy"
-    Build b;
+static int rerun_test(const char *path, int sanitize, int release, const char *target, char **why) {
     MXY_HERE("src/cli/test/one.mxy:112:5");
 #line 112 "src/cli/test/one.mxy"
+    const char *saved = test_cache;
+    MXY_HERE("src/cli/test/one.mxy:113:16");
+#line 113 "src/cli/test/one.mxy"
+    (test_cache = NULL);
+    MXY_HERE("src/cli/test/one.mxy:114:5");
+#line 114 "src/cli/test/one.mxy"
+    char *tmp = sys_temp_dir();
+#line 115 "src/cli/test/one.mxy"
+    Build b;
+    MXY_HERE("src/cli/test/one.mxy:116:5");
+#line 116 "src/cli/test/one.mxy"
     int failed = ((!tmp) || (run_one(path, tmp, 1, sanitize, release, target, (&b), why) == T_FAIL));
-    MXY_HERE("src/cli/test/one.mxy:113:5");
-#line 113 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:117:5");
+#line 117 "src/cli/test/one.mxy"
     if (tmp) {
-        MXY_HERE("src/cli/test/one.mxy:113:14");
-#line 113 "src/cli/test/one.mxy"
+        MXY_HERE("src/cli/test/one.mxy:117:14");
+#line 117 "src/cli/test/one.mxy"
         sys_remove_tree(tmp);
     }
-    MXY_HERE("src/cli/test/one.mxy:114:16");
-#line 114 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:118:16");
+#line 118 "src/cli/test/one.mxy"
     (test_cache = saved);
-    MXY_HERE("src/cli/test/one.mxy:115:5");
-#line 115 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:119:5");
+#line 119 "src/cli/test/one.mxy"
     return failed;
 }
 
-#line 119 "src/cli/test/one.mxy"
-static void test_file(const TestFile *f, int sanitize, int release, const char *target) {
-    MXY_HERE("src/cli/test/one.mxy:120:5");
-#line 120 "src/cli/test/one.mxy"
-    const char *path = f->path;
-    MXY_HERE("src/cli/test/one.mxy:121:5");
-#line 121 "src/cli/test/one.mxy"
-    int run_main = (f->main && test_wanted(path));
-    MXY_HERE("src/cli/test/one.mxy:123:5");
 #line 123 "src/cli/test/one.mxy"
-    int build = run_main;
+static void test_file(const TestFile *f, int sanitize, int release, const char *target) {
     MXY_HERE("src/cli/test/one.mxy:124:5");
 #line 124 "src/cli/test/one.mxy"
-    if (!build) {
-        MXY_HERE("src/cli/test/one.mxy:125:9");
+    const char *path = f->path;
+    MXY_HERE("src/cli/test/one.mxy:125:5");
 #line 125 "src/cli/test/one.mxy"
-        char *text = file_read(path);
-        MXY_HERE("src/cli/test/one.mxy:126:15");
-#line 126 "src/cli/test/one.mxy"
-        (build = test_text_blocks(text));
-        MXY_HERE("src/cli/test/one.mxy:127:9");
+    int run_main = (f->main && test_wanted(path));
+    MXY_HERE("src/cli/test/one.mxy:127:5");
 #line 127 "src/cli/test/one.mxy"
-        free(text);
-    }
-    MXY_HERE("src/cli/test/one.mxy:129:5");
+    int build = run_main;
+    MXY_HERE("src/cli/test/one.mxy:128:5");
+#line 128 "src/cli/test/one.mxy"
+    if (!build) {
+        MXY_HERE("src/cli/test/one.mxy:129:9");
 #line 129 "src/cli/test/one.mxy"
-    char *tmp = sys_temp_dir();
-    MXY_HERE("src/cli/test/one.mxy:130:5");
+        char *text = file_read(path);
+        MXY_HERE("src/cli/test/one.mxy:130:15");
 #line 130 "src/cli/test/one.mxy"
-    if (!tmp) {
+        (build = test_text_blocks(text));
         MXY_HERE("src/cli/test/one.mxy:131:9");
 #line 131 "src/cli/test/one.mxy"
-        test_report(path, T_FAIL, "cannot create a temporary directory", sys_now_ms());
-#line 132 "src/cli/test/one.mxy"
-        return;
+        free(text);
     }
+    MXY_HERE("src/cli/test/one.mxy:133:5");
+#line 133 "src/cli/test/one.mxy"
+    char *tmp = sys_temp_dir();
     MXY_HERE("src/cli/test/one.mxy:134:5");
 #line 134 "src/cli/test/one.mxy"
-    double t0 = sys_now_ms();
-    MXY_HERE("src/cli/test/one.mxy:135:5");
+    if (!tmp) {
+        MXY_HERE("src/cli/test/one.mxy:135:9");
 #line 135 "src/cli/test/one.mxy"
-    char *why = NULL;
-    MXY_HERE("src/cli/test/one.mxy:136:5");
+        test_report(path, T_FAIL, "cannot create a temporary directory", sys_now_ms());
 #line 136 "src/cli/test/one.mxy"
-    Build b = {0};
-    MXY_HERE("src/cli/test/one.mxy:137:5");
-#line 137 "src/cli/test/one.mxy"
-    Outcome r = (build ? run_one(path, tmp, run_main, sanitize, release, target, (&b), (&why)) : T_SKIP);
+        return;
+    }
     MXY_HERE("src/cli/test/one.mxy:138:5");
 #line 138 "src/cli/test/one.mxy"
-    int seen = 0;
+    double t0 = sys_now_ms();
     MXY_HERE("src/cli/test/one.mxy:139:5");
 #line 139 "src/cli/test/one.mxy"
-    if (((r == T_PASS) || (r == T_FAIL)) || (r == T_BUILT)) {
-        MXY_HERE("src/cli/test/one.mxy:140:9");
+    char *why = NULL;
+    MXY_HERE("src/cli/test/one.mxy:140:5");
 #line 140 "src/cli/test/one.mxy"
-        test_report(path, r, why, t0);
-        MXY_HERE("src/cli/test/one.mxy:141:14");
+    Build b = {0};
+    MXY_HERE("src/cli/test/one.mxy:141:5");
 #line 141 "src/cli/test/one.mxy"
-        (seen = 1);
-    }
+    Outcome r = (build ? run_one(path, tmp, run_main, sanitize, release, target, (&b), (&why)) : T_SKIP);
+    MXY_HERE("src/cli/test/one.mxy:142:5");
+#line 142 "src/cli/test/one.mxy"
+    int seen = 0;
     MXY_HERE("src/cli/test/one.mxy:143:5");
 #line 143 "src/cli/test/one.mxy"
+    if (((r == T_PASS) || (r == T_FAIL)) || (r == T_BUILT)) {
+        MXY_HERE("src/cli/test/one.mxy:144:9");
+#line 144 "src/cli/test/one.mxy"
+        test_report(path, r, why, t0);
+        MXY_HERE("src/cli/test/one.mxy:145:14");
+#line 145 "src/cli/test/one.mxy"
+        (seen = 1);
+    }
+    MXY_HERE("src/cli/test/one.mxy:147:5");
+#line 147 "src/cli/test/one.mxy"
     if (((r == T_PASS) || (r == T_NONE)) && b.bin) {
-        MXY_HERE("src/cli/test/one.mxy:143:53");
-#line 143 "src/cli/test/one.mxy"
-        MXY_SET(ADD, +=, seen, test_blocks((&b), path, NULL), "src/cli/test/one.mxy:143:53");
+        MXY_HERE("src/cli/test/one.mxy:147:53");
+#line 147 "src/cli/test/one.mxy"
+        MXY_SET(ADD, +=, seen, test_blocks((&b), path, NULL), "src/cli/test/one.mxy:147:53");
     }
-    MXY_HERE("src/cli/test/one.mxy:144:5");
-#line 144 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:148:5");
+#line 148 "src/cli/test/one.mxy"
     if (!file_exists(test_sibling(path, ".err"))) {
-        MXY_HERE("src/cli/test/one.mxy:144:56");
-#line 144 "src/cli/test/one.mxy"
-        MXY_SET(ADD, +=, seen, test_doctests(path, tmp, sanitize, release, target), "src/cli/test/one.mxy:144:56");
+        MXY_HERE("src/cli/test/one.mxy:148:56");
+#line 148 "src/cli/test/one.mxy"
+        MXY_SET(ADD, +=, seen, test_doctests(path, tmp, sanitize, release, target), "src/cli/test/one.mxy:148:56");
     }
-    MXY_HERE("src/cli/test/one.mxy:145:5");
-#line 145 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:149:5");
+#line 149 "src/cli/test/one.mxy"
     if (((!seen) && (r == T_SKIP)) && run_main) {
-        MXY_HERE("src/cli/test/one.mxy:145:43");
-#line 145 "src/cli/test/one.mxy"
+        MXY_HERE("src/cli/test/one.mxy:149:43");
+#line 149 "src/cli/test/one.mxy"
         test_count_skip();
     }
-    MXY_HERE("src/cli/test/one.mxy:146:5");
-#line 146 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:150:5");
+#line 150 "src/cli/test/one.mxy"
     sys_remove_tree(tmp);
 }
 
-#line 149 "src/cli/test/one.mxy"
-int run_tests(StrList *paths, StrList *sources, int sanitize, int release, const char *target) {
-    MXY_HERE("src/cli/test/one.mxy:150:5");
-#line 150 "src/cli/test/one.mxy"
-    TestFileList files = {0};
-    MXY_HERE("src/cli/test/one.mxy:151:5");
-    {
-        MXY_HERE("src/cli/test/one.mxy:151:10");
-#line 151 "src/cli/test/one.mxy"
-        int i = 0;
-#line 151 "src/cli/test/one.mxy"
-        for (; i < paths->len; (i++)) {
-            MXY_HERE("src/cli/test/one.mxy:152:9");
-#line 152 "src/cli/test/one.mxy"
-            const char *p = paths->items[i];
-            MXY_HERE("src/cli/test/one.mxy:153:9");
 #line 153 "src/cli/test/one.mxy"
-            if (dir_exists(p)) {
-                MXY_HERE("src/cli/test/one.mxy:154:13");
+int run_tests(StrList *paths, StrList *sources, int sanitize, int release, const char *target) {
+    MXY_HERE("src/cli/test/one.mxy:154:5");
 #line 154 "src/cli/test/one.mxy"
+    TestFileList files = {0};
+    MXY_HERE("src/cli/test/one.mxy:155:5");
+    {
+        MXY_HERE("src/cli/test/one.mxy:155:10");
+#line 155 "src/cli/test/one.mxy"
+        int i = 0;
+#line 155 "src/cli/test/one.mxy"
+        for (; i < paths->len; (i++)) {
+            MXY_HERE("src/cli/test/one.mxy:156:9");
+#line 156 "src/cli/test/one.mxy"
+            const char *p = paths->items[i];
+            MXY_HERE("src/cli/test/one.mxy:157:9");
+#line 157 "src/cli/test/one.mxy"
+            if (dir_exists(p)) {
+                MXY_HERE("src/cli/test/one.mxy:158:13");
+#line 158 "src/cli/test/one.mxy"
                 test_walk(p, 1, (&files));
             } else {
-                MXY_HERE("src/cli/test/one.mxy:156:13");
-#line 156 "src/cli/test/one.mxy"
+                MXY_HERE("src/cli/test/one.mxy:160:13");
+#line 160 "src/cli/test/one.mxy"
                 TestFile f = {xstrdup(p), 1};
-                MXY_HERE("src/cli/test/one.mxy:157:13");
-#line 157 "src/cli/test/one.mxy"
+                MXY_HERE("src/cli/test/one.mxy:161:13");
+#line 161 "src/cli/test/one.mxy"
                 vec_push(files, f);
             }
         }
     }
-    MXY_HERE("src/cli/test/one.mxy:160:5");
+    MXY_HERE("src/cli/test/one.mxy:164:5");
     {
-        MXY_HERE("src/cli/test/one.mxy:160:10");
-#line 160 "src/cli/test/one.mxy"
+        MXY_HERE("src/cli/test/one.mxy:164:10");
+#line 164 "src/cli/test/one.mxy"
         int i = 0;
-#line 160 "src/cli/test/one.mxy"
+#line 164 "src/cli/test/one.mxy"
         for (; i < sources->len; (i++)) {
-            MXY_HERE("src/cli/test/one.mxy:160:44");
-#line 160 "src/cli/test/one.mxy"
+            MXY_HERE("src/cli/test/one.mxy:164:44");
+#line 164 "src/cli/test/one.mxy"
             test_walk(sources->items[i], 0, (&files));
         }
     }
-    MXY_HERE("src/cli/test/one.mxy:161:5");
-#line 161 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:165:5");
+#line 165 "src/cli/test/one.mxy"
     if ((!paths->len) && (!sources->len)) {
-        MXY_HERE("src/cli/test/one.mxy:161:39");
-#line 161 "src/cli/test/one.mxy"
+        MXY_HERE("src/cli/test/one.mxy:165:39");
+#line 165 "src/cli/test/one.mxy"
         test_walk(".", 0, (&files));
     }
-    MXY_HERE("src/cli/test/one.mxy:162:5");
-#line 162 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:166:5");
+#line 166 "src/cli/test/one.mxy"
     test_parts((&files));
-    MXY_HERE("src/cli/test/one.mxy:163:5");
-#line 163 "src/cli/test/one.mxy"
-    if (!files.len) {
-        MXY_HERE("src/cli/test/one.mxy:164:9");
-#line 164 "src/cli/test/one.mxy"
-        printf("no tests found (put them in tests/, name them *.test.mxy, or add test blocks)\n");
-        MXY_HERE("src/cli/test/one.mxy:165:9");
-#line 165 "src/cli/test/one.mxy"
-        return 0;
-    }
     MXY_HERE("src/cli/test/one.mxy:167:5");
 #line 167 "src/cli/test/one.mxy"
+    if (!files.len) {
+        MXY_HERE("src/cli/test/one.mxy:168:9");
+#line 168 "src/cli/test/one.mxy"
+        printf("no tests found (put them in tests/, name them *.test.mxy, or add test blocks)\n");
+        MXY_HERE("src/cli/test/one.mxy:169:9");
+#line 169 "src/cli/test/one.mxy"
+        return 0;
+    }
+    MXY_HERE("src/cli/test/one.mxy:171:5");
+#line 171 "src/cli/test/one.mxy"
     double start = sys_now_ms();
-    MXY_HERE("src/cli/test/one.mxy:168:5");
+    MXY_HERE("src/cli/test/one.mxy:172:5");
     {
-        MXY_HERE("src/cli/test/one.mxy:168:10");
-#line 168 "src/cli/test/one.mxy"
+        MXY_HERE("src/cli/test/one.mxy:172:10");
+#line 172 "src/cli/test/one.mxy"
         int i = 0;
-#line 168 "src/cli/test/one.mxy"
+#line 172 "src/cli/test/one.mxy"
         for (; i < files.len; (i++)) {
-            MXY_HERE("src/cli/test/one.mxy:168:41");
-#line 168 "src/cli/test/one.mxy"
+            MXY_HERE("src/cli/test/one.mxy:172:41");
+#line 172 "src/cli/test/one.mxy"
             test_file((&files.items[i]), sanitize, release, target);
         }
     }
-    MXY_HERE("src/cli/test/one.mxy:169:5");
-#line 169 "src/cli/test/one.mxy"
-    if (test_cache) {
-        MXY_HERE("src/cli/test/one.mxy:172:9");
-#line 172 "src/cli/test/one.mxy"
-        long long mb = cache_limit("MOXY_TEST_CACHE_MB", CACHE_TESTS_MB);
-        MXY_HERE("src/cli/test/one.mxy:173:9");
+    MXY_HERE("src/cli/test/one.mxy:173:5");
 #line 173 "src/cli/test/one.mxy"
-        StrList none = {0};
-        MXY_HERE("src/cli/test/one.mxy:174:9");
-#line 174 "src/cli/test/one.mxy"
-        cache_prune(test_cache, (&none));
-        MXY_HERE("src/cli/test/one.mxy:175:9");
-#line 175 "src/cli/test/one.mxy"
-        cache_evict(test_cache, (1 << 30), MXY_MUL(MXY_MUL(mb, 1024, "src/cli/test/one.mxy:175:45"), 1024, "src/cli/test/one.mxy:175:52"), test_entry_alive);
-    }
-    MXY_HERE("src/cli/test/one.mxy:177:5");
+    if (test_cache) {
+        MXY_HERE("src/cli/test/one.mxy:176:9");
+#line 176 "src/cli/test/one.mxy"
+        long long mb = cache_limit("MOXY_TEST_CACHE_MB", CACHE_TESTS_MB);
+        MXY_HERE("src/cli/test/one.mxy:177:9");
 #line 177 "src/cli/test/one.mxy"
+        StrList none = {0};
+        MXY_HERE("src/cli/test/one.mxy:178:9");
+#line 178 "src/cli/test/one.mxy"
+        cache_prune(test_cache, (&none));
+        MXY_HERE("src/cli/test/one.mxy:179:9");
+#line 179 "src/cli/test/one.mxy"
+        cache_evict(test_cache, (1 << 30), MXY_MUL(MXY_MUL(mb, 1024, "src/cli/test/one.mxy:179:45"), 1024, "src/cli/test/one.mxy:179:52"), test_entry_alive);
+    }
+    MXY_HERE("src/cli/test/one.mxy:181:5");
+#line 181 "src/cli/test/one.mxy"
     return test_summary(start, target);
 }
 
-#line 180 "src/cli/test/one.mxy"
+#line 184 "src/cli/test/one.mxy"
 int cmd_test_files(int argc, char **argv) {
-    MXY_HERE("src/cli/test/one.mxy:181:5");
-#line 181 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:185:5");
+#line 185 "src/cli/test/one.mxy"
     StrList paths = {0};
-#line 181 "src/cli/test/one.mxy"
+#line 185 "src/cli/test/one.mxy"
     StrList sources = {0};
-    MXY_HERE("src/cli/test/one.mxy:182:5");
-#line 182 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:186:5");
+#line 186 "src/cli/test/one.mxy"
     int sanitize = 0;
-#line 182 "src/cli/test/one.mxy"
+#line 186 "src/cli/test/one.mxy"
     int release = 0;
-    MXY_HERE("src/cli/test/one.mxy:183:5");
-#line 183 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:187:5");
+#line 187 "src/cli/test/one.mxy"
     const char *target = NULL;
-    MXY_HERE("src/cli/test/one.mxy:184:5");
+    MXY_HERE("src/cli/test/one.mxy:188:5");
     {
-        MXY_HERE("src/cli/test/one.mxy:184:10");
-#line 184 "src/cli/test/one.mxy"
+        MXY_HERE("src/cli/test/one.mxy:188:10");
+#line 188 "src/cli/test/one.mxy"
         int i = 0;
-#line 184 "src/cli/test/one.mxy"
-        for (; i < argc; MXY_POST(ADD, ++, i, "src/cli/test/one.mxy:184:32")) {
-            MXY_HERE("src/cli/test/one.mxy:185:9");
-#line 185 "src/cli/test/one.mxy"
+#line 188 "src/cli/test/one.mxy"
+        for (; i < argc; MXY_POST(ADD, ++, i, "src/cli/test/one.mxy:188:32")) {
+            MXY_HERE("src/cli/test/one.mxy:189:9");
+#line 189 "src/cli/test/one.mxy"
             if (strcmp(argv[i], "--sanitize") == 0) {
-                MXY_HERE("src/cli/test/one.mxy:185:58");
-#line 185 "src/cli/test/one.mxy"
+                MXY_HERE("src/cli/test/one.mxy:189:58");
+#line 189 "src/cli/test/one.mxy"
                 (sanitize = 1);
             } else {
-                MXY_HERE("src/cli/test/one.mxy:186:14");
-#line 186 "src/cli/test/one.mxy"
+                MXY_HERE("src/cli/test/one.mxy:190:14");
+#line 190 "src/cli/test/one.mxy"
                 if (target_arg(argc, argv, (&i), (&target))) {
-#line 186 "src/cli/test/one.mxy"
+#line 190 "src/cli/test/one.mxy"
                     continue;
                 } else {
-                    MXY_HERE("src/cli/test/one.mxy:187:14");
-#line 187 "src/cli/test/one.mxy"
+                    MXY_HERE("src/cli/test/one.mxy:191:14");
+#line 191 "src/cli/test/one.mxy"
                     if ((strcmp(argv[i], "--release") == 0) || (strcmp(argv[i], "-r") == 0)) {
-                        MXY_HERE("src/cli/test/one.mxy:187:91");
-#line 187 "src/cli/test/one.mxy"
+                        MXY_HERE("src/cli/test/one.mxy:191:91");
+#line 191 "src/cli/test/one.mxy"
                         (release = 1);
                     } else {
-                        MXY_HERE("src/cli/test/one.mxy:188:14");
-#line 188 "src/cli/test/one.mxy"
+                        MXY_HERE("src/cli/test/one.mxy:192:14");
+#line 192 "src/cli/test/one.mxy"
                         if (strcmp(argv[i], "--gate-stress") == 0) {
-                            MXY_HERE("src/cli/test/one.mxy:188:75");
-#line 188 "src/cli/test/one.mxy"
+                            MXY_HERE("src/cli/test/one.mxy:192:75");
+#line 192 "src/cli/test/one.mxy"
                             (gate_stress_force = 1);
                         } else {
-                            MXY_HERE("src/cli/test/one.mxy:189:14");
-#line 189 "src/cli/test/one.mxy"
+                            MXY_HERE("src/cli/test/one.mxy:193:14");
+#line 193 "src/cli/test/one.mxy"
                             if (str_starts(argv[i], "--enable-")) {
-#line 189 "src/cli/test/one.mxy"
+#line 193 "src/cli/test/one.mxy"
                                 continue;
                             } else {
-                                MXY_HERE("src/cli/test/one.mxy:190:14");
-#line 190 "src/cli/test/one.mxy"
+                                MXY_HERE("src/cli/test/one.mxy:194:14");
+#line 194 "src/cli/test/one.mxy"
                                 vec_push(paths, argv[i]);
                             }
                         }
@@ -105128,8 +105765,8 @@ int cmd_test_files(int argc, char **argv) {
             }
         }
     }
-    MXY_HERE("src/cli/test/one.mxy:192:5");
-#line 192 "src/cli/test/one.mxy"
+    MXY_HERE("src/cli/test/one.mxy:196:5");
+#line 196 "src/cli/test/one.mxy"
     return run_tests((&paths), (&sources), sanitize, release, target);
 }
 
@@ -105505,7 +106142,7 @@ static void usage(void) {
     printf("  moxy check [--types] [files|dirs]  type-check without building\n");
     MXY_HERE("src/main.mxy:15:5");
 #line 15 "src/main.mxy"
-    printf("  moxy test [files|dirs] [--sanitize] [--filter text]   run tests, test blocks and doc examples\n");
+    printf("  moxy test [files|dirs] [--sanitize] [--filter text] [--timeout s]   run tests, test blocks and doc examples\n");
     MXY_HERE("src/main.mxy:16:5");
 #line 16 "src/main.mxy"
     printf("  --cycles (build, run, test)        collect ref struct cycles at run time\n");
@@ -105721,7 +106358,7 @@ static int __mxy_main(int argc, char **argv) {
     if (strcmp(cmd, "test") == 0) {
         MXY_HERE("src/main.mxy:81:35");
 #line 81 "src/main.mxy"
-        test_take_filter((&argc), argv);
+        test_take_options((&argc), argv);
     }
     MXY_HERE("src/main.mxy:82:5");
 #line 82 "src/main.mxy"

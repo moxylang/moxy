@@ -16,46 +16,138 @@
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 #include "index.mxy"
 
-int sys_spawn(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig) {
-    fflush(stdout);
-    pid_t pid = fork();
-    if (pid == 0) {
+/* the child's side of a spawn: redirects, then the program */
+static void sys_exec(const char *path, char **args, const char *out_path, const char *err_path, int leak_check) {
 #ifdef __linux__
-        /* leak checking for the program under test (the compiler opts out) */
-        if (leak_check) setenv("ASAN_OPTIONS", "detect_leaks=1", 1);
+    /* leak checking for the program under test (the compiler opts out) */
+    if (leak_check) setenv("ASAN_OPTIONS", "detect_leaks=1", 1);
 #else
-        (void)leak_check;
+    (void)leak_check;
 #endif
-        if (out_path) {
-            int fd = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (fd >= 0) {
-                dup2(fd, 1);
-                close(fd);
-            }
+    if (out_path) {
+        int fd = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) {
+            dup2(fd, 1);
+            close(fd);
         }
-        if (err_path) {
-            int fd = open(err_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (fd >= 0) {
-                dup2(fd, 2);
-                close(fd);
-            }
-        }
-        execv(path, args);
-        perror("moxy: exec failed");
-        _exit(127);
     }
-    if (pid < 0) return -1;
-    int status;
-    waitpid(pid, &status, 0);
+    if (err_path) {
+        int fd = open(err_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) {
+            dup2(fd, 2);
+            close(fd);
+        }
+    }
+    execv(path, args);
+    perror("moxy: exec failed");
+    _exit(127);
+}
+
+static int sys_status(int status, int *sig) {
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     if (WIFSIGNALED(status)) {
         if (sig) *sig = WTERMSIG(status);
         return 128 + WTERMSIG(status);
     }
     return 1;
+}
+
+int sys_spawn(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig) {
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) sys_exec(path, args, out_path, err_path, leak_check);
+    if (pid < 0) return -1;
+    int status;
+    waitpid(pid, &status, 0);
+    return sys_status(status, sig);
+}
+
+/* the process group of the test being waited on, and whether its time ran out; read by
+   signal handlers */
+static volatile sig_atomic_t sys_test_group;
+static volatile sig_atomic_t sys_test_expired;
+
+void sys_stop_test(void) {
+    pid_t group = (pid_t)sys_test_group;
+    if (group > 0) kill(-group, SIGKILL);
+}
+
+static void sys_on_alarm(int sig) {
+    (void)sig;
+    sys_test_expired = 1;
+    sys_stop_test();
+}
+
+int sys_spawn_test(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig,
+                   int limit) {
+    sys_signals_arm();
+    fflush(stdout);
+    fflush(stderr);
+    /* held until the group is recorded, so a signal can't land between fork and that */
+    sigset_t hold, saved;
+    sigprocmask(SIG_SETMASK, NULL, &saved);
+    hold = saved;
+    sigaddset(&hold, SIGINT);
+    sigaddset(&hold, SIGTERM);
+    sigaddset(&hold, SIGHUP);
+    sigaddset(&hold, SIGALRM);
+    sigprocmask(SIG_SETMASK, &hold, NULL);
+    pid_t pid = fork();
+    if (pid == 0) {
+        setpgid(0, 0);
+#ifdef __linux__
+        /* SIGKILL to moxy runs no handler; the kernel still ends the test with it */
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+#endif
+        sigprocmask(SIG_SETMASK, &saved, NULL);
+        /* outside the terminal's foreground group a read from it would stop the test */
+        int null = open("/dev/null", O_RDONLY);
+        if (null >= 0) {
+            dup2(null, 0);
+            close(null);
+        }
+        sys_exec(path, args, out_path, err_path, leak_check);
+    }
+    if (pid < 0) {
+        sigprocmask(SIG_SETMASK, &saved, NULL);
+        return -1;
+    }
+    setpgid(pid, pid);
+    sys_test_group = pid;
+    sys_test_expired = 0;
+    struct sigaction alarm, before;
+    if (limit > 0) {
+        memset(&alarm, 0, sizeof(alarm));
+        alarm.sa_handler = sys_on_alarm;
+        alarm.sa_flags = SA_RESTART;
+        sigemptyset(&alarm.sa_mask);
+        sigaction(SIGALRM, &alarm, &before);
+        struct itimerval it;
+        memset(&it, 0, sizeof(it));
+        it.it_value.tv_sec = limit;
+        setitimer(ITIMER_REAL, &it, NULL);
+    }
+    sigprocmask(SIG_SETMASK, &saved, NULL);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR) break;
+    if (limit > 0) {
+        struct itimerval off;
+        memset(&off, 0, sizeof(off));
+        setitimer(ITIMER_REAL, &off, NULL);
+        sigaction(SIGALRM, &before, NULL);
+    }
+    /* whatever the test started and left running */
+    kill(-pid, SIGKILL);
+    sys_test_group = 0;
+    if (sys_test_expired && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL) return SYS_TIMED_OUT;
+    return sys_status(status, sig);
 }
 
 extern char **environ;

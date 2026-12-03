@@ -125,6 +125,7 @@ test: all
 	./$(BIN) test std
 	sh tests/doc/run.sh
 	sh tests/blocks/run.sh
+	sh tests/timeout/run.sh
 	sh tests/gates/run.sh
 	sh tests/actors/run.sh
 	sh tests/tcc/run.sh

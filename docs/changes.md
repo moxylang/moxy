@@ -10,6 +10,11 @@
 
 - A struct definition that ends its line no longer takes a `?` or `[]` from the next line, which crashed the compiler (found by the fuzzer). `struct S { ... }? x` and `struct S { ... }[] xs` at top level now define `S`.
 
+### Tooling
+
+- `moxy test` puts a time limit on every test: `--timeout s`, or `MOXY_TEST_TIMEOUT`, default 60 seconds (180 with `--sanitize`), 0 for none. A test past it is killed with its whole process group and reported as `FAILED (timed out after 60s)`, and the run goes on; a hung test used to hang the run. Each test runs in its own process group with stdin from the null device, what it leaves running is killed when it exits, and a SIGINT, SIGTERM or SIGHUP to `moxy test` kills the running test first, where it used to leave it orphaned. Windows uses a job object.
+- `MOXY_TEST_LOGS=dir` keeps each failed test's stdout and stderr as files. The matrix (`scripts/matrix.sh`) sets it, raises the limit to 180 seconds in sanitizer cells, and CI uploads its logs when a job fails or is cancelled, the Windows job's included.
+
 ## 0.4.0
 
 ### Upgrading from 0.3

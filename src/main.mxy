@@ -12,7 +12,7 @@ static void usage(void) {
     printf("  moxy build <file.mxy> [-o out]     build one file\n");
     printf("  moxy build --target <triple> <file.mxy>   cross-compile (zig cc; also run, test)\n");
     printf("  moxy check [--types] [files|dirs]  type-check without building\n");
-    printf("  moxy test [files|dirs] [--sanitize] [--filter text]   run tests, test blocks and doc examples\n");
+    printf("  moxy test [files|dirs] [--sanitize] [--filter text] [--timeout s]   run tests, test blocks and doc examples\n");
     printf("  --cycles (build, run, test)        collect ref struct cycles at run time\n");
     printf("  moxy fmt [files] [--check]         format source\n");
     printf("  moxy lint [files]                  report unused or shadowed variables\n");
@@ -78,7 +78,7 @@ int main(int argc, char **argv) {
     }
     const char *cmd = argv[1];
     take_cycles(&argc, argv);
-    if (strcmp(cmd, "test") == 0) test_take_filter(&argc, argv);
+    if (strcmp(cmd, "test") == 0) test_take_options(&argc, argv);
     if (strcmp(cmd, "--help") == 0 || strcmp(cmd, "-h") == 0 || strcmp(cmd, "help") == 0) {
         usage();
         return 0;

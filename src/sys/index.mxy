@@ -7,6 +7,21 @@
    when signal n ended it (and sets *sig), or -1 when it could not start. */
 int sys_spawn(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig);
 
+/* sys_spawn for a program under test: it runs in its own process group (a job object on
+   Windows) with stdin from the null device, and that whole group is killed when it has
+   run `limit` seconds (0: no limit), when it exits (whatever it left running), and when
+   SIGINT, SIGTERM or SIGHUP ends moxy. Returns SYS_TIMED_OUT when the limit killed it. */
+enum { SYS_TIMED_OUT = -2 };
+int sys_spawn_test(const char *path, char **args, const char *out_path, const char *err_path, int leak_check, int *sig,
+                   int limit);
+
+/* kills the group sys_spawn_test is waiting on, if any; async-signal-safe */
+void sys_stop_test(void);
+
+/* removes tracked temporary directories and stops a running test when SIGINT, SIGTERM
+   or SIGHUP ends the process (temps.mxy); called once is enough */
+void sys_signals_arm(void);
+
 /* POSIX only (Windows builds run compilers through sys_shell): runs argv[0], found on
    PATH, with argv (NULL-terminated) and no shell, and waits. `env` (NULL-terminated, or
    NULL) adds or replaces "NAME=value" variables; stderr goes to `err_path` when it is
