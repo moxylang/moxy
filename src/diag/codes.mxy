@@ -73,6 +73,7 @@ static const DiagCode diag_codes[] = {
     {"E0236", "unterminated #if block"},
     {"E0237", "expected a name or '{' after '%s'"},
     {"E0238", "'%s' is not generic; it takes no type arguments"},
+    {"E0239", "a script's top-level statements are its main, so it cannot also define main"},
     /* E03xx: declarations and types */
     {"E0301", "'atomic' is only allowed on struct fields"},
     {"E0301", "'%s' is only allowed on struct fields"},

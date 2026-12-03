@@ -17,6 +17,19 @@ moxy run hello.mxy
 
 `moxy run` compiles the file to C, compiles the C, and runs the program. To see the C it produces, run `moxy hello.mxy`.
 
+For a quick script, skip `main`: a `.mxys` file runs its top-level statements in order, and is compiled once and cached, so the next run starts at once.
+
+```c
+// hello.mxys
+print("hello, world")
+```
+
+```sh
+moxy hello.mxys
+```
+
+A `#!/usr/bin/env moxy` first line makes it runnable on its own (`chmod +x hello.mxys && ./hello.mxys`). See [Scripts](../book/reference.md#scripts) in the reference.
+
 ## 2. Values
 
 ```c

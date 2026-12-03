@@ -15895,6 +15895,27 @@ static const ExplainEntry explain_entries[] = {
         "```\n"
         "\n"
         ""},
+    {"E0239",
+        "\n"
+        "`a script's top-level statements are its main, so it cannot also define main`\n"
+        "\n"
+        "A MoxyScript file (`.mxys`) runs its top-level statements in order as the body of an implicit `main`, so it can't define a `main` of its own as well. The error points at the first statement.\n"
+        "\n"
+        "```mxys\n"
+        "print(\"starting\")\n"
+        "\n"
+        "int main() {\n"
+        "    return 0;\n"
+        "}\n"
+        "```\n"
+        "\n"
+        "Keep the statements and drop `main`, or move the statements into `main` (a script without top-level statements may define `main` like any program):\n"
+        "\n"
+        "```mxys\n"
+        "print(\"starting\")\n"
+        "```\n"
+        "\n"
+        ""},
     {"E0301",
         "\n"
         "`'atomic' is only allowed on struct fields`, `'<qualifier>' is only allowed on struct fields`\n"

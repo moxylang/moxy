@@ -369,6 +369,24 @@ static Node *stmt_inner(void) {
     return expr_stmt();
 }
 
+/* whether a statement other than a declaration starts here: what stmt_inner parses
+   without reaching parse_local_decls (a script's top level, parse/script.mxy) */
+int stmt_ahead(void) {
+    Token *t = peek();
+    switch (t->kind) {
+    case P_LBRACE: case K_IF: case K_WHILE: case K_DO: case K_FOR: case K_SWITCH: case K_CASE:
+    case K_DEFAULT: case K_BREAK: case K_CONTINUE: case K_RETURN: case K_GOTO:
+        return 1;
+    case K_STATIC:
+        return static_ahead();
+    default:
+        break;
+    }
+    if (t->kind == T_IDENT && peek_at(1)->kind == P_COLON) return 1;
+    if (parallel_ahead() || match_ahead() || select_ahead() || lock_ahead() || gate_ahead() || defer_ahead()) return 1;
+    return !is_decl_start();
+}
+
 /* records each statement's token range, so tools like `moxy fix` can rewrite source text */
 Node *parse_stmt(void) {
     diag_at(peek()->loc);

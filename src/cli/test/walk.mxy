@@ -10,8 +10,8 @@ static int skip_dir(const char *name) {
 }
 
 static int is_test_file(const char *path, int in_tests) {
-    if (!str_ends(path, ".mxy")) return 0;
-    return in_tests || str_ends(path, ".test.mxy") || str_ends(path, "_test.mxy");
+    if (!is_source(path)) return 0;
+    return in_tests || str_ends(path, ".test.mxy") || str_ends(path, "_test.mxy") || str_ends(path, ".test.mxys");
 }
 
 /* a file-scope `test "` line (the formatter keeps them at column 0) or a doc example:
@@ -60,7 +60,7 @@ void test_walk(const char *dir, int in_tests, TestFileList *out) {
         } else if (is_test_file(path, in_tests)) {
             TestFile f = {path, 1};
             vec_push(*out, f);
-        } else if (str_ends(path, ".mxy")) {
+        } else if (is_source(path)) {
             char *text = file_read(path);
             if (test_text_inline(text)) {
                 TestFile f = {path, 0};

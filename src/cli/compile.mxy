@@ -38,6 +38,10 @@ void source_files(StrList *out) {
     }
 }
 
+int is_script(const char *path) { return str_ends(path, ".mxys"); }
+
+int is_source(const char *path) { return str_ends(path, ".mxy") || is_script(path); }
+
 int gate_stress_force;
 
 int gate_stress_on(void) {
@@ -50,6 +54,7 @@ static char *compile_inner(const char *path, const CompileOpts *o, int *uses_thr
     diag_reset();
     load_reset();
     ast_tests_file = o->tests ? first_file : -1;
+    lex_script_file = o->script || is_script(path) ? first_file : -1;
     TokenVec toks = load_program(path);
     diag_check();
     Node *root = parse_program(toks);
@@ -70,6 +75,7 @@ static int check_file_inner(const char *path, int lint) {
     diag_reset();
     load_reset();
     ast_tests_file = first;
+    lex_script_file = is_script(path) ? first : -1;
     TokenVec toks = load_program(path);
     if (diag_errors()) return diag_errors();
     Node *root = parse_program(toks);
@@ -80,10 +86,14 @@ static int check_file_inner(const char *path, int lint) {
 /* errors jump back here instead of exiting, so one bad file never stops a test run */
 char *compile_to_c(const char *path, const CompileOpts *o, int *uses_threads, int *has_main) {
     jmp_buf jb;
-    if (setjmp(jb)) return NULL;
+    if (setjmp(jb)) {
+        lex_script_file = -1;
+        return NULL;
+    }
     diag_set_recover(&jb);
     diag_busy(1);
     char *c = compile_inner(path, o, uses_threads, has_main);
+    lex_script_file = -1;
     diag_busy(0);
     diag_set_recover(NULL);
     return c;
@@ -91,10 +101,14 @@ char *compile_to_c(const char *path, const CompileOpts *o, int *uses_threads, in
 
 int check_file(const char *path, int lint) {
     jmp_buf jb;
-    if (setjmp(jb)) return diag_errors() ? diag_errors() : 1;
+    if (setjmp(jb)) {
+        lex_script_file = -1;
+        return diag_errors() ? diag_errors() : 1;
+    }
     diag_set_recover(&jb);
     diag_busy(1);
     int rc = check_file_inner(path, lint);
+    lex_script_file = -1;
     diag_busy(0);
     diag_set_recover(NULL);
     return rc;

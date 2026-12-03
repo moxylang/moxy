@@ -46,6 +46,10 @@ typedef struct {
 const char *tok_name(TokKind kind);
 const char *tok_spell(TokKind kind);
 
+/* the root file of a MoxyScript (.mxys), or -1: lex_file skips a #! line at its
+   first byte, and the parser gathers its top-level statements into main */
+extern int lex_script_file;
+
 /* tokenize a whole file; errors are reported through diag */
 TokenVec lex_file(int file, const char *src);
 

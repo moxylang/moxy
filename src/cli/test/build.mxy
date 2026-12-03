@@ -113,7 +113,7 @@ Outcome test_build(Build *b, char **why) {
     }
     char *c = NULL;
     if (!fresh) {
-        CompileOpts co = {1, 0, cpath, want_own, cycles, 1};
+        CompileOpts co = {1, 0, cpath, want_own, cycles, 1, 0};
         if (want_warn) {
             /* a test with a .warn file must compile with each listed warning */
             char *log = xfmt("%s/warnings", b->tmp);

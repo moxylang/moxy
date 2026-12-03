@@ -66,6 +66,16 @@ DIRECTIVE = "#" { any } newline ;
 
 program   = { top_item | test_block } ;
 
+script    = [ SHEBANG ] { top_item | test_block | statement } ;
+            (* a .mxys file (MoxyScript). SHEBANG is a first line starting with
+               "#!" at byte 0, skipped by the lexer. At its own top level (not in
+               a namespace or an included file) a statement is read where
+               stmt would read one other than a declaration, except that
+               `T name(...) {` and `T *name(...);` with an unknown T stay
+               functions. Its statements and its variables that are not static
+               or extern become, in order, the body of an implicit
+               int main(string[] args) *)
+
 test_block = "test" STRING block ;
             (* file scope only, not inside a namespace; the STRING has no
                interpolation. `moxy test` keeps the blocks of the file it was

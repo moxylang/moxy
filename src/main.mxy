@@ -9,6 +9,7 @@ static void usage(void) {
     printf("files:\n");
     printf("  moxy <file.mxy>                    print the generated C\n");
     printf("  moxy run [--release] <file.mxy> [args]   build and run one file\n");
+    printf("  moxy <file.mxys> [args]            run a script (also moxy run, or the file through #!)\n");
     printf("  moxy build <file.mxy> [-o out]     build one file\n");
     printf("  moxy build --target <triple> <file.mxy>   cross-compile (zig cc; also run, test)\n");
     printf("  moxy check [--types] [files|dirs]  type-check without building\n");
@@ -30,7 +31,7 @@ static void usage(void) {
 
 static int has_mxy_arg(int argc, char **argv) {
     for (int i = 2; i < argc; i++)
-        if (str_ends(argv[i], ".mxy")) return 1;
+        if (is_source(argv[i])) return 1;
     return 0;
 }
 
@@ -53,7 +54,7 @@ static int with_member(int argc, char **argv) {
 static void take_cycles(int *argc, char **argv) {
     int n = 2, stop = 0, run = strcmp(argv[1], "run") == 0;
     for (int i = 2; i < *argc; i++) {
-        if (strcmp(argv[i], "--") == 0 || (run && str_ends(argv[i], ".mxy"))) stop = 1;
+        if (strcmp(argv[i], "--") == 0 || (run && is_source(argv[i]))) stop = 1;
         if (!stop && strcmp(argv[i], "--cycles") == 0) {
             cli_cycles = 1;
             continue;
@@ -77,6 +78,9 @@ int main(int argc, char **argv) {
         return 1;
     }
     const char *cmd = argv[1];
+    /* a script: moxy file.mxys args, or a file run through its #! line; every argument
+       after it is the script's */
+    if (is_script(cmd) || (strchr(cmd, '/') && script_shebang(cmd))) return cmd_run_file(argc - 1, argv + 1);
     take_cycles(&argc, argv);
     if (strcmp(cmd, "test") == 0) test_take_options(&argc, argv);
     if (strcmp(cmd, "--help") == 0 || strcmp(cmd, "-h") == 0 || strcmp(cmd, "help") == 0) {

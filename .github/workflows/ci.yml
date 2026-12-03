@@ -31,6 +31,9 @@ jobs:
           sh tests/blocks/run.sh
           sh tests/timeout/run.sh
 
+      - name: Scripts (.mxys) and their cache
+        run: sh tests/script/run.sh
+
       - name: Diagnostics (every code has a test and a docs entry)
         run: sh tests/diag/run.sh
 

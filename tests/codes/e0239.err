@@ -1,0 +1,1 @@
+error[E0239]: a script's top-level statements are its main, so it cannot also define main

@@ -26,6 +26,12 @@ void load_dirs_restore(int mark) {
     while (include_dirs.len > mark) free(include_dirs.items[--include_dirs.len]);
 }
 
+char *load_dirs_key(void) {
+    Buf b = {0};
+    for (int i = 0; i < include_dirs.len; i++) buf_fmt(&b, "%s\n", include_dirs.items[i]);
+    return buf_take(&b);
+}
+
 void load_reset(void) {
     for (int i = 0; i < loaded.len; i++) free(loaded.items[i]);
     loaded.len = 0;

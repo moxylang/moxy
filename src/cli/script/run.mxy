@@ -1,0 +1,92 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "index.mxy"
+#include "load/index.mxy"
+
+int project_flags_for(const char *dir, char **cflags, char **ldflags, StrList *includes, StrList *sources);
+
+/* a file run through its #! line that does not end in .mxys: `#!/usr/bin/env moxy`
+   (or any first line naming moxy) on a file without a Moxy extension */
+int script_shebang(const char *path) {
+    if (is_source(path) || dir_exists(path)) return 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    char line[256];
+    int ok = fgets(line, sizeof(line), f) && line[0] == '#' && line[1] == '!' && strstr(line, "moxy");
+    fclose(f);
+    return ok;
+}
+
+/* the program, with the script's path as args[0]; on POSIX it replaces moxy, so the
+   script's exit status, signals and terminal are its own */
+static int script_start(const Script *s, int keep, int argc, char **argv) {
+    char **args = xcalloc((size_t)argc + 2, sizeof(char *));
+    args[0] = (char *)s->file;
+    for (int i = 0; i < argc; i++) args[i + 1] = argv[i];
+#ifndef _WIN32
+    if (keep) {
+        fflush(stdout);
+        fflush(stderr);
+        execv(s->bin, args);
+        fprintf(stderr, "moxy: cannot run %s\n", s->bin);
+        return 1;
+    }
+#endif
+    int sig = 0;
+    int rc = sys_spawn(s->bin, args, NULL, NULL, 0, &sig);
+    if (rc < 0) fprintf(stderr, "moxy: cannot run %s\n", s->bin);
+    if (sig) fprintf(stderr, "moxy: script terminated by signal %d\n", sig);
+    if (!keep) sys_remove_tree(s->entry);
+    return rc < 0 ? 1 : rc;
+}
+
+static void script_trim(const char *dir) {
+    long long mb = cache_limit("MOXY_SCRIPT_CACHE_MB", CACHE_SCRIPTS_MB);
+    cache_evict(dir, (int)cache_limit("MOXY_SCRIPT_KEEP", CACHE_SCRIPTS_KEEP), mb * 1024 * 1024, script_alive);
+}
+
+int script_run(const char *file, int release, int sanitize, int force, int argc, char **argv) {
+    stage_time(NULL);
+    if (!file_exists(file) || dir_exists(file)) {
+        fprintf(stderr, "moxy: cannot read %s\n", file);
+        return 1;
+    }
+    Script s;
+    memset(&s, 0, sizeof(s));
+    s.file = file;
+    s.release = release;
+    s.sanitize = sanitize;
+    s.force = force;
+    char *real = path_real(file);
+    s.dir = path_dir(real);
+    load_add_include_dir(s.dir);
+    project_flags_for(s.dir, &s.cflags, &s.ldflags, &s.includes, &s.sources);
+    const char *exe = target_is_windows(NULL) ? ".exe" : "";
+    char *root = cache_root();
+    char *dir = root ? path_join(root, "scripts") : NULL;
+    s.key = script_key(&s);
+    s.entry = dir ? path_join(dir, s.key) : sys_temp_dir();
+    if (!s.entry || dir_make(s.entry) != 0) {
+        fprintf(stderr, "moxy: cannot create %s\n", s.entry ? s.entry : "a temporary directory");
+        return 1;
+    }
+    s.bin = xfmt("%s/bin%s", s.entry, exe);
+    s.manifest = path_join(s.entry, "inputs");
+    Manifest m;
+    if (dir && file_exists(s.bin) && manifest_read(s.manifest, &m) && manifest_fresh(&m, s.key)) {
+        cache_touch(s.entry);
+        stage_time("cached");
+        return script_start(&s, 1, argc, argv);
+    }
+    int rc = script_build(&s);
+    if (rc != 0) {
+        if (dir) cache_drop(dir, s.key);
+        else sys_remove_tree(s.entry);
+        return rc;
+    }
+    if (dir) script_trim(dir);
+    return script_start(&s, dir != NULL, argc, argv);
+}

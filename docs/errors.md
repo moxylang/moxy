@@ -1040,6 +1040,26 @@ void main() {
 }
 ```
 
+### E0239
+
+`a script's top-level statements are its main, so it cannot also define main`
+
+A MoxyScript file (`.mxys`) runs its top-level statements in order as the body of an implicit `main`, so it can't define a `main` of its own as well. The error points at the first statement.
+
+```mxys
+print("starting")
+
+int main() {
+    return 0;
+}
+```
+
+Keep the statements and drop `main`, or move the statements into `main` (a script without top-level statements may define `main` like any program):
+
+```mxys
+print("starting")
+```
+
 ## Declarations and types
 
 ### E0301

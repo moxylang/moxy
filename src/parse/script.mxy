@@ -1,0 +1,114 @@
+#include <string.h>
+
+#include "index.mxy"
+
+/* MoxyScript: in the root file of a script (lex_script_file), statements may stand at
+   the top level. They run in order as the body of an implicit `int main(string[] args)`,
+   and so do the script's top-level variables, which are its locals: they may be
+   initialized from anything, and are released when the script ends. Functions, types,
+   includes, tests and `static` or `extern` variables stay declarations. */
+
+static NodeList script_body;
+static Loc script_first;
+
+void script_reset(void) {
+    script_body.len = 0;
+    script_first = (Loc){-1, 0, 0, 0};
+}
+
+int script_here(void) { return lex_script_file >= 0 && peek()->loc.file == lex_script_file; }
+
+static int script_here_at(Node *n) { return lex_script_file >= 0 && n->loc.file == lex_script_file; }
+
+/* `T name(...) {` or `T *name(...);` with a return type the parser doesn't know (a C
+   typedef): a function, not the expression it would read as */
+static int script_function_ahead(void) {
+    int i = 0;
+    for (;; i++) {
+        TokKind k = peek_at(i)->kind;
+        if (k != T_IDENT && k != P_STAR && !(k >= K_AUTO && k <= K_NULL)) break;
+    }
+    if (i < 2 || peek_at(i - 1)->kind != T_IDENT || peek_at(i)->kind != P_LPAREN) return 0;
+    int close = match_paren(P.pos + i);
+    if (close < 0 || close + 1 >= P.len) return 0;
+    TokKind after = P.toks[close + 1].kind;
+    return after == P_LBRACE || after == P_SEMI;
+}
+
+/* a statement starts here, in the script's own text */
+int script_stmt_ahead(void) {
+    if (!script_here()) return 0;
+    if (decor_wrap_ahead() || async_qualifier_at(0) || script_function_ahead()) return 0;
+    return stmt_ahead();
+}
+
+static void script_push_cond(const char *text, Loc loc) {
+    Node *d = mk(N_DIRECTIVE, loc);
+    d->text = xstrdup(text);
+    vec_push(script_body, d);
+}
+
+/* `cond` is the #if the statement sits in at the top level (COND_NEST-joined) */
+void script_add(Node *stmt, const char *cond) {
+    if (script_first.file < 0) script_first = stmt->loc;
+    if (cond) script_push_cond(xfmt("#if %s", cond), stmt->loc);
+    vec_push(script_body, stmt);
+    if (!cond) return;
+    script_push_cond("#endif", stmt->loc);
+    for (const char *p = cond; (p = strstr(p, COND_NEST)); p += strlen(COND_NEST)) script_push_cond("#endif", stmt->loc);
+}
+
+/* the script's variables in a declaration group become statements; returns whether
+   the group had any */
+int script_take_vars(Node *group, const char *cond) {
+    if (!script_here_at(group)) return 0;
+    Node *locals = NULL;
+    int kept = 0;
+    for (int i = 0; i < group->list.len; i++) {
+        Node *d = group->list.items[i];
+        if (d->kind == N_VAR && !(d->flags & (F_STATIC | F_EXTERN))) {
+            d->flags &= ~F_GLOBAL;
+            if (!locals) locals = mk(N_DECLS, d->loc);
+            vec_push(locals->list, d);
+        } else {
+            group->list.items[kept++] = d;
+        }
+    }
+    group->list.len = kept;
+    if (locals) script_add(locals, cond);
+    return locals != NULL;
+}
+
+/* the implicit main, appended to the program; a script that defines main itself has
+   no statements of its own */
+void script_finish(Node *prog) {
+    if (lex_script_file < 0) return;
+    Node *own = NULL;
+    for (int i = 0; i < prog->list.len && !own; i++) {
+        Node *d = prog->list.items[i];
+        if (d->kind == N_FUNC && d->a && strcmp(d->name, "main") == 0 && !d->ns[0]) own = d;
+    }
+    if (own) {
+        if (script_first.file >= 0)
+            fail(script_first, "a script's top-level statements are its main, so it cannot also define main");
+        return;
+    }
+    Loc at = script_first.file >= 0 ? script_first : prog->loc;
+    Node *fn = mk(N_FUNC, at);
+    fn->name = xstrdup("main");
+    fn->ns = xstrdup("");
+    fn->flags = F_STATIC; /* no API: moxy doc leaves it out */
+    fn->tref = tref_new(TR_NAME, at);
+    fn->tref->name = xstrdup("int");
+    TypeRef *list = tref_new(TR_LIST, at);
+    list->inner = tref_new(TR_NAME, at);
+    list->inner->name = xstrdup("string");
+    Param p = {xstrdup("args"), list, at, NULL};
+    vec_push(fn->params, p);
+    Node *body = mk(N_BLOCK, at);
+    for (int i = 0; i < script_body.len; i++) vec_push(body->list, script_body.items[i]);
+    fn->a = body;
+    fn->pos = P.pos; /* after every #define of the script */
+    vec_push(prog->list, fn);
+    script_body.len = 0;
+}

@@ -17,7 +17,12 @@ typedef struct {
     int explain; /* record ownership and gate decisions (own_report, gate_report) */
     int cycles;  /* the cycle collector (runtime/cycle.h) */
     int tests;   /* keep the root file's test blocks (ast_tests) and generate their runner */
+    int script;  /* the root file is a script (parse/script.mxy), as a .mxys file always is */
 } CompileOpts;
+
+/* a MoxyScript file (.mxys), and any Moxy source (.mxy or .mxys) */
+int is_script(const char *path);
+int is_source(const char *path);
 
 /* --cycles was given (main strips it from the arguments) */
 extern int cli_cycles;
@@ -91,6 +96,11 @@ void stage_time(const char *what);
 
 /* tcc.mxy: `moxy run` through tcc when one is installed */
 int tcc_run(const CcOpts *o, const char *cpath, int argc, char **argv);
+int tcc_build(const CcOpts *o, const char *cpath); /* a program at o->output; -1: use cc */
+
+/* script/: running a .mxys file (or one with a moxy #! line) from the script cache */
+int script_run(const char *file, int release, int sanitize, int force, int argc, char **argv);
+int script_shebang(const char *path);
 
 /* file.mxy: single-file commands */
 int cmd_emit(int argc, char **argv);
@@ -111,7 +121,7 @@ int cmd_explain(int argc, char **argv);
 /* fmtcmd.mxy / lintcmd.mxy */
 int cmd_fmt(int argc, char **argv);
 int cmd_lint(int argc, char **argv);
-void collect_mxy(const char *dir, StrList *out);
+void collect_mxy(const char *dir, StrList *out); /* .mxy and .mxys files */
 
 /* pkg/: package index (search, add by name, publish) */
 
@@ -136,6 +146,7 @@ int clean_main(int argc, char **argv); /* goose has its own cmd_clean */
 #include "pch.mxy"
 #include "pkg/index.mxy"
 #include "project.mxy"
+#include "script/index.mxy"
 #include "spawn.mxy"
 #include "target.mxy"
 #include "tcc.mxy"

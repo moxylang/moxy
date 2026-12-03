@@ -14,9 +14,11 @@ static void doc_program(const char *path, DocItemList *items, StrList *seen) {
     int first = diag_file_count();
     diag_reset();
     load_reset();
+    lex_script_file = is_script(path) ? first : -1;
     TokenVec toks = load_program(path);
     diag_check();
     Node *root = parse_program(toks);
+    lex_script_file = -1;
     diag_check();
     DocBlockList blocks = {0};
     for (int i = first; i < diag_file_count(); i++) doc_scan(diag_file(i)->text, i, &blocks);
@@ -30,7 +32,10 @@ static void doc_program(const char *path, DocItemList *items, StrList *seen) {
 /* errors in dc_one file are reported and skipped */
 static int doc_file(const char *path, DocItemList *items, StrList *seen) {
     jmp_buf jb;
-    if (setjmp(jb)) return 1;
+    if (setjmp(jb)) {
+        lex_script_file = -1;
+        return 1;
+    }
     diag_set_recover(&jb);
     load_add_include_dir(path_dir(path));
     doc_program(path, items, seen);

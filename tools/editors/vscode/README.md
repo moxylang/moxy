@@ -1,6 +1,6 @@
 # Moxy for VS Code
 
-Syntax highlighting for `.mxy` files and a client for the `moxylsp` language server.
+Syntax highlighting for `.mxy` and `.mxys` files and a client for the `moxylsp` language server.
 
 - TextMate grammar: C plus Moxy keywords (`match`, `defer`, `await`, `weak`, `ref struct`, `impl`, ...), `Result` / `Ok` / `Err`, `Type::Variant`, `=>` arms and lambdas, and string interpolation. Code inside `\(...)` is highlighted as code.
 - Language configuration: comments, brackets, auto-closing pairs, indentation, `#if` folding.

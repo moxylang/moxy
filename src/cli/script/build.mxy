@@ -1,0 +1,68 @@
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "index.mxy"
+#include "gen/index.mxy"
+
+/* the generated C goes to a temporary directory, with whatever the C compiler leaves
+   beside it; the entry receives only the program and its manifest */
+static int script_build_in(Script *s, const char *tmp) {
+    char *cpath = path_join(tmp, "script.c");
+    CompileOpts co = {1, 0, cpath, 0, cycles_for(s->dir), 0, s->force};
+    int threads = 0, has_main = 0;
+    char *c = compile_to_c(s->file, &co, &threads, &has_main);
+    if (!c) return 1;
+    StrList inputs = {0};
+    script_inputs(&inputs);
+    if (file_write(cpath, c) != 0) {
+        fprintf(stderr, "moxy: cannot write %s\n", cpath);
+        return 1;
+    }
+    stage_time("moxy");
+    CcOpts cc = {0};
+    for (int i = 0; i < s->includes.len; i++) vec_push(cc.includes, s->includes.items[i]);
+    for (int i = 0; i < s->sources.len; i++) vec_push(cc.sources, s->sources.items[i]);
+    source_dirs(&cc.includes);
+    vec_push(cc.sources, cpath);
+    char *out = xfmt("%s.%d", s->bin, (int)getpid());
+    cc.cflags = s->cflags;
+    cc.ldflags = s->ldflags;
+    cc.output = out;
+    cc.release = s->release;
+    cc.sanitize = s->sanitize;
+    cc.threads = threads;
+    cc.scratch = 1;
+    cc.ctext = c;
+    cc.prefix = codegen_prefix_len();
+    int rc = tcc_build(&cc, cpath) == 0 ? 0 : cc_run(&cc);
+    char *dsym = xfmt("%s.dSYM", out);
+    if (dir_exists(dsym)) sys_remove_tree(dsym);
+    if (rc != 0) {
+        unlink(out);
+        return rc;
+    }
+#ifdef _WIN32
+    remove(s->bin);
+#endif
+    if (rename(out, s->bin) != 0) {
+        fprintf(stderr, "moxy: cannot write %s\n", s->bin);
+        unlink(out);
+        return 1;
+    }
+    for (int i = 0; i < s->sources.len; i++) vec_push(inputs, path_real(s->sources.items[i]));
+    manifest_write(s->manifest, s->key, NULL, &inputs);
+    return 0;
+}
+
+/* compiles the script into s->bin; 0 on success */
+int script_build(Script *s) {
+    char *tmp = sys_temp_dir();
+    if (!tmp) {
+        fprintf(stderr, "moxy: cannot create a temporary directory\n");
+        return 1;
+    }
+    int rc = script_build_in(s, tmp);
+    sys_remove_tree(tmp);
+    return rc;
+}

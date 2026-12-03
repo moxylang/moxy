@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-### Tools
+### Scripts
 
-- `moxy fmt` keeps C-style code as it is. A line that continues a statement stays where it was written relative to the statement's first line (one indent in if it was not further in), so aligned arguments and chained `?:` keep their shape; a braceless `if`, `while`, `for` or `else` body on the next line is indented under it instead of dedented, and an `else` lines up with its `if`. Case labels stay at the switch's level or one indent in, as written, and so do the statements under a label. A literal keeps the spacing inside its braces (`{0}` and `{ 0 }` both stay; `{.x = 1}` becomes `{ .x = 1 }`), aligned trailing comments, table columns after a `,` and aligned `?` keep their gap, and `int (*f)(int)`, `in + 1` with a variable named `in` and `if (x) (*p)->y = 1` are no longer respaced, nor is the `:` of a conditional whose `?` is on the line above. `struct S { ... }? x` and `struct S { ... }[] xs` are spaced as type suffixes. The body of a block lambda passed to a call is one indent in from the call's line, not two. The compiler's `src/` formats to itself and CI's formatting check now covers it.
+- MoxyScript: a `.mxys` file runs as a script. Its top-level statements and variables are the body of an implicit `int main(string[] args)`, run in order; functions, types and includes stay declarations, and a `#!/usr/bin/env moxy` first line is allowed. `moxy file.mxys args`, `moxy run file.mxys args` or the file itself (through `#!`, with or without the extension) runs it. The program is cached by content in `~/.cache/moxy/scripts` (the 32 most recently used within 64 MB: `MOXY_SCRIPT_KEEP`, `MOXY_SCRIPT_CACHE_MB`), so a second run starts it without compiling, and it is built with tcc when one is installed. Scripts include `.mxy` files and std, can be test files, and are taken by `moxy check`, `fmt`, `lint`, `fix` and `doc`, the language server and the editor configurations. A script that has statements and also defines `main` is error E0239.
+- `moxy clean --cache` lists and removes the script cache.
 
 ### Compiler
 
@@ -12,6 +13,7 @@
 
 ### Tooling
 
+- `moxy fmt` keeps C-style code as it is. A line that continues a statement stays where it was written relative to the statement's first line (one indent in if it was not further in), so aligned arguments and chained `?:` keep their shape; a braceless `if`, `while`, `for` or `else` body on the next line is indented under it instead of dedented, and an `else` lines up with its `if`. Case labels stay at the switch's level or one indent in, as written, and so do the statements under a label. A literal keeps the spacing inside its braces (`{0}` and `{ 0 }` both stay; `{.x = 1}` becomes `{ .x = 1 }`), aligned trailing comments, table columns after a `,` and aligned `?` keep their gap, and `int (*f)(int)`, `in + 1` with a variable named `in` and `if (x) (*p)->y = 1` are no longer respaced, nor is the `:` of a conditional whose `?` is on the line above. `struct S { ... }? x` and `struct S { ... }[] xs` are spaced as type suffixes. The body of a block lambda passed to a call is one indent in from the call's line, not two. The compiler's `src/` formats to itself and CI's formatting check now covers it.
 - `moxy test` puts a time limit on every test: `--timeout s`, or `MOXY_TEST_TIMEOUT`, default 60 seconds (180 with `--sanitize`), 0 for none. A test past it is killed with its whole process group and reported as `FAILED (timed out after 60s)`, and the run goes on; a hung test used to hang the run. Each test runs in its own process group with stdin from the null device, what it leaves running is killed when it exits, and a SIGINT, SIGTERM or SIGHUP to `moxy test` kills the running test first, where it used to leave it orphaned. Windows uses a job object.
 - `MOXY_TEST_LOGS=dir` keeps each failed test's stdout and stderr as files. The matrix (`scripts/matrix.sh`) sets it, raises the limit to 180 seconds in sanitizer cells, and CI uploads its logs when a job fails or is cancelled, the Windows job's included.
 

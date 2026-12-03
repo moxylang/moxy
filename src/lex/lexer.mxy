@@ -359,9 +359,14 @@ static void run(Lexer *l) {
     vec_push(l->out, eof);
 }
 
+int lex_script_file = -1;
+
 TokenVec lex_file(int file, const char *src) {
     lex_tables();
     Lexer l = {src, 0, file, 1, 1, 1, {0}};
+    /* #!/usr/bin/env moxy: the first line of a script, for the system, not the program */
+    if (file == lex_script_file && src[0] == '#' && src[1] == '!')
+        while (src[l.pos] && src[l.pos] != '\n') l.pos++;
     run(&l);
     return l.out;
 }

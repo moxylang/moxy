@@ -33,7 +33,7 @@ static int count_dirs(const char *dir) {
 }
 
 static int cache_owned(const char *name) {
-    return strcmp(name, "pch") == 0 || str_starts(name, "xcrun") || str_starts(name, "index");
+    return strcmp(name, "pch") == 0 || strcmp(name, "scripts") == 0 || str_starts(name, "xcrun") || str_starts(name, "index");
 }
 
 static void row(const char *what, long long size, const char *note) {
@@ -58,6 +58,9 @@ static long long clean_cache(const char *root, int remove, int quiet) {
         if (strcmp(names.items[i], "pch") == 0)
             note = xfmt("precompiled runtimes: %d, keeps %lld", count_dirs(path),
                         cache_limit("MOXY_PCH_KEEP", CACHE_PCH_KEEP));
+        else if (strcmp(names.items[i], "scripts") == 0)
+            note = xfmt("compiled scripts: %d, keeps %lld within %lld MB", count_dirs(path),
+                        cache_limit("MOXY_SCRIPT_KEEP", CACHE_SCRIPTS_KEEP), cache_limit("MOXY_SCRIPT_CACHE_MB", CACHE_SCRIPTS_MB));
         else if (str_starts(names.items[i], "index")) note = xstrdup("package index");
         if (!quiet) row(path, size, note);
         if (remove) cache_drop(root, names.items[i]);
