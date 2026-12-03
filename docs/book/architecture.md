@@ -236,7 +236,7 @@ Moxy should stay small on disk: no cache grows with the number of builds, and on
 | `~/.cache/moxy/pch/<key>` | precompiled runtime, ~2 MB per runtime/compiler/flag set (clang only; other compilers get a `skip` marker) | 8 most recently used (`MOXY_PCH_KEEP`) | `pch.mxy`, after building a new entry |
 | `build/<mode>/cache/tests/<hash>` | one project test's C and binary, ~200 KB | tests that still exist, then 256 MB LRU (`MOXY_TEST_CACHE_MB`) | `test.mxy`, after a run |
 | `build/gen`, `build/<mode>/cache`, `build/<mode>/obj` | the project's generated C, step records, objects | the current configuration's files | `project.mxy`, after a build that did work |
-| `~/.cache/moxy/scripts/<key>` | a compiled script: its program and `inputs` manifest, ~50 to 150 KB | 32 most recently used within 64 MB (`MOXY_SCRIPT_KEEP`, `MOXY_SCRIPT_CACHE_MB`), while the script exists | `script/run.mxy`, after compiling a new entry |
+| `~/.cache/moxy/scripts/<key>` | a compiled script: its program and `inputs` manifest, ~150 to 700 KB | 32 most recently used within 64 MB (`MOXY_SCRIPT_KEEP`, `MOXY_SCRIPT_CACHE_MB`), while the script exists | `script/run.mxy`, after compiling a new entry |
 | `~/.cache/moxy/xcrun*`, `index*` | compiler lookup, package index clones | one per compiler name, one per index URL | — |
 | `$TMPDIR/moxy<pid>.XXXXXX` | scratch for single-file commands and tests | removed at exit, on SIGINT/SIGTERM/SIGHUP (`sys/temps.mxy`), and swept when the pid is dead | `sys/`, `pch.mxy`, `clean.mxy` |
 

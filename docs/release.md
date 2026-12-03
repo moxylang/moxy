@@ -57,7 +57,7 @@ Locally, from the repository root, all of them passing:
 - [ ] `make`, `make test`, `make verify`
 - [ ] `./build/moxy fmt --check src tests examples std tools bench site runtime scripts`
 - [ ] `make -C tools/moxylsp test`
-- [ ] `make budget` (after `make test`, so the cache it measures is a real one)
+- [ ] `make budget`, measured on a fresh cache after a test run: `C=$(mktemp -d); MOXY_CACHE=$C make test budget; rm -rf $C`. The budget is what one compiler leaves after the suite; a shared `~/.cache/moxy` also holds other compiler builds' headers and other projects' scripts (a site generator that embeds its assets is over 10 MB), so measuring it there says nothing about Moxy
 - [ ] `./build/moxy bench/run.mxys --check`
 - [ ] `make fuzz` (a minute per part), and no crash in `build/fuzz/findings`
 - [ ] `make playground-test` and `make site site-check` (the wasm build emits what `build/moxy` emits; every link of the site resolves)
