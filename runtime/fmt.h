@@ -17,7 +17,10 @@ MXY_FN void mxy_fmt_double(mxy_buf *b, double v) {
         mxy_buf_puts(b, v > 0 ? "inf" : "-inf");
         return;
     }
-    int prec = 1;
+    /* the fewest digits that read back as v. When 15 or fewer do, %.15g
+       prints those same digits (DBL_DIG), so after it only 16 and 17 are
+       left to try. Subnormals keep fewer digits and count up from 1 */
+    int prec = v == 0 || v >= 2.2250738585072014e-308 || v <= -2.2250738585072014e-308 ? 15 : 1;
     for (; prec <= 17; prec++) {
         snprintf(tmp, sizeof(tmp), "%.*g", prec, v);
         if (strtod(tmp, NULL) == v) break;
@@ -33,7 +36,8 @@ MXY_FN void mxy_fmt_float(mxy_buf *b, float v) {
         mxy_buf_puts(b, "nan");
         return;
     }
-    int prec = 1;
+    /* as for a double, with FLT_DIG: 6 digits or fewer come out of %.6g */
+    int prec = v == 0 || v >= 1.17549435e-38f || v <= -1.17549435e-38f ? 6 : 1;
     for (; prec <= 9; prec++) {
         snprintf(tmp, sizeof(tmp), "%.*g", prec, (double)v);
         if (strtof(tmp, NULL) == v) break;
