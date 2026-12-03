@@ -1,0 +1,22 @@
+// top-level statements that start with a keyword and then call a function: they are
+// statements, not the head of a function declaration
+int[] evens(int n) {
+    int[] out = [];
+    for i in 0..n {
+        if (i % 2 == 0) out.push(i);
+    }
+    return out;
+}
+
+int pick(int x) { return x * 10; }
+
+void note(string s) { print(s); }
+
+for x in evens(5) { print(x); }
+match pick(1) {
+    10 => print("ten"),
+    _ => print("other"),
+}
+defer note("deferred");
+if (pick(2) == 20) print("twenty");
+return pick(0);

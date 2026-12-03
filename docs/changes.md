@@ -6,6 +6,7 @@
 
 - MoxyScript: a `.mxys` file runs as a script. Its top-level statements and variables are the body of an implicit `int main(string[] args)`, run in order; functions, types and includes stay declarations, and a `#!/usr/bin/env moxy` first line is allowed. `moxy file.mxys args`, `moxy run file.mxys args` or the file itself (through `#!`, with or without the extension) runs it. The program is cached by content in `~/.cache/moxy/scripts` (the 32 most recently used within 64 MB: `MOXY_SCRIPT_KEEP`, `MOXY_SCRIPT_CACHE_MB`), so a second run starts it without compiling, and it is built with tcc when one is installed. Scripts include `.mxy` files and std, can be test files, and are taken by `moxy check`, `fmt`, `lint`, `fix` and `doc`, the language server and the editor configurations. A script that has statements and also defines `main` is error E0239.
 - `moxy clean --cache` lists and removes the script cache.
+- A top-level statement that starts with a keyword and then calls a function, such as `for x in items() { ... }`, `return f();`, `match f() { ... }` or `defer f();`, is a statement. It was read as the head of a function declaration and failed with E0230.
 
 ### Compiler
 

@@ -20,9 +20,26 @@ int script_here(void) { return lex_script_file >= 0 && peek()->loc.file == lex_s
 
 static int script_here_at(Node *n) { return lex_script_file >= 0 && n->loc.file == lex_script_file; }
 
+/* a keyword that starts a statement, or a contextual word that does here: what
+   follows it is never a function's head (`return f();`, `for x in f() {`) */
+static int script_stmt_word(void) {
+    switch (peek()->kind) {
+    case K_BREAK: case K_CASE: case K_CONTINUE: case K_DEFAULT: case K_DO: case K_ELSE: case K_FOR:
+    case K_GOTO: case K_IF: case K_RETURN: case K_SIZEOF: case K_SWITCH: case K_WHILE:
+        return 1;
+    default:
+        break;
+    }
+    static const char *words[] = {"match", "defer", "await"};
+    for (int k = 0; k < 3; k++)
+        if (at_word(words[k]) && !types_has(words[k])) return 1;
+    return 0;
+}
+
 /* `T name(...) {` or `T *name(...);` with a return type the parser doesn't know (a C
    typedef): a function, not the expression it would read as */
 static int script_function_ahead(void) {
+    if (script_stmt_word()) return 0;
     int i = 0;
     for (;; i++) {
         TokKind k = peek_at(i)->kind;
