@@ -1,1 +1,1 @@
-# asan suppressions for scripts/matrix.sh. Each entry says why it is not a bug.
+# asan suppressions for scripts/matrix.mxys. Each entry says why it is not a bug.

@@ -85,7 +85,7 @@ jobs:
           file tools/moxylsp/moxylsp | grep -Eq 'statically linked|static-pie linked'
           cp tools/moxylsp/moxylsp moxylsp
       - name: Smoke test
-        run: ./moxy --version && sh tools/moxylsp/tests/smoke.sh ./moxylsp
+        run: ./moxy --version && ./moxy tools/moxylsp/tests/smoke.mxys ./moxylsp
       - name: Package
         run: |
           mkdir -p dist

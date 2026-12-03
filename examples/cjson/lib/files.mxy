@@ -1,0 +1,26 @@
+// cp -R and cmp for the scripts
+#include "std/fs.mxy"
+
+// a directory and everything under it
+void copy_tree(string from, string to) {
+    fs::mkdir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        string dest = path_join(to, e.name);
+        if (fs::is_dir(e.path)) { copy_tree(e.path, dest); }
+        else { fs::copy(e.path, dest).unwrap(); }
+    }
+}
+
+// whether two files hold the same bytes; false when either can't be read
+bool same_file(string a, string b) {
+    Result<u8[], IoError> x = fs::read_bytes(a);
+    Result<u8[], IoError> y = fs::read_bytes(b);
+    if (x.is_err() || y.is_err()) { return false; }
+    u8[] p = x.unwrap();
+    u8[] q = y.unwrap();
+    if (p.len != q.len) { return false; }
+    for i in 0..p.len {
+        if (p[i] != q[i]) { return false; }
+    }
+    return true;
+}

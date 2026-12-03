@@ -1,0 +1,17 @@
+// lines of command output, as head, tail and grep see them
+
+// the lines of text, without the empty one after a final newline
+string[] lines_of(string text) {
+    string[] ls = text.split("\n");
+    if (ls.len > 0 && ls[ls.len - 1].len == 0) { ls.pop(); }
+    return ls;
+}
+
+string[] head(string[] ls, long n) { return ls.slice(0, n < ls.len ? n : ls.len); }
+
+string[] tail(string[] ls, long n) { return ls.slice(n < ls.len ? ls.len - n : 0, ls.len); }
+
+// prints each line, after `indent`
+void show(string[] ls, string indent) {
+    for l in ls { print(indent + l); }
+}

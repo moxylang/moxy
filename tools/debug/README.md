@@ -41,8 +41,8 @@ or put it in `~/.gdbinit`. **The GDB script has not been run against a real gdb*
 
 ```sh
 python3 test/layouttest.py      # layout.py against hand-built structures; no debugger
-sh test/run.sh                  # builds test/sample.mxy, stops in stop() under lldb, compares with test/lldb.expected
-sh test/run.sh --update         # rewrite the expected output
+moxy test/run.mxys              # builds test/sample.mxy, stops in stop() under lldb, compares with test/lldb.expected
+moxy test/run.mxys --update     # rewrite the expected output
 ```
 
-`run.sh` needs lldb and permission to debug processes (an ordinary developer shell). Addresses are normalised in the comparison.
+`run.mxys` needs lldb and permission to debug processes (an ordinary developer shell). Addresses are normalised in the comparison.

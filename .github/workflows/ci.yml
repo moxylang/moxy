@@ -124,7 +124,7 @@ jobs:
 
       # MinGW has no sanitizer runtimes; the suite again, optimized
       - name: Matrix
-        run: MOXY=./build/moxy.exe sh scripts/matrix.sh -j 2 --cc gcc --opt O2 --san none --out matrix
+        run: MOXY=./build/moxy.exe ./build/moxy.exe scripts/matrix.mxys -j 2 --cc gcc --opt O2 --san none --out matrix
 
       - uses: actions/upload-artifact@v4
         if: failure() || cancelled()
@@ -156,7 +156,7 @@ jobs:
           ./build/moxy test --target x86_64-windows-gnu tests
           ./build/moxy test --target aarch64-linux-gnu tests
 
-  # the differential matrix (scripts/matrix.sh): tests/, std's test blocks and
+  # the differential matrix (scripts/matrix.mxys): tests/, std's test blocks and
   # the examples built by each compiler at -O0 and -O2, plain and under each
   # sanitizer, must all meet the same expectations
   matrix:
@@ -182,7 +182,7 @@ jobs:
         run: sudo sysctl vm.mmap_rnd_bits=28
 
       - name: Matrix
-        run: sh scripts/matrix.sh -j 2 --cc ${{ matrix.cc }} --san ${{ matrix.san }} --out matrix
+        run: ./build/moxy scripts/matrix.mxys -j 2 --cc ${{ matrix.cc }} --san ${{ matrix.san }} --out matrix
 
       # cancelled too: a job past its time limit still leaves its logs
       - uses: actions/upload-artifact@v4
@@ -206,7 +206,7 @@ jobs:
         run: make -j4
 
       - name: Matrix
-        run: sh scripts/matrix.sh -j 2 --cc appleclang --san ${{ matrix.san }} --out matrix
+        run: ./build/moxy scripts/matrix.mxys -j 2 --cc appleclang --san ${{ matrix.san }} --out matrix
 
       # cancelled too: a job past its time limit still leaves its logs
       - uses: actions/upload-artifact@v4
@@ -231,7 +231,7 @@ jobs:
         run: make -j4
 
       - name: Matrix
-        run: sh scripts/matrix.sh -j 2 --cc zig --san none,undefined --out matrix
+        run: ./build/moxy scripts/matrix.mxys -j 2 --cc zig --san none,undefined --out matrix
 
       # cancelled too: a job past its time limit still leaves its logs
       - uses: actions/upload-artifact@v4

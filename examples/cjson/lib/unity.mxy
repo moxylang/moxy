@@ -1,0 +1,13 @@
+// the summary a Unity test binary prints last: "12 Tests 1 Failures 0 Ignored"
+#include "text.mxy"
+
+// [tests, failures, ignored] from the first summary line of a log; empty when there is none (the binary crashed)
+long[] summary(string log) {
+    for line in lines_of(log) {
+        string[] ws = line.split(" ").filter((string w) => w.len > 0);
+        if (line.len == 0 || line[0] < '0' || line[0] > '9' || ws.len < 6 || ws[1] != "Tests") { continue; }
+        if (ws[0].to_int().is_err()) { continue; }
+        return [ws[0].to_int().unwrap(), ws[2].to_int().unwrap_or(0), ws[4].to_int().unwrap_or(0)];
+    }
+    return [];
+}

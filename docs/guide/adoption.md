@@ -10,7 +10,7 @@ Everything here is exercised by [`examples/adoption`](../../examples/adoption), 
 | `after/` | the same project with `words.c` replaced by `words.mxy`, with a `Makefile`, a `CMakeLists.txt` and a `meson.build` |
 | `library/` | the same port built as a separate Moxy project that produces a static library |
 
-`sh examples/adoption/check.sh` builds all of them and checks that each prints the same output. Run it with `MOXY=/path/to/moxy`. Make and CMake were tested with CMake 4.5, and Meson with Meson 1.12.1 and Ninja; the check skips CMake and Meson when they aren't installed.
+`moxy examples/adoption/check.mxys` builds all of them and checks that each prints the same output. Run it with `MOXY=/path/to/moxy`. Make and CMake were tested with CMake 4.5, and Meson with Meson 1.12.1 and Ninja; the check skips CMake and Meson when they aren't installed.
 
 ## How the pieces fit
 

@@ -1,0 +1,125 @@
+// objdump -d output as one line per function, its name, a tab, then its
+// instructions joined by ';' with addresses blanked, so two builds of the
+// runtime compare function by function (scripts/rtsame.mxys)
+
+bool hex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
+
+long hex_run(string s, long i) {
+    long j = i;
+    while (j < s.len && hex(s[j])) { j++; }
+    return j;
+}
+
+// "0x1f" -> "X"
+string blank_hex(string s) {
+    string out = "";
+    long i = 0;
+    while (i < s.len) {
+        if (s[i] == '0' && i + 2 < s.len + 1 && i + 1 < s.len && s[i + 1] == 'x' && i + 2 < s.len && hex(s[i + 2])) {
+            out += "X";
+            i = hex_run(s, i + 2);
+        } else {
+            out += s.slice(i, i + 1);
+            i++;
+        }
+    }
+    return out;
+}
+
+// "1f0 <" -> "<": a hex run followed by " <" loses the run, as awk's /[0-9a-f]+ </ does
+string blank_targets(string s) {
+    string out = "";
+    long i = 0;
+    while (i < s.len) {
+        if (hex(s[i])) {
+            long j = hex_run(s, i);
+            if (j + 1 < s.len && s[j] == ' ' && s[j + 1] == '<') {
+                out += "<";
+                i = j + 2;
+                continue;
+            }
+            out += s.slice(i, j);
+            i = j;
+        } else {
+            out += s.slice(i, i + 1);
+            i++;
+        }
+    }
+    return out;
+}
+
+// "   1f0:\tmov ..." -> "mov ..."
+string strip_address(string l) {
+    long i = 0;
+    while (i < l.len && l[i] == ' ') { i++; }
+    long j = hex_run(l, i);
+    if (j == i || j >= l.len || l[j] != ':') { return l; }
+    j++;
+    while (j < l.len && (l[j] == ' ' || l[j] == '\t')) { j++; }
+    return l.slice(j, l.len);
+}
+
+// a "0000000000001f0 <name>:" header line's "<name>:", or ""
+string header(string l) {
+    long j = hex_run(l, 0);
+    if (j == 0 || j + 2 >= l.len || l[j] != ' ' || l[j + 1] != '<' || !l.ends_with(">:")) { return ""; }
+    string name = l.slice(j + 1, l.len);
+    if (name.slice(1, name.len - 2).contains(">")) { return ""; }
+    return name;
+}
+
+string first_word(string l) {
+    string[] ws = l.split(" ").filter((string w) => w.len > 0);
+    if (ws.len == 0) { return ""; }
+    return ws[0].split("\t")[0];
+}
+
+string[] functions(string dump) {
+    map[string, string] body = {};
+    string name = "";
+    for l in dump.split("\n") {
+        if (l.len == 0 || l.contains("Disassembly of") || l.contains("file format")) { continue; }
+        string h = header(l);
+        if (h.len > 0) {
+            name = h;
+            continue;
+        }
+        string s = blank_targets(blank_hex(strip_address(l)).replace("+X>", ">"));
+        if (first_word(s) == "adrp" && s.ends_with(">")) {
+            long at = -1;
+            for i in 0..s.len - 1 {
+                if (s[i] == ' ' && s[i + 1] == '<') { at = i; }
+            }
+            if (at >= 0 && !s.slice(at + 2, s.len - 1).contains(">")) { s = s.slice(0, at); }
+        }
+        long hash = s.find("# ");
+        if (hash >= 0) {
+            long k = hash;
+            while (k > 0 && (s[k - 1] == ' ' || s[k - 1] == '\t')) { k--; }
+            s = s.slice(0, k);
+        }
+        body[name] = (body.has(name) ? body[name] : "") + ";" + s;
+    }
+    string[] out = [];
+    for f, b in body { out.push(f + "\t" + b); }
+    return out;
+}
+
+// the function names of lines in only one of two sorted lists, as comm -3 | cut -f1 | sort -u | head -10
+string[] differing(string[] a, string[] b) {
+    map[string, bool] ina = {};
+    map[string, bool] inb = {};
+    for l in a { ina[l] = true; }
+    for l in b { inb[l] = true; }
+    map[string, bool] names = {};
+    for l in a {
+        if (!inb.has(l)) { names[l.split("\t")[0]] = true; }
+    }
+    for l in b {
+        if (!ina.has(l)) { names[l.split("\t")[0]] = true; }
+    }
+    string[] out = [];
+    for n, _ in names { out.push(n); }
+    out.sort();
+    return out.slice(0, out.len < 10 ? out.len : 10);
+}

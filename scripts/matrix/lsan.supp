@@ -1,4 +1,4 @@
-# lsan suppressions for scripts/matrix.sh. Each entry says why it is not a bug.
+# lsan suppressions for scripts/matrix.mxys. Each entry says why it is not a bug.
 # macOS: dyld allocates each thread's _Thread_local block on first use
 # (_tlv_get_addr), where LeakSanitizer doesn't look for pointers, so
 # everything reached only through a thread-local looks lost.

@@ -1,0 +1,165 @@
+#!/usr/bin/env moxy
+// Differential matrix: the suite (tests/, the test blocks in std/, examples/*.mxy)
+// built by every C compiler found, at -O0 and -O2, plain and under each sanitizer.
+// The oracle is the suite's own expectations (.out, .code, .stderr files); examples
+// have none, so each must print what the plain -O0 build with the first compiler
+// printed. A sanitizer report fails the test it came from (exit status 86).
+// Every cell is a debug build: optimized ones get -DMXY_DEBUG=1, so the
+// overflow checks, the leak report and the rest stay on and the expectations
+// hold at every level.
+//
+// Run from the repository root after `make`:
+//
+//   moxy scripts/matrix.mxys                                  # everything
+//   moxy scripts/matrix.mxys --cc gcc --opt O2 --san thread   # one cell
+//   moxy scripts/matrix.mxys --cc fast=clang                  # a compiler by command
+//
+// --cc takes names (appleclang, clang, gcc, zig) or name=command, comma separated or
+// repeated; --opt O0,O2; --san none,address,undefined,thread; --suite
+// tests,std,examples; -j cells at once (default 4, or MATRIX_JOBS). The compiler
+// under test is MOXY (default ./build/moxy). Logs and summary.md go to --out
+// (default a temporary directory, printed at the end): per cell, the run's log
+// (tests.log, std.log), each failed test's output under logs/, and each example's
+// output under examples/. A test that runs past MOXY_TEST_TIMEOUT seconds (default
+// 60, 180 in sanitizer cells) fails as timed out, and a whole suite or example past
+// MATRIX_TIMEOUT seconds (default 5400) is stopped and counted as one failure. A
+// compiler that can't build and run a sanitized hello world gets "n/a" in that
+// column rather than a failure. MATRIX_KEEP=1 keeps each cell's cache and binaries.
+//
+// Cells run as async calls on one thread; each waits for its processes by
+// sleeping, so the others go on meanwhile.
+#include "std/fs.mxy"
+#include "std/process.mxy"
+#include "std/time.mxy"
+#include "../bench/lib/host.mxy"
+#include "matrix/cell.mxy"
+
+string usage = "usage: matrix.mxys [--cc names] [--opt O0,O2] [--san ...] [--suite ...] [--out dir] [-j n]";
+
+string[] argv = args.slice(1, args.len);
+string root = fs::current_dir().unwrap();
+string moxy = fs::absolute(process::env_get("MOXY") ?? (platform() == "win32" ? "./build/moxy.exe" : "./build/moxy")).unwrap();
+string ccs = "";
+string opts = "O0,O2";
+string sans = "none,address,undefined,thread";
+string suites = "tests,std,examples";
+long jobs = (process::env_get("MATRIX_JOBS") ?? "4").to_int().unwrap_or(4);
+string out = "";
+double limit = (process::env_get("MATRIX_TIMEOUT") ?? "5400").to_float().unwrap_or(5400);
+
+for (long i = 0; i < argv.len; i++) {
+    string a = argv[i];
+    bool known = a == "--cc" || a == "--opt" || a == "--san" || a == "--suite" || a == "--out" || a == "-j";
+    if (!known || i + 1 >= argv.len) { die(usage); }
+    string v = argv[i + 1];
+    i++;
+    if (a == "--cc") { ccs = ccs + "," + v; }
+    else if (a == "--opt") { opts = v; }
+    else if (a == "--san") { sans = v; }
+    else if (a == "--suite") { suites = v; }
+    else if (a == "--out") { out = v; }
+    else { jobs = v.to_int().unwrap_or(0); }
+}
+if (jobs < 1) { die(usage); }
+if (!fs::is_file(moxy)) { die("matrix: no \(moxy); run make first"); }
+if (out.len == 0) { out = fs::make_temp_dir("matrix").unwrap(); }
+fs::mkdir_all(out).unwrap();
+out = fs::absolute(out).unwrap();
+
+if (ccs.len == 0) { ccs = mac() ? "appleclang,clang,zig" : "gcc,clang,zig"; }
+
+string probe = path_join(out, "probe");
+fs::mkdir_all(probe).unwrap();
+fs::write_text(path_join(probe, "hello.c"), "#include <stdio.h>\nint main(void) { printf(\"ok\\n\"); return 0; }\n").unwrap();
+
+Matrix m = Matrix{ .moxy = moxy, .root = root, .suites = suites, .limit = limit, .ref = "" };
+Cell[] cells = [];
+string[] names = [];
+for n in words(ccs) {
+    string cmd = command_for(n);
+    long eq = n.find("=");
+    string name = eq < 0 ? n : n.slice(0, eq);
+    if (cmd.len == 0) {
+        fprintf(stderr, "matrix: %s not found, skipped\n", (const char *)name);
+        continue;
+    }
+    names.push(name);
+    fs::write_text(path_join(out, name + ".cmd"), cmd + "\n").unwrap();
+    for o in words(opts) {
+        for s in words(sans) {
+            string d = path_join(out, "\(name).\(o).\(s)");
+            if (fs::exists(d)) { fs::remove_all(d); }
+            if (!supports(cmd, s, probe)) {
+                fs::mkdir_all(d).unwrap();
+                fs::write_text(path_join(d, "result"), "n/a\n").unwrap();
+                continue;
+            }
+            cells.push(Cell{ .name = name, .cmd = cmd, .opt = o, .san = s, .dir = d });
+        }
+    }
+}
+
+// the first plain -O0 cell is the examples' reference: it runs first, alone
+long first = -1;
+for i in 0..cells.len {
+    if (first < 0 && cells[i].opt == "O0" && cells[i].san == "none") { first = i; }
+}
+if (first >= 0) {
+    Cell c = cells[first];
+    cells.remove(first);
+    await run_cell(m, c);
+    m.ref = c.dir;
+}
+
+string note = "matrix: \(cells.len) more cells, \(jobs) at a time, logs in \(out)\n";
+fprintf(stderr, "%s", (const char *)note);
+Queue q = Queue{ .cells = cells, .next = 0 };
+Future<void>[] running = [];
+for _ in 0..jobs { running.push(worker(m, q)); }
+await all(running);
+
+// the table: one row per compiler and level, one column per sanitizer
+bool bad = false;
+string table = "| compiler | opt |";
+for s in words(sans) { table += " \(s) |"; }
+table += "\n|---|---|";
+for _ in words(sans) { table += "---|"; }
+table += "\n";
+for name in names {
+    for o in words(opts) {
+        table += "| \(name) | -\(o) |";
+        for s in words(sans) {
+            string r = fs::read_text(path_join(path_join(out, "\(name).\(o).\(s)"), "result")).unwrap_or("missing").trim();
+            if (r == "n/a") { table += " n/a |"; continue; }
+            if (r == "missing") {
+                table += " did not run |";
+                bad = true;
+                continue;
+            }
+            string[] pf = r.split(" ");
+            long p = pf[0].to_int().unwrap_or(0);
+            long f = pf.len > 1 ? pf[1].to_int().unwrap_or(1) : 1;
+            if (f == 0) { table += " \(p)/\(p + f) |"; }
+            else {
+                table += " **\(p)/\(p + f)** |";
+                bad = true;
+            }
+        }
+        table += "\n";
+    }
+}
+fs::write_text(path_join(out, "summary.md"), table).unwrap();
+printf("%s", (const char *)table);
+string[] dirs = [];
+for e in fs::read_dir(out).unwrap() { dirs.push(e.name); }
+dirs.sort();
+for d in dirs {
+    string failures = fs::read_text(path_join(path_join(out, d), "failures")).unwrap_or("");
+    if (failures.len == 0) { continue; }
+    print("");
+    print("\(d):");
+    for l in failures.trim().split("\n") { print("  \(l)"); }
+}
+print("");
+print("logs: \(out)");
+return bad ? 1 : 0;

@@ -1,0 +1,76 @@
+#!/usr/bin/env moxy
+// Builds test/sample.mxy, stops in stop(), and compares what LLDB prints with test/lldb.expected.
+// Needs lldb with permission to debug (a normal developer shell). Addresses are normalised.
+//   moxy test/run.mxys            compare
+//   moxy test/run.mxys --update   rewrite lldb.expected
+#include "std/fs.mxy"
+#include "std/process.mxy"
+
+// "0x1f" -> "0xADDR"
+string addr(string l) {
+    string out = "";
+    long i = 0;
+    while (i < l.len) {
+        bool hexdigit = i + 2 < l.len && ((l[i + 2] >= '0' && l[i + 2] <= '9') || (l[i + 2] >= 'a' && l[i + 2] <= 'f'));
+        if (l[i] == '0' && i + 1 < l.len && l[i + 1] == 'x' && hexdigit) {
+            out += "0xADDR";
+            i += 2;
+            while (i < l.len && ((l[i] >= '0' && l[i] <= '9') || (l[i] >= 'a' && l[i] <= 'f'))) { i++; }
+        } else {
+            out += l.slice(i, i + 1);
+            i++;
+        }
+    }
+    return out;
+}
+
+string here = path_parent(fs::absolute(args[0]).unwrap()) ?? ".";
+string moxy = process::env_get("MOXY") ?? path_join(here, "../../../build/moxy");
+bool update = args.len > 1 && args[1] == "--update";
+string tmp = fs::make_temp_dir("moxylldb").unwrap();
+string sample = path_join(tmp, "sample");
+
+Result<process::ExitStatus, IoError> built = process::Command::new(moxy).args(["build", path_join(here, "sample.mxy"), "-o", sample]).status();
+if (built.is_err() || !built.unwrap().success()) {
+    fs::remove_all(tmp);
+    return 1;
+}
+string vars = "s empty words l none grid flags cs fs ds ls m m2 ml sh sc sd shapes mt w k r e g nv p ann ben nobody people oi onone os osh oann ol om";
+Result<process::Output, IoError> r = process::Command::new("lldb").args(["-b",
+    "-o", "command script import \(path_join(here, "../moxylldb.py"))",
+    "-o", "b stop", "-o", "run", "-o", "up",
+    "-o", "frame variable \(vars)",
+    "-o", "p sh", "-o", "p ann", "-o", "v -P 2 l",
+    sample]).stdin_is(process::Stdio::Null).stderr_is(process::Stdio::ToStdout).output();
+if (r.is_err()) {
+    fprintf(stderr, "lldb: %s\n", (const char *)string(r.error()));
+    fs::remove_all(tmp);
+    return 1;
+}
+// from the `frame variable` command on, addresses normalised
+string out = "";
+bool on = false;
+for l in r.unwrap().out.lines() {
+    if (l.starts_with("(lldb) frame variable")) { on = true; }
+    if (!on) { continue; }
+    string a = addr(l);
+    if ((a.starts_with("Process ") && a.ends_with(" exited")) || a.starts_with("(lldb) quit")) { continue; }
+    out += a + "\n";
+}
+string expected = path_join(here, "lldb.expected");
+if (update) {
+    fs::write_text(expected, out).unwrap();
+    print("updated lldb.expected");
+    fs::remove_all(tmp);
+    return 0;
+}
+fs::write_text(path_join(tmp, "out"), out).unwrap();
+bool same = fs::read_text(expected).unwrap_or("") == out;
+if (!same) { process::Command::new("diff").args(["-u", expected, path_join(tmp, "out")]).status(); }
+fs::remove_all(tmp);
+if (same) {
+    print("lldb formatter output matches");
+    return 0;
+}
+fprintf(stderr, "lldb formatter output differs\n");
+return 1;

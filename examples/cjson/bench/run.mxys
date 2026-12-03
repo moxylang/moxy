@@ -1,0 +1,140 @@
+#!/usr/bin/env moxy
+// cJSON against the Moxy port: parse and print a generated document.
+//   CJSON=/path/to/cJSON moxy examples/cjson/bench/run.mxys [--records n] [--rounds n] [--runs n]
+// Run from the repository root after `make`. Four programs, each parsing
+// and compact-printing the same document `rounds` times per run:
+//   cjson     bench/c.c with the original cJSON.c, cc -O2
+//   port      bench/port.mxy, the Moxy API, moxy build --release
+//   port C    bench/c.c with the port's C API (capi/), cc -O2
+//   step 1    bench/c.c with cJSON.c renamed to .mxy and compiled by moxy, cc -O2
+// Prints a Markdown table: median wall time and peak RSS over `runs` runs
+// (after one warm-up), and the median of each phase as the programs time it.
+#include "std/fs.mxy"
+#include "std/process.mxy"
+#include "std/time.mxy"
+#include "../../../bench/lib/cli.mxy"
+#include "../../../bench/lib/machine.mxy"
+#include "../../../bench/lib/measure.mxy"
+#include <math.h>
+
+struct Timed { double wall; double mem; double[] ph; }
+
+// runs cmd to the end with its output captured; a failure ends the script with its stderr
+process::Output must(string[] cmd) {
+    Result<process::Output, IoError> r = process::Command::new(cmd[0]).args(cmd.slice(1, cmd.len)).output();
+    if (r.is_err()) { die("\(spaced(cmd)): \(r.error())"); }
+    process::Output o = r.unwrap();
+    if (!o.status.success()) { die("\(spaced(cmd)) exited \(o.status.shell_code())\n\(o.err)"); }
+    return o;
+}
+
+// the digits and dots at s[i..], as [\d.]+ takes them; "" when there are none
+string number_at(string s, long i) {
+    long e = i;
+    while (e < s.len && ((s[e] >= '0' && s[e] <= '9') || s[e] == '.')) { e++; }
+    return s.slice(i, e);
+}
+
+bool space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'; }
+
+// "parse 1.0 ms  print 2.0 ms  free 3.0 ms", as the programs print it to stderr: [parse, print, free]
+double[] phases(string err) {
+    string[] labels = ["parse ", "print ", "free "];
+    for start in 0..err.len {
+        double[] got = [];
+        long i = start;
+        for k in 0..labels.len {
+            if (k > 0) {
+                long j = i;
+                while (j < err.len && space(err[j])) { j++; }
+                if (j == i) { break; }
+                i = j;
+            }
+            if (!err.slice(i, err.len).starts_with(labels[k])) { break; }
+            i += labels[k].len;
+            string n = number_at(err, i);
+            if (n.len == 0 || !err.slice(i + n.len, err.len).starts_with(" ms")) { break; }
+            got.push(n.to_float().unwrap_or(NAN));
+            i += n.len + 3;
+        }
+        if (got.len == 3) { return got; }
+    }
+    return [0, 0, 0];
+}
+
+// one run under /usr/bin/time: wall milliseconds, peak RSS in bytes, and the phases
+Timed sample(string[] cmd) {
+    double t0 = monotonic_ms();
+    process::Output o = must(cmd);
+    return Timed{ .wall = monotonic_ms() - t0, .mem = parse_rss(o.err), .ph = phases(o.err) };
+}
+
+// one warm-up, then the median of `runs` runs
+Timed timed(string bin, string data, string rounds, long runs) {
+    string[] cmd = ["/usr/bin/time", mac() ? "-l" : "-v", bin, data, rounds];
+    must(cmd);
+    double[] wall = [];
+    double[] mem = [];
+    double[][] ph = [[], [], []];
+    for _ in 0..runs {
+        Timed r = sample(cmd);
+        wall.push(r.wall);
+        mem.push(r.mem);
+        for k in 0..3 { ph[k].push(r.ph[k]); }
+    }
+    return Timed{ .wall = median(wall), .mem = median(mem), .ph = [median(ph[0]), median(ph[1]), median(ph[2])] };
+}
+
+string ms(double x) { return "\(numtext(whole(x))) ms"; }
+
+string[] argv = args.slice(1, args.len);
+double records = value(argv, "--records", "20000").to_float().unwrap_or(NAN);
+double rounds = value(argv, "--rounds", "10").to_float().unwrap_or(NAN);
+double runs = value(argv, "--runs", "5").to_float().unwrap_or(NAN);
+string? cjson = process::env_get("CJSON");
+if (cjson == null || cjson!.len == 0) { die("set CJSON to a cJSON 1.7.19 checkout"); }
+string moxy = process::env_get("MOXY") ?? "./build/moxy";
+string here = path_parent(fs::absolute(args[0]).unwrap()) ?? ".";
+string out = "build/bench/cjson";
+fs::mkdir_all(out).unwrap();
+
+string data = path_join(out, "data\(numtext(records)).json");
+if (!fs::exists(data)) { must([moxy, "run", path_join(here, "gen.mxy"), numtext(records), data]); }
+string mb = tofixed((double)fs::metadata(data).unwrap().size / 1e6, 1);
+
+string c = path_join(here, "c.c");
+string inc = "-I" + cjson!;
+must(["cc", "-O2", inc, c, path_join(cjson!, "cJSON.c"), "-lm", "-o", path_join(out, "cjson")]);
+must([moxy, "build", "--release", path_join(here, "port.mxy"), "-o", path_join(out, "port")]);
+must([moxy, "emit", path_join(here, "../capi/index.mxy"), "-o", path_join(out, "capi.c")]);
+must(["cc", "-O2", "-DNDEBUG", "-c", path_join(out, "capi.c"), "-o", path_join(out, "capi.o")]);
+must(["cc", "-O2", inc, c, path_join(out, "capi.o"), "-lm", "-o", path_join(out, "portc")]);
+fs::copy(path_join(cjson!, "cJSON.c"), path_join(out, "cjson.mxy")).unwrap();
+must([moxy, "emit", path_join(out, "cjson.mxy"), "-o", path_join(out, "step1.c")]);
+must(["cc", "-O2", inc, c, path_join(out, "step1.c"), "-lm", "-o", path_join(out, "step1")]);
+
+// the four must print the same bytes
+string[] prints = [];
+for p in ["cjson", "port", "portc", "step1"] {
+    string file = path_join(out, "\(p).out.json");
+    must([path_join(out, p), data, "1", file]);
+    prints.push(fs::read_text(file).unwrap());
+    fs::remove(file).unwrap();
+}
+bool same = prints.filter((string p) => p != prints[0]).len == 0;
+
+string[] names = ["cJSON 1.7.19, cc -O2", "Moxy port, Moxy API (--release)", "Moxy port, cJSON C API",
+    "cJSON.c compiled by moxy (step 1)"];
+Timed[] rows = [];
+for bin in ["cjson", "port", "portc", "step1"] { rows.push(timed(path_join(out, bin), data, numtext(rounds), (long)runs)); }
+Timed base = rows[0];
+Machine m = machine();
+print("\(m.cpu), \(m.os), \(m.load). \(m.tools["cc"]).");
+print("\(numtext(records)) records (\(mb) MB, formatted), parsed and printed compact \(numtext(rounds)) times per run; median of \(numtext(runs)) runs.");
+print("Same output from all four: \(same ? "yes" : "NO").\n");
+print("| | total | vs cJSON | parse | print | free | peak memory |");
+print("|---|---:|---:|---:|---:|---:|---:|");
+for i in 0..rows.len {
+    Timed r = rows[i];
+    print("| \(names[i]) | \(ms(r.wall)) | \(tofixed(r.wall / base.wall, 2))x | \(ms(r.ph[0])) | \(ms(r.ph[1])) | \(ms(r.ph[2])) | \(tofixed(r.mem / 1048576.0, 1)) MB |");
+}

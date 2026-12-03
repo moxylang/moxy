@@ -10,6 +10,11 @@
 //   moxy bench/run.mxys --render      rewrite docs/benchmarks.md from the last bench/results.json
 //                                     (after editing bench/commentary.md)
 //
+// --page is what a release publishes, so it starts only on a quiet machine: the
+// one-minute load average must be under --max-load (default 1.0), and the page
+// records the load when the run ended. Wait, or close what is running; a page
+// from a busy machine says so in its machine line.
+//
 // Needs ./build/moxy (run `make` first), cc, and /usr/bin/time; rustc and zig for --langs.
 #include "std/fs.mxy"
 #include "std/json.mxy"
@@ -92,6 +97,13 @@ if (!fs::is_file("build/moxy")) {
     return 2;
 }
 int runs = (int)value(argv, "--runs", "9").to_int().unwrap_or(0);
+if (flag(argv, "--page")) {
+    double most = value(argv, "--max-load", "1.0").to_float().unwrap_or(1.0);
+    double now = load1();
+    if (now > most) {
+        die("--page needs a quiet machine: the load average is \(tofixed(now, 2)), over \(tofixed(most, 2)) (--max-load). Wait for it to fall or stop other work; `uptime` shows it");
+    }
+}
 string[] only = words(value(argv, "--only", ""));
 string[] langs = words(value(argv, "--langs", "moxy,c"));
 string[] extras = ["rust", "zig"].filter((string l) => langs.contains(l));
