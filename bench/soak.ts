@@ -7,7 +7,10 @@
 //   bun bench/soak.ts --minutes 30 --only http,actors --every 10
 //   bun bench/soak.ts --judge run/http.csv    judge samples taken elsewhere
 //
-// Writes build/soak/<name>.csv (seconds, rss, fds, threads, stacks) for graphs.
+// Writes build/soak/<name>.csv (seconds, rss, mem, fds, threads, stacks) for
+// graphs. Memory is judged by `mem`: the footprint on macOS, where resident
+// memory also counts pages malloc has freed and marked reusable, which stay
+// resident until the system wants them; VmRSS on Linux (bench/lib/probe.ts).
 // A series is flat when the rise of its least-squares line across the run,
 // and the drift between its first and last quarters, both stay within
 // tolerance: 2 MB or 5% of the median for memory, 2 for descriptors and
@@ -35,7 +38,7 @@ const minutes = Number(value("--minutes", "2"));
 const every = Number(value("--every", "5"));
 const only = value("--only", workloads.join(",")).split(",").filter(Boolean);
 
-type Row = { t: number; rss: number; fds: number; threads: number; stacks: number };
+type Row = { t: number; rss: number; mem: number; fds: number; threads: number; stacks: number };
 
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1] ?? 0;
 
@@ -78,11 +81,12 @@ const judge = (rows: Row[]) => {
   const skip = Math.max(60, rows.length ? rows[rows.length - 1].t / 5 : 0);
   const kept = rows.filter((r) => r.t >= skip);
   const ts = kept.map((r) => r.t);
-  const rss = kept.map((r) => r.rss);
+  const memory = (xs: number[]) => trend(ts, xs, Math.max(2 << 20, median(xs) * 0.05));
   const stacks = kept.map((r) => r.stacks);
   return {
     count: kept.length,
-    rss: trend(ts, rss, Math.max(2 << 20, median(rss) * 0.05)),
+    mem: memory(kept.map((r) => r.mem)),
+    rss: kept.some((r) => r.rss !== r.mem) ? memory(kept.map((r) => r.rss)) : null,
     fds: trend(ts, kept.map((r) => r.fds), 2),
     threads: trend(ts, kept.map((r) => r.threads), 2),
     stacks: stacks.every((s) => s >= 0) ? trend(ts, stacks, Math.max(16, median(stacks) * 0.1)) : null,
@@ -101,22 +105,27 @@ const verdict = (rows: Row[]): boolean => {
     console.log("  too few samples after warm-up to judge");
     return true;
   }
-  console.log(line("rss", j.rss, mb));
+  console.log(line("mem", j.mem, mb));
+  // reported, not judged: on macOS it includes the allocator's reusable pages
+  if (j.rss) console.log(line("rss", j.rss, mb).replace(/(flat|GROWING)$/, "(not judged)"));
   console.log(line("fds", j.fds, (n) => n.toFixed(1)));
   console.log(line("threads", j.threads, (n) => n.toFixed(1)));
   if (j.stacks) console.log(line("stacks", j.stacks, (n) => n.toFixed(0)));
-  return [j.rss, j.fds, j.threads, j.stacks].every((t) => !t || t.flat);
+  return [j.mem, j.fds, j.threads, j.stacks].every((t) => !t || t.flat);
 };
 
-const csvRows = (path: string): Row[] =>
-  readFileSync(path, "utf8")
-    .trim()
-    .split("\n")
-    .slice(1)
-    .map((l) => {
-      const [t, rss, fds, threads, stacks] = l.split(",").map(Number);
-      return { t, rss, fds, threads, stacks };
-    });
+// by the header's names; files without a mem column judge rss
+const csvRows = (path: string): Row[] => {
+  const [head, ...lines] = readFileSync(path, "utf8").trim().split("\n");
+  const names = head.split(",");
+  return lines.map((l) => {
+    const v = l.split(",").map(Number);
+    const at = (k: string) => (names.includes(k) ? v[names.indexOf(k)] : NaN);
+    const rss = at("rss");
+    const mem = at("mem");
+    return { t: at("t"), rss, mem: Number.isNaN(mem) ? rss : mem, fds: at("fds"), threads: at("threads"), stacks: at("stacks") };
+  });
+};
 
 const main = async (): Promise<number> => {
   let failed = 0;
@@ -133,7 +142,10 @@ const main = async (): Promise<number> => {
   console.log(`soak: ${only.join(", ")} for ${minutes} min, sampled every ${every} s`);
   const results = await Promise.all(only.map(soak));
   for (const r of results) {
-    const csv = ["t,rss,fds,threads,stacks", ...r.rows.map((x) => `${x.t.toFixed(1)},${x.rss},${x.fds},${x.threads},${x.stacks}`)];
+    const csv = [
+      "t,rss,mem,fds,threads,stacks",
+      ...r.rows.map((x) => `${x.t.toFixed(1)},${x.rss},${x.mem},${x.fds},${x.threads},${x.stacks}`),
+    ];
     writeFileSync(`build/soak/${r.name}.csv`, csv.join("\n") + "\n");
     const tail = r.log.trim().split("\n").filter((l) => l.startsWith("soak done") || !l.startsWith("soak")).slice(-5);
     console.log(`\n${r.name}: exit ${r.code}, ${r.rows.length} samples (build/soak/${r.name}.csv)`);
