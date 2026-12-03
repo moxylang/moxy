@@ -10655,6 +10655,9 @@ static int pch_write_once(const char *path, const char *text);
 static void pch_trim(const char *root);
 #endif
 #if !defined(_WIN32)
+static int pch_clang(const Cmd *base, const char *dir);
+#endif
+#if !defined(_WIN32)
 char *pch_header(const Cmd *base, const char *prefix, size_t n);
 #endif
 #if !defined(_WIN32)
@@ -96958,184 +96961,238 @@ int cmd_lint(int argc, char **argv) {
 }
 
 #if !defined(_WIN32)
-#line 24 "src/cli/pch.mxy"
+#line 29 "src/cli/pch.mxy"
 static uint64_t pch_key(const Cmd *base, const char *prefix, size_t n) {
-    MXY_HERE("src/cli/pch.mxy:25:5");
-#line 25 "src/cli/pch.mxy"
+    MXY_HERE("src/cli/pch.mxy:30:5");
+#line 30 "src/cli/pch.mxy"
     uint64_t h = hash_str(14695981039346656037ULL, MOXY_VERSION_STR);
-    MXY_HERE("src/cli/pch.mxy:26:5");
+    MXY_HERE("src/cli/pch.mxy:31:5");
     {
-        MXY_HERE("src/cli/pch.mxy:26:10");
-#line 26 "src/cli/pch.mxy"
+        MXY_HERE("src/cli/pch.mxy:31:10");
+#line 31 "src/cli/pch.mxy"
         int i = 0;
-#line 26 "src/cli/pch.mxy"
+#line 31 "src/cli/pch.mxy"
         for (; i < base->argv.len; (i++)) {
-            MXY_HERE("src/cli/pch.mxy:26:48");
-#line 26 "src/cli/pch.mxy"
+            MXY_HERE("src/cli/pch.mxy:31:48");
+#line 31 "src/cli/pch.mxy"
             (h = hash_str(h, base->argv.items[i]));
         }
     }
-    MXY_HERE("src/cli/pch.mxy:27:5");
+    MXY_HERE("src/cli/pch.mxy:32:5");
     {
-        MXY_HERE("src/cli/pch.mxy:27:10");
-#line 27 "src/cli/pch.mxy"
+        MXY_HERE("src/cli/pch.mxy:32:10");
+#line 32 "src/cli/pch.mxy"
         int i = 0;
-#line 27 "src/cli/pch.mxy"
+#line 32 "src/cli/pch.mxy"
         for (; i < base->env.len; (i++)) {
-            MXY_HERE("src/cli/pch.mxy:27:47");
-#line 27 "src/cli/pch.mxy"
+            MXY_HERE("src/cli/pch.mxy:32:47");
+#line 32 "src/cli/pch.mxy"
             (h = hash_str(h, base->env.items[i]));
         }
     }
-    MXY_HERE("src/cli/pch.mxy:28:5");
-#line 28 "src/cli/pch.mxy"
+    MXY_HERE("src/cli/pch.mxy:33:5");
+#line 33 "src/cli/pch.mxy"
     return hash_bytes(h, prefix, n);
 }
 
 #endif
 #if !defined(_WIN32)
-#line 33 "src/cli/pch.mxy"
+#line 38 "src/cli/pch.mxy"
 static int pch_write_once(const char *path, const char *text) {
-    MXY_HERE("src/cli/pch.mxy:34:5");
-#line 34 "src/cli/pch.mxy"
+    MXY_HERE("src/cli/pch.mxy:39:5");
+#line 39 "src/cli/pch.mxy"
     if (file_exists(path)) {
-        MXY_HERE("src/cli/pch.mxy:34:28");
-#line 34 "src/cli/pch.mxy"
+        MXY_HERE("src/cli/pch.mxy:39:28");
+#line 39 "src/cli/pch.mxy"
         return 0;
     }
-    MXY_HERE("src/cli/pch.mxy:35:5");
-#line 35 "src/cli/pch.mxy"
+    MXY_HERE("src/cli/pch.mxy:40:5");
+#line 40 "src/cli/pch.mxy"
     char *tmp = xfmt("%s.%d", path, ((int)getpid()));
-    MXY_HERE("src/cli/pch.mxy:36:5");
-#line 36 "src/cli/pch.mxy"
+    MXY_HERE("src/cli/pch.mxy:41:5");
+#line 41 "src/cli/pch.mxy"
     int ok = ((file_write(tmp, text) == 0) && ((link(tmp, path) == 0) || file_exists(path)));
-    MXY_HERE("src/cli/pch.mxy:37:5");
-#line 37 "src/cli/pch.mxy"
+    MXY_HERE("src/cli/pch.mxy:42:5");
+#line 42 "src/cli/pch.mxy"
     unlink(tmp);
-    MXY_HERE("src/cli/pch.mxy:38:5");
-#line 38 "src/cli/pch.mxy"
+    MXY_HERE("src/cli/pch.mxy:43:5");
+#line 43 "src/cli/pch.mxy"
     return (ok ? 0 : (-1));
 }
 
 #endif
 #if !defined(_WIN32)
-#line 43 "src/cli/pch.mxy"
+#line 48 "src/cli/pch.mxy"
 static void pch_trim(const char *root) {
-    MXY_HERE("src/cli/pch.mxy:44:5");
-#line 44 "src/cli/pch.mxy"
+    MXY_HERE("src/cli/pch.mxy:49:5");
+#line 49 "src/cli/pch.mxy"
     char *dir = path_join(root, "pch");
-    MXY_HERE("src/cli/pch.mxy:45:5");
-#line 45 "src/cli/pch.mxy"
+    MXY_HERE("src/cli/pch.mxy:50:5");
+#line 50 "src/cli/pch.mxy"
     cache_evict(dir, ((int)cache_limit("MOXY_PCH_KEEP", CACHE_PCH_KEEP)), 0, NULL);
-    MXY_HERE("src/cli/pch.mxy:46:5");
-#line 46 "src/cli/pch.mxy"
+    MXY_HERE("src/cli/pch.mxy:51:5");
+#line 51 "src/cli/pch.mxy"
     sys_temp_sweep(0, 0, NULL);
-    MXY_HERE("src/cli/pch.mxy:47:5");
-#line 47 "src/cli/pch.mxy"
+    MXY_HERE("src/cli/pch.mxy:52:5");
+#line 52 "src/cli/pch.mxy"
     free(dir);
 }
 
 #endif
 #if !defined(_WIN32)
-#line 52 "src/cli/pch.mxy"
-char *pch_header(const Cmd *base, const char *prefix, size_t n) {
-    MXY_HERE("src/cli/pch.mxy:53:5");
-#line 53 "src/cli/pch.mxy"
-    char *root = cache_root();
-    MXY_HERE("src/cli/pch.mxy:54:5");
-#line 54 "src/cli/pch.mxy"
-    if (!root) {
-        MXY_HERE("src/cli/pch.mxy:54:16");
-#line 54 "src/cli/pch.mxy"
-        return NULL;
-    }
-    MXY_HERE("src/cli/pch.mxy:55:5");
-#line 55 "src/cli/pch.mxy"
-    char *dir = xfmt("%s/pch/%016llx", root, ((unsigned long long)pch_key(base, prefix, n)));
-    MXY_HERE("src/cli/pch.mxy:56:5");
 #line 56 "src/cli/pch.mxy"
-    char *hdr = path_join(dir, "prefix.h");
+static int pch_clang(const Cmd *base, const char *dir) {
     MXY_HERE("src/cli/pch.mxy:57:5");
 #line 57 "src/cli/pch.mxy"
-    char *pch = path_join(dir, "prefix.h.gch");
+    char *probe = xfmt("%s/probe%d.c", dir, ((int)getpid()));
     MXY_HERE("src/cli/pch.mxy:58:5");
 #line 58 "src/cli/pch.mxy"
-    if (file_exists(pch)) {
-        MXY_HERE("src/cli/pch.mxy:59:9");
-#line 59 "src/cli/pch.mxy"
-        cache_touch(dir);
-        MXY_HERE("src/cli/pch.mxy:60:9");
-#line 60 "src/cli/pch.mxy"
-        return hdr;
+    if (file_write(probe, "#ifndef __clang__\n#error not clang\n#endif\ntypedef int moxy_probe;\n") != 0) {
+        MXY_HERE("src/cli/pch.mxy:58:107");
+#line 58 "src/cli/pch.mxy"
+        return 0;
     }
+    MXY_HERE("src/cli/pch.mxy:59:5");
+#line 59 "src/cli/pch.mxy"
+    Cmd c = {{0}, {0}};
+    MXY_HERE("src/cli/pch.mxy:60:5");
+#line 60 "src/cli/pch.mxy"
+    cmd_copy(base, (&c));
+    MXY_HERE("src/cli/pch.mxy:61:5");
+#line 61 "src/cli/pch.mxy"
+    vec_push(c.argv, "-fsyntax-only");
     MXY_HERE("src/cli/pch.mxy:62:5");
 #line 62 "src/cli/pch.mxy"
-    if (dir_make(dir) != 0) {
-        MXY_HERE("src/cli/pch.mxy:62:29");
-#line 62 "src/cli/pch.mxy"
-        return NULL;
-    }
+    vec_push(c.argv, probe);
     MXY_HERE("src/cli/pch.mxy:63:5");
 #line 63 "src/cli/pch.mxy"
-    if (pch_write_once(hdr, xstrndup(prefix, n)) != 0) {
-        MXY_HERE("src/cli/pch.mxy:63:56");
-#line 63 "src/cli/pch.mxy"
-        return NULL;
-    }
+    int rc = spawn_wait((&c), sys_null());
     MXY_HERE("src/cli/pch.mxy:64:5");
 #line 64 "src/cli/pch.mxy"
-    char *tmp = xfmt("%s.%d", pch, ((int)getpid()));
+    unlink(probe);
     MXY_HERE("src/cli/pch.mxy:65:5");
 #line 65 "src/cli/pch.mxy"
-    Cmd c = {{0}, {0}};
-    MXY_HERE("src/cli/pch.mxy:66:5");
-#line 66 "src/cli/pch.mxy"
-    cmd_copy(base, (&c));
-    MXY_HERE("src/cli/pch.mxy:67:5");
-#line 67 "src/cli/pch.mxy"
-    vec_push(c.argv, "-x");
-    MXY_HERE("src/cli/pch.mxy:68:5");
-#line 68 "src/cli/pch.mxy"
-    vec_push(c.argv, "c-header");
-    MXY_HERE("src/cli/pch.mxy:69:5");
-#line 69 "src/cli/pch.mxy"
-    vec_push(c.argv, hdr);
-    MXY_HERE("src/cli/pch.mxy:70:5");
+    return (rc == 0);
+}
+
+#endif
+#if !defined(_WIN32)
 #line 70 "src/cli/pch.mxy"
-    vec_push(c.argv, "-o");
+char *pch_header(const Cmd *base, const char *prefix, size_t n) {
     MXY_HERE("src/cli/pch.mxy:71:5");
 #line 71 "src/cli/pch.mxy"
-    vec_push(c.argv, tmp);
+    char *root = cache_root();
     MXY_HERE("src/cli/pch.mxy:72:5");
 #line 72 "src/cli/pch.mxy"
-    int rc = spawn_wait((&c), sys_null());
+    if (!root) {
+        MXY_HERE("src/cli/pch.mxy:72:16");
+#line 72 "src/cli/pch.mxy"
+        return NULL;
+    }
     MXY_HERE("src/cli/pch.mxy:73:5");
 #line 73 "src/cli/pch.mxy"
-    if ((rc == 0) && (rename(tmp, pch) == 0)) {
-        MXY_HERE("src/cli/pch.mxy:74:9");
+    char *dir = xfmt("%s/pch/%016llx", root, ((unsigned long long)pch_key(base, prefix, n)));
+    MXY_HERE("src/cli/pch.mxy:74:5");
 #line 74 "src/cli/pch.mxy"
-        pch_trim(root);
-        MXY_HERE("src/cli/pch.mxy:75:9");
+    char *hdr = path_join(dir, "prefix.h");
+    MXY_HERE("src/cli/pch.mxy:75:5");
 #line 75 "src/cli/pch.mxy"
-        return hdr;
-    }
+    char *pch = path_join(dir, "prefix.h.gch");
+    MXY_HERE("src/cli/pch.mxy:76:5");
+#line 76 "src/cli/pch.mxy"
+    char *skip = path_join(dir, "skip");
     MXY_HERE("src/cli/pch.mxy:77:5");
 #line 77 "src/cli/pch.mxy"
-    unlink(tmp);
-    MXY_HERE("src/cli/pch.mxy:78:5");
+    if (file_exists(pch) || file_exists(skip)) {
+        MXY_HERE("src/cli/pch.mxy:78:9");
 #line 78 "src/cli/pch.mxy"
+        cache_touch(dir);
+        MXY_HERE("src/cli/pch.mxy:79:9");
+#line 79 "src/cli/pch.mxy"
+        return (file_exists(pch) ? hdr : NULL);
+    }
+    MXY_HERE("src/cli/pch.mxy:81:5");
+#line 81 "src/cli/pch.mxy"
+    if (dir_make(dir) != 0) {
+        MXY_HERE("src/cli/pch.mxy:81:29");
+#line 81 "src/cli/pch.mxy"
+        return NULL;
+    }
+    MXY_HERE("src/cli/pch.mxy:82:5");
+#line 82 "src/cli/pch.mxy"
+    if (!pch_clang(base, dir)) {
+        MXY_HERE("src/cli/pch.mxy:83:9");
+#line 83 "src/cli/pch.mxy"
+        if (file_write(skip, "") == 0) {
+            MXY_HERE("src/cli/pch.mxy:83:40");
+#line 83 "src/cli/pch.mxy"
+            pch_trim(root);
+        }
+        MXY_HERE("src/cli/pch.mxy:84:9");
+#line 84 "src/cli/pch.mxy"
+        return NULL;
+    }
+    MXY_HERE("src/cli/pch.mxy:86:5");
+#line 86 "src/cli/pch.mxy"
+    if (pch_write_once(hdr, xstrndup(prefix, n)) != 0) {
+        MXY_HERE("src/cli/pch.mxy:86:56");
+#line 86 "src/cli/pch.mxy"
+        return NULL;
+    }
+    MXY_HERE("src/cli/pch.mxy:87:5");
+#line 87 "src/cli/pch.mxy"
+    char *tmp = xfmt("%s.%d", pch, ((int)getpid()));
+    MXY_HERE("src/cli/pch.mxy:88:5");
+#line 88 "src/cli/pch.mxy"
+    Cmd c = {{0}, {0}};
+    MXY_HERE("src/cli/pch.mxy:89:5");
+#line 89 "src/cli/pch.mxy"
+    cmd_copy(base, (&c));
+    MXY_HERE("src/cli/pch.mxy:90:5");
+#line 90 "src/cli/pch.mxy"
+    vec_push(c.argv, "-x");
+    MXY_HERE("src/cli/pch.mxy:91:5");
+#line 91 "src/cli/pch.mxy"
+    vec_push(c.argv, "c-header");
+    MXY_HERE("src/cli/pch.mxy:92:5");
+#line 92 "src/cli/pch.mxy"
+    vec_push(c.argv, hdr);
+    MXY_HERE("src/cli/pch.mxy:93:5");
+#line 93 "src/cli/pch.mxy"
+    vec_push(c.argv, "-o");
+    MXY_HERE("src/cli/pch.mxy:94:5");
+#line 94 "src/cli/pch.mxy"
+    vec_push(c.argv, tmp);
+    MXY_HERE("src/cli/pch.mxy:95:5");
+#line 95 "src/cli/pch.mxy"
+    int rc = spawn_wait((&c), sys_null());
+    MXY_HERE("src/cli/pch.mxy:96:5");
+#line 96 "src/cli/pch.mxy"
+    if ((rc == 0) && (rename(tmp, pch) == 0)) {
+        MXY_HERE("src/cli/pch.mxy:97:9");
+#line 97 "src/cli/pch.mxy"
+        pch_trim(root);
+        MXY_HERE("src/cli/pch.mxy:98:9");
+#line 98 "src/cli/pch.mxy"
+        return hdr;
+    }
+    MXY_HERE("src/cli/pch.mxy:100:5");
+#line 100 "src/cli/pch.mxy"
+    unlink(tmp);
+    MXY_HERE("src/cli/pch.mxy:101:5");
+#line 101 "src/cli/pch.mxy"
     return NULL;
 }
 
 #endif
 #if !defined(_WIN32)
-#line 82 "src/cli/pch.mxy"
+#line 105 "src/cli/pch.mxy"
 void pch_forget(const char *hdr) {
-    MXY_HERE("src/cli/pch.mxy:83:5");
-#line 83 "src/cli/pch.mxy"
+    MXY_HERE("src/cli/pch.mxy:106:5");
+#line 106 "src/cli/pch.mxy"
     char *pch = xfmt("%s.gch", hdr);
-    MXY_HERE("src/cli/pch.mxy:84:5");
-#line 84 "src/cli/pch.mxy"
+    MXY_HERE("src/cli/pch.mxy:107:5");
+#line 107 "src/cli/pch.mxy"
     unlink(pch);
 }
 
