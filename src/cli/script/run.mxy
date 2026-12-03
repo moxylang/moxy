@@ -63,7 +63,7 @@ int script_run(const char *file, int release, int sanitize, int force, int argc,
     char *real = path_real(file);
     s.dir = path_dir(real);
     load_add_include_dir(s.dir);
-    project_flags_for(s.dir, &s.cflags, &s.ldflags, &s.includes, &s.sources);
+    if (project_flags_for(s.dir, &s.cflags, &s.ldflags, &s.includes, &s.sources) < 0) return 1;
     const char *exe = target_is_windows(NULL) ? ".exe" : "";
     char *root = cache_root();
     char *dir = root ? path_join(root, "scripts") : NULL;

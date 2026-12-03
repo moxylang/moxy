@@ -62,6 +62,20 @@ Publishing adds one file, `packages/<name>.yaml`, to the index through a pull re
 
 For a new version later: bump `version` in `moxy.yaml`, tag, push, run `moxy publish --index-dir ../packages` again (owners and keywords carry over), and open another pull request.
 
+### Packages with native code
+
+C and Objective-C files listed under `sources` compile into every project that depends on the package. Its `cflags` and `ldflags` apply to those projects too, with relative `-I`, `-L` and `-F` paths and library files taken from the package's directory, so `-Lbuild/native -lmynative` finds the package's own `build/native`.
+
+For a library `sources` can't build, such as a Rust static library, give a command under `build.prepare`:
+
+```yaml
+build:
+  ldflags: "-Lbuild/native -lmynative -framework AppKit"
+  prepare: "make native"
+```
+
+It runs in the package's directory before every build of a project that uses it (and before the package's own builds), with `MOXY` set to the compiler doing the build, so it must be quick when there is nothing to do. List any tools it needs, such as Cargo, in the package's README: users need them installed. `moxy publish` builds and tests the tagged commit, so `prepare` runs there first.
+
 ### What `moxy publish` checks
 
 - `name` is 2 to 40 lowercase letters and digits, starting with a letter, and not one of the reserved names (`moxy`, `std`, `core`, `runtime`, `test`, `tests`, `packages`, `build`, `src`, `main`, `goose`, `examples`, `lib`, `index`).

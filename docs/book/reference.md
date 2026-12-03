@@ -1591,6 +1591,16 @@ moxy publish --check <file|dir>...      validate index entries offline, as the i
 
 An argument to `moxy add` with no `/`, `:` or `\` is a name, optionally followed by `@` and a version (`0.2.0`, `v0.2.0` or the exact tag). The entry written to `moxy.yaml` is an ordinary `git:` dependency with the tag as its `version`. Before writing it, `moxy add` asks the repository where the tag points (`git ls-remote`) and refuses if it isn't the commit the index lists; after the fetch it checks `moxy.lock` the same way. Without a version, the newest version that isn't yanked and whose `moxy` minimum this compiler meets is chosen; a yanked version given explicitly is an error.
 
+**What a dependency brings.** Its `.mxy` files (its directory and its `src/` are include paths), its C `sources` and `includes`, and its `cflags` and `ldflags`, which are added after the project's own. In a dependency's flags, `-I`, `-L` and `-F` paths and library files (`.a`, `.o`, `.so`, `.dylib`, `.lib`) that are relative are taken from the dependency's directory: `ldflags: "-Lbuild/lib -lfoo"` in a package fetched into `packages/foo` links `packages/foo/build/lib/libfoo.a`.
+
+**`build.prepare`.** A shell command that builds what a package's flags name but its `sources` can't, such as a Rust static library. Before `moxy build`, `run` and `test`, and single-file `build` and `run`, it runs in the directory of each dependency that has one, then the project's own, once per command, with `MOXY` set to the absolute path of the running compiler so it can `moxy emit` with the same version. It runs every time, so it should do nothing quickly when its outputs are current (a `make` target does). A nonzero exit stops the build. `moxy check` never runs it.
+
+```yaml
+build:
+  ldflags: "-Lbuild/native -lmynative"
+  prepare: "make native"
+```
+
 The index is read from, in order, the `MOXY_INDEX` environment variable, `index:` under `build:` in `moxy.yaml`, and `https://github.com/moxylang/packages`. A copy is cached under `~/.cache/moxy/` (`$XDG_CACHE_HOME/moxy/`), updated on each command, and used with a warning when the update fails.
 
 `moxy publish` checks that `moxy.yaml` has a valid `name` (2 to 40 lowercase letters and digits, starting with a letter, not reserved) and `version` (`MAJOR.MINOR.PATCH[-pre]`), a `description` and an explicit `license`; that the tree is clean; that a tag `v<version>` (or `<version>`, or `--tag`) exists; and that `origin` has a public https URL. It then builds the tagged commit in a temporary clone and runs its tests, if it has `tests/`. It prints the index entry, or with `--index-dir` writes `packages/<name>.yaml` into a local checkout of the index, keeping the versions, owners and keywords already listed. A new package needs `--owner`. It never pushes or opens a pull request. A tag already listed with a different commit is refused.

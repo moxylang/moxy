@@ -18,6 +18,7 @@ typedef struct {
     char cflags[1024];
     char ldflags[1024];
     char index[512];
+    char prepare[512]; /* build.prepare: a command run in this directory before a build */
     int cycles; /* build.cycles: the cycle collector, as --cycles */
 } MoxyConf;
 
@@ -56,6 +57,7 @@ static int conf_parse(const char *section, const char *key, const char *val, voi
     else if (strcmp(key, "cflags") == 0) snprintf(m->cflags, sizeof(m->cflags), "%s", val);
     else if (strcmp(key, "ldflags") == 0) snprintf(m->ldflags, sizeof(m->ldflags), "%s", val);
     else if (strcmp(key, "index") == 0) snprintf(m->index, sizeof(m->index), "%s", val);
+    else if (strcmp(key, "prepare") == 0) snprintf(m->prepare, sizeof(m->prepare), "%s", val);
     else if (strcmp(key, "cycles") == 0) m->cycles = strcmp(val, "true") == 0 || strcmp(val, "yes") == 0 || strcmp(val, "1") == 0;
     if (loads == 1) pinned = *m;
     return 0;
@@ -69,6 +71,7 @@ static int conf_write(FILE *f, const void *custom, void *ud) {
     fprintf(f, "  cflags: \"%s\"\n", m->cflags);
     if (m->ldflags[0]) fprintf(f, "  ldflags: \"%s\"\n", m->ldflags);
     if (m->index[0]) fprintf(f, "  index: \"%s\"\n", m->index);
+    if (m->prepare[0]) fprintf(f, "  prepare: \"%s\"\n", m->prepare);
     if (m->cycles) fputs("  cycles: true\n", f);
     return 0;
 }
@@ -108,6 +111,71 @@ static void add_dep_paths(const Config *cfg, const char *root, const char *pkg_d
         free(src);
         free(dep);
     }
+}
+
+static int library_file(const char *s) {
+    return str_ends(s, ".a") || str_ends(s, ".o") || str_ends(s, ".so") || str_ends(s, ".dylib") || str_ends(s, ".lib");
+}
+
+/* a dependency's cflags or ldflags as a dependent compiles with them: relative -I, -L and
+   -F paths and library files name places in the dependency, so they are joined onto `dir` */
+static void rebase_flags(const char *flags, const char *dir, Buf *out) {
+    char *copy = xstrdup(flags);
+    for (char *tok = strtok(copy, " \t"); tok; tok = strtok(NULL, " \t")) {
+        char *t = tok;
+        if ((str_starts(tok, "-I") || str_starts(tok, "-L") || str_starts(tok, "-F")) && tok[2])
+            t = xfmt("%.2s%s", tok, path_join(dir, tok + 2));
+        else if (*tok != '-' && library_file(tok)) t = path_join(dir, tok);
+        buf_fmt(out, "%s%s", out->len ? " " : "", t);
+    }
+    free(copy);
+}
+
+/* build.prepare runs once per directory in a process, with MOXY set to this compiler so
+   the command can emit Moxy sources with it; NULL or "" `dir` is the current one */
+static int run_prepare(const char *dir, const char *cmd) {
+    static StrList done, failed;
+    if (!*cmd) return 0;
+    char *real = path_real(dir && *dir ? dir : ".");
+    for (int i = 0; i < failed.len; i++)
+        if (strcmp(failed.items[i], real) == 0) return 1;
+    for (int i = 0; i < done.len; i++)
+        if (strcmp(done.items[i], real) == 0) return 0;
+    char *self = sys_exe_path();
+    if (self) sys_setenv("MOXY", path_real(self));
+    if (sys_shell_in(real, cmd) == 0) {
+        vec_push(done, real);
+        return 0;
+    }
+    vec_push(failed, real);
+    err("build.prepare failed in %s: %s", real, cmd);
+    return 1;
+}
+
+/* what the dependencies' moxy.yaml add to a dependent's compile: their cflags and
+   ldflags, rebased onto each dependency, after each one's build.prepare runs. `root` is the dependent's directory, NULL for the current one. Reading them
+   leaves the last dependency's settings in fw */
+static int dep_native(const Config *cfg, const char *root, const char *pkg_dir, Buf *cflags, Buf *ldflags) {
+    Config *dc = xmalloc(sizeof(Config));
+    int rc = 0;
+    for (int i = 0; i < cfg->dep_count && rc == 0; i++) {
+        char base[1024];
+        build_dep_base(&cfg->deps[i], pkg_dir, base, sizeof(base));
+        char *dep = path_join(root, base);
+        char *conf_path = path_join(dep, MOXY_CONFIG);
+        if (!file_exists(conf_path) || config_load(conf_path, dc, &fw) != 0) continue;
+        MoxyConf m = *(MoxyConf *)fw.custom_data;
+        rc = run_prepare(dep, m.prepare);
+        rebase_flags(m.cflags, dep, cflags);
+        rebase_flags(m.ldflags, dep, ldflags);
+    }
+    free(dc);
+    return rc;
+}
+
+static char *join_flags(const char *a, const char *b) {
+    if (!*b) return xstrdup(a);
+    return *a ? xfmt("%s %s", a, b) : xstrdup(b);
 }
 
 static int native_source(const char *path) {
@@ -200,12 +268,18 @@ static void prune_build(const char *name, const char *gen_dir, const char *cache
    inputs did not change since the last build are skipped; see build/<mode>/cache */
 static char *build_here(const Config *cfg, int release, const char *build_dir, const char *pkg_dir,
                         const char *config_file) {
+    // the dependencies' prepare steps run before the project's own
+    Buf dep_cflags = {0}, dep_ldflags = {0};
+    if (dep_native(cfg, NULL, pkg_dir, &dep_cflags, &dep_ldflags) != 0) return NULL;
     // dependency discovery leaves the framework's custom flags set to the last package
     if (cfg->dep_count > 0) {
-        Config root;
-        if (config_load(config_file, &root, &fw) != 0) return NULL;
+        Config *root = xmalloc(sizeof(Config));
+        int bad = config_load(config_file, root, &fw) != 0;
+        free(root);
+        if (bad) return NULL;
     }
     MoxyConf conf = *(MoxyConf *)fw.custom_data;
+    if (run_prepare(NULL, conf.prepare) != 0) return NULL;
     const char *mode = release ? "release" : "debug";
     const char *target = target_of(&conf);
     char *entry = entry_for(cfg);
@@ -261,11 +335,12 @@ static char *build_here(const Config *cfg, int release, const char *build_dir, c
     Buf cflags = {0};
     split_flags(conf.cflags, &cc.includes, &cflags);
     split_flags(flags, &cc.includes, &cflags);
+    split_flags(buf_str(&dep_cflags), &cc.includes, &cflags);
     cache_dirs(&inputs, &cc.includes);
     cc.cc = conf.cc;
     cc.target = target;
     cc.cflags = buf_str(&cflags);
-    cc.ldflags = conf.ldflags;
+    cc.ldflags = join_flags(conf.ldflags, buf_str(&dep_ldflags));
     cc.release = release;
     cc.threads = threads;
     cc.ctext = c;
@@ -423,11 +498,15 @@ static char *conf_near(const char *dir, Config *cfg) {
 }
 
 /* what the project build takes from its dependencies, for a project at `root` seen from
-   the current directory: their include flags, their C sources and their directories as
-   include paths */
-static void dep_flags_for(const Config *cfg, const char *root, StrList *includes, Buf *rest, StrList *sources) {
-    if (cfg->dep_count == 0) return;
+   the current directory: their include flags, cflags and ldflags, their C sources and
+   their directories as include paths, after their prepare steps */
+static int dep_flags_for(const Config *cfg, const char *root, StrList *includes, Buf *rest, Buf *ldflags,
+                         StrList *sources) {
+    if (cfg->dep_count == 0) return 0;
     add_dep_paths(cfg, root, fw.pkg_dir);
+    Buf dep_cflags = {0};
+    int rc = dep_native(cfg, root, fw.pkg_dir, &dep_cflags, ldflags);
+    split_flags(buf_str(&dep_cflags), includes, rest);
     Config *deps = xmalloc(sizeof(Config));
     *deps = *cfg;
     deps->include_count = 0;
@@ -447,26 +526,42 @@ static void dep_flags_for(const Config *cfg, const char *root, StrList *includes
     for (int i = 0; i < n; i++)
         if (native_source(files[i])) vec_push(*sources, xstrdup(files[i]));
     free(deps);
+    return rc;
 }
 
 /* compiler flags for single-file commands and tests next to a moxy.yaml: the project's
-   own and its dependencies', as the project build uses them */
+   own and its dependencies', as the project build uses them, after the prepare steps.
+   1 with a moxy.yaml, 0 without, -1 when a prepare step failed */
 int project_flags_for(const char *dir, char **cflags, char **ldflags, StrList *includes, StrList *sources) {
     Config cfg;
     char *root = conf_near(dir, &cfg);
     if (!root) return 0;
-    MoxyConf *m = (MoxyConf *)fw.custom_data;
-    Buf rest = {0};
-    split_flags(m->cflags, includes, &rest);
-    *ldflags = xstrdup(m->ldflags);
+    MoxyConf m = *(MoxyConf *)fw.custom_data;
+    Buf rest = {0}, link = {0};
+    split_flags(m.cflags, includes, &rest);
+    buf_put(&link, m.ldflags);
     for (int i = 0; i < cfg.source_count; i++)
         if (native_source(cfg.sources[i])) vec_push(*sources, path_join(root, cfg.sources[i]));
     for (int i = 0; i < cfg.include_count; i++) vec_push(*includes, path_join(root, cfg.includes[i]));
-    dep_flags_for(&cfg, root, includes, &rest, sources);
+    Buf dep_link = {0};
+    int rc = dep_flags_for(&cfg, root, includes, &rest, &dep_link, sources);
     *cflags = buf_take(&rest);
+    *ldflags = join_flags(buf_str(&link), buf_str(&dep_link));
     // reading the dependencies' moxy.yaml left their settings in fw
     if (cfg.dep_count > 0) conf_near(dir, &cfg);
-    return 1;
+    if (rc == 0) rc = run_prepare(root, m.prepare);
+    return rc == 0 ? 1 : -1;
+}
+
+/* the Moxy include paths a file next to a moxy.yaml sees in the project build: the
+   project's src and includes and its dependencies; for `moxy check`, which builds nothing */
+void project_paths_for(const char *dir) {
+    Config cfg;
+    char *root = conf_near(dir, &cfg);
+    if (!root) return;
+    load_add_include_dir(path_join(root, cfg.src_dir[0] ? cfg.src_dir : "src"));
+    for (int i = 0; i < cfg.include_count; i++) load_add_include_dir(path_join(root, cfg.includes[i]));
+    add_dep_paths(&cfg, root, fw.pkg_dir);
 }
 
 /* the build directories of the project here and of its workspace members; 0 when
