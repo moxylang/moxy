@@ -1,0 +1,104 @@
+// std/http doesn't pile up objects while it serves: 100 rounds of fresh and
+// kept-alive connections, 64 KB bodies, 404s and 400s, with the objects
+// alive counted after each (debug builds count them per allocation site,
+// runtime/leak.h). A leak per request, or a list of connections that is never
+// pruned, would pass 200 within a few rounds. The soak (bench/soak/http.mxy)
+// runs the same mix for hours and samples the process's memory
+#include "std/http.mxy"
+
+// objects alive now, or -1 in a release build, which doesn't count them
+long live_objects() {
+#if MXY_DEBUG
+    long n = 0;
+    for (mxy_site *s = __atomic_load_n(&mxy_sites, __ATOMIC_ACQUIRE); s != null; s = s->next) {
+        n += (long)__atomic_load_n(&s->live, __ATOMIC_ACQUIRE);
+    }
+    return n;
+#else
+    return -1;
+#endif
+}
+
+// one connection, n requests on it, each reply read to its Content-Length
+Future<int> kept(string addr, int n) {
+    TcpStream c = TcpStream::connect_timeout(addr, 5000).unwrap();
+    c.set_timeout(5000, 5000);
+    string buf = "";
+    int ok = 0;
+    for i in 0..n {
+        string path = i % 2 == 0 ? "/big" : "/items/\(i)";
+        if (c.write_all("GET \(path) HTTP/1.1\r\nHost: t\r\n\r\n").is_err()) { break; }
+        for (;;) {
+            long end = buf.find("\r\n\r\n");
+            if (end >= 0) {
+                long at = buf.slice(0, end).lower().find("content-length: ");
+                long size = at < 0 ? 0 : buf.slice(at + 16, end).split("\r\n")[0].to_int().unwrap_or(0);
+                if (buf.len >= end + 4 + size) {
+                    if (buf.starts_with("HTTP/1.1 200")) { ok++; }
+                    buf = buf.slice(end + 4 + size, buf.len);
+                    break;
+                }
+            }
+            Result<string, NetError> more = c.read(65536);
+            if (more.is_err() || more.unwrap().len == 0) { return ok; }
+            buf = buf + more.unwrap();
+        }
+    }
+    c.close();
+    return ok;
+}
+
+Future<int> fresh(string base, int i) {
+    int ok = 0;
+    Result<HttpResponse, HttpError> r = http_get(base + "/items/\(i)");
+    if (r.is_ok() && r.unwrap().status == 200) { ok++; }
+    Result<HttpResponse, HttpError> m = http_get(base + "/missing");
+    if (m.is_ok() && m.unwrap().status == 404) { ok++; }
+    return ok;
+}
+
+Future<int> rude(string addr) {
+    TcpStream c = TcpStream::connect_timeout(addr, 5000).unwrap();
+    c.set_timeout(5000, 5000);
+    c.write_all("NONSENSE\r\n\r\n");
+    Result<string, NetError> got = c.read(4096);
+    c.close();
+    return got.is_ok() && got.unwrap().starts_with("HTTP/1.1 400") ? 1 : 0;
+}
+
+// a round: 4 kept-alive connections of 10 requests, 8 fresh pairs, a bad request
+int one_round(string addr, string base) {
+    Future<int>[] fs = [];
+    for _ in 0..4 { fs.push(kept(addr, 10)); }
+    for i in 0..8 { fs.push(fresh(base, i)); }
+    fs.push(rude(addr));
+    int ok = 0;
+    for f in fs { ok += await f; }
+    return ok;
+}
+
+void main() {
+    HttpServer srv = HttpServer::bind("127.0.0.1:0").unwrap();
+    srv.get("/items/:id", (HttpRequest r) => HttpResponse::text(200, "item \(r.params["id"])"));
+    srv.get("/big", (HttpRequest r) => HttpResponse::text(200, "x".repeat(65536)));
+    Future<int> running = http_serve(srv);
+    string addr = "127.0.0.1:\(srv.local_addr().port)";
+    string base = "http://" + addr;
+    // objects alive after each round: the server keeps the handles of
+    // finished connections until it prunes them, at 64 or twice those still
+    // open, so the count saws up and down but never climbs
+    int ok = 0;
+    long most = 0;
+    long[] counts = [];
+    for i in 0..100 {
+        ok += one_round(addr, base);
+        long n = live_objects();
+        counts.push(n);
+        if (i >= 20 && n > most) { most = n; }
+    }
+    print("ok", ok);
+    print("objects bounded", most < 200);
+    if (most >= 200) { print("objects alive after each round:", counts); }
+    srv.stop();
+    await running;
+}
