@@ -11,6 +11,10 @@
 
 - A struct definition that ends its line no longer takes a `?` or `[]` from the next line, which crashed the compiler (found by the fuzzer). `struct S { ... }? x` and `struct S { ... }[] xs` at top level now define `S`.
 
+### Runtime
+
+- The runtime is moving to Moxy. A runtime header with a `runtime/X.mxy` beside it is generated from it by `moxy emit --runtime`, which writes the source as a piece of the runtime: no program frame, `#line` or checks, every function `static` through the runtime's macros, `_Thread_local` as the runtime's `MXY_TLS`. The headers stay committed, so building from the seed needs no Moxy; `make runtime` regenerates them and `make verify` fails when one is stale. A ported header compiles to the same symbols, macros and machine code as the C it replaces, under every configuration. Ported: `dyn.h`.
+
 ### Tooling
 
 - `moxy fmt` keeps C-style code as it is. A line that continues a statement stays where it was written relative to the statement's first line (one indent in if it was not further in), so aligned arguments and chained `?:` keep their shape; a braceless `if`, `while`, `for` or `else` body on the next line is indented under it instead of dedented, and an `else` lines up with its `if`. Case labels stay at the switch's level or one indent in, as written, and so do the statements under a label. A literal keeps the spacing inside its braces (`{0}` and `{ 0 }` both stay; `{.x = 1}` becomes `{ .x = 1 }`), aligned trailing comments, table columns after a `,` and aligned `?` keep their gap, and `int (*f)(int)`, `in + 1` with a variable named `in` and `if (x) (*p)->y = 1` are no longer respaced, nor is the `:` of a conditional whose `?` is on the line above. `struct S { ... }? x` and `struct S { ... }[] xs` are spaced as type suffixes. The body of a block lambda passed to a call is one indent in from the call's line, not two. The compiler's `src/` formats to itself and CI's formatting check now covers it.

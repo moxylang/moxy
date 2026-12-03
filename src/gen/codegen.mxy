@@ -58,6 +58,7 @@ char *codegen(const GenOptions *opts) {
     if (gate_stress) prog.gates = 1;
     own_effects();
     macros_init();
+    if (opts->runtime) return codegen_runtime();
 
     MacroCursor mc = macros_begin();
     for (int i = 0; i < prog.funcs.len; i++) {

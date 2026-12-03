@@ -1,0 +1,33 @@
+/* moxy runtime: a piece for tests/runtime/run.sh */
+#define MXY_PIECE_HALF(x) ((x) / 2)
+
+typedef struct mxy_piece {
+    i64 rc;
+    const char *name;
+} mxy_piece;
+
+static int mxy_pieces;
+static _Thread_local mxy_piece *mxy_piece_cur;
+
+_Noreturn void mxy_piece_fail(const char *loc);
+
+inline i64 mxy_piece_count(mxy_piece *p) { return p->rc + 1; }
+
+mxy_piece *mxy_piece_new(void) {
+    mxy_piece *p = (mxy_piece *)calloc(1, sizeof(mxy_piece));
+    if (!p) mxy_piece_fail("out of memory");
+    p->name = "piece";
+    mxy_pieces++;
+    return p;
+}
+
+#ifdef MXY_THREADS
+void mxy_piece_set(mxy_piece *p) { mxy_piece_cur = p; }
+#endif
+
+static const mxy_piece mxy_piece_none = {-1, "none"};
+
+_Noreturn void mxy_piece_fail(const char *loc) {
+    fputs(loc, stderr);
+    abort();
+}

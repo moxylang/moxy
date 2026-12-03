@@ -220,6 +220,10 @@ enum { LINT_ON = 1, LINT_UNUSED = 2, LINT_SHADOW = 4, LINT_EMPTY = 8, LINT_TYPES
 /* entry point: returns number of errors */
 int sema_check(Node *root, int lint);
 
+/* compiling a runtime source (runtime/*.mxy, moxy emit --runtime): mxy_ names are
+   allowed and string literals are C strings */
+extern int sema_runtime;
+
 /* shared internals */
 extern Scope *global_scope;
 extern Scope *cur_scope;

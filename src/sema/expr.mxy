@@ -636,6 +636,10 @@ static Type *check_inner(Node **slot, Type *expected) {
     case N_FLOAT: return float_literal_type(n->text);
     case N_CHAR: return ty_char;
     case N_STR: {
+        if (sema_runtime) {
+            n->op = 1;
+            return type_ptr(type_qual(ty_char, Q_CONST));
+        }
         Type *ex = type_unqual(expected);
         if (ex && ex->kind == TY_ARRAY && type_is_char_ptr(ex)) {
             n->op = 1;

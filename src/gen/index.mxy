@@ -8,10 +8,14 @@ typedef struct {
     int explain;         /* record ownership decisions for own_report(), and gate decisions for gate_report() */
     int cycles;          /* --cycles: the cycle collector (runtime/cycle.h) */
     int gate_stress;     /* every function body is a gate, ref structs live on the heap (src/gen/gate.mxy) */
+    int runtime;         /* a runtime source (runtime/*.mxy) as a runtime header (src/gen/runtime.mxy) */
 } GenOptions;
 
 /* generate C for the program last checked by sema_check */
 char *codegen(const GenOptions *opts);
+
+/* runtime.mxy: with GenOptions.runtime, the program as a runtime header */
+char *codegen_runtime(void);
 
 /* length of the last output's prefix: feature macros and the runtime, the same text
    for most programs, so debug builds can precompile it */
@@ -276,6 +280,9 @@ void gen_lambdas(MacroCursor *mc);
 char *lambda_value(Node *lam, Ctx *c, int *owned);
 char *fn_closure(Sym *fn);
 void gen_globals(void);
+void gen_global(Buf *g, Node *v, MacroCursor *gm, MacroCursor *im);
+int global_emitted(Node *v);
+void gen_prototype(Node *fn, Buf *b);
 void gen_main_wrapper(void);
 char *capture_ref(Sym *s);
 void need_proto(Sym *s);
@@ -360,6 +367,7 @@ void dyn_gen_reset(void);
 #include "own.mxy"
 #include "par.mxy"
 #include "reuse.mxy"
+#include "runtime.mxy"
 #include "slice.mxy"
 #include "select.mxy"
 #include "stmt.mxy"

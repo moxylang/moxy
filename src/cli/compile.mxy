@@ -58,9 +58,11 @@ static char *compile_inner(const char *path, const CompileOpts *o, int *uses_thr
     TokenVec toks = load_program(path);
     diag_check();
     Node *root = parse_program(toks);
+    sema_runtime = o->runtime;
     sema_check(root, o->lint);
     diag_check();
-    GenOptions g = {o->line_directives, o->c_name ? o->c_name : "moxy.c", o->explain, o->cycles, gate_stress_on()};
+    GenOptions g = {o->line_directives && !o->runtime, o->c_name ? o->c_name : "moxy.c", o->explain, o->cycles,
+                    gate_stress_on(), o->runtime};
     char *c = codegen(&g);
     /* code generation reports a few errors of its own (E0901) */
     diag_check();

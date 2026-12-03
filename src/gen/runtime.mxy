@@ -1,0 +1,90 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "index.mxy"
+
+/* moxy emit --runtime: a runtime source (runtime/*.mxy) as the C header the compiler
+   embeds (runtime/*.h). The header is a piece of every generated program, after the
+   headers before it, so it carries none of a program's own frame: no runtime, string
+   objects, helpers, prototypes it didn't write, #line or MXY_HERE, and arithmetic is
+   C's. Functions and globals keep their source order, since a runtime header calls and
+   names what it defined above; directives and types come first. Functions are MXY_FN
+   or MXY_INLINE, static globals are marked unused, and _Thread_local is MXY_TLS. */
+
+static int by_pos(const void *a, const void *b) {
+    int x = (*(Node *const *)a)->pos, y = (*(Node *const *)b)->pos;
+    return x < y ? -1 : x > y;
+}
+
+/* the comment the source starts with, which says what the header is */
+static void lead_comment(Buf *b, int file) {
+    const SrcFile *f = diag_file(file);
+    if (!f || !f->text || strncmp(f->text, "/*", 2) != 0) return;
+    const char *end = strstr(f->text + 2, "*/");
+    if (!end) return;
+    buf_fmt(b, "%.*s\n", (int)(end + 2 - f->text), f->text);
+}
+
+static int fn_emitted(Node *fn) {
+    if (!fn->sym) return 0;
+    if (!fn->a) return 1;
+    return fn->sym->decl == fn || (fn->cond && !str_eq(fn->cond, fn->sym->decl->cond));
+}
+
+/* what a runtime header can't hold: these sections belong to a program */
+static const char *program_part(void) {
+    if (out.lits.len) return "string objects";
+    if (out.hproto.len || out.helpers.len || out.inst.len) return "type helpers";
+    if (out.protos.len || glue.len) return "closures or async glue";
+    if (out.init.len) return "globals initialized at run time";
+    return NULL;
+}
+
+char *codegen_runtime(void) {
+    NodeList items = {0};
+    for (int i = 0; i < prog.funcs.len; i++)
+        if (fn_emitted(prog.funcs.items[i])) vec_push(items, prog.funcs.items[i]);
+    for (int i = 0; i < prog.globals.len; i++)
+        if (global_emitted(prog.globals.items[i])) vec_push(items, prog.globals.items[i]);
+    if (items.len) qsort(items.items, (size_t)items.len, sizeof(Node *), by_pos);
+
+    MacroCursor mc = macros_begin();
+    MacroCursor im = macros_begin();
+    unchecked_depth++;
+    for (int i = 0; i < items.len; i++) {
+        Node *n = items.items[i];
+        if (n->kind != N_FUNC) {
+            gen_global(&out.funcs, n, &mc, &im);
+            continue;
+        }
+        macros_at(&mc, &out.funcs, n);
+        cond_open(&out.funcs, n->cond);
+        if (n->a) gen_function(n);
+        else gen_prototype(n, &out.funcs);
+        cond_close(&out.funcs, n->cond);
+        macros_after(&mc, n);
+    }
+    gen_lambdas(&mc);
+    macros_end(&mc, &out.funcs);
+    macros_end(&im, &out.init);
+    emit_types();
+    unchecked_depth--;
+
+    const char *bad = program_part();
+    if (bad) {
+        fprintf(stderr, "moxy: a runtime source can't use %s\n", bad);
+        free(items.items);
+        return NULL;
+    }
+    Buf all = {0};
+    if (items.len) lead_comment(&all, items.items[0]->loc.file);
+    emit_directives(&all, 1);
+    emit_directives(&all, 0);
+    buf_put(&all, buf_str(&out.fwd));
+    buf_put(&all, buf_str(&out.types));
+    emit_static_asserts(&all);
+    buf_put(&all, buf_str(&out.funcs));
+    free(items.items);
+    return buf_take(&all);
+}

@@ -20,6 +20,7 @@ typedef struct {
     const char *file;
     int rest;
     int explain; /* emit: 1 --explain-ownership, 2 --explain-gates */
+    int runtime; /* emit --runtime: a runtime source as a runtime header */
 } FileArgs;
 
 static int parse_args(int argc, char **argv, FileArgs *a, int stop_at_file) {
@@ -32,6 +33,7 @@ static int parse_args(int argc, char **argv, FileArgs *a, int stop_at_file) {
         else if (!a->file && strcmp(s, "--no-lines") == 0) a->lines = 0;
         else if (!a->file && strcmp(s, "--explain-ownership") == 0) a->explain |= 1;
         else if (!a->file && strcmp(s, "--explain-gates") == 0) a->explain |= 2;
+        else if (!a->file && strcmp(s, "--runtime") == 0) a->runtime = 1;
         else if (!a->file && strcmp(s, "-o") == 0 && i + 1 < argc) a->output = argv[++i];
         else if (!a->file && target_arg(argc, argv, &i, &a->target)) a->target_set = 1;
         else if (!a->file && str_starts(s, "--enable-")) continue; /* accepted for compatibility */
@@ -67,7 +69,7 @@ static int prepare_binary(const FileArgs *a, const char *out, const char *cpath,
     stage_time(NULL);
     char *dir = path_dir(a->file);
     load_add_include_dir(dir);
-    CompileOpts co = {a->lines, 0, cpath, 0, cycles_for(dir), 0, 0};
+    CompileOpts co = {a->lines, 0, cpath, 0, cycles_for(dir), 0, 0, 0};
     int threads = 0, has_main = 0;
     char *c = compile_to_c(a->file, &co, &threads, &has_main);
     if (!c) return 1;
@@ -99,11 +101,11 @@ static int prepare_binary(const FileArgs *a, const char *out, const char *cpath,
 int cmd_emit(int argc, char **argv) {
     FileArgs a;
     if (parse_args(argc, argv, &a, 0) != 0) {
-        fprintf(stderr, "usage: moxy emit <file.mxy> [-o out.c] [--no-lines] [--explain-ownership] [--explain-gates] [--cycles]\n");
+        fprintf(stderr, "usage: moxy emit <file.mxy> [-o out.c] [--no-lines] [--explain-ownership] [--explain-gates] [--cycles] [--runtime]\n");
         return 1;
     }
     load_add_include_dir(path_dir(a.file));
-    CompileOpts co = {a.lines, 0, a.output ? a.output : "moxy.c", a.explain, cycles_for(path_dir(a.file)), 0, 0};
+    CompileOpts co = {a.lines, 0, a.output ? a.output : "moxy.c", a.explain, cycles_for(path_dir(a.file)), 0, 0, a.runtime};
     char *c = compile_to_c(a.file, &co, NULL, NULL);
     if (!c) return 1;
     if (a.explain & 1) fputs(own_report(), stderr);
