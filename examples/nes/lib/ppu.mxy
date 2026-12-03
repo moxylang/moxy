@@ -52,7 +52,7 @@ void ppu_reg_write(int reg, u8 val) {
             ppu_w = 1;
         } else {
             ppu_t = (ppu_t & 0x8C1F) | (((unsigned short)val & 0x07) << 12) |
-            (((unsigned short)val & 0xF8) << 2);
+                (((unsigned short)val & 0xF8) << 2);
             ppu_w = 0;
         }
         break;
@@ -103,7 +103,7 @@ void ppu_render_pixel() {
         // Attribute byte
         if (bg_pixel != 0) {
             u16 at_addr = 0x23C0 | (v & 0x0C00) |
-            ((v >> 4) & 0x38) | ((v >> 2) & 0x07);
+                ((v >> 4) & 0x38) | ((v >> 2) & 0x07);
             u8 at = ppu_bus_read(at_addr);
             int shift = ((v >> 4) & 4) | (v & 2);
             bg_palette = (at >> shift) & 0x03;

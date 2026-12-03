@@ -29,8 +29,8 @@ void main() {
     int total = 0;
     int[] seen = [];
     [1, 2, 3].each((int n) => {
-            print(n * k);
-        });
+        print(n * k);
+    });
 
     Counter c = Counter{ .step = (int x) => x + k };
     assert(c.step(1) == 11);

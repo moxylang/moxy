@@ -22,7 +22,7 @@ void main() {
     while (fgets(header, 256, stdin) != NULL) {
         // parse Content-Length
         if (strncmp(header, "Content-Length:", 15) == 0)
-        content_length = atoi(header + 15);
+            content_length = atoi(header + 15);
 
         // empty line signals end of headers
         if (header[0] == '\r' || header[0] == '\n') {
