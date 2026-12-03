@@ -15,9 +15,9 @@ static void emit_directives(Buf *b, int features) {
     for (int i = 0; i < prog.directives.len; i++) {
         Node *d = prog.directives.items[i];
         if (macro_is_feature(d->text) != features) continue;
-        if (d->cond) buf_fmt(b, "#if %s\n", d->cond);
+        cond_open(b, d->cond);
         buf_fmt(b, "%s\n", d->text);
-        if (d->cond) buf_put(b, "#endif\n");
+        cond_close(b, d->cond);
     }
 }
 
@@ -65,9 +65,9 @@ char *codegen(const GenOptions *opts) {
         if (!fn->a || !fn->sym) continue;
         if (fn->sym->decl != fn && (!fn->cond || str_eq(fn->cond, fn->sym->decl->cond))) continue;
         macros_at(&mc, &out.funcs, fn);
-        if (fn->cond) buf_fmt(&out.funcs, "#if %s\n", fn->cond);
+        cond_open(&out.funcs, fn->cond);
         gen_function(fn);
-        if (fn->cond) buf_put(&out.funcs, "#endif\n");
+        cond_close(&out.funcs, fn->cond);
         macros_after(&mc, fn);
     }
     gen_lambdas(&mc);

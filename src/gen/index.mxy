@@ -98,6 +98,10 @@ extern int tmp_counter;
 
 /* out.mxy */
 char *fresh(const char *prefix);
+
+/* #if a declaration's condition (Node.cond, NULL for none), and its #endifs */
+void cond_open(Buf *b, const char *cond);
+void cond_close(Buf *b, const char *cond);
 void line_at(Buf *b, int indent, Loc loc, const char *fmt, ...);
 void raw_line(Buf *b, int indent, const char *fmt, ...);
 void mark_loc(Buf *b, Loc loc);

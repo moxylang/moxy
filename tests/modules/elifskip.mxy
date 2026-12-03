@@ -1,0 +1,34 @@
+// a declaration under #if/#elif is guarded the way the preprocessor reads the
+// chain: an #elif after a branch that was taken is never evaluated, and an inner
+// #if only once the outer one holds. NO_SUCH_MACRO(1) is an error wherever it is
+// evaluated, as `__has_feature(x)` is for a gcc before 14 behind
+// `defined(__has_feature)`
+#if 1
+int first() { return 1; }
+#elif NO_SUCH_MACRO(1)
+int first() { return 2; }
+#else
+int first() { return 3; }
+#endif
+
+#if 0
+int second() { return 1; }
+#elif 1
+int second() { return 2; }
+#elif NO_SUCH_MACRO(1)
+int second() { return 3; }
+#endif
+
+#ifdef NOT_DEFINED_ANYWHERE
+#if NO_SUCH_MACRO(1)
+int third() { return 1; }
+#endif
+#else
+int third() { return 3; }
+#endif
+
+void main() {
+    assert(first() == 1);
+    assert(second() == 2);
+    assert(third() == 3);
+}

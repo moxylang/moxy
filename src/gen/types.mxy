@@ -45,14 +45,6 @@ void need_type(Type *t) {
     }
 }
 
-static void open_cond(Buf *b, const char *cond) {
-    if (cond) buf_fmt(b, "#if %s\n", cond);
-}
-
-static void close_cond(Buf *b, const char *cond) {
-    if (cond) buf_put(b, "#endif\n");
-}
-
 static void emit_def(Type *t);
 
 /* types this one embeds by value and therefore must be defined first */
@@ -112,7 +104,7 @@ static void emit_struct(Type *u) {
         Node *f = decl->list.items[i];
         if (f->kind == N_FIELD) value_deps(f->type);
     }
-    open_cond(&b, decl->cond);
+    cond_open(&b, decl->cond);
     buf_fmt(&b, "%s %s {\n", u->is_union ? "union" : "struct", type_tag(u));
     if (u->is_ref) buf_put(&b, "    mxy_obj __hdr;\n");
     if (u->is_actor) buf_put(&b, "    mxy_mbox __mbox;\n");
@@ -120,7 +112,7 @@ static void emit_struct(Type *u) {
     emit_fields(&b, decl, 1);
     if (!decl->list.len && !u->is_ref) buf_put(&b, "    char __empty;\n");
     buf_put(&b, "};\n");
-    close_cond(&b, decl->cond);
+    cond_close(&b, decl->cond);
     macros_at(&type_macros, &out.types, decl);
     buf_put(&out.types, buf_str(&b));
     macros_after(&type_macros, decl);
@@ -135,7 +127,7 @@ static void emit_tagged_enum(Type *u) {
     }
     Buf *b = &out.types;
     macros_at(&type_macros, b, decl);
-    open_cond(b, decl->cond);
+    cond_open(b, decl->cond);
     buf_fmt(b, "struct %s {\n    %s_Tag tag;\n    union {\n", u->cname, u->cname);
     for (int i = 0; i < decl->list.len; i++) {
         Node *v = decl->list.items[i];
@@ -149,7 +141,7 @@ static void emit_tagged_enum(Type *u) {
         buf_fmt(b, " } %s;\n", v->name);
     }
     buf_put(b, "    };\n};\n");
-    close_cond(b, decl->cond);
+    cond_close(b, decl->cond);
 }
 
 static void emit_result(Type *u) {
@@ -208,7 +200,7 @@ static void emit_cenum(Node *decl) {
     Type *t = decl->type;
     Buf *b = &out.fwd;
     macros_at(&fwd_macros, b, decl);
-    open_cond(b, decl->cond);
+    cond_open(b, decl->cond);
     if (t->cname && str_starts(t->cname, "enum ")) buf_fmt(b, "%s {\n", t->cname);
     else if (t->cname) buf_put(b, "typedef enum {\n");
     else buf_put(b, "enum {\n");
@@ -226,19 +218,19 @@ static void emit_cenum(Node *decl) {
     }
     if (t->cname && !str_starts(t->cname, "enum ")) buf_fmt(b, "} %s;\n", t->cname);
     else buf_put(b, "};\n");
-    close_cond(b, decl->cond);
+    cond_close(b, decl->cond);
 }
 
 static void emit_moxy_enum_head(Node *decl) {
     Type *t = decl->type;
     Buf *b = &out.fwd;
     macros_at(&fwd_macros, b, decl);
-    open_cond(b, decl->cond);
+    cond_open(b, decl->cond);
     buf_put(b, "typedef enum {\n");
     for (int i = 0; i < decl->list.len; i++) buf_fmt(b, "    %s_%s,\n", t->cname, decl->list.items[i]->name);
     buf_fmt(b, "} %s%s;\n", t->cname, t->simple ? "" : "_Tag");
     if (!t->simple) buf_fmt(b, "typedef struct %s %s;\n", t->cname, t->cname);
-    close_cond(b, decl->cond);
+    cond_close(b, decl->cond);
 }
 
 /* --cycles: the types the collector looks at (runtime/cycle.h) */
@@ -377,10 +369,10 @@ static void emit_typedef(Node *td) {
         return;
     }
     macros_at(&type_macros, &out.types, td);
-    open_cond(&out.types, td->cond);
+    cond_open(&out.types, td->cond);
     char *d = cdecl(rt, cn);
     buf_fmt(&out.types, "typedef %s;\n", d);
-    close_cond(&out.types, td->cond);
+    cond_close(&out.types, td->cond);
     free(d);
     free(cn);
 }
@@ -395,9 +387,9 @@ static void fwd_typedef(Node *d, StrMap *named) {
     }
     strmap_put(named, key, (void *)1);
     free(key);
-    open_cond(&out.fwd, d->cond);
+    cond_open(&out.fwd, d->cond);
     buf_fmt(&out.fwd, "typedef %s %s %s;\n", t->is_union ? "union" : "struct", type_tag(t), t->cname);
-    close_cond(&out.fwd, d->cond);
+    cond_close(&out.fwd, d->cond);
 }
 
 void emit_types(void) {

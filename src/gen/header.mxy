@@ -33,14 +33,14 @@ char *gen_header(const char *libname) {
         Node *decl = prog.enums.items[i];
         Type *t = decl->type;
         if (!t->simple) continue;
-        if (decl->cond) buf_fmt(&b, "#if %s\n", decl->cond);
+        cond_open(&b, decl->cond);
         buf_put(&b, "typedef enum {\n");
         for (int j = 0; j < decl->list.len; j++) {
             Node *v = decl->list.items[j];
             buf_fmt(&b, "    %s_%s,\n", t->cname, v->name);
         }
         buf_fmt(&b, "} %s;\n", t->cname);
-        if (decl->cond) buf_put(&b, "#endif\n");
+        cond_close(&b, decl->cond);
     }
     buf_put(&b, "\n");
     for (int i = 0; i < prog.structs.len; i++) {
