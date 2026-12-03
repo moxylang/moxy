@@ -26,3 +26,6 @@ leak:WordStore_strict
 leak:tests/interfaces/dynempty.mxy
 leak:tests/slices/index.mxy
 leak:tests/cycles/resurrect.mxy
+# A Future function's panic ends the program from inside await, on purpose
+# (.result() does not catch it), with the waiting frames still holding theirs.
+leak:tests/async/resultpanic.mxy

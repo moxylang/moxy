@@ -21,7 +21,12 @@ stale=0
 for src in runtime/*.mxy; do
     [ -f "$src" ] || continue
     out=${src%.mxy}.h
-    "$MOXY" emit --runtime "$src" > "$TMP"
+    st=0
+    "$MOXY" emit --runtime "$src" > "$TMP" || st=$?
+    if [ $st != 0 ]; then
+        echo "$src: $MOXY emit --runtime exited with $st"
+        exit $st
+    fi
     if cmp -s "$TMP" "$out"; then continue; fi
     if [ $CHECK = 1 ]; then
         echo "$out is not what $src generates: run make runtime"
