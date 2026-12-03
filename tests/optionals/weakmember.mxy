@@ -1,5 +1,5 @@
-// 0.3 code that reaches through a weak field without a check still compiles in 0.4,
-// with a warning (an error from 0.5); each access is checked, as with '!'
+// reaching through a weak field: a local copy checked for null, '?.' or '!', which
+// panics with its location when the object is gone
 ref struct App { bool stopping; int task; }
 
 impl App {
@@ -11,14 +11,14 @@ ref struct Window { weak App app; }
 void main() {
     App app = App{ .stopping = false, .task = 3 };
     Window? window = Window{ .app = app };
-    // a field is not narrowed by a null check, so this still warns
-    if (window != null && window.app != null && !window.app.stopping) print(window.app.task);
+    if (window != null) {
+        App? a = window.app;
+        if (a != null && !a.stopping) print(a.task);
+    }
     Window w = window!;
-    w.app.task = 7;
-    w.app.stop();
-    print(w.app.stopping, w.app.task);
-    // the forms the warning suggests compile without it
-    print(w.app!.task, w.app?.task ?? -1);
+    w.app!.task = 7;
+    w.app!.stop();
+    print(w.app!.stopping, w.app?.task ?? -1);
     App? a = w.app;
     if (a != null) print(a.task);
 }

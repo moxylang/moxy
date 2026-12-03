@@ -1,6 +1,0 @@
-warning[W0207]: weak field 'app' may be null; reading 'stopping' through it panics if its object is gone (an error from 0.5)
-check a local copy: App? app = window.app; if (app != null) ..., or use window.app?.stopping
-or unwrap it with '!' to keep this check: window.app!.stopping
-warning[W0207]: weak field 'app' may be null; reading 'task' through it panics if its object is gone (an error from 0.5)
-warning[W0207]: weak field 'app' may be null; reading 'stop()' through it panics if its object is gone (an error from 0.5)
-or unwrap it with '!' to keep this check: w.app!.stop()

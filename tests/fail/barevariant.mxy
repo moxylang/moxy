@@ -1,5 +1,5 @@
-// 0.3 named the variants of an enum without payloads bare, as C constants; 0.4 reads
-// such a name as the variant, with a warning (an error from 0.5)
+// 0.3 named the variants of an enum without payloads bare, as C constants; that is an
+// error naming the variant (a warning in 0.4)
 namespace ui {
     enum PowerMode { PowerUnknown, PowerLow, PowerHigh }
 

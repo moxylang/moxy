@@ -1,1 +1,1 @@
-# tsan suppressions for scripts/matrix.sh. Each entry says why it is not a bug.
+# tsan suppressions for scripts/matrix.mxys. Each entry says why it is not a bug.

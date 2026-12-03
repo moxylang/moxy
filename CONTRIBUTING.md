@@ -23,27 +23,27 @@ CI also runs these. Run them yourself before you send a change:
 ```sh
 make sanitize && ./build/asan/moxy test --sanitize tests   # if you touched runtime/ or code generation
 ./build/moxy fmt --check tests examples std tools bench src
-make budget                                                # after make test: sizes, memory, threads, cache (needs bun)
+make budget                                                # after make test: sizes, memory, threads, cache
 ```
 
 On Linux, where LeakSanitizer runs, give the sanitized run what CI gives it: `ASAN_OPTIONS=detect_leaks=0 LSAN_OPTIONS=suppressions=$PWD/scripts/matrix/lsan.supp UBSAN_OPTIONS=suppressions=$PWD/scripts/matrix/ubsan.supp`. The compiler itself isn't leak checked; the programs under test are, and a few of them leak or read null on purpose.
 
 A change that makes a budget in `bench/budget.json` worse on purpose updates it (`moxy bench/budget.mxys --update`) in the same commit and says why. If you touched the runtime's tasks, fibers, channels, actors or std/net, also run the soak workloads for a while: `make soak SOAKMIN=30` should end with every series flat. How the soak judges, and how to run one for hours, is in [Architecture](docs/book/architecture.md#soak-tests).
 
-If you touched the lexer, parser, checker or code generation, a few minutes of fuzzing is worth it (`make fuzz`; it needs bun and a clang with libFuzzer). [Fuzzing](docs/book/architecture.md#fuzzing) covers longer runs and turning a finding into a test.
+If you touched the lexer, parser, checker or code generation, a few minutes of fuzzing is worth it (`make fuzz`; it needs a clang with libFuzzer). [Fuzzing](docs/book/architecture.md#fuzzing) covers longer runs and turning a finding into a test.
 
 ### The compiler and sanitizer matrix
 
-`scripts/matrix.sh` runs the suite (`tests/`, the test blocks in `std/` and `examples/*.mxy`) once per C compiler, optimization level and sanitizer, and prints a table of passes per cell:
+`scripts/matrix.mxys` runs the suite (`tests/`, the test blocks in `std/` and `examples/*.mxy`) once per C compiler, optimization level and sanitizer, and prints a table of passes per cell:
 
 ```sh
-sh scripts/matrix.sh                                   # every compiler found, -O0 and -O2, none/address/undefined/thread
-sh scripts/matrix.sh --cc gcc --opt O2 --san thread    # one cell
-sh scripts/matrix.sh --cc mine=/opt/cc/bin/clang       # a compiler by path
-sh scripts/matrix.sh --cc "x64=x86_64-linux-gnu-gcc -static" --san none,undefined   # another architecture, under qemu-user
+moxy scripts/matrix.mxys                               # every compiler found, -O0 and -O2, none/address/undefined/thread
+moxy scripts/matrix.mxys --cc gcc --opt O2 --san thread    # one cell
+moxy scripts/matrix.mxys --cc mine=/opt/cc/bin/clang       # a compiler by path
+moxy scripts/matrix.mxys --cc "x64=x86_64-linux-gnu-gcc -static" --san none,undefined   # another architecture, under qemu-user
 ```
 
-The compilers it looks for are Apple clang, Homebrew LLVM clang and zig cc on macOS, and gcc, clang and zig cc elsewhere. Every cell must meet the same `.out`, `.code` and `.stderr` expectations; an example must print what the first compiler's plain `-O0` build printed. Cells are debug builds (`-DMXY_DEBUG=1`, so `-O2` keeps the overflow checks and the leak report). A sanitizer report fails its test with exit status 86. A sanitizer a compiler doesn't support shows as `n/a`. `-j` sets how many cells run at once (4 by default); a whole run takes a while, so pick cells with `--cc`, `--opt` and `--san` while working on one failure. Logs stay in the directory printed at the end (`--out` to choose it).
+The compilers it looks for are Apple clang, Homebrew LLVM clang and zig cc on macOS, and gcc, clang and zig cc elsewhere. Every cell must meet the same `.out`, `.code` and `.stderr` expectations; an example must print what the first compiler's plain `-O0` build printed. Cells are debug builds (`-DMXY_DEBUG=1`, so `-O2` keeps the overflow checks and the leak report). A sanitizer report fails its test with exit status 86. A sanitizer a compiler doesn't support shows as `n/a`. `-j` sets how many cells run at once (4 by default); a whole run takes a while, so pick cells with `--cc`, `--opt` and `--san` while working on one failure. Logs stay in the directory printed at the end (`--out` to choose it). `MOXY` names the compiler under test (default `./build/moxy`), and `MATRIX_TIMEOUT` (seconds, default 5400) stops a suite that hangs as a whole.
 
 A test whose output differs between cells is usually relying on something C leaves open, such as the order a call's arguments are evaluated in; make the output independent of it rather than accepting one order. Under qemu-user, ASan and TSan don't start, UBSan's runtime can fail its own checks, and a missing program passed to `posix_spawn` looks like a successful spawn, so those failures there aren't the program's.
 

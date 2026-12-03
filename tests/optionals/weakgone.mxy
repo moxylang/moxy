@@ -1,12 +1,12 @@
-// reaching through a weak field whose object is gone panics with the read's location
+// unwrapping a weak field whose object is gone panics with the read's location
 ref struct App { int task; }
 ref struct Window { weak App app; }
 
 void main() {
     App? app = App{ .task = 3 };
     Window w = Window{ .app = app! };
-    print(w.app.task);
+    print(w.app!.task);
     app = null;
-    print(w.app.task);
+    print(w.app!.task);
     print("unreachable");
 }

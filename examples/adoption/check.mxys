@@ -1,0 +1,78 @@
+#!/usr/bin/env moxy
+// Builds every variant of the sample and checks each prints the same line.
+// usage: MOXY=/path/to/moxy moxy check.mxys
+#include "std/fs.mxy"
+#include "std/process.mxy"
+
+static string want = "4 words: the quick  brown fox";
+
+// `name` on PATH, as `command -v` finds it
+bool installed(string name) {
+    for dir in(process::env_get("PATH") ?? "").split(":") {
+        if (dir.len > 0 && fs::is_file(path_join(dir, name))) { return true; }
+    }
+    return false;
+}
+
+// runs quietly in `dir`; false when it fails
+bool quiet(string[] cmd, string dir, string path) {
+    Result<process::ExitStatus, IoError> r = process::Command::new(cmd[0]).args(cmd.slice(1, cmd.len)).cwd(dir).setenv("PATH", path)
+        .stdout_is(process::Stdio::Null).status();
+    return r.is_ok() && r.unwrap().success();
+}
+
+// the program prints `want`, or the script stops
+void expect(string app, string what) {
+    Result<process::Output, IoError> r = process::Command::new(app).output();
+    string got = r.is_ok() ? r.unwrap().out.trim() : "";
+    if (got != want) {
+        fprintf(stderr, "FAIL %s: got '%s'\n", (const char *)what, (const char *)got);
+        exit(1);
+    }
+    print("ok   \(what)");
+}
+
+void copy_tree(string from, string to) {
+    fs::mkdir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        if (fs::is_dir(e.path)) { copy_tree(e.path, path_join(to, e.name)); }
+        else { fs::copy(e.path, path_join(to, e.name)).unwrap(); }
+    }
+}
+
+string here = path_parent(fs::absolute(args[0]).unwrap()) ?? ".";
+string moxy = process::env_get("MOXY") ?? "moxy";
+if (moxy.contains("/")) { moxy = fs::absolute(moxy).unwrap(); }
+string tmp = fs::make_temp_dir("adoption").unwrap();
+string path = process::env_get("PATH") ?? "";
+// cmake and meson find moxy on PATH
+string withmoxy = moxy.contains("/") ? (path_parent(moxy) ?? ".") + ":" + path : path;
+
+for v in ["before", "after", "library"] { copy_tree(path_join(here, v), path_join(tmp, v)); }
+
+bool ok = quiet(["make"], path_join(tmp, "before"), path);
+if (ok) { expect(path_join(tmp, "before/app"), "make, plain C"); }
+if (ok) { ok = quiet(["make", "MOXY=\(moxy)"], path_join(tmp, "after"), path); }
+if (ok) { expect(path_join(tmp, "after/app"), "make, one file in Moxy"); }
+if (ok) { ok = quiet(["make", "MOXY=\(moxy)"], path_join(tmp, "library"), path); }
+if (ok) { expect(path_join(tmp, "library/app"), "make, Moxy static library"); }
+
+if (ok && installed("cmake")) {
+    for v in ["before", "after"] {
+        string dir = path_join(tmp, v);
+        ok = ok && quiet(["cmake", "-S", dir, "-B", path_join(dir, "cm")], tmp, withmoxy) && quiet(["cmake", "--build", path_join(dir, "cm")], tmp, withmoxy);
+        if (ok) { expect(path_join(dir, "cm/app"), "cmake, \(v)"); }
+    }
+} else if (ok) {
+    print("skip cmake (not installed)");
+}
+
+if (ok && installed("meson") && installed("ninja")) {
+    string dir = path_join(tmp, "after");
+    ok = quiet(["meson", "setup", path_join(dir, "mb"), dir], tmp, withmoxy) && quiet(["meson", "compile", "-C", path_join(dir, "mb")], tmp, withmoxy);
+    if (ok) { expect(path_join(dir, "mb/app"), "meson, after"); }
+} else if (ok) {
+    print("skip meson (not installed)");
+}
+fs::remove_all(tmp);
+return ok ? 0 : 1;

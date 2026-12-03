@@ -13,7 +13,7 @@ The short version:
 
 ## Step 1: compile it unchanged
 
-`cp cJSON.c cjson.mxy`, then `moxy emit cjson.mxy`, then run all 21 of cJSON's unit test files against the generated C (they `#include "../cJSON.c"`; `unchanged.sh` points that at the generated file).
+`cp cJSON.c cjson.mxy`, then `moxy emit cjson.mxy`, then run all 21 of cJSON's unit test files against the generated C (they `#include "../cJSON.c"`; `unchanged.mxys` points that at the generated file).
 
 With Moxy as it was before this port, the file did not compile. In order:
 
@@ -51,7 +51,7 @@ The port reproduces cJSON's behaviour, quirks included, rather than fixing it: w
 
 ### Lines of code
 
-Counted by `examples/cjson/count.ts`. "Code" is lines left after removing comments and blank lines; "without braces" also drops lines holding only `{` or `}`, since cJSON gives every brace its own line and the port doesn't. "Allocates" and "frees" are code lines calling an allocator (`malloc`, `realloc`, the hooks, `cJSON_strdup`, `cJSON_New_Item`, cJSON's `ensure`, the port's `copy_*` and `new_item`) or a release (`free`, the hooks, `cJSON_free`, `cJSON_Delete`); "goto fail" counts the jumps and labels. cJSON.c's "core" is the functions `json/` replaces; its "api" is the rest.
+Counted by `examples/cjson/count.mxys`. "Code" is lines left after removing comments and blank lines; "without braces" also drops lines holding only `{` or `}`, since cJSON gives every brace its own line and the port doesn't. "Allocates" and "frees" are code lines calling an allocator (`malloc`, `realloc`, the hooks, `cJSON_strdup`, `cJSON_New_Item`, cJSON's `ensure`, the port's `copy_*` and `new_item`) or a release (`free`, the hooks, `cJSON_free`, `cJSON_Delete`); "goto fail" counts the jumps and labels. cJSON.c's "core" is the functions `json/` replaces; its "api" is the rest.
 
 | | code | code without braces | allocates | frees | goto fail |
 |---|---:|---:|---:|---:|---:|
@@ -66,14 +66,14 @@ The core lost all 71 lines of memory management and cleanup jumps and 47% of its
 
 ### Correctness
 
-- **cJSON's tests against `capi/`** (`check.sh`): 108 of 108 pass, from the 10 test files that use only the public API, including the three cJSON_Utils suites with the original `cJSON_Utils.c` linked against the port. `compat/common.h` replaces the tests' `common.h` (which includes `cJSON.c`), adds the headers and `true`/`false` that cJSON.c used to provide, and gives two static helpers the tests call public-API bodies (`compare_double`, and `add_item_to_array` as `cJSON_AddItemToArray`). The same 108 pass under AddressSanitizer and UndefinedBehaviorSanitizer.
+- **cJSON's tests against `capi/`** (`check.mxys`): 108 of 108 pass, from the 10 test files that use only the public API, including the three cJSON_Utils suites with the original `cJSON_Utils.c` linked against the port. `compat/common.h` replaces the tests' `common.h` (which includes `cJSON.c`), adds the headers and `true`/`false` that cJSON.c used to provide, and gives two static helpers the tests call public-API bodies (`compare_double`, and `add_item_to_array` as `cJSON_AddItemToArray`). The same 108 pass under AddressSanitizer and UndefinedBehaviorSanitizer.
 - **Not run: 55 of cJSON's 163 tests.** 51, in 11 files (`parse_number.c`, `print_string.c`, ...), test cJSON.c's static functions directly, and 4 in `misc_tests.c` do the same (`ensure`, `skip_utf8_bom` twice, `cJSON_strdup` with `global_hooks`); `check.sh` cuts those 4 out of the file. They can't link against any other implementation of the library.
-- **Differential check** (`differ/run.sh`): 100,000 generated inputs, valid, broken and random, through cJSON and through the port's C API. The outputs are byte-identical: parse result, `return_parse_end` and `cJSON_GetErrorPtr` offsets, compact and formatted prints, `cJSON_Compare` against a `cJSON_Duplicate`, and `cJSON_Minify`.
+- **Differential check** (`differ/run.mxys`): 100,000 generated inputs, valid, broken and random, through cJSON and through the port's C API. The outputs are byte-identical: parse result, `return_parse_end` and `cJSON_GetErrorPtr` offsets, compact and formatted prints, `cJSON_Compare` against a `cJSON_Duplicate`, and `cJSON_Minify`.
 - **The Moxy API** has tests in `tests/cjson/` (parsing and printing, error offsets checked against cJSON's, comparison, minify).
 
 ### Speed and memory
 
-`examples/cjson/bench/run.ts`: a generated 6.2 MB formatted document of 20,000 records (nested objects, arrays of floats, strings with escapes and non-ASCII text), parsed and printed compact 10 times per run, median of 3 runs after a warm-up. All four programs print the same bytes. Apple M1 Max, macOS 27.2.1, Apple clang 21, cJSON at `cc -O2`, Moxy at `moxy build --release` (also `cc -O2`). The machine was shared with other builds (load average 8 to 10); differences under about 10% are noise.
+`examples/cjson/bench/run.mxys`: a generated 6.2 MB formatted document of 20,000 records (nested objects, arrays of floats, strings with escapes and non-ASCII text), parsed and printed compact 10 times per run, median of 3 runs after a warm-up. All four programs print the same bytes. Apple M1 Max, macOS 27.2.1, Apple clang 21, cJSON at `cc -O2`, Moxy at `moxy build --release` (also `cc -O2`). The machine was shared with other builds (load average 8 to 10); differences under about 10% are noise.
 
 | | total | vs cJSON | parse | print | free | peak memory |
 |---|---:|---:|---:|---:|---:|---:|
@@ -106,10 +106,10 @@ Build cost: `moxy emit` of the port takes under 10 ms, but the generated C carri
 ```sh
 git clone https://github.com/DaveGamble/cJSON /tmp/cjson     # 6d9f244 was used here
 make
-CJSON=/tmp/cjson MOXY=./build/moxy sh examples/cjson/unchanged.sh   # steps 1 and 2
-CJSON=/tmp/cjson MOXY=./build/moxy sh examples/cjson/check.sh       # cJSON's tests against capi/
-CJSON=/tmp/cjson MOXY=./build/moxy sh examples/cjson/differ/run.sh  # differential check
-CJSON=/tmp/cjson bun examples/cjson/count.ts                        # line counts
-CJSON=/tmp/cjson bun examples/cjson/bench/run.ts                    # speed and memory
+CJSON=/tmp/cjson MOXY=./build/moxy moxy examples/cjson/unchanged.mxys   # steps 1 and 2
+CJSON=/tmp/cjson MOXY=./build/moxy moxy examples/cjson/check.mxys       # cJSON's tests against capi/
+CJSON=/tmp/cjson MOXY=./build/moxy moxy examples/cjson/differ/run.mxys  # differential check
+CJSON=/tmp/cjson moxy examples/cjson/count.mxys                         # line counts
+CJSON=/tmp/cjson moxy examples/cjson/bench/run.mxys                     # speed and memory
 ./build/moxy test tests/cjson                                       # the Moxy API
 ```

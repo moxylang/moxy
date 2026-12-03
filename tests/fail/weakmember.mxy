@@ -1,0 +1,19 @@
+// reaching through a weak field without a check is an error (a warning in 0.4, which
+// checked each access as '!' does)
+ref struct App { bool stopping; int task; }
+
+impl App {
+    void stop() { self.stopping = true; }
+}
+
+ref struct Window { weak App app; }
+
+void main() {
+    App app = App{ .stopping = false, .task = 3 };
+    Window? window = Window{ .app = app };
+    // a field is not narrowed by a null check, so this is still an error
+    if (window != null && window.app != null && !window.app.stopping) print(window.app.task);
+    Window w = window!;
+    w.app.task = 7;
+    w.app.stop();
+}

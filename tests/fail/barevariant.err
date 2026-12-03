@@ -1,0 +1,15 @@
+error[E0651]: 'PowerUnknown' is a variant of PowerMode; name it PowerMode::PowerUnknown
+barevariant.mxy:7:26
+help: did you mean 'PowerMode::PowerUnknown'?
+error[E0651]: 'PowerHigh' is a variant of PowerMode; name it PowerMode::PowerHigh
+barevariant.mxy:7:52
+help: did you mean 'PowerMode::PowerHigh'?
+error[E0651]: 'PowerUnknown' is a variant of PowerMode; name it PowerMode::PowerUnknown
+barevariant.mxy:7:79
+help: did you mean 'PowerMode::PowerUnknown'?
+error[E0651]: 'Dark' is a variant of Look; name it Look::Dark
+barevariant.mxy:14:14
+help: did you mean 'Look::Dark'?
+error[E0651]: 'PowerLow' is a variant of PowerMode; name it ui::PowerMode::PowerLow
+barevariant.mxy:16:16
+help: did you mean 'ui::PowerMode::PowerLow'?

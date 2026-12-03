@@ -1,10 +1,10 @@
 /* moxy runtime: process arguments and assertion support */
-#if defined(_WIN32)
+#if (defined(_WIN32) || defined(__wasi__))
 #define MXY_IN_LOCK()
 #define MXY_IN_UNLOCK()
 #define MXY_IN_GETC() fgetc(stdin)
 #endif
-#if !defined(_WIN32)
+#if !(defined(_WIN32) || defined(__wasi__))
 #define MXY_IN_LOCK() flockfile(stdin)
 #define MXY_IN_UNLOCK() funlockfile(stdin)
 #define MXY_IN_GETC() getc_unlocked(stdin)

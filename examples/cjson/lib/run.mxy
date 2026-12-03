@@ -1,0 +1,38 @@
+// the programs the cjson scripts run, and the settings they take from the environment
+#include "std/fs.mxy"
+#include "std/process.mxy"
+#include <stdio.h>
+
+// an environment variable, or `fallback` when it is unset or empty, as sh's ${NAME:-fallback}
+string env_or(string name, string fallback) {
+    string? v = process::env_get(name);
+    if (v == null || v!.len == 0) { return fallback; }
+    return v!;
+}
+
+// a program named by the environment; a path is made absolute so it still runs from another directory
+string program(string name, string fallback) {
+    string p = env_or(name, fallback);
+    return p.contains("/") ? fs::absolute(p).unwrap() : p;
+}
+
+// the words of s, split at whitespace as sh splits an unquoted $NAME
+string[] fields(string s) {
+    return s.replace("\t", " ").replace("\n", " ").split(" ").filter((string w) => w.len > 0);
+}
+
+process::Command command(string[] argv) { return process::Command::new(argv[0]).args(argv.slice(1, argv.len)); }
+
+// runs c to the end; true when it exits 0
+bool ran(process::Command c) {
+    fflush(stdout);
+    Result<process::ExitStatus, IoError> r = c.status();
+    if (r.is_err()) {
+        fprintf(stderr, "%s\n", (const char *)string(r.error()));
+        return false;
+    }
+    return r.unwrap().success();
+}
+
+// runs argv with the script's own standard streams; true when it exits 0
+bool run(string[] argv) { return ran(command(argv)); }

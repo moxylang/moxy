@@ -1,0 +1,50 @@
+#!/usr/bin/env moxy
+// Generate runtime/X.h from each runtime/X.mxy with `moxy emit --runtime`. The headers
+// are committed, as bootstrap/moxy.c is, so a build from the seed needs no Moxy for the
+// runtime; `make runtime` regenerates them and `make verify` checks they are current.
+//
+//   moxy scripts/runtime.mxys [--check] [path/to/moxy]
+#include "std/fs.mxy"
+#include "std/process.mxy"
+#include "../bench/lib/host.mxy"
+
+string[] argv = args.slice(1, args.len);
+bool check = argv.len > 0 && argv[0] == "--check";
+if (check) { argv = argv.slice(1, argv.len); }
+string moxy = argv.len > 0 ? fs::absolute(argv[0]).unwrap() : "";
+to_root(args[0], 2);
+if (moxy.len == 0) { moxy = fs::absolute(platform() == "win32" ? "build/moxy.exe" : "build/moxy").unwrap(); }
+string tmp = path_join(fs::temp_dir(), fs::temp_name("moxyrt"));
+
+string[] sources = [];
+for e in fs::read_dir("runtime").unwrap() {
+    if (e.name.ends_with(".mxy")) { sources.push("runtime/" + e.name); }
+}
+sources.sort();
+bool stale = false;
+for src in sources {
+    string out = src.slice(0, src.len - 4) + ".h";
+    Result<process::ExitStatus, IoError> r = process::Command::new(moxy).args(["emit", "--runtime", src, "-o", tmp]).status();
+    if (r.is_err() || !r.unwrap().success()) {
+        int st = r.is_err() ? 127 : r.unwrap().shell_code();
+        print("\(src): \(moxy) emit --runtime exited with \(st)");
+        fs::remove(tmp);
+        return st;
+    }
+    string made = fs::read_text(tmp).unwrap();
+    if (made == fs::read_text(out).unwrap_or("")) { continue; }
+    if (check) {
+        print("\(out) is not what \(src) generates: run make runtime");
+        Result<process::Output, IoError> d = process::Command::new("diff").args([out, tmp]).output();
+        if (d.is_ok()) {
+            string[] lines = d.unwrap().out.lines();
+            for l in lines.slice(0, lines.len < 40 ? lines.len : 40) { print(l); }
+        }
+        stale = true;
+    } else {
+        fs::write_text(out, made).unwrap();
+        print("  \(out)");
+    }
+}
+fs::remove(tmp);
+return stale ? 1 : 0;

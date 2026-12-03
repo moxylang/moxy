@@ -1,0 +1,111 @@
+#!/usr/bin/env moxy
+// Runs cJSON's own unit tests against the Moxy port's C API.
+//   CJSON=/path/to/cJSON MOXY=/path/to/moxy moxy examples/cjson/check.mxys
+//   CFLAGS="-g -fsanitize=address,undefined" for a sanitizer run
+// cJSON's tests include cJSON.c itself; compat/common.h replaces their
+// common.h so only cJSON.h is seen. Test files that call cJSON.c's static
+// functions can't link against another implementation and are listed as
+// skipped; four such tests are cut out of misc_tests.c (see internal below).
+#include "std/fs.mxy"
+#include "../../bench/lib/host.mxy"
+#include "lib/run.mxy"
+#include "lib/text.mxy"
+#include "lib/files.mxy"
+#include "lib/unity.mxy"
+
+static string[] public_tests = ["parse_examples", "parse_with_opts", "compare_tests", "cjson_add", "readme_examples", "minify_tests",
+    "misc_tests"];
+static string[] utils_tests = ["json_patch_tests", "old_utils_tests", "misc_utils_tests"];
+static string[] private_tests = ["parse_number", "parse_hex4", "parse_string", "parse_array", "parse_object", "parse_value",
+    "print_string", "print_number", "print_array", "print_object", "print_value"];
+static string[] internal = ["ensure_should_fail_on_failed_realloc", "skip_utf8_bom_should_skip_bom",
+    "skip_utf8_bom_should_not_skip_bom_if_not_at_beginning",
+    "cjson_add_item_to_object_should_not_use_after_free_when_string_is_aliased"];
+
+// a test function (from its definition to the closing brace in column 0) and its RUN_TEST line, cut out of src
+string cut_test(string src, string name) {
+    string[] kept = [];
+    bool skip = false;
+    for line in lines_of(src) {
+        if (line.starts_with("static void \(name)(void)")) { skip = true; }
+        else if (skip) { skip = !line.starts_with("}"); }
+        else if (!line.contains("RUN_TEST(\(name));")) { kept.push(line); }
+    }
+    return kept.join("\n") + "\n";
+}
+
+int finish(string tmp, int code) {
+    fs::remove_all(tmp);
+    return code;
+}
+
+string here = path_parent(fs::absolute(args[0]).unwrap()) ?? ".";
+string moxy = program("MOXY", "moxy");
+string cc = program("CC", "cc");
+string[] cflags = fields(env_or("CFLAGS", ""));
+string cjson = env_or("CJSON", "");
+if (cjson.len == 0) { die("CJSON: set CJSON to a cJSON 1.7.19 checkout"); }
+cjson = fs::absolute(cjson).unwrap();
+string tmp = fs::make_temp_dir("cjson").unwrap();
+
+if (!run([moxy, "emit", path_join(here, "capi/index.mxy"), "-o", path_join(tmp, "port.c")])) { return finish(tmp, 1); }
+string[] port = [cc, "-O2"];
+for f in cflags { port.push(f); }
+for w in ["-c", path_join(tmp, "port.c"), "-o", path_join(tmp, "port.o")] { port.push(w); }
+if (!run(port)) { return finish(tmp, 1); }
+string tests = path_join(tmp, "tests");
+copy_tree(path_join(cjson, "tests"), tests);
+for f in ["cJSON.h", "cJSON_Utils.h", "cJSON_Utils.c"] { fs::copy(path_join(cjson, f), path_join(tmp, f)).unwrap(); }
+fs::copy(path_join(here, "compat/common.h"), path_join(tests, "common.h")).unwrap();
+
+string misc = path_join(tests, "misc_tests.c");
+string src = fs::read_text(misc).unwrap();
+for t in internal { src = cut_test(src, t); }
+fs::write_text(misc, src).unwrap();
+
+fs::set_current_dir(tests).unwrap();
+if (!run([cc, "-O0", "-w", "-c", "unity/src/unity.c", "-o", "unity.o"])) { return finish(tmp, 1); }
+long pass = 0;
+long fail = 0;
+long files = 0;
+int status = 0;
+string[] all = public_tests;
+for t in utils_tests { all.push(t); }
+for t in all {
+    string[] build = [cc, "-O0", "-w"];
+    for f in cflags { build.push(f); }
+    for w in ["-I..", t + ".c"] { build.push(w); }
+    if (utils_tests.contains(t)) { build.push("../cJSON_Utils.c"); }
+    for w in ["unity.o", "../port.o", "-lm", "-o", t] { build.push(w); }
+    if (!ran(command(build).stderr_is(process::Stdio::File(t + ".build")))) {
+        print("FAIL \(t): does not build");
+        show(head(lines_of(fs::read_text(t + ".build").unwrap_or("")), 5), "    ");
+        status = 1;
+        continue;
+    }
+    string log = t + ".log";
+    ran(process::Command::new("./" + t).stdout_is(process::Stdio::File(log)).stderr_is(process::Stdio::ToStdout));
+    string out = fs::read_text(log).unwrap_or("");
+    long[] s = summary(out);
+    if (s.len == 0) {
+        print("FAIL \(t): crashed");
+        show(tail(lines_of(out), 5), "    ");
+        status = 1;
+        continue;
+    }
+    long p = s[0] - s[1] - s[2];
+    pass += p;
+    fail += s[1];
+    files++;
+    if (s[1] == 0) {
+        print("ok   \(t): \(p) passed, \(s[2]) ignored");
+    } else {
+        print("FAIL \(t): \(s[1]) of \(s[0]) failed");
+        show(lines_of(out).filter((string l) => l.contains(":FAIL")), "    ");
+        status = 1;
+    }
+}
+print("skipped (test cJSON.c's static functions): \(private_tests.join(" "))");
+print("cut from misc_tests (test static functions): \(internal.join(" "))");
+print("\(pass) passed, \(fail) failed in \(files) files");
+return finish(tmp, status);

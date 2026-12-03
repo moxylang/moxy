@@ -4249,7 +4249,7 @@ void main() {
 
 `<type>? may be null; it has no '<name>'`
 
-A field or method is reached through an optional value. The value may be `null`, which has no fields, so the compiler makes you check first. (Through a field declared `weak T`, without `?`, this is warning [W0207](#w0207) in 0.4.)
+A field or method is reached through an optional value. The value may be `null`, which has no fields, so the compiler makes you check first. Through a field declared `weak T`, without `?`, the message names the field: `weak field '<name>' may be null; check it before reading '<member>' through it` (warning [W0207](#w0207) in 0.4). A null check on the field doesn't narrow it, since fields aren't narrowed: check a local copy (`App? a = w.app; if (a != null) ...`), or use `w.app?.x`, or `w.app!.x`, which panics with its location when the object is gone.
 
 ```c
 struct P { int x; }
@@ -5684,6 +5684,34 @@ Give it a variant, or remove it:
 enum Never { Unreachable }
 void main() {}
 ```
+
+### E0651
+
+`'<name>' is a variant of <enum>; name it <enum>::<name>`
+
+A variant of an enum without payloads is named bare. Up to 0.3 those variants were global C constants, so this compiled; since 0.4 a variant is reached through its enum, and the bare name was warning [W0209](#w0209) in 0.4. (When two enums have a variant of that name, the name is left to C, as any unknown name is.)
+
+```c
+enum Power { Low, High }
+
+void main() {
+    Power p = Low;
+    print(p == Power::Low);
+}
+```
+
+Name it through its enum:
+
+```c
+enum Power { Low, High }
+
+void main() {
+    Power p = Power::Low;
+    print(p == Power::Low);
+}
+```
+
+Or, when the constants are meant to be global, as for a C API, declare a C enum: a trailing `;` or an `=` value makes one (`enum Power { Low, High };`).
 
 ## Compile-time reflection
 
@@ -7750,6 +7778,65 @@ void main() {
 }
 ```
 
+### E0910
+
+`'<name>' may be null, but <T> is not optional`
+
+A non-optional `ref struct` variable, field, parameter or return value receives `null`, or a value that may be null, or is left null (`Node n;`, or a struct literal that leaves the field out). Only `T?` can be null; the declaration should say so. (Warning [W0204](#w0204) in 0.4.)
+
+```c
+ref struct Node { string name; }
+
+void main() {
+    Node b = null;
+    print(b == null);
+}
+```
+
+Make it optional, and check it where it is used:
+
+```c
+ref struct Node { string name; }
+
+void main() {
+    Node? b = null;
+    print(b == null);
+}
+```
+
+### E0911
+
+`a value that may be null is used as a non-optional <T>`
+
+A `T?` value, which may be null, is stored where a non-optional `ref struct` is expected, with no declaration to blame: a list element, a pushed value, a lambda's result. (Warning [W0205](#w0205) in 0.4.)
+
+```c
+ref struct Node { int v; }
+
+Node? find(Node[] xs) { return null; }
+
+void main() {
+    Node[] nodes = [Node{ .v = 1 }];
+    nodes.push(find(nodes));
+    print(nodes.len);
+}
+```
+
+Check it for null first, or unwrap it with `!`:
+
+```c
+ref struct Node { int v; }
+
+Node? find(Node[] xs) { return null; }
+
+void main() {
+    Node[] nodes = [Node{ .v = 1 }];
+    Node? found = find(nodes);
+    if (found != null) nodes.push(found);
+    print(nodes.len);
+}
+```
+
 ## Threads, channels, actors and parallel loops
 
 Values that cross into a task, out of one or through a channel must be safe to share (see [Sharing between threads](book/reference.md#sharing-between-threads)).
@@ -8727,62 +8814,11 @@ void main() {
 
 ### W0204
 
-`'<name>' may be null, but <T> is not optional (an error from 0.5)`
-
-A non-optional `ref struct` variable, field, parameter or return value receives `null`, or a value that may be null. This is a warning in 0.4 and an error from 0.5; the declaration should say `T?`.
-
-```c
-ref struct Node { string name; }
-
-void main() {
-    Node b = null;
-    print(b == null);
-}
-```
-
-Make it optional:
-
-```c
-ref struct Node { string name; }
-
-void main() {
-    Node? b = null;
-    print(b == null);
-}
-```
+A non-optional `ref struct` that may be null was this warning in 0.4. Since 0.5 it is error [E0910](#e0910).
 
 ### W0205
 
-`a value that may be null is used as a non-optional <T> (an error from 0.5)`
-
-A `T?` value, which may be null, is stored where a non-optional `ref struct` is expected, with no declaration to blame: a list element, a pushed value, a lambda's result. Like [W0204](#w0204), it becomes an error in 0.5.
-
-```c
-ref struct Node { int v; }
-
-Node? find(Node[] xs) { return null; }
-
-void main() {
-    Node[] nodes = [Node{ .v = 1 }];
-    nodes.push(find(nodes));
-    print(nodes.len);
-}
-```
-
-Check it for null first, or unwrap it with `!`:
-
-```c
-ref struct Node { int v; }
-
-Node? find(Node[] xs) { return null; }
-
-void main() {
-    Node[] nodes = [Node{ .v = 1 }];
-    Node? found = find(nodes);
-    if (found != null) nodes.push(found);
-    print(nodes.len);
-}
-```
+A value that may be null used as a non-optional `ref struct` was this warning in 0.4. Since 0.5 it is error [E0911](#e0911).
 
 ### W0206
 
@@ -8810,36 +8846,7 @@ void main() {
 
 ### W0207
 
-`weak field '<name>' may be null; reading '<member>' through it panics if its object is gone (an error from 0.5)`
-
-A field or method is reached through a `weak T` field, which reads as `T?`: null once its object is gone. Up to 0.3 the read gave a `T` and such code compiled, so in 0.4 it is a warning, and the access is checked as `!` would check it: it panics with the location (`unwrapped a null T?`) when the object is gone. It becomes error E0530 in 0.5.
-
-A null check on the field doesn't remove the warning: `w.app != null && w.app.stopping` reads the field twice, and only locals are narrowed.
-
-```c
-ref struct App { bool stopping; }
-ref struct Window { weak App app; }
-
-void main() {
-    App app = App{ .stopping = false };
-    Window w = Window{ .app = app };
-    if (w.app != null && !w.app.stopping) print("running");
-}
-```
-
-Check a local copy, which also keeps the object alive while it's used. `w.app!.stopping` keeps the panic without the warning, and `w.app?.stopping` gives null instead:
-
-```c
-ref struct App { bool stopping; }
-ref struct Window { weak App app; }
-
-void main() {
-    App app = App{ .stopping = false };
-    Window w = Window{ .app = app };
-    App? a = w.app;
-    if (a != null && !a.stopping) print("running");
-}
-```
+Reaching through a `weak T` field without a check was this warning in 0.4. Since 0.5 it is error [E0530](#e0530).
 
 ### W0208
 
@@ -8873,31 +8880,7 @@ void main() {
 
 ### W0209
 
-`'<name>' is a variant of <enum>; name it <enum>::<name> (an error from 0.5)`
-
-A variant of an enum without payloads is named bare. Up to 0.3 those variants were global C constants, so this compiled; in 0.4 a variant is reached through its enum. The bare name still means the variant when exactly one such enum has it, with this warning, and becomes an error in 0.5. (When two enums have a variant of that name, the name is left to C, as any unknown name is.)
-
-```c
-enum Power { Low, High }
-
-void main() {
-    Power p = Low;
-    print(p == Power::Low);
-}
-```
-
-Name it through its enum:
-
-```c
-enum Power { Low, High }
-
-void main() {
-    Power p = Power::Low;
-    print(p == Power::Low);
-}
-```
-
-Or, when the constants are meant to be global, as for a C API, declare a C enum: a trailing `;` or an `=` value makes one (`enum Power { Low, High };`).
+A bare variant of an enum without payloads was this warning in 0.4. Since 0.5 it is error [E0651](#e0651).
 
 ## Runtime panics
 
@@ -8918,7 +8901,7 @@ panic: index 10 out of range for list of length 3
 | `key <key> not found in map` | `m[k]` or `m.get(k)` with a missing key; use `get_or` or `has` |
 | `string index <i> out of range (length <n>)`, `string slice [<a>, <b>) out of range (length <n>)` | |
 | `unwrap of Err: <message>` | `r.unwrap()` on an error; a typed error is formatted as `print` would |
-| `unwrapped a null <type>?` | `x!` when `x` is null, including a `weak` field whose object is gone, and `w.f.x` through a `weak` field (warning W0207) |
+| `unwrapped a null <type>?` | `x!` when `x` is null, including a `weak` field whose object is gone (`w.f!.x`) |
 | `call of a null closure` | calling an unset `fn(...)` variable |
 | `read through a dead unowned reference` | reading an `unowned` field after its object was freed (debug builds only) |
 | `call through an empty dyn value` | calling a method on a `dyn` variable that was never given a value |

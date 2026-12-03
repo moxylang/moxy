@@ -29,7 +29,25 @@ string arch() {
 bool mac() { return platform() == "darwin"; }
 
 // CPUs online
-int cpus() { return (int)sysconf(_SC_NPROCESSORS_ONLN); }
+int cpus() {
+#ifdef _WIN32
+    const char *n = getenv("NUMBER_OF_PROCESSORS");
+    return n ? atoi(n) : 1;
+#else
+    return (int)sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+}
+
+// the one-minute load average; -1 where there is none (Windows)
+double load1() {
+    double l[3];
+#ifdef _WIN32
+    return -1;
+#else
+    if (getloadavg(l, 3) < 1) { return -1; }
+    return l[0];
+#endif
+}
 
 // prints the message and ends the script with 1, as an uncaught error did
 void die(string msg) {

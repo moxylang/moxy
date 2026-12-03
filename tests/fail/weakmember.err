@@ -1,0 +1,16 @@
+error[E0530]: weak field 'app' may be null; check it before reading 'stopping' through it
+weakmember.mxy:15:61
+help: check a local copy: App? app = window.app; if (app != null) ..., or use window.app?.stopping
+help: or unwrap it with '!', which panics if its object is gone: window.app!.stopping
+error[E0530]: weak field 'app' may be null; check it before reading 'task' through it
+weakmember.mxy:15:88
+help: check a local copy: App? app = window.app; if (app != null) ..., or use window.app?.task
+help: or unwrap it with '!', which panics if its object is gone: window.app!.task
+error[E0530]: weak field 'app' may be null; check it before reading 'task' through it
+weakmember.mxy:17:11
+help: check a local copy: App? app = w.app; if (app != null) ..., or use w.app?.task
+help: or unwrap it with '!', which panics if its object is gone: w.app!.task
+error[E0530]: weak field 'app' may be null; check it before reading 'stop()' through it
+weakmember.mxy:18:11
+help: check a local copy: App? app = w.app; if (app != null) ..., or use w.app?.stop()
+help: or unwrap it with '!', which panics if its object is gone: w.app!.stop()

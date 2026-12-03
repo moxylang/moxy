@@ -1,0 +1,260 @@
+#!/usr/bin/env moxy
+// Line counts for docs/port.md and README.md.
+//   CJSON=/path/to/cJSON moxy examples/cjson/count.mxys
+//
+// code: lines left after removing comments and blank lines.
+// code without braces: code, minus lines that are only "{" or "}" (with an
+//   optional ";" or ","); cJSON puts every brace on its own line, the port
+//   doesn't, so this is the fairer comparison.
+// allocates / frees: code lines that call an allocator or a release:
+//   malloc, realloc, allocate, reallocate, cJSON_malloc, cJSON_strdup,
+//   cJSON_New_Item, ensure (cJSON's print buffer), and the port's copy_* and
+//   new_item helpers; free, deallocate, cJSON_free, cJSON_Delete.
+// goto fail: "goto fail" / "goto cleanup" lines and their labels.
+// cJSON.c is split by function: "core" is what json/ reimplements (parse,
+// print, minify, compare and their buffers), "api" is what capi/ keeps.
+#include "std/fs.mxy"
+#include "std/process.mxy"
+#include "../../bench/lib/host.mxy"
+
+static string[] core_fns = ["get_decimal_point", "parse_number", "ensure", "update_offset", "compare_double", "print_number",
+    "parse_hex4", "utf16_literal_to_utf8", "parse_string", "print_string_ptr", "print_string",
+    "buffer_skip_whitespace", "skip_utf8_bom", "parse_value", "print_value", "parse_array", "print_array",
+    "parse_object", "print_object", "print", "skip_oneline_comment", "skip_multiline_comment",
+    "minify_string", "cJSON_Minify", "cJSON_Compare"];
+
+static string[] allocs = ["malloc", "realloc", "allocate", "reallocate", "cJSON_malloc", "cJSON_strdup", "cJSON_New_Item",
+    "ensure", "copy_bytes", "copy_cstr", "copy_string", "new_item"];
+static string[] frees = ["free", "deallocate", "cJSON_free", "cJSON_Delete"];
+static string[] labels = ["fail", "cleanup"];
+
+struct Count { long code; long nobrace; long alloc; long free; long jump; }
+
+Count zero() { return Count{ .code = 0, .nobrace = 0, .alloc = 0, .free = 0, .jump = 0 }; }
+
+Count sum(Count a, Count b) {
+    return Count{ .code = a.code + b.code, .nobrace = a.nobrace + b.nobrace, .alloc = a.alloc + b.alloc,
+        .free = a.free + b.free, .jump = a.jump + b.jump };
+}
+
+bool space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'; }
+
+bool word(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
+
+// the index of the first character at or after i that is not whitespace
+long skip_space(string s, long i) {
+    while (i < s.len && space(s[i])) { i++; }
+    return i;
+}
+
+// the end of the word (letters, digits, _) that starts at i
+long word_end(string s, long i) {
+    while (i < s.len && word(s[i])) { i++; }
+    return i;
+}
+
+// s without trailing whitespace
+string trim_end(string s) {
+    long e = s.len;
+    while (e > 0 && space(s[e - 1])) { e--; }
+    return s.slice(0, e);
+}
+
+// comments become spaces; string and char literals are kept
+string strip(string src) {
+    string[] out = [];
+    long start = 0;
+    long i = 0;
+    while (i < src.len) {
+        char c = src[i];
+        char d = i + 1 < src.len ? src[i + 1] : '\0';
+        if (c == '/' && d == '/') {
+            out.push(src.slice(start, i));
+            while (i < src.len && src[i] != '\n') { i++; }
+            start = i;
+        } else if (c == '/' && d == '*') {
+            out.push(src.slice(start, i));
+            i += 2;
+            while (i < src.len && !(src[i] == '*' && i + 1 < src.len && src[i + 1] == '/')) {
+                if (src[i] == '\n') { out.push("\n"); }
+                i++;
+            }
+            i += 2;
+            start = i < src.len ? i : src.len;
+        } else if (c == '"' || c == '\'') {
+            i++;
+            while (i < src.len && src[i] != c) {
+                if (src[i] == '\\') { i++; }
+                i++;
+            }
+            i++;
+        } else {
+            i++;
+        }
+    }
+    if (start < src.len) { out.push(src.slice(start, src.len)); }
+    return out.join("");
+}
+
+// a whole word from `names` followed by "(", as /\b(names)\s*\(/ finds it
+bool calls(string line, string[] names) {
+    long i = 0;
+    while (i < line.len) {
+        if (!word(line[i])) {
+            i++;
+            continue;
+        }
+        long e = word_end(line, i);
+        long k = skip_space(line, e);
+        if (k < line.len && line[k] == '(' && names.contains(line.slice(i, e))) { return true; }
+        i = e;
+    }
+    return false;
+}
+
+// "goto fail" / "goto cleanup", or a line that is the label
+bool jumps(string line) {
+    long i = 0;
+    while (i < line.len) {
+        if (!word(line[i])) {
+            i++;
+            continue;
+        }
+        long e = word_end(line, i);
+        if (line.slice(i, e) == "goto") {
+            long k = skip_space(line, e);
+            if (k > e && labels.contains(line.slice(k, word_end(line, k)))) { return true; }
+        }
+        i = e;
+    }
+    long s = skip_space(line, 0);
+    long e = word_end(line, s);
+    if (!labels.contains(line.slice(s, e))) { return false; }
+    long k = skip_space(line, e);
+    return k < line.len && line[k] == ':';
+}
+
+// a line that is only "{" or "}", with an optional ";" or ","
+bool brace(string line) {
+    string t = line.trim();
+    if (t.len == 0 || t.len > 2 || (t[0] != '{' && t[0] != '}')) { return false; }
+    return t.len == 1 || t[1] == ';' || t[1] == ',';
+}
+
+Count add(Count c, string line) {
+    if (line.trim().len == 0) { return c; }
+    c.code++;
+    if (!brace(line)) { c.nobrace++; }
+    if (calls(line, allocs)) { c.alloc++; }
+    if (calls(line, frees)) { c.free++; }
+    if (jumps(line)) { c.jump++; }
+    return c;
+}
+
+// the first word followed by "(" with no ";" after it on the line, as /(\w+)\s*\([^;]*$/ finds it;
+// "" when there is none
+string opens(string line) {
+    long i = 0;
+    while (i < line.len) {
+        if (!word(line[i])) {
+            i++;
+            continue;
+        }
+        long e = word_end(line, i);
+        long k = skip_space(line, e);
+        if (k < line.len && line[k] == '(' && line.slice(k + 1, line.len).find(";") < 0) { return line.slice(i, e); }
+        i = e;
+    }
+    return "";
+}
+
+// the word in ") name (", as /\)\s*(\w+)\s*\(/ finds it; "" when there is none
+string after_paren(string line) {
+    for p in 0..line.len {
+        if (line[p] != ')') { continue; }
+        long s = skip_space(line, p + 1);
+        long e = word_end(line, s);
+        if (e == s) { continue; }
+        long k = skip_space(line, e);
+        if (k < line.len && line[k] == '(') { return line.slice(s, e); }
+    }
+    return "";
+}
+
+struct Split { Count core; Count api; }
+
+// cJSON.c, split into core and api by the function each line belongs to
+Split split_c(string path) {
+    string[] lines = strip(fs::read_text(path).unwrap()).split("\n");
+    Count core = zero();
+    Count api = zero();
+    long depth = 0;
+    string name = "";
+    string[] pending = [];
+    for line in lines {
+        if (depth == 0) {
+            string m = opens(line);
+            if (m.len > 0 && !line.trim().starts_with("#")) {
+                string inner = m == "CJSON_PUBLIC" ? after_paren(line) : "";
+                name = inner.len > 0 ? inner : m;
+            }
+            pending.push(line);
+        }
+        for ch in line.chars() {
+            if (ch == '{') { depth++; }
+            else if (ch == '}') { depth--; }
+        }
+        bool in_core = core_fns.contains(name);
+        if (depth > 0 || pending.len == 0) {
+            if (pending.len > 0) {
+                for p in pending {
+                    if (in_core) { core = add(core, p); } else { api = add(api, p); }
+                }
+                pending = [];
+            } else if (in_core) {
+                core = add(core, line);
+            } else {
+                api = add(api, line);
+            }
+        } else {
+            string t = trim_end(line);
+            if (t.ends_with(";") || t.ends_with("}") || line.trim().starts_with("#")) {
+                bool to_core = in_core && t.ends_with("}");
+                for p in pending {
+                    if (to_core) { core = add(core, p); } else { api = add(api, p); }
+                }
+                pending = [];
+                name = "";
+            }
+        }
+    }
+    for p in pending { api = add(api, p); }
+    return Split{ .core = core, .api = api };
+}
+
+Count count_dir(string dir) {
+    Count c = zero();
+    for f in fs::read_dir(dir).unwrap() {
+        if (!f.name.ends_with(".mxy")) { continue; }
+        for line in strip(fs::read_text(path_join(dir, f.name)).unwrap()).split("\n") { c = add(c, line); }
+    }
+    return c;
+}
+
+string row(string name, Count x) { return "| \(name) | \(x.code) | \(x.nobrace) | \(x.alloc) | \(x.free) | \(x.jump) |"; }
+
+string? cjson = process::env_get("CJSON");
+if (cjson == null || cjson!.len == 0) { die("set CJSON to a cJSON 1.7.19 checkout"); }
+string here = path_parent(fs::absolute(args[0]).unwrap()) ?? ".";
+
+Split c = split_c(path_join(cjson!, "cJSON.c"));
+Count core = count_dir(path_join(here, "json"));
+Count capi = count_dir(path_join(here, "capi"));
+print("| | code | code without braces | allocates | frees | goto fail |");
+print("|---|---:|---:|---:|---:|---:|");
+print(row("cJSON.c, core (parse, print, minify, compare)", c.core));
+print(row("json/ (Moxy)", core));
+print(row("cJSON.c, api (nodes, tree, create)", c.api));
+print(row("capi/ (Moxy, C-style)", capi));
+print(row("cJSON.c, total", sum(c.core, c.api)));
+print(row("port, total", sum(core, capi)));

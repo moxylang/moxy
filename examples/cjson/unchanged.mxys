@@ -1,0 +1,112 @@
+#!/usr/bin/env moxy
+// Steps 1 and 2 of the port, on cJSON.c exactly as released:
+//   1. rename cJSON.c to cjson.mxy, compile it with moxy, and run all of
+//      cJSON's unit tests against the generated C;
+//   2. run `moxy fix` on it and show what it rewrites or suggests.
+//   CJSON=/path/to/cJSON MOXY=/path/to/moxy moxy examples/cjson/unchanged.mxys
+#include "std/fs.mxy"
+#include "../../bench/lib/host.mxy"
+#include "lib/run.mxy"
+#include "lib/text.mxy"
+#include "lib/files.mxy"
+#include "lib/unity.mxy"
+
+static string[] utils_tests = ["json_patch_tests", "old_utils_tests", "misc_utils_tests"];
+
+// the lines that start with `prefix`
+string[] starting(string[] ls, string prefix) { return ls.filter((string l) => l.starts_with(prefix)); }
+
+// each distinct line once, sorted, after how many times it occurs, as `sort | uniq -c` prints them
+string[] counted(string[] ls) {
+    string[] sorted = ls;
+    sorted.sort();
+    string[] out = [];
+    long i = 0;
+    while (i < sorted.len) {
+        long j = i;
+        while (j < sorted.len && sorted[j] == sorted[i]) { j++; }
+        string n = "\(j - i)";
+        long width = mac() ? 4 : 7; // BSD and GNU uniq pad the count differently
+        out.push(" ".repeat(n.len < width ? width - n.len : 0) + n + " " + sorted[i]);
+        i = j;
+    }
+    return out;
+}
+
+int finish(string tmp, int code) {
+    fs::remove_all(tmp);
+    return code;
+}
+
+string moxy = program("MOXY", "moxy");
+string cc = program("CC", "cc");
+string cjson = env_or("CJSON", "");
+if (cjson.len == 0) { die("CJSON: set CJSON to a cJSON 1.7.19 checkout"); }
+cjson = fs::absolute(cjson).unwrap();
+string tmp = fs::make_temp_dir("cjson").unwrap();
+
+string mxy = path_join(tmp, "cjson.mxy");
+fs::copy(path_join(cjson, "cJSON.c"), mxy).unwrap();
+for f in ["cJSON.h", "cJSON_Utils.h", "cJSON_Utils.c"] { fs::copy(path_join(cjson, f), path_join(tmp, f)).unwrap(); }
+if (same_file(path_join(cjson, "cJSON.c"), mxy)) { print("cjson.mxy is cJSON.c, byte for byte"); }
+string emit_err = path_join(tmp, "emit.err");
+bool emitted = ran(command([moxy, "emit", mxy, "-o", path_join(tmp, "emitted.c")]).stderr_is(process::Stdio::File(emit_err)));
+string[] diags = lines_of(fs::read_text(emit_err).unwrap_or(""));
+if (!emitted) {
+    show(diags, "");
+    return finish(tmp, 1);
+}
+string[] warnings = starting(diags, "warning");
+print("moxy emit: \(warnings.len) warnings, \(starting(diags, "error").len) errors");
+show(counted(warnings), "    ");
+
+// cJSON's tests include ../cJSON.c; point them at the C that moxy generated
+string tests = path_join(tmp, "tests");
+copy_tree(path_join(cjson, "tests"), tests);
+string common = fs::read_text(path_join(cjson, "tests/common.h")).unwrap();
+fs::write_text(path_join(tests, "common.h"), common.replace("#include \"../cJSON.c\"", "#include \"../emitted.c\"")).unwrap();
+fs::set_current_dir(tests).unwrap();
+if (!run([cc, "-O0", "-w", "-c", "unity/src/unity.c", "-o", "unity.o"])) { return finish(tmp, 1); }
+long pass = 0;
+long fail = 0;
+int status = 0;
+for e in fs::read_dir(".").unwrap() {
+    if (!e.name.ends_with(".c")) { continue; }
+    string t = e.name.slice(0, e.name.len - 2);
+    if (t == "unity_setup") { continue; }
+    string[] build = [cc, "-O0", "-w", "-I..", e.name];
+    if (utils_tests.contains(t)) { build.push("../cJSON_Utils.c"); }
+    for w in ["unity.o", "-lm", "-o", t] { build.push(w); }
+    if (!ran(command(build).stderr_is(process::Stdio::File(t + ".build")))) {
+        print("FAIL \(t): does not build");
+        show(head(lines_of(fs::read_text(t + ".build").unwrap_or("")), 5), "");
+        status = 1;
+        continue;
+    }
+    string log = t + ".log";
+    ran(process::Command::new("./" + t).stdout_is(process::Stdio::File(log)).stderr_is(process::Stdio::ToStdout));
+    string out = fs::read_text(log).unwrap_or("");
+    long[] s = summary(out);
+    if (s.len == 0) {
+        print("FAIL \(t): crashed");
+        status = 1;
+        continue;
+    }
+    pass += s[0] - s[1] - s[2];
+    fail += s[1];
+    if (s[1] != 0) {
+        print("FAIL \(t)");
+        show(lines_of(out).filter((string l) => l.contains(":FAIL")), "");
+        status = 1;
+    }
+}
+print("cJSON tests against the generated C: \(pass) passed, \(fail) failed");
+
+fs::set_current_dir(tmp).unwrap();
+ran(command([moxy, "fix", "cjson.mxy"]).stdout_is(process::Stdio::File("fix.diff")).stderr_is(process::Stdio::File("fix.err")));
+string[] added = lines_of(fs::read_text("fix.diff").unwrap_or("")).filter((string l) => l.len > 1 && l[0] == '+' && l[1] != '+');
+print("moxy fix: \(added.len) lines added by rewrites");
+string[] fixed = lines_of(fs::read_text("fix.err").unwrap_or(""));
+show(fixed.filter((string l) => l.contains("suggestion:")), "    ");
+show(tail(fixed, 1), "");
+return finish(tmp, status);

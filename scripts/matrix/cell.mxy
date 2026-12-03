@@ -1,0 +1,215 @@
+// One cell of the matrix (scripts/matrix.mxys): a compiler, a level and a
+// sanitizer, its suites run by moxy with CC and CFLAGS set for it, and the
+// compiler lookup and sanitizer probe that decide which cells exist.
+#include "std/fs.mxy"
+#include "std/process.mxy"
+#include "std/time.mxy"
+#include "../../bench/lib/cli.mxy"
+#include "../../bench/lib/host.mxy"
+
+ref struct Matrix {
+    string moxy;
+    string root;
+    string suites;
+    double limit; // seconds for one suite or example
+    string ref; // the reference cell's directory, "" until it has run
+}
+
+struct Cell { string name; string cmd; string opt; string san; string dir; }
+
+ref struct Queue { Cell[] cells; long next; }
+
+// a command's words: a compiler given as "zig cc -target ..." is several
+string[] split_words(string s) { return s.split(" ").filter((string w) => w.len > 0); }
+
+// `name` on PATH, as `command -v` finds it; "" when it isn't there
+string which(string name) {
+    bool win = platform() == "win32";
+    string[] exts = win ? ["", ".exe"] : [""];
+    for dir in(process::env_get("PATH") ?? "").split(win ? ";" : ":") {
+        if (dir.len == 0) { continue; }
+        for e in exts {
+            string p = path_join(dir, name + e);
+            if (fs::is_file(p)) { return p; }
+        }
+    }
+    return "";
+}
+
+// the command for a compiler name; "" when it isn't installed
+string command_for(string n) {
+    long eq = n.find("=");
+    if (eq >= 0) { return n.slice(eq + 1, n.len); }
+    if (n == "appleclang") { return mac() && fs::is_file("/usr/bin/clang") ? "/usr/bin/clang" : ""; }
+    if (n == "clang") {
+        if (!mac()) { return which("clang"); }
+        for c in ["/opt/homebrew/opt/llvm/bin/clang", "/usr/local/opt/llvm/bin/clang"] {
+            if (fs::is_file(c)) { return c; }
+        }
+        return "";
+    }
+    // macOS's gcc is Apple clang under another name
+    if (n == "gcc") { return mac() ? "" : which("gcc"); }
+    // zig 0.14 can't identify macOS 26 and later as the native target; name it
+    if (n == "zig") {
+        if (which("zig").len == 0) { return ""; }
+        if (mac()) { return "zig cc -target \(arch() == "arm64" ? "aarch64" : "x86_64")-macos"; }
+        return "zig cc";
+    }
+    return "";
+}
+
+// true when `cmd` builds and runs a hello world under sanitizer `san`
+bool supports(string cmd, string san, string probe) {
+    string[] w = split_words(cmd);
+    // MinGW gcc would add .exe to a name without it
+    string exe = path_join(probe, platform() == "win32" ? "hello.exe" : "hello");
+    fs::remove(exe);
+    string[] rest = w.slice(1, w.len);
+    rest.push("-std=c11");
+    if (san != "none") { rest.push("-fsanitize=\(san)"); }
+    rest.push(path_join(probe, "hello.c"));
+    rest.push("-o");
+    rest.push(exe);
+    string log = path_join(probe, "log");
+    Result<process::ExitStatus, IoError> built = process::Command::new(w[0]).args(rest).stdin_is(process::Stdio::Null)
+        .stdout_is(process::Stdio::File(log)).stderr_is(process::Stdio::ToStdout).status();
+    if (built.is_err() || !built.unwrap().success()) { return false; }
+    Result<process::ExitStatus, IoError> ran = process::Command::new(exe).setenv("ASAN_OPTIONS", "detect_leaks=0")
+        .stdin_is(process::Stdio::Null).stdout_is(process::Stdio::Null).stderr_is(process::Stdio::Null).status();
+    return ran.is_ok() && ran.unwrap().success();
+}
+
+// the cell's environment on top of the script's own
+process::Command cell_env(process::Command c, Matrix m, Cell cell) {
+    string sflags = "";
+    if (cell.san == "address") { sflags = "-fsanitize=address -fno-omit-frame-pointer"; }
+    // null stays recoverable so scripts/matrix/ubsan.supp can let the fault
+    // handler's own tests reach their fault; halt_on_error stops on the rest
+    else if (cell.san == "undefined") { sflags = "-fsanitize=undefined -fno-sanitize-recover=all -fsanitize-recover=null"; }
+    else if (cell.san == "thread") { sflags = "-fsanitize=thread"; }
+    // zig cc turns UBSan on by itself at -O0, with its own runtime, which reads
+    // no suppressions file: null checks are left out there so the fault
+    // handler's tests reach their fault (a real null read still faults, and
+    // runtime/fault.h reports it as a panic)
+    if (cell.cmd.contains("zig cc")) { sflags = (sflags + " -fno-sanitize=null").trim(); }
+    string supp = path_join(m.root, "scripts/matrix");
+    // leak detection where LeakSanitizer exists (not Apple clang's ASan)
+    string leaks = mac() && cell.name == "appleclang" ? "0" : "1";
+    c = c.setenv("CC", cell.cmd).setenv("CFLAGS", "-\(cell.opt) -g -DMXY_DEBUG=1 \(sflags)").setenv("LDFLAGS", sflags)
+    // each failed test's own stdout and stderr, kept as logs/<test>.out and .err
+        .setenv("MOXY_CACHE", path_join(cell.dir, "cache")).setenv("TMPDIR", path_join(cell.dir, "tmp"))
+        .setenv("MOXY_TEST_LOGS", path_join(cell.dir, "logs"))
+        .setenv("ASAN_OPTIONS", "detect_leaks=\(leaks):exitcode=86:abort_on_error=0:suppressions=\(supp)/asan.supp")
+        .setenv("LSAN_OPTIONS", "suppressions=\(supp)/lsan.supp")
+        .setenv("UBSAN_OPTIONS", "print_stacktrace=1:halt_on_error=1:exitcode=86:abort_on_error=0:suppressions=\(supp)/ubsan.supp")
+        .setenv("TSAN_OPTIONS", "exitcode=86:abort_on_error=0:second_deadlock_stack=1:suppressions=\(supp)/tsan.supp");
+    // the flags above sanitize the tests without moxy test --sanitize, which would
+    // raise the time limit itself
+    if (cell.san != "none") { c = c.setenv("MOXY_TEST_TIMEOUT", process::env_get("MOXY_TEST_TIMEOUT") ?? "180"); }
+    return c;
+}
+
+// runs to its end or for `limit` seconds, then asked to stop (as timeout(1) does);
+// the shell's exit status, 124 when it was stopped
+async int bounded(process::Command c, double limit) {
+    Result<process::Child, IoError> r = c.spawn();
+    if (r.is_err()) { return 127; }
+    process::Child p = r.unwrap();
+    double end = monotonic_ms() + limit * 1000;
+    while (true) {
+        process::ExitStatus? st = p.try_wait().unwrap_or(null);
+        if (st != null) { return st!.shell_code(); }
+        if (monotonic_ms() > end) { break; }
+        sleep_ms(20);
+    }
+    p.terminate();
+    double grace = monotonic_ms() + 10000;
+    while (p.try_wait().unwrap_or(null) == null) {
+        if (monotonic_ms() > grace) { p.kill(); }
+        sleep_ms(20);
+    }
+    return 124;
+}
+
+// "  12 passed, 3 failed ..." -> [12, 3]; null without the line
+long[]? summary(string log) {
+    for l in log.lines() {
+        if (!l.starts_with("  ") || !l.contains(" passed, ") || !l.contains(" failed")) { continue; }
+        string[] w = l.trim().split(" ");
+        if (w.len < 4 || w[1] != "passed," || !w[3].starts_with("failed")) { continue; }
+        Result<long, string> p = w[0].to_int();
+        Result<long, string> f = w[2].to_int();
+        if (p.is_ok() && f.is_ok()) { return [p.unwrap(), f.unwrap()]; }
+    }
+    return null;
+}
+
+async void run_cell(Matrix m, Cell cell) {
+    fprintf(stderr, "matrix: %s -%s %s\n", (const char *)cell.name, (const char *)cell.opt, (const char *)cell.san);
+    fs::mkdir_all(path_join(cell.dir, "tmp")).unwrap();
+    fs::mkdir_all(path_join(cell.dir, "examples")).unwrap();
+    long pass = 0;
+    long fail = 0;
+    string failures = "";
+    for s in words(m.suites) {
+        if (s == "tests" || s == "std") {
+            string log = path_join(cell.dir, s + ".log");
+            process::Command c = cell_env(process::Command::new(m.moxy).args(["test", s]), m, cell).cwd(m.root)
+                .stdin_is(process::Stdio::Null).stdout_is(process::Stdio::File(log)).stderr_is(process::Stdio::ToStdout);
+            await bounded(c, m.limit);
+            string text = fs::read_text(log).unwrap_or("");
+            long[]? pf = summary(text);
+            // no summary line: the run died or timed out; count it as one failure
+            if (pf == null) {
+                fail++;
+                failures += "\(s): no summary (crashed or timed out)\n";
+            } else {
+                pass += pf![0];
+                fail += pf![1];
+            }
+            for l in text.lines() {
+                if (l.starts_with("    failed: ")) { failures += "\(s): \(l.slice(12, l.len))\n"; }
+            }
+        } else if (s == "examples") {
+            string[] files = [];
+            for e in fs::read_dir(path_join(m.root, "examples")).unwrap() {
+                if (e.name.ends_with(".mxy") && !fs::is_dir(e.path)) { files.push("examples/" + e.name); }
+            }
+            files.sort();
+            for f in files {
+                string src = fs::read_text(path_join(m.root, f)).unwrap_or("");
+                if (!src.contains("void main") && !src.contains("int main")) { continue; }
+                string e = f.slice(9, f.len - 4);
+                string outfile = path_join(cell.dir, "examples/\(e).out");
+                process::Command c = cell_env(process::Command::new(m.moxy).args(["run", f]), m, cell).cwd(m.root)
+                    .stdin_is(process::Stdio::Null).stdout_is(process::Stdio::File(outfile))
+                    .stderr_is(process::Stdio::File(path_join(cell.dir, "examples/\(e).err")));
+                int rc = await bounded(c, m.limit);
+                string want = path_join(m.ref, "examples/\(e).out");
+                bool same = m.ref.len == 0 || (fs::is_file(want) && fs::read_text(outfile).unwrap_or("") == fs::read_text(want).unwrap_or(""));
+                if (rc == 0 && same) { pass++; }
+                else {
+                    fail++;
+                    failures += "examples: \(f) (exit \(rc))\n";
+                }
+            }
+        }
+    }
+    fs::write_text(path_join(cell.dir, "failures"), failures).unwrap();
+    fs::write_text(path_join(cell.dir, "result"), "\(pass) \(fail)\n").unwrap();
+    // the binaries are hundreds of megabytes per cell; the logs are what's kept
+    if ((process::env_get("MATRIX_KEEP") ?? "").len == 0) {
+        fs::remove_all(path_join(cell.dir, "cache"));
+        fs::remove_all(path_join(cell.dir, "tmp"));
+    }
+}
+
+// one of -j: cells from the queue until it is empty
+async void worker(Matrix m, Queue q) {
+    while (q.next < q.cells.len) {
+        Cell c = q.cells[q.next];
+        q.next = q.next + 1;
+        await run_cell(m, c);
+    }
+}

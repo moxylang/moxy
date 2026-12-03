@@ -265,7 +265,7 @@ Shape s = Shape::Rect(2.0, 3.0);
 
 An enum with an `=` value or a trailing `;` is a plain C enum, and its constants are global: `enum Mode { READ = 1, WRITE = 2 };`.
 
-A Moxy enum's variants are named through the enum (`Color::Red`). Naming one bare (`Red`), which 0.3 allowed for enums without payloads, is warning W0209 in 0.4 and an error from 0.5.
+A Moxy enum's variants are named through the enum (`Color::Red`). Naming one bare (`Red`), which 0.3 allowed for enums without payloads, is error E0651 (warning W0209 in 0.4).
 
 ### Type inference with `auto`
 
@@ -883,7 +883,7 @@ if (p != null) { print(p.name); }
 
 A null check on the field itself doesn't narrow it: `n.parent != null && n.parent.name == "x"` reads the field twice, and a call in between (or the last other reference going away) can leave the second read null. Only a local is narrowed.
 
-`n.parent.name` on a field declared `weak Node` (without `?`) is warning W0207 in 0.4, so code from 0.3, where the read gave a `Node`, keeps compiling; the access is checked like `n.parent!.name` and panics with its location when the object is gone. It becomes an error in 0.5. On a field declared `weak Node?`, and on any other optional, it is error E0530.
+`n.parent.name` on a field declared `weak Node` (without `?`) is error E0530, as it is on a field declared `weak Node?` and on any other optional. (In 0.4 it was warning W0207, so code from 0.3, where the read gave a `Node`, kept compiling with the access checked like `n.parent!.name`.)
 
 ### Cycle collection
 
@@ -891,17 +891,17 @@ A null check on the field itself doesn't narrow it: `n.parent != null && n.paren
 
 ### Non-optional `ref struct`
 
-A `Node` is never null. Fields of `ref struct` type that aren't optional must be set in the struct literal, and a `Node` variable needs a value. In the 0.4 release, a non-optional `ref struct` that may be null is a warning, not yet an error, reported at the declaration that should be optional, with a fix-it (also offered by the language server) that adds the `?`:
+A `Node` is never null. Fields of `ref struct` type that aren't optional must be set in the struct literal, and a `Node` variable needs a value. A non-optional `ref struct` that may be null is an error, reported at the declaration that should be optional, with a fix-it (also offered by the language server) that adds the `?`:
 
 ```
-warning[W0204]: 'next' may be null, but Node is not optional (an error from 0.5)
+error[E0910]: 'next' may be null, but Node is not optional
   --> list.mxy:1:30
   = help: make it optional: Node? next
 note: it is left null here
   --> list.mxy:5:14
 ```
 
-It is reported for `Node n = null;`, `Node n;`, a `Node` field a literal leaves out, `return null;` from a function returning `Node`, `null` passed for a `Node` parameter, and a `Node?` stored in a `Node`. From 0.5 these are errors.
+It is reported for `Node n = null;`, `Node n;`, a `Node` field a literal leaves out, `return null;` from a function returning `Node`, `null` passed for a `Node` parameter, and a `Node?` stored in a `Node` (E0911 where no declaration is to blame, such as a pushed list element). In 0.4 these were warnings W0204 and W0205.
 
 C pointers stay C: `T *` is unchecked, as in C, so existing C code keeps compiling; a null C pointer dereference is reported by the fault handler with the location of the statement.
 
@@ -1191,7 +1191,11 @@ The price is that two actors that await each other can't both go on. When actor 
 panic: deadlock: actor Back awaits actor Front at app.mxy:20:16, and actor Front awaits actor Back at app.mxy:10:16
 ```
 
-An actor awaiting a call to itself through a reference (`Cache me = self; await me.get(k)`) panics the same way; call `self.get(k)` instead. The panic fails that message like any other (below), which breaks the cycle. Cycles that pass through something other than actor calls (an actor awaiting a `Future` function that awaits the actor, a channel both sides wait on) are not detected and wait forever.
+An actor awaiting a call to itself through a reference (`Cache me = self; await me.get(k)`) panics the same way; call `self.get(k)` instead. The panic fails that message like any other (below), which breaks the cycle for now.
+
+It breaks only that round. The call the other actor already queued is a message like any other, so it still runs when its actor is free (messages are never cancelled), and its result is dropped if nobody awaits it any more. If that message awaits back in turn, the cycle closes again: two actors whose methods await each other in a cycle deadlock again on every round, each round failing one message with the panic, until the program exits. The fix is to not await in both directions. Let one direction be a `void` method (a cast, which returns at once), or call it without awaiting the result, or move the work both sides need into one actor or into a task outside both.
+
+Cycles that pass through something other than actor calls (an actor awaiting a `Future` function that awaits the actor, a channel both sides wait on) are not detected and wait forever.
 
 #### Crash isolation
 
@@ -1705,7 +1709,7 @@ int clamp(int x, int lo, int hi) { ... }
 
 **Time limits.** Every test file's `main`, test block and doc example runs in its own process group with standard input from the null device, under a time limit: `--timeout s` seconds, or `MOXY_TEST_TIMEOUT` when there is no flag, or 60 seconds (180 with `--sanitize`); 0 turns it off. A test still running at the limit is killed with everything it started and reported as `FAILED (timed out after 60s)`, and the run goes on. Processes a test leaves running when it exits are killed too, and so is a running test when `moxy test` is ended by SIGINT, SIGTERM or SIGHUP (on Linux also by SIGKILL, through the test's parent-death signal; its own children are not covered there). On Windows the test runs in a job object, ended as a whole at the limit.
 
-**Logs.** With `MOXY_TEST_LOGS=dir`, each failed test's standard output and standard error are also written to `dir/<label>.out` and `dir/<label>.err`, the label's characters other than letters, digits and dots made dots (`tests/async/interleave.mxy` gives `tests.async.interleave.mxy.out`). `scripts/matrix.sh` sets it for every cell, so CI's matrix artifacts carry the output of whatever failed.
+**Logs.** With `MOXY_TEST_LOGS=dir`, each failed test's standard output and standard error are also written to `dir/<label>.out` and `dir/<label>.err`, the label's characters other than letters, digits and dots made dots (`tests/async/interleave.mxy` gives `tests.async.interleave.mxy.out`). `scripts/matrix.mxys` sets it for every cell, so CI's matrix artifacts carry the output of whatever failed.
 
 **Cache.** In a project, test files, files with test blocks and the programs built for doc examples each keep a directory under `build/<mode>/cache/tests`, so an unchanged one is run without being rebuilt (see [Incremental builds](#incremental-builds)). An entry goes when its file is deleted, or no longer has the blocks or examples it was built for.
 

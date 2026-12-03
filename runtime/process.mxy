@@ -37,8 +37,9 @@ _Noreturn void mxy_assert_fail(const char *loc, const char *expr, mxy_buf *value
 }
 
 /* stdin is locked once per line rather than once per character, and the
-   characters are gathered a run at a time */
-#ifdef _WIN32
+   characters are gathered a run at a time. WASI's libc has no flockfile (the
+   playground's compiler is single-threaded), so it reads as Windows does */
+#if defined(_WIN32) || defined(__wasi__)
 #define MXY_IN_LOCK()
 #define MXY_IN_UNLOCK()
 #define MXY_IN_GETC() fgetc(stdin)

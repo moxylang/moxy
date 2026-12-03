@@ -1,0 +1,36 @@
+// the pieces of scripts/rtsame.mxys: the joined headers it compiles, and
+// the commands it reads
+#include "std/fs.mxy"
+#include "std/process.mxy"
+
+// MXY_FN and MXY_INLINE marked used, so unused functions are compiled too
+string kept(string text) {
+    string[] out = [];
+    for l in text.split("\n") {
+        if (l == "#define MXY_FN static __attribute__((unused))") { out.push("#define MXY_FN static __attribute__((used))"); }
+        else if (l == "#define MXY_INLINE static inline __attribute__((unused))") {
+            out.push("#define MXY_INLINE static inline __attribute__((used))");
+        } else { out.push(l); }
+    }
+    return out.join("\n");
+}
+
+string joined(string dir, string[] order, bool cycles) {
+    string all = "";
+    for p in order { all += fs::read_text(path_join(dir, p + ".h")).unwrap(); }
+    if (cycles) { all += fs::read_text(path_join(dir, "cycle.h")).unwrap(); }
+    return all;
+}
+
+// stdout of a command, or null when it fails
+string? run(string[] cmd) {
+    Result<process::Output, IoError> r = process::Command::new(cmd[0]).args(cmd.slice(1, cmd.len)).output();
+    if (r.is_err() || !r.unwrap().status.success()) { return null; }
+    return r.unwrap().out;
+}
+
+string sorted(string[] lines) {
+    string[] s = lines.filter((string l) => l.len > 0);
+    s.sort();
+    return s.join("\n");
+}

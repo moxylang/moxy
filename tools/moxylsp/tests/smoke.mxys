@@ -1,0 +1,16 @@
+#!/usr/bin/env moxy
+// Starts a built moxylsp, sends `initialize` and checks that it answers with its
+// capabilities. For binaries the full test (lsp.mxys) can't drive, such as release
+// builds for another target: moxy tools/moxylsp/tests/smoke.mxys path/to/moxylsp
+#include "std/process.mxy"
+
+string server = args.len > 1 ? args[1] : "tools/moxylsp/moxylsp";
+string body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}";
+Result<process::Output, IoError> r = process::Command::new(server).output_with_input("Content-Length: \(body.len)\r\n\r\n\(body)");
+string out = r.is_ok() ? r.unwrap().out : "\(r.error())";
+if (out.contains("\"capabilities\"")) {
+    print("  moxylsp answers initialize");
+    return 0;
+}
+fprintf(stderr, "moxylsp did not answer initialize: %s\n", (const char *)out);
+return 1;

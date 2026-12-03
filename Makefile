@@ -116,12 +116,12 @@ verify: all
 	./$(BIN) emit src/main.mxy > $(BUILD)/verify.c
 	@cmp $(BINC) $(BUILD)/verify.c || { echo "build/moxy does not reproduce itself"; exit 1; }
 	@echo "  fixed point ok"
-	@sh scripts/runtime.sh --check ./$(BIN)
+	@./$(BIN) scripts/runtime.mxys --check ./$(BIN)
 	@echo "  runtime headers ok"
 
 # runtime/X.h from runtime/X.mxy, then the compiler that embeds them
 runtime: all
-	sh scripts/runtime.sh ./$(BIN)
+	./$(BIN) scripts/runtime.mxys ./$(BIN)
 	$(MAKE) all
 
 seed: verify

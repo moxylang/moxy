@@ -1,0 +1,59 @@
+#!/usr/bin/env moxy
+// Differential check: the same inputs through the original cJSON and through
+// the Moxy port's C API must give the same output, byte for byte: parse
+// result, return_parse_end and cJSON_GetErrorPtr offsets, compact and
+// formatted prints, cJSON_Compare against a cJSON_Duplicate, and cJSON_Minify.
+//   CJSON=/path/to/cJSON MOXY=/path/to/moxy moxy examples/cjson/differ/run.mxys [count] [seeds]
+#include "std/fs.mxy"
+#include "../../../bench/lib/host.mxy"
+#include "../lib/run.mxy"
+#include "../lib/text.mxy"
+#include "../lib/files.mxy"
+
+int finish(string tmp, int code) {
+    fs::remove_all(tmp);
+    return code;
+}
+
+string here = path_parent(fs::absolute(args[0]).unwrap()) ?? ".";
+string moxy = program("MOXY", "moxy");
+string cc = program("CC", "cc");
+string cjson = env_or("CJSON", "");
+if (cjson.len == 0) { die("CJSON: set CJSON to a cJSON 1.7.19 checkout"); }
+string count = args.len > 1 && args[1].len > 0 ? args[1] : "20000";
+string[] seeds = fields(args.len > 2 && args[2].len > 0 ? args[2] : "1 2 3 4 5");
+string tmp = fs::make_temp_dir("cjson").unwrap();
+
+string port_c = path_join(tmp, "port.c");
+string port_o = path_join(tmp, "port.o");
+string original = path_join(tmp, "original");
+string port = path_join(tmp, "port");
+string cases = path_join(tmp, "cases");
+string probe = path_join(here, "probe.c");
+bool built = run([moxy, "emit", path_join(here, "../capi/index.mxy"), "-o", port_c])
+    && run([cc, "-O2", "-c", port_c, "-o", port_o])
+    && run([cc, "-O1", "-I" + cjson, probe, path_join(cjson, "cJSON.c"), "-lm", "-o", original])
+    && run([cc, "-O1", "-I" + cjson, probe, port_o, "-lm", "-o", port])
+    && ran(command([moxy, "build", "--release", path_join(here, "cases.mxy"), "-o", cases]).stdout_is(process::Stdio::Null));
+if (!built) { return finish(tmp, 1); }
+
+string input = path_join(tmp, "in.bin");
+string a = path_join(tmp, "a.txt");
+string b = path_join(tmp, "b.txt");
+int status = 0;
+for seed in seeds {
+    if (!run([cases, seed, count, input])) { return finish(tmp, 1); }
+    ran(process::Command::new(original).stdin_is(process::Stdio::File(input)).stdout_is(process::Stdio::File(a)));
+    ran(process::Command::new(port).stdin_is(process::Stdio::File(input)).stdout_is(process::Stdio::File(b)));
+    long ok = lines_of(fs::read_text(a).unwrap_or("")).filter((string l) => l.contains(": OK")).len;
+    if (same_file(a, b)) {
+        print("ok   seed \(seed): \(count) inputs (\(ok) parse) give the same output");
+    } else {
+        print("FAIL seed \(seed):");
+        // diff's own output, as the shell script showed it
+        Result<process::Output, IoError> d = process::Command::new("diff").args([a, b]).output();
+        if (d.is_ok()) { show(head(lines_of(d.unwrap().out), 20), ""); }
+        status = 1;
+    }
+}
+return finish(tmp, status);

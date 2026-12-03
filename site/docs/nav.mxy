@@ -18,6 +18,7 @@ namespace docs {
                 .pages = [
                     "docs/changes.md",
                     "docs/stability.md",
+                    "docs/release.md",
                     "ROADMAP.md",
                     "CONTRIBUTING.md",
                     "docs/starter.md",
@@ -50,6 +51,7 @@ namespace docs {
             "docs/proposals/README.md": "Change process",
             "docs/proposals/template.md": "Proposal template",
             "docs/stability.md": "Stability and 1.0",
+            "docs/release.md": "Releasing",
             "ROADMAP.md": "Roadmap",
             "docs/changes.md": "Changelog",
         };
@@ -72,6 +74,7 @@ namespace docs {
             "docs/api/index.md": "The compiler's source layout, for contributors.",
             "docs/changes.md": "What changed between releases.",
             "docs/stability.md": "What the 1.0 compatibility promise will cover.",
+            "docs/release.md": "The checklist every release goes through.",
         };
     }
 

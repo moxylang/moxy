@@ -1,1 +1,0 @@
-warning[W0204]: 'next' may be null, but N is not optional (an error from 0.5)

@@ -244,11 +244,12 @@ static char *path_text(Node *e) {
 }
 
 /* A weak field of a plain ref struct type reads as T?. Up to 0.3 it read as T, and
-   reaching through it when its object was gone crashed; 0.4 keeps that code compiling
-   with a warning (an error from 0.5) and checks the read, as `!` does, so it panics
-   with a location instead. Fields are not narrowed by a null check (another call can
-   clear them), so `a.w != null && a.w.x` still warns: check a local copy instead.
-   A field declared `weak T?` is new syntax, so it gets the plain error. */
+   reaching through it when its object was gone crashed; 0.4 warned and checked the
+   read as `!` does. It is an error now, worded for the weak field, with the fixes as
+   hints; the read is still typed as unwrapped so nothing after it cascades. Fields are
+   not narrowed by a null check (another call can clear them), so `a.w != null && a.w.x`
+   is still an error: check a local copy instead. A field declared `weak T?` gets the
+   plain error. */
 static int weak_receiver(Node *n, Node **recv, Type *t, int call) {
     Node *r = *recv;
     if (r->kind != N_MEMBER || !(r->flags & F_WEAK) || !r->a->type) return 0;
@@ -258,19 +259,18 @@ static int weak_receiver(Node *n, Node **recv, Type *t, int call) {
     if (!s || !s->decl || !type_field(s, r->name, &ft, NULL) || !ft) return 0;
     if (type_unqual(ft)->kind == TY_OPT) return 0;
     char *what = xfmt(call ? "%s()" : "%s", n->name);
-    diag_warn(n->loc, "weak field '%s' may be null; reading '%s' through it panics if its object is gone (an error from 0.5)",
-              r->name, what);
+    diag_error(n->loc, "weak field '%s' may be null; check it before reading '%s' through it", r->name, what);
     char *p = path_text(r);
     if (p) {
         char *ts = type_str(t);
         diag_hint("check a local copy: %s %s = %s; if (%s != null) ..., or use %s?.%s", ts, r->name, p, r->name, p,
                   what);
         /* last, so the language server's quick fix sees it */
-        diag_hint("or unwrap it with '!' to keep this check: %s!.%s", p, what);
+        diag_hint("or unwrap it with '!', which panics if its object is gone: %s!.%s", p, what);
         free(ts);
         free(p);
     } else {
-        diag_hint("check a local copy, use ?., or unwrap it with '!' to keep this check");
+        diag_hint("check a local copy, use ?., or unwrap it with '!', which panics if its object is gone");
     }
     free(what);
     Node *u = node_new(N_UNWRAP, r->loc);
