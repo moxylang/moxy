@@ -53,22 +53,26 @@ const char *proc_base(const char *path) {
     return s ? s + 1 : path;
 }
 
+/* the buffer, written beside its file under a name of the same kind: a .mxys
+   buffer is checked as a script */
 char *proc_tmp(const char *uri, const char *content) {
     static int seq;
     char *path = malloc(strlen(uri) + 64);
+    size_t n = strlen(uri);
+    const char *ext = n > 5 && strcmp(uri + n - 5, ".mxys") == 0 ? "mxys" : "mxy";
     FILE *f = NULL;
     if (strncmp(uri, "file://", 7) == 0) {
         char *p = uri_path(uri);
         char *slash = strrchr(p, '/');
         if (slash) {
             *slash = '\0';
-            sprintf(path, "%s/.moxylsp%d_%d.mxy", p, (int)getpid(), seq++);
+            sprintf(path, "%s/.moxylsp%d_%d.%s", p, (int)getpid(), seq++, ext);
             f = fopen(path, "w");
         }
         free(p);
     }
     if (!f) {
-        sprintf(path, "/tmp/moxylsp%d_%d.mxy", (int)getpid(), seq++);
+        sprintf(path, "/tmp/moxylsp%d_%d.%s", (int)getpid(), seq++, ext);
         f = fopen(path, "w");
     }
     if (!f) { free(path); return NULL; }

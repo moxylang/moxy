@@ -16,7 +16,8 @@
       {
         "id": "moxy",
         "aliases": ["Moxy", "moxy"],
-        "extensions": [".mxy"],
+        "extensions": [".mxy", ".mxys"],
+        "firstLine": "^#!.*\\bmoxy\\b",
         "configuration": "./config/language.json"
       }
     ],

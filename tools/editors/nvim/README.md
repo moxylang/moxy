@@ -2,7 +2,7 @@
 
 Filetype detection, a Vim syntax file (no Tree-sitter needed) and `moxylsp` setup for `.mxy` files.
 
-- `ftdetect/` sets the filetype for `*.mxy`; `ftplugin/` sets comments and indentation.
+- `ftdetect/` sets the filetype for `*.mxy` and `*.mxys`; `ftplugin/` sets comments and indentation.
 - `syntax/moxy.vim` highlights C plus Moxy keywords, `Result` / `Ok` / `Err`, `Type::Variant`, `=>`, and string interpolation. Code inside `\(...)` is highlighted as code.
 - `lua/moxy` registers the language server with Neovim's built-in client (0.11+) or with nvim-lspconfig on older versions, and turns on inlay hints for `auto`.
 

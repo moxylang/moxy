@@ -327,6 +327,12 @@ try {
   eq(nothing, [], "already formatted source needs no edits");
 
   // ---- diagnostics and code actions ----
+  // a .mxys buffer is checked as a script: top-level statements are fine, errors keep their lines
+  const script = '#!/usr/bin/env moxy\nprint("hi")\nint n = "x";\n';
+  const scdoc = await open(join(dir, "tool.mxys"), script);
+  ok(scdoc.diags.length === 1 && scdoc.diags[0].range.start.line === 2, "a script's error is on its own line", scdoc.diags);
+  eq(scdoc.diags[0].code, "E0403", "a script's diagnostic carries its code");
+
   const semi = "void main() {\n    int y = 1 + 2\n    print(y);\n}\n";
   const sdoc = await open(join(dir, "semi.mxy"), semi);
   ok(sdoc.diags.length === 1 && sdoc.diags[0].severity === 1, "syntax error is one diagnostic", sdoc.diags);
