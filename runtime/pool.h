@@ -25,6 +25,8 @@
 #define MXY_MAX_WORKERS 4096
 #define MXY_STRIPES 64
 #define MXY_WORKER_STACK ((size_t)8 << 20)
+#define MXY_IDLE_SPINS 1000
+#define MXY_SPINNERS 1
 enum {
     MXY_TASK_QUEUED,
     MXY_TASK_RUNNING,
@@ -78,6 +80,10 @@ struct mxy_worker {
     mxy_deque dq;
     mxy_parker *parker;
     uint32_t seed;
+    mxy_cond nap;
+    mxy_worker *nprev;
+    mxy_worker *nnext;
+    int listed;
 #ifdef MXY_FIBERS
     mxy_fibers fb;
 #endif
@@ -88,11 +94,12 @@ struct __mxy_anon_pool1 {
     int count;
     int active;
     int sleepers;
+    int spinning;
     int spares;
     int calls;
     int64_t live;
     mxy_lock lock;
-    mxy_cond idle;
+    mxy_worker *nappers;
     mxy_cond spare;
     mxy_lock qlock;
     mxy_future **queue;
@@ -345,6 +352,7 @@ MXY_FN int mxy_worker_add(void) {
     (w->dq.ring = mxy_ring_new(64, NULL));
     (w->parker = mxy_parker_new());
     (w->seed = ((((uint32_t)i) * 2654435761u) + 1u));
+    mxy_cond_init((&w->nap));
     __atomic_store_n((&mxy_pool.workers[i]), w, __ATOMIC_RELEASE);
     return ((mxy_thread_spawn(mxy_worker_main, w, MXY_WORKER_STACK) == 0) ? 0 : (-1));
 }
@@ -366,7 +374,6 @@ MXY_FN void mxy_pool_start(void) {
     (mxy_pool.target = n);
     mxy_lock_init((&mxy_pool.lock));
     mxy_lock_init((&mxy_pool.qlock));
-    mxy_cond_init((&mxy_pool.idle));
     mxy_cond_init((&mxy_pool.spare));
     mxy_pool_locks();
     __atomic_store_n((&mxy_pool.active), n, __ATOMIC_SEQ_CST);
@@ -408,13 +415,37 @@ MXY_FN int mxy_pool_has_work(void) {
     return 0;
 }
 
+MXY_FN void mxy_napper_unlist(mxy_worker *w) {
+    if (!w->listed) return;
+    if (w->nprev) (w->nprev->nnext = w->nnext);
+    else
+        (mxy_pool.nappers = w->nnext);
+    if (w->nnext) (w->nnext->nprev = w->nprev);
+    (w->listed = 0);
+}
+
+MXY_FN void mxy_napper_wake(void) {
+    mxy_worker *w = mxy_pool.nappers;
+    if (!w) return;
+    mxy_napper_unlist(w);
+    mxy_cond_wake_one((&w->nap));
+}
+
 MXY_FN void mxy_worker_idle(mxy_worker *w) {
     int held = 0;
 #ifdef MXY_FIBERS
     (held = w->fb.held);
-#else
-    ((void)w);
 #endif
+    if (held) {
+        int found = 0;
+        if (__atomic_fetch_add((&mxy_pool.spinning), 1, __ATOMIC_SEQ_CST) < MXY_SPINNERS)
+            for (int i = 0; (i < MXY_IDLE_SPINS) && (!found); (i++)) {
+                (found = mxy_pool_has_work());
+                mxy_relax();
+            }
+        __atomic_fetch_sub((&mxy_pool.spinning), 1, __ATOMIC_SEQ_CST);
+        if (found) return;
+    }
     mxy_lock_take((&mxy_pool.lock));
     if ((!held) && (__atomic_load_n((&mxy_pool.active), __ATOMIC_SEQ_CST) > mxy_pool.target)) {
         __atomic_fetch_sub((&mxy_pool.active), 1, __ATOMIC_SEQ_CST);
@@ -431,7 +462,15 @@ MXY_FN void mxy_worker_idle(mxy_worker *w) {
 #ifdef MXY_FIBERS
     __atomic_store_n((&w->fb.napping), 1, __ATOMIC_SEQ_CST);
 #endif
-    if (!mxy_pool_has_work()) mxy_cond_wait((&mxy_pool.idle), (&mxy_pool.lock));
+    if (!mxy_pool_has_work()) {
+        (w->nnext = mxy_pool.nappers);
+        (w->nprev = NULL);
+        if (w->nnext) (w->nnext->nprev = w);
+        (mxy_pool.nappers = w);
+        (w->listed = 1);
+        mxy_cond_wait((&w->nap), (&mxy_pool.lock));
+        mxy_napper_unlist(w);
+    }
 #ifdef MXY_FIBERS
     __atomic_store_n((&w->fb.napping), 0, __ATOMIC_SEQ_CST);
 #endif
@@ -439,12 +478,16 @@ MXY_FN void mxy_worker_idle(mxy_worker *w) {
     mxy_lock_give((&mxy_pool.lock));
 }
 
-MXY_FN void mxy_pool_nudge(void) {
+#if defined(MXY_FIBERS)
+MXY_FN void mxy_pool_nudge(mxy_fibers *fb) {
+    mxy_worker *w = ((mxy_worker *)(((char *)fb) - offsetof(mxy_worker, fb)));
     mxy_lock_take((&mxy_pool.lock));
-    mxy_cond_wake_all((&mxy_pool.idle));
+    mxy_napper_unlist(w);
+    mxy_cond_wake_one((&w->nap));
     mxy_lock_give((&mxy_pool.lock));
 }
 
+#endif
 MXY_FN void mxy_worker_loop(void *arg) {
     mxy_worker *w = ((mxy_worker *)arg);
     for (; ; ) {
@@ -499,7 +542,7 @@ MXY_FN void mxy_pool_submit_last(mxy_future *f) {
     mxy_queue_push(f);
     if (__atomic_load_n((&mxy_pool.sleepers), __ATOMIC_SEQ_CST)) {
         mxy_lock_take((&mxy_pool.lock));
-        mxy_cond_wake_one((&mxy_pool.idle));
+        mxy_napper_wake();
         mxy_lock_give((&mxy_pool.lock));
     }
 }
@@ -512,7 +555,7 @@ MXY_FN void mxy_pool_submit(mxy_future *f) {
         mxy_queue_push(f);
     if (__atomic_load_n((&mxy_pool.sleepers), __ATOMIC_SEQ_CST)) {
         mxy_lock_take((&mxy_pool.lock));
-        mxy_cond_wake_one((&mxy_pool.idle));
+        mxy_napper_wake();
         mxy_lock_give((&mxy_pool.lock));
     }
 }

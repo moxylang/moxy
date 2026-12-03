@@ -151,6 +151,9 @@ typedef struct mxy_worker {
     mxy_deque dq;
     mxy_parker *parker;
     u32 seed;
+    mxy_cond nap;                    /* it sleeps here when idle, so a wakeup can pick it */
+    struct mxy_worker *nprev, *nnext; /* the idle list, under mxy_pool.lock */
+    int listed;                      /* on the idle list */
 #ifdef MXY_FIBERS
     mxy_fibers fb;
 #endif
@@ -162,10 +165,11 @@ static struct {
     int count;           /* slots taken in workers[] */
     int active;          /* workers neither asleep in a blocking call nor parked as spares */
     int sleepers;        /* workers waiting for tasks */
+    int spinning;        /* idle workers looking for work before they sleep */
     int spares, calls;   /* parked spares, and wakeups owed to them */
     i64 live;        /* tasks submitted and not yet through mxy_task_exec */
     mxy_lock lock;
-    mxy_cond idle;
+    mxy_worker *nappers; /* idle workers, the latest to sleep first */
     mxy_cond spare;
     mxy_lock qlock;      /* the shared queue, for tasks from outside the pool */
     mxy_future **queue;
@@ -379,6 +383,7 @@ int mxy_worker_add(void) {
     w->dq.ring = mxy_ring_new(64, NULL);
     w->parker = mxy_parker_new();
     w->seed = (u32)i * 2654435761u + 1u;
+    mxy_cond_init(&w->nap);
     __atomic_store_n(&mxy_pool.workers[i], w, __ATOMIC_RELEASE);
     return mxy_thread_spawn(mxy_worker_main, w, MXY_WORKER_STACK) == 0 ? 0 : -1;
 }
@@ -398,7 +403,6 @@ void mxy_pool_start(void) {
     mxy_pool.target = n;
     mxy_lock_init(&mxy_pool.lock);
     mxy_lock_init(&mxy_pool.qlock);
-    mxy_cond_init(&mxy_pool.idle);
     mxy_cond_init(&mxy_pool.spare);
     mxy_pool_locks();
     __atomic_store_n(&mxy_pool.active, n, __ATOMIC_SEQ_CST);
@@ -438,6 +442,27 @@ int mxy_pool_has_work(void) {
     return 0;
 }
 
+#define MXY_IDLE_SPINS 1000
+#define MXY_SPINNERS 1
+
+/* with mxy_pool.lock held */
+void mxy_napper_unlist(mxy_worker *w) {
+    if (!w->listed) return;
+    if (w->nprev) w->nprev->nnext = w->nnext;
+    else mxy_pool.nappers = w->nnext;
+    if (w->nnext) w->nnext->nprev = w->nprev;
+    w->listed = 0;
+}
+
+/* with mxy_pool.lock held: wake one idle worker, so a new task is picked up.
+   Each sleeps on its own condition, so one wakeup rouses one thread */
+void mxy_napper_wake(void) {
+    mxy_worker *w = mxy_pool.nappers;
+    if (!w) return;
+    mxy_napper_unlist(w);
+    mxy_cond_wake_one(&w->nap);
+}
+
 /* nothing to run: sleep until a task arrives, or park as a spare when
    blocked workers' stand-ins have made the pool larger than it should be.
    A worker holding parked fibers stays, since only it can resume them */
@@ -445,9 +470,20 @@ void mxy_worker_idle(mxy_worker *w) {
     int held = 0;
 #ifdef MXY_FIBERS
     held = w->fb.held;
-#else
-    (void)w;
 #endif
+    /* a worker holding parked fibers looks again for a while before it
+       sleeps: one of them is often woken within microseconds (a reply on a
+       channel), and sleeping costs a wakeup through the kernel each time */
+    if (held) {
+        int found = 0;
+        if (__atomic_fetch_add(&mxy_pool.spinning, 1, __ATOMIC_SEQ_CST) < MXY_SPINNERS)
+            for (int i = 0; i < MXY_IDLE_SPINS && !found; i++) {
+                found = mxy_pool_has_work();
+                mxy_relax();
+            }
+        __atomic_fetch_sub(&mxy_pool.spinning, 1, __ATOMIC_SEQ_CST);
+        if (found) return;
+    }
     mxy_lock_take(&mxy_pool.lock);
     if (!held && __atomic_load_n(&mxy_pool.active, __ATOMIC_SEQ_CST) > mxy_pool.target) {
         __atomic_fetch_sub(&mxy_pool.active, 1, __ATOMIC_SEQ_CST);
@@ -462,7 +498,15 @@ void mxy_worker_idle(mxy_worker *w) {
 #ifdef MXY_FIBERS
     __atomic_store_n(&w->fb.napping, 1, __ATOMIC_SEQ_CST);
 #endif
-    if (!mxy_pool_has_work()) mxy_cond_wait(&mxy_pool.idle, &mxy_pool.lock);
+    if (!mxy_pool_has_work()) {
+        w->nnext = mxy_pool.nappers;
+        w->nprev = NULL;
+        if (w->nnext) w->nnext->nprev = w;
+        mxy_pool.nappers = w;
+        w->listed = 1;
+        mxy_cond_wait(&w->nap, &mxy_pool.lock);
+        mxy_napper_unlist(w);
+    }
 #ifdef MXY_FIBERS
     __atomic_store_n(&w->fb.napping, 0, __ATOMIC_SEQ_CST);
 #endif
@@ -470,12 +514,17 @@ void mxy_worker_idle(mxy_worker *w) {
     mxy_lock_give(&mxy_pool.lock);
 }
 
-/* a fiber woke on a worker that may be asleep */
-void mxy_pool_nudge(void) {
+/* a fiber woke on a worker that may be asleep: wake that worker alone, since
+   only it can resume the fiber */
+#ifdef MXY_FIBERS
+void mxy_pool_nudge(mxy_fibers *fb) {
+    mxy_worker *w = (mxy_worker *)((char *)fb - offsetof(mxy_worker, fb));
     mxy_lock_take(&mxy_pool.lock);
-    mxy_cond_wake_all(&mxy_pool.idle);
+    mxy_napper_unlist(w);
+    mxy_cond_wake_one(&w->nap);
     mxy_lock_give(&mxy_pool.lock);
 }
+#endif
 
 /* runs on every context of the worker; never returns */
 void mxy_worker_loop(void *arg) {
@@ -535,7 +584,7 @@ void mxy_pool_submit_last(mxy_future *f) {
     mxy_queue_push(f);
     if (__atomic_load_n(&mxy_pool.sleepers, __ATOMIC_SEQ_CST)) {
         mxy_lock_take(&mxy_pool.lock);
-        mxy_cond_wake_one(&mxy_pool.idle);
+        mxy_napper_wake();
         mxy_lock_give(&mxy_pool.lock);
     }
 }
@@ -547,7 +596,7 @@ void mxy_pool_submit(mxy_future *f) {
     else mxy_queue_push(f);
     if (__atomic_load_n(&mxy_pool.sleepers, __ATOMIC_SEQ_CST)) {
         mxy_lock_take(&mxy_pool.lock);
-        mxy_cond_wake_one(&mxy_pool.idle);
+        mxy_napper_wake();
         mxy_lock_give(&mxy_pool.lock);
     }
 }

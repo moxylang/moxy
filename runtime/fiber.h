@@ -38,7 +38,8 @@
 typedef struct mxy_future mxy_future;
 static MXY_TLS mxy_future *mxy_cur_task;
 
-MXY_FN void mxy_pool_nudge(void);
+typedef struct mxy_fibers mxy_fibers;
+MXY_FN void mxy_pool_nudge(mxy_fibers *fb);
 
 #ifdef MXY_FIBERS
 #ifndef _WIN32
@@ -439,7 +440,7 @@ MXY_FN void mxy_fiber_ready(mxy_ctx *c) {
     mxy_fiber_queue(c, 0);
     if (__atomic_load_n(&fb->napping, __ATOMIC_SEQ_CST) || __atomic_load_n(&fb->watched, __ATOMIC_SEQ_CST)) {
         if (fb->wake) fb->wake(fb);
-        else mxy_pool_nudge();
+        else mxy_pool_nudge(fb);
     }
 }
 

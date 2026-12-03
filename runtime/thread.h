@@ -87,6 +87,16 @@ MXY_INLINE double mxy_now_ms(void) {
 }
 #endif
 
+/* a hint to the CPU, inside a spin loop, that this thread is waiting */
+MXY_INLINE void mxy_relax(void) {
+#if defined(_MSC_VER)
+#elif defined(__aarch64__)
+    __asm__ __volatile__("yield");
+#elif defined(__x86_64__) || defined(__i386__)
+    __asm__ __volatile__("pause");
+#endif
+}
+
 /* Tasks run on fibers (fiber.h) where the platform allows: x86_64 and arm64
    on macOS, Linux and the BSDs, and every Windows target */
 #if !defined(MXY_NO_FIBERS) && !defined(__TINYC__) &&                                                   \
