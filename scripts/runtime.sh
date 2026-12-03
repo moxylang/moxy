@@ -25,6 +25,7 @@ for src in runtime/*.mxy; do
     if cmp -s "$TMP" "$out"; then continue; fi
     if [ $CHECK = 1 ]; then
         echo "$out is not what $src generates: run make runtime"
+        if command -v diff >/dev/null 2>&1; then diff "$out" "$TMP" | head -n 40 || true; fi
         stale=1
     else
         cp "$TMP" "$out"
