@@ -30,6 +30,8 @@
 #define MXY_FN static __attribute__((unused))
 #define MXY_INLINE static inline __attribute__((unused))
 #define MXY_NORETURN __attribute__((noreturn))
+#define MXY_COLD(t) __attribute__((noinline, cold)) t
+#define MXY_FAIL(t) __attribute__((noinline, cold, noreturn)) t
 #if defined(MXY_THREADS)
 #define MXY_TLS _Thread_local
 #endif

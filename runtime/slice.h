@@ -81,12 +81,12 @@ MXY_FN mxy_str mxy_str_range(mxy_str s, int64_t a, int64_t b, int mode, const ch
     return mxy_str_slice(s, a, end, loc);
 }
 
-MXY_FN MXY_NORETURN void mxy_slice_oob(int64_t i, int64_t n, const char *loc) {
+MXY_FN MXY_FAIL(void) mxy_slice_oob(int64_t i, int64_t n, const char *loc) {
     mxy_panic(loc, "index %lld out of range for slice of length %lld", ((long long)i), ((long long)n));
 }
 
 MXY_INLINE void *mxy_slice_at(mxy_slice s, int64_t i, const char *loc) {
-    if ((i < 0) || (i >= s.len)) mxy_slice_oob(i, s.len, loc);
+    if (__builtin_expect((((uint64_t)i) >= ((uint64_t)s.len)), 0)) mxy_slice_oob(i, s.len, loc);
     return (s.data + (((size_t)i) * s.vw->size));
 }
 

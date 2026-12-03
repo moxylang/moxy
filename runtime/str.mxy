@@ -168,9 +168,15 @@ int mxy_str_cmp(mxy_str a, mxy_str b) {
     return (la > lb) - (la < lb);
 }
 
-char mxy_str_at(mxy_str s, i64 i, const char *loc) {
+/* out of line and cold, so the check left in a loop is a compare and a branch
+   that keeps the string's length in a register */
+MXY_FAIL(void) mxy_str_oob(i64 i, i64 n, const char *loc) {
+    mxy_panic(loc, "string index %lld out of range (length %lld)", (long long)i, (long long)n);
+}
+
+inline char mxy_str_at(mxy_str s, i64 i, const char *loc) {
     i64 n = mxy_str_len(s);
-    if (i < 0 || i >= n) mxy_panic(loc, "string index %lld out of range (length %lld)", (long long)i, (long long)n);
+    if (__builtin_expect((u64)i >= (u64)n, 0)) mxy_str_oob(i, n, loc);
     return s[i];
 }
 

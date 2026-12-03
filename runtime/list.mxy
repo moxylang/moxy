@@ -134,19 +134,19 @@ void mxy_list_push(mxy_list **lp, const mxy_vw *vw, const void *elem, int move) 
     l->len++;
 }
 
-_Noreturn void mxy_list_oob(i64 i, i64 n, const char *loc) {
+MXY_FAIL(void) mxy_list_oob(i64 i, i64 n, const char *loc) {
     mxy_panic(loc, "index %lld out of range for list of length %lld", (long long)i, (long long)n);
 }
 
 inline void *mxy_list_at(const mxy_list *l, i64 i, const char *loc) {
     i64 n = mxy_list_len(l);
-    if (i < 0 || i >= n) mxy_list_oob(i, n, loc);
+    if (__builtin_expect((u64)i >= (u64)n, 0)) mxy_list_oob(i, n, loc);
     return MXY_AT(l, i);
 }
 
 void *mxy_list_at_mut(mxy_list **lp, const mxy_vw *vw, i64 i, const char *loc) {
     i64 n = mxy_list_len(*lp);
-    if (i < 0 || i >= n) mxy_list_oob(i, n, loc);
+    if (__builtin_expect((u64)i >= (u64)n, 0)) mxy_list_oob(i, n, loc);
     mxy_list_unique(lp, vw);
     return MXY_AT(*lp, i);
 }
@@ -183,7 +183,7 @@ void mxy_list_insert(mxy_list **lp, const mxy_vw *vw, i64 i, const void *val, in
 
 void mxy_list_remove(mxy_list **lp, const mxy_vw *vw, i64 i, void *out, const char *loc) {
     i64 n = mxy_list_len(*lp);
-    if (i < 0 || i >= n) mxy_list_oob(i, n, loc);
+    if (__builtin_expect((u64)i >= (u64)n, 0)) mxy_list_oob(i, n, loc);
     MXY_GATE_SEE(*lp, 0);
     mxy_list_unique(lp, vw);
     mxy_list *l = *lp;

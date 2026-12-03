@@ -177,9 +177,13 @@ MXY_FN int mxy_str_cmp(const char *a, const char *b) {
     return ((la > lb) - (la < lb));
 }
 
-MXY_FN char mxy_str_at(const char *s, int64_t i, const char *loc) {
+MXY_FN MXY_FAIL(void) mxy_str_oob(int64_t i, int64_t n, const char *loc) {
+    mxy_panic(loc, "string index %lld out of range (length %lld)", ((long long)i), ((long long)n));
+}
+
+MXY_INLINE char mxy_str_at(const char *s, int64_t i, const char *loc) {
     int64_t n = mxy_str_len(s);
-    if ((i < 0) || (i >= n)) mxy_panic(loc, "string index %lld out of range (length %lld)", ((long long)i), ((long long)n));
+    if (__builtin_expect((((uint64_t)i) >= ((uint64_t)n)), 0)) mxy_str_oob(i, n, loc);
     return s[i];
 }
 

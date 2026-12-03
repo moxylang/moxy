@@ -89,7 +89,6 @@
 #define MXY_PAGE_READWRITE 0x04UL
 #endif
 #define MXY_CTOR(t) __attribute__((constructor)) t
-#define MXY_COLD(t) __attribute__((noinline, cold)) t
 #define MXY_ARENA_SHUT (1 << 30)
 typedef struct mxy_chunk mxy_chunk;
 typedef struct mxy_gate mxy_gate;

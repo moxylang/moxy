@@ -35,6 +35,10 @@
 #define MXY_FN static __attribute__((unused))
 #define MXY_INLINE static inline __attribute__((unused))
 #define MXY_NORETURN __attribute__((noreturn))
+/* a function off the hot path: kept out of line and laid out away from its callers */
+#define MXY_COLD(t) __attribute__((noinline, cold)) t
+/* the same for a function that never returns: a failed check's report */
+#define MXY_FAIL(t) __attribute__((noinline, cold, noreturn)) t
 
 /* per-thread runtime state is thread-local only in programs that start threads */
 #ifdef MXY_THREADS

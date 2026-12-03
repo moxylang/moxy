@@ -377,7 +377,6 @@ inline usize mxy_gate_size(const void *p) { return *(const usize *)((const char 
 void mxy_gate_adopted(void);
 
 /* the span is used up: a heap block among the gate's values */
-#define MXY_COLD(t) __attribute__((noinline, cold)) t
 MXY_COLD(void *) mxy_gate_heap(mxy_gate *g, usize n, int zero) {
     if (g) mxy_gate_adopted();
     return zero ? mxy_zalloc(n) : mxy_alloc(n);
