@@ -1809,6 +1809,8 @@ Include with `#include "std/<module>.mxy"`.
 | `std/os.mxy` | `args`, `env`, `has_env`, `run` (through `sh`, or `cmd.exe` on Windows) |
 | `std/time.mxy` | `now_ms` (a `long long`), `monotonic_ms`, `sleep_ms`, `now_ns`, `monotonic_ns`, `Duration`, `Instant`, `Date`, `Time`, `DateTime`, ISO 8601 parsing and output, `strftime`, UTC and local conversion, `time_sleep` (see [std/time](#stdtime)) |
 | `std/hash.mxy` | `hash_fnv1a`, `hash_wyhash`, `hash_siphash` (SipHash-1-3), `hash_combine`, `hash_mix`, `Hasher`, `hash_of`, `hash_all` (see [std/hash](#stdhash)) |
+| `std/sha256.mxy` | `sha256`, `sha256_bytes`, `sha256_raw` (the 32-byte digest), `sha256_hex` |
+| `std/base64.mxy` | `base64_encode`, `base64_encode_bytes`, `base64_decode` (a `Result`; padding required, whitespace rejected) |
 | `std/rand.mxy` | `Rng` (xoshiro256\*\*), unbiased `below`/`range`, floats, `rand_shuffle`, `rand_choice`, `rand_sample`, OS entropy, a default generator (see [std/rand](#stdrand)) |
 | `std/fmt.mxy` | `fmt_fixed`, `fmt_sci`, `fmt_thousands`, `fmt_hex`/`fmt_bin`/`fmt_oct`/`fmt_radix`, `fmt_align`, `fmt_bytes`, methods on numbers and strings, `Format` wrappers (see [std/fmt](#stdfmt)) |
 | `std/path.mxy` | `path_join`, `path_parent`, `path_file_name`, `path_stem`, `path_extension`, `path_with_extension`, `path_split`, `path_components`, `path_normalize`, `path_is_abs` (see [std/path](#stdpath)) |

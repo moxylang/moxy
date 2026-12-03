@@ -1,0 +1,64 @@
+// std/base64.mxy — Base64 (RFC 4648), standard alphabet with padding
+//
+//     string e = base64_encode("hi");      // "aGk="
+//     string d = base64_decode(e)?;        // "hi"
+//     u8[] digest = ...;
+//     string b = base64_encode_bytes(digest);
+//
+// Decoding rejects characters outside the alphabet, bad padding and lengths
+// that aren't a multiple of four; it doesn't skip whitespace.
+
+extern string mxy_str_fromn(const char *p, int64_t n);
+
+string std_base64_encode_raw(const u8 *p, long n) {
+    string abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    string out = "";
+    for (long i = 0; i < n; i += 3) {
+        u32 v = (u32)p[i] << 16;
+        if (i + 1 < n) { v |= (u32)p[i + 1] << 8; }
+        if (i + 2 < n) { v |= (u32)p[i + 2]; }
+        out += string(abc[(v >> 18) & 63]) + string(abc[(v >> 12) & 63]);
+        out += i + 1 < n ? string(abc[(v >> 6) & 63]) : "=";
+        out += i + 2 < n ? string(abc[v & 63]) : "=";
+    }
+    return out;
+}
+
+// the encoding of a string's bytes
+string base64_encode(string s) { return std_base64_encode_raw((const u8 *)(const char *)s, s.len); }
+
+string base64_encode_bytes(u8[..] b) {
+    if (b.len == 0) { return ""; }
+    return std_base64_encode_raw(&b[0], b.len);
+}
+
+int std_base64_value(char c) {
+    if (c >= 'A' && c <= 'Z') { return c - 'A'; }
+    if (c >= 'a' && c <= 'z') { return c - 'a' + 26; }
+    if (c >= '0' && c <= '9') { return c - '0' + 52; }
+    if (c == '+') { return 62; }
+    if (c == '/') { return 63; }
+    return -1;
+}
+
+// the bytes an encoding stands for, as a string (it may hold any byte, NUL included)
+Result<string> base64_decode(string s) {
+    if (s.len % 4 != 0) { return Err("base64: length \(s.len) is not a multiple of 4"); }
+    char[] out = [];
+    for (long i = 0; i < s.len; i += 4) {
+        bool end = i + 4 == s.len;
+        int pad = 0;
+        if (end && s[i + 3] == '=') { pad = s[i + 2] == '=' ? 2 : 1; }
+        u32 v = 0;
+        for (long j = 0; j < 4; j++) {
+            int x = j >= 4 - pad ? 0 : std_base64_value(s[i + j]);
+            if (x < 0) { return Err("base64: bad character at \(i + j)"); }
+            v = (v << 6) | (u32)x;
+        }
+        out.push((char)(v >> 16));
+        if (pad < 2) { out.push((char)(v >> 8)); }
+        if (pad < 1) { out.push((char)v); }
+    }
+    if (out.len == 0) { return Ok(""); }
+    return Ok(mxy_str_fromn(&out[0], out.len));
+}
