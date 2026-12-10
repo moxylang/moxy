@@ -1,8 +1,8 @@
 class Moxy < Formula
   desc "C with modern conveniences and automatic memory management"
   homepage "https://github.com/moxylang/moxy"
-  url "https://github.com/moxylang/moxy/archive/refs/tags/v0.4.0.tar.gz"
-  sha256 "d97f470f463c44d96f73f0cbe6f871ce07d71d68ae058365071f75c736eef1e9"
+  url "https://github.com/moxylang/moxy/archive/refs/tags/v0.4.1.tar.gz"
+  sha256 "0a63bb77a220366cf1ddbf726d1b3eeeaa67aafc6ee67c4ac614fd0e2734cd3e"
   license "MIT"
 
   head "https://github.com/moxylang/moxy.git", branch: "main"
