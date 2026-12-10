@@ -1,6 +1,6 @@
 # Stability and 1.0
 
-Moxy is at 0.4.0. Until 1.0, any release can change anything, and `docs/changes.md` says what did. This page is the contract that starts at 1.0, and the list of things that must be true before 1.0 ships. Nothing here is a promise about the current releases.
+Moxy is at 0.4.1. Until 1.0, any release can change anything, and `docs/changes.md` says what did. This page is the contract that starts at 1.0, and the list of things that must be true before 1.0 ships. Nothing here is a promise about the current releases.
 
 ## The compatibility promise
 
