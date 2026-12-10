@@ -31,7 +31,7 @@ Token *next(void);
 int at(TokKind kind);
 int at_word(const char *word);
 int word_at(int ahead, const char *word);
-int accept(TokKind kind);
+int parse_accept(TokKind kind);
 int name_at(int ahead);
 /* `[..]` starts `ahead` tokens on: the suffix of a slice type, int[..] */
 int slice_brackets_at(int ahead);

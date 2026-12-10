@@ -67,13 +67,34 @@ curl -fsSL https://github.com/moxylang/moxy/releases/latest/download/install.sh 
 # Homebrew
 brew tap moxylang/moxy https://github.com/moxylang/moxy
 brew install moxy
-
-# asdf
-asdf plugin add moxy https://github.com/moxylang/moxy.git
-asdf install moxy latest
 ```
 
 Debian, Fedora and Arch packages are attached to each [release](https://github.com/moxylang/moxy/releases).
+
+### asdf
+
+With [asdf 0.16 or later](https://asdf-vm.com/guide/getting-started.html), add the
+plugin from the Moxy repository. It installs prebuilt releases for macOS and
+Linux on x86-64 and arm64.
+
+```sh
+asdf plugin add moxy https://github.com/moxylang/moxy.git
+asdf install moxy latest
+asdf set -u moxy latest
+moxy --version
+```
+
+`asdf set -u` sets your default Moxy version. To pin one for a project,
+run these commands from its root.
+
+```sh
+asdf list all moxy
+asdf install moxy 0.4.1
+asdf set moxy 0.4.1
+```
+
+Commit the project's `.tool-versions` so collaborators with the plugin can
+install the same version with `asdf install`.
 
 ### From source
 
@@ -340,6 +361,7 @@ test "below the range" {
 | `moxy emit file.mxy [-o out.c]` | the generated C |
 | `moxy doc [paths] [-o dir] [--format html\|md]` | API docs from `///` comments |
 | `moxy explain <code> \| --list` | what an error code means, with an example and the fix |
+| `moxy mcp serve [--root DIR] [--read-only]` | give coding agents access to compiler tools |
 
 Errors look like this, and C compiler errors in generated code point back to your `.mxy` lines:
 
@@ -354,7 +376,7 @@ error[E0805]: match is not exhaustive; missing Color::Blue
 
 ### Editor support
 
-**Language server.** `tools/moxylsp` speaks LSP over stdio and uses the compiler for everything that needs types. It is a Moxy program (std/json for the protocol, std/process to run the compiler), and provides:
+**Language server.** [`moxylsp`](https://github.com/moxylang/lsp) speaks the Language Server Protocol (LSP) over standard input and output. It uses the compiler for diagnostics, formatting, and inferred types. The server provides:
 
 - diagnostics (errors and warnings with their codes, notes as related information, and the compiler's `help:` line)
 - hover, completion and document symbols
@@ -363,28 +385,20 @@ error[E0805]: match is not exhaustive; missing Color::Blue
 - inlay type hints for `auto` declarations (from `moxy check --types`)
 - quick fixes for the mechanical `help:` suggestions: add a missing `;`, close an unclosed `(`/`[`/`{`, fix a misspelled name, wrap a value in `string(...)`
 
-Build it with the `moxy` you're using and put it on your `PATH`; `MOXY_PATH` tells it which compiler to run:
+From a checkout of [moxylang/lsp](https://github.com/moxylang/lsp), build the server with Moxy 0.4.0 or later:
 
 ```sh
-make -C tools/moxylsp MOXY=moxy        # or MOXY=../../build/moxy from a source checkout
-                                       # (the same as: moxy build --release tools/moxylsp/moxylsp.mxy -o moxylsp)
-cp tools/moxylsp/moxylsp ~/.local/bin/
-make -C tools/moxylsp test             # drives the server over stdio with JSON-RPC (tests/lsp.mxys)
+moxy build --release
+cp build/release/moxylsp ~/.local/bin/
+moxylsp --version
 ```
 
-Its sources: `moxylsp.mxy` reads messages and `lsp.mxy` dispatches them; `scan/` is the lexical model behind navigation (tokens, declarations and their scopes, `#include`d files, name lookup); `nav/` is definition, references, rename and hover; `check.mxy` turns `moxy check` output into diagnostics, and `edit/` is formatting, inlay hints and quick fixes.
+The server uses `moxy` from `PATH`. Set `MOXY_PATH` or your editor's `initializationOptions.compilerPath` to select a different compiler. See [the editor configurations](https://github.com/moxylang/editors) for setup instructions.
 
-**VS Code.** `tools/editors/vscode` is an extension with a TextMate grammar (C plus Moxy keywords and `\(...)` interpolation), language configuration and a client for `moxylsp`. Package it with `bun install && bun run package` and install the `.vsix`; see [its README](tools/editors/vscode/README.md).
+For another editor, use the `moxy` language ID for `.mxy` and `.mxys` files,
+`moxy.yaml` as the project root marker, and `moxylsp` as the server command.
 
-**Neovim.** `tools/editors/nvim` is a plugin with filetype detection, a Vim syntax file (no Tree-sitter needed) and `moxylsp` setup for the built-in LSP client or nvim-lspconfig; see [its README](tools/editors/nvim/README.md).
-
-**Zed.** Copy the extension into Zed's extensions directory. It uses `moxylsp` from your `PATH`:
-
-```sh
-cp -r tools/editors/zed ~/.config/zed/extensions/moxy
-```
-
-Other editors can use any C syntax mode for `.mxy` files and connect to `moxylsp` over stdio.
+**MCP.** Moxy 0.4.1 and later launch the built-in Model Context Protocol server with `moxy mcp serve`. Coding agents can inspect projects, navigate symbols, and run compiler checks. See [Model Context Protocol](docs/book/reference.md#model-context-protocol-mcp) to connect a client.
 
 **Debuggers.** Programs are built with `#line` directives, so breakpoints and stepping work in `.mxy` files. `tools/debug` adds formatters that show strings, lists, maps, `Result` values, enums and `ref struct` objects the way `print` would:
 
@@ -429,6 +443,12 @@ Serve `playground/dist` with any static file server.
 | [Changes](docs/changes.md) | what changed between releases |
 | [Stability and 1.0](docs/stability.md) | what the compatibility promise will cover |
 | [Contributing](CONTRIBUTING.md) | build, test, and send a change; [starter tasks](docs/starter.md) |
+
+## Community
+
+Questions, ideas and things you've built are welcome on the [Moxy Discord](https://moxy.codes/discord).
+Start a message with `Hey Mox,` or mention `@Mox` to ask about the language, libraries, or source. Reply to Mox for a follow-up. Use `/moxy ask` with `private: True` when you want a private answer.
+Bugs and proposals go to [issues](https://github.com/moxylang/moxy/issues).
 
 ## License
 

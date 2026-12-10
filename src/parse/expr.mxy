@@ -153,7 +153,7 @@ Node *parse_initializer(void) {
             vec_push(list->list, d);
         } else {
             Node *v = parse_initializer();
-            if (accept(P_COLON)) {
+            if (parse_accept(P_COLON)) {
                 Node *kv = mk(N_KV, loc);
                 kv->a = v;
                 kv->b = parse_initializer();
@@ -161,7 +161,7 @@ Node *parse_initializer(void) {
             }
             vec_push(list->list, v);
         }
-        if (!accept(P_COMMA)) break;
+        if (!parse_accept(P_COMMA)) break;
     }
     expect(P_RBRACE, "'}'");
     return list;
@@ -336,7 +336,7 @@ static Node *parse_primary(void) {
         Node *n = mk(N_LIST, t->loc);
         while (!at(P_RBRACKET)) {
             vec_push(n->list, parse_initializer());
-            if (!accept(P_COMMA)) break;
+            if (!parse_accept(P_COMMA)) break;
         }
         expect(P_RBRACKET, "']' to close the list literal");
         return n;
@@ -565,7 +565,7 @@ static Node *postfix_tail(Node *e, int stop) {
                     if (call->list.len == 1 && e->kind == N_IDENT && strcmp(e->name, "assert") == 0)
                         call->text = token_source(first, P.pos - 1);
                 }
-                if (!accept(P_COMMA)) break;
+                if (!parse_accept(P_COMMA)) break;
             }
             P.no_struct_lit = saved;
             expect(P_RPAREN, "')' to close the argument list");

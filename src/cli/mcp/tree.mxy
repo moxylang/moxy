@@ -1,0 +1,248 @@
+static const char *mcp_node_kinds[] = {
+    [N_FUNC] = "FUNC",
+    [N_VAR] = "VAR",
+    [N_TYPEDEF] = "TYPEDEF",
+    [N_STRUCT] = "STRUCT",
+    [N_FIELD] = "FIELD",
+    [N_ENUM] = "ENUM",
+    [N_VARIANT] = "VARIANT",
+    [N_CENUM] = "CENUM",
+    [N_ENUMERATOR] = "ENUMERATOR",
+    [N_NAMESPACE] = "NAMESPACE",
+    [N_USING] = "USING",
+    [N_DIRECTIVE] = "DIRECTIVE",
+    [N_STATIC_ASSERT] = "STATIC_ASSERT",
+    [N_IMPL] = "IMPL",
+    [N_INTERFACE] = "INTERFACE",
+    [N_BLOCK] = "BLOCK",
+    [N_DECLS] = "DECLS",
+    [N_EXPR] = "EXPR",
+    [N_IF] = "IF",
+    [N_WHILE] = "WHILE",
+    [N_DO] = "DO",
+    [N_FOR] = "FOR",
+    [N_FORIN] = "FORIN",
+    [N_RETURN] = "RETURN",
+    [N_BREAK] = "BREAK",
+    [N_CONTINUE] = "CONTINUE",
+    [N_GOTO] = "GOTO",
+    [N_LABEL] = "LABEL",
+    [N_SWITCH] = "SWITCH",
+    [N_CASE] = "CASE",
+    [N_DEFAULT] = "DEFAULT",
+    [N_MATCH] = "MATCH",
+    [N_ARM] = "ARM",
+    [N_PAT] = "PAT",
+    [N_DEFER] = "DEFER",
+    [N_SELECT] = "SELECT",
+    [N_SELARM] = "SELARM",
+    [N_EMPTY] = "EMPTY",
+    [N_INT] = "INT",
+    [N_FLOAT] = "FLOAT",
+    [N_CHAR] = "CHAR",
+    [N_STR] = "STR",
+    [N_INTERP] = "INTERP",
+    [N_BOOL] = "BOOL",
+    [N_NULL] = "NULL",
+    [N_IDENT] = "IDENT",
+    [N_UNARY] = "UNARY",
+    [N_POSTFIX] = "POSTFIX",
+    [N_BINARY] = "BINARY",
+    [N_ASSIGN] = "ASSIGN",
+    [N_TERNARY] = "TERNARY",
+    [N_COMMA] = "COMMA",
+    [N_CALL] = "CALL",
+    [N_INDEX] = "INDEX",
+    [N_MEMBER] = "MEMBER",
+    [N_CAST] = "CAST",
+    [N_SIZEOF] = "SIZEOF",
+    [N_ALIGNOF] = "ALIGNOF",
+    [N_COMPOUND] = "COMPOUND",
+    [N_INITLIST] = "INITLIST",
+    [N_DESIG] = "DESIG",
+    [N_KV] = "KV",
+    [N_LIST] = "LIST",
+    [N_OK] = "OK",
+    [N_ERR] = "ERR",
+    [N_AWAIT] = "AWAIT",
+    [N_CHANNEW] = "CHANNEW",
+    [N_SPAWN] = "SPAWN",
+    [N_LAMBDA] = "LAMBDA",
+    [N_RANGE] = "RANGE",
+    [N_STRUCTLIT] = "STRUCTLIT",
+    [N_SLICE] = "SLICE",
+    [N_TYPEARG] = "TYPEARG",
+    [N_TRY] = "TRY",
+    [N_UNWRAP] = "UNWRAP",
+    [N_COALESCE] = "COALESCE",
+    [N_OPTCHAIN] = "OPTCHAIN",
+    [N_STATICFOR] = "STATICFOR",
+    [N_STATICIF] = "STATICIF",
+    [N_FIELDOF] = "FIELDOF",
+    [N_CONV] = "CONV",
+};
+
+static void mcp_ast_json(Buf *out, const char *root, Node *node, int depth, int *left) {
+    if (!node || depth >= 64 || *left <= 0) {
+        if (node && depth >= 64) *left = 0;
+        buf_put(out, "null");
+        return;
+    }
+    (*left)--;
+    unsigned kind = (unsigned)node->kind;
+    const char *name = kind < sizeof(mcp_node_kinds) / sizeof(*mcp_node_kinds) ? mcp_node_kinds[kind] : NULL;
+    buf_put(out, "{\"kind\":");
+    mcp_quoted(out, name ? name : "UNKNOWN");
+    if (node->name) {
+        buf_put(out, ",\"name\":");
+        mcp_quoted(out, node->name);
+    }
+    if (node->text && strlen(node->text) <= 512) {
+        buf_put(out, ",\"text\":");
+        mcp_quoted(out, node->text);
+    }
+    buf_put(out, ",\"location\":");
+    mcp_location(out, root, node->loc);
+    buf_put(out, ",\"children\":[");
+    Node *parts[] = {node->a, node->b, node->c, node->d};
+    int count = 0;
+    for (int i = 0; i < 4 && *left > 0; i++) {
+        if (!parts[i]) continue;
+        if (count++) buf_putc(out, ',');
+        mcp_ast_json(out, root, parts[i], depth + 1, left);
+    }
+    for (int i = 0; i < node->list.len && *left > 0; i++) {
+        if (!node->list.items[i]) continue;
+        if (count++) buf_putc(out, ',');
+        mcp_ast_json(out, root, node->list.items[i], depth + 1, left);
+    }
+    buf_put(out, "]}");
+}
+
+typedef struct {
+    int file;
+    int line;
+    int column;
+    Sym *symbol;
+    LocList sites;
+    int collect;
+    int truncated;
+} McpNavigation;
+
+static void mcp_note_symbol(McpNavigation *nav, Sym *sym, Loc where) {
+    if (!sym || !sym->name) return;
+    if (!nav->collect) {
+        int length = where.span > 0 ? where.span : (int)strlen(sym->name);
+        if (where.file == nav->file && where.line == nav->line && where.col <= nav->column &&
+            nav->column - where.col < length) nav->symbol = sym;
+        return;
+    }
+    if (sym != nav->symbol) return;
+    for (int i = 0; i < nav->sites.len; i++) {
+        Loc prev = nav->sites.items[i];
+        if (prev.file == where.file && prev.line == where.line && prev.col == where.col) return;
+    }
+    if (nav->sites.len < 512) vec_push(nav->sites, where);
+    else nav->truncated = 1;
+}
+
+static void mcp_find_symbols(Node *node, McpNavigation *nav, int depth, int *budget) {
+    if (!node) return;
+    if (depth >= 128 || *budget <= 0) { nav->truncated = 1; return; }
+    (*budget)--;
+    if (node->kind == N_IDENT || node->kind == N_VAR || node->kind == N_FUNC || node->kind == N_PAT) {
+        Loc loc = node->loc;
+        if (node->sym && node->sym->decl == node && node->sym->loc.line) loc = node->sym->loc;
+        mcp_note_symbol(nav, node->sym, loc);
+    }
+    for (int i = 0; i < node->params.len; i++) {
+        Param *param = &node->params.items[i];
+        mcp_note_symbol(nav, param->sym, param->loc);
+    }
+    Node *parts[] = {node->a, node->b, node->c, node->d};
+    for (int i = 0; i < 4; i++) mcp_find_symbols(parts[i], nav, depth + 1, budget);
+    for (int i = 0; i < node->list.len && *budget > 0; i++)
+        mcp_find_symbols(node->list.items[i], nav, depth + 1, budget);
+}
+
+static McpNavigation mcp_resolve(const McpTree *parsed, McpJson args, int references) {
+    McpNavigation nav = { .file = parsed->tree ? parsed->first : -1 };
+    nav.line = mcp_positive(mcp_member(args, "line"));
+    nav.column = mcp_positive(mcp_member(args, "column"));
+    int budget = 200000;
+    if (nav.file >= 0 && nav.line && nav.column) mcp_find_symbols(parsed->tree, &nav, 0, &budget);
+    if (nav.symbol && references) {
+        nav.collect = 1;
+        budget = 200000;
+        mcp_find_symbols(parsed->tree, &nav, 0, &budget);
+        if (budget <= 0) nav.truncated = 1;
+    }
+    return nav;
+}
+
+static void mcp_navigation(Buf *out, const char *root, const McpTree *parsed,
+                           McpJson args, int references) {
+    McpNavigation nav = mcp_resolve(parsed, args, references);
+    buf_put(out, "{\"symbol\":");
+    if (!nav.symbol) {
+        buf_put(out, "null");
+        return;
+    }
+    Sym *sym = nav.symbol;
+    buf_put(out, "{\"name\":");
+    mcp_quoted(out, sym->name);
+    buf_put(out, ",\"type\":");
+    char *type = sym->type ? type_str(sym->type) : NULL;
+    mcp_quoted(out, type);
+    buf_put(out, ",\"definition\":");
+    mcp_location(out, root, sym->loc);
+    buf_putc(out, '}');
+    if (!references) return;
+    buf_put(out, ",\"references\":[");
+    for (int i = 0; i < nav.sites.len; i++) {
+        if (i) buf_putc(out, ',');
+        mcp_location(out, root, nav.sites.items[i]);
+    }
+    buf_fmt(out, "],\"truncated\":%s", nav.truncated ? "true" : "false");
+}
+
+static void mcp_rename_plan(Buf *out, const char *root, const McpTree *parsed, McpJson args) {
+    char *name = mcp_arg(args, "newName");
+    if (!name || !*name || strlen(name) > 255 ||
+        strspn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789") != strlen(name)) {
+        buf_put(out, "{\"error\":\"newName must be a Moxy identifier\"");
+        return;
+    }
+    TokenVec spelling = lex_fragment(name, (Loc){0, 1, 1, 1});
+    if (!spelling.len || spelling.items[0].kind != T_IDENT) {
+        buf_put(out, "{\"error\":\"newName must be a Moxy identifier\"");
+        return;
+    }
+    McpNavigation nav = mcp_resolve(parsed, args, 1);
+    Sym *sym = nav.symbol;
+    if (diag_errors() || !sym || sym->kind != S_VAR || sym->global || sym->is_self ||
+        sym->loc.file != nav.file || !nav.sites.len || nav.truncated) {
+        buf_put(out, "{\"error\":\"Rename needs a checked local variable or parameter with known references\"");
+        return;
+    }
+    for (int i = 0; i < parsed->tokens.len; i++) {
+        Token *token = &parsed->tokens.items[i];
+        if (!str_eq(name, sym->name) && token->loc.file == nav.file &&
+            token->kind == T_IDENT && str_eq(token->text, name)) {
+            buf_put(out, "{\"error\":\"newName is already used in this source file\"");
+            return;
+        }
+    }
+    buf_put(out, "{\"name\":");
+    mcp_quoted(out, sym->name);
+    buf_put(out, ",\"newName\":");
+    mcp_quoted(out, name);
+    buf_put(out, ",\"edits\":[");
+    for (int i = 0; i < nav.sites.len; i++) {
+        Loc loc = nav.sites.items[i];
+        loc.span = (int)strlen(sym->name);
+        if (i) buf_putc(out, ',');
+        mcp_location(out, root, loc);
+    }
+    buf_putc(out, ']');
+}

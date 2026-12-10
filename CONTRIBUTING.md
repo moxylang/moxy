@@ -107,7 +107,7 @@ The longer version of this table is in [Adding things](docs/api/index.md#adding-
 
 ## Finding something to work on
 
-[docs/starter.md](docs/starter.md) lists small, concrete tasks with the file and line to start from. The [roadmap](ROADMAP.md) shows what is planned; check with the maintainers before picking up a roadmap item, since several depend on each other.
+[docs/starter.md](docs/starter.md) lists small, concrete tasks with the file and line to start from. The [roadmap](ROADMAP.md) shows what is planned; check with the maintainers before picking up a roadmap item, since several depend on each other. The [Moxy Discord](https://moxy.codes/discord) is the quickest place to ask.
 
 ## Reporting bugs
 

@@ -2,6 +2,9 @@
 
 This tutorial takes you from "hello, world" to a small multi-file project with tests. It assumes you know some C (or any curly-brace language). Each section builds on the last.
 
+Install Moxy before starting. See the [install options](../../README.md#install)
+or [install and pin a version with asdf](../../README.md#asdf).
+
 ## 1. Hello
 
 ```c
@@ -320,3 +323,4 @@ void main() {
 - [Language reference](../book/reference.md): everything in detail
 - [Memory management](../book/memory.md): how automatic memory works
 - `examples/`: larger programs, including an HTTP server and an NES emulator
+- [Moxy Discord](https://moxy.codes/discord) for questions. Start with `Hey Mox,` or run `/moxy ask`.

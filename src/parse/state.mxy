@@ -29,7 +29,7 @@ int word_at(int ahead, const char *word) {
 
 int at_word(const char *word) { return word_at(0, word); }
 
-int accept(TokKind kind) {
+int parse_accept(TokKind kind) {
     if (!at(kind)) return 0;
     next();
     return 1;

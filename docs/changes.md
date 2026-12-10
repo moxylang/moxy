@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.4.1
 
 ### Scripts
 
@@ -41,6 +41,7 @@
 
 ### Tooling
 
+- `moxy mcp serve` gives coding agents compiler-backed project inspection, symbol navigation, diagnostics, formatting, editing, and execution through the Model Context Protocol. It supports stdio and local Streamable HTTP on macOS and Linux. See [MCP setup](book/reference.md#model-context-protocol-mcp).
 - The language server is a Moxy program. `tools/moxylsp` was Moxy handlers over about 2,200 lines of C; the JSON, the source scanner and name lookup, the compiler runs, diagnostics, formatting, inlay hints and quick fixes are now Moxy too, on std/json, std/process and std/fs, and the compiler is started without a shell. `make -C tools/moxylsp` builds it with `moxy build --release`. Its responses are byte for byte those of the C version over a replay of about 100,000 messages from std, examples, src and tests. A `\uXXXX` escape in a request now reads as its character, where the C version put `?`. The test is a script, `tools/moxylsp/tests/lsp.mxys` (`make -C tools/moxylsp test`, no bun needed), and CI runs it.
 - `moxy fmt` keeps C-style code as it is. A line that continues a statement stays where it was written relative to the statement's first line (one indent in if it was not further in), so aligned arguments and chained `?:` keep their shape; a braceless `if`, `while`, `for` or `else` body on the next line is indented under it instead of dedented, and an `else` lines up with its `if`. Case labels stay at the switch's level or one indent in, as written, and so do the statements under a label. A literal keeps the spacing inside its braces (`{0}` and `{ 0 }` both stay; `{.x = 1}` becomes `{ .x = 1 }`), aligned trailing comments, table columns after a `,` and aligned `?` keep their gap, and `int (*f)(int)`, `in + 1` with a variable named `in` and `if (x) (*p)->y = 1` are no longer respaced, nor is the `:` of a conditional whose `?` is on the line above. `struct S { ... }? x` and `struct S { ... }[] xs` are spaced as type suffixes. The body of a block lambda passed to a call is one indent in from the call's line, not two. The compiler's `src/` formats to itself and CI's formatting check now covers it.
 - `moxy test` puts a time limit on every test: `--timeout s`, or `MOXY_TEST_TIMEOUT`, default 60 seconds (180 with `--sanitize`), 0 for none. A test past it is killed with its whole process group and reported as `FAILED (timed out after 60s)`, and the run goes on; a hung test used to hang the run. Each test runs in its own process group with stdin from the null device, what it leaves running is killed when it exits, and a SIGINT, SIGTERM or SIGHUP to `moxy test` kills the running test first, where it used to leave it orphaned. Windows uses a job object.

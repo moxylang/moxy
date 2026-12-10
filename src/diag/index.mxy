@@ -24,6 +24,8 @@ int diag_warnings(void);
 void diag_reset(void);
 /* returns the previous setting */
 int diag_quiet_warnings(int on);
+typedef void (*DiagSink)(void *context, const char *kind, const char *code, Loc loc, const char *message);
+void diag_set_sink(DiagSink sink, void *context);
 /* where diag_bail jumps instead of exiting (NULL to exit) */
 void diag_set_recover(jmp_buf *jb);
 _Noreturn void diag_bail(void);

@@ -14,6 +14,13 @@ static FileVec files;
 static int nerrors;
 static int nwarnings;
 static int quiet_warnings;
+static DiagSink diag_sink;
+static void *diag_context;
+
+void diag_set_sink(DiagSink sink, void *context) {
+    diag_sink = sink;
+    diag_context = context;
+}
 
 int diag_add_file(const char *path, const char *display, char *text) {
     SrcFile f = {xstrdup(path), xstrdup(display), text};
@@ -83,6 +90,10 @@ static void show_source(Loc loc, const char *mark) {
 }
 
 static void report(const char *kind, const char *code, const char *paint_code, Loc loc, const char *msg) {
+    if (diag_sink) {
+        diag_sink(diag_context, kind, code, loc, msg);
+        return;
+    }
     if (code)
         fprintf(stderr, "%s%s[%s]%s%s: %s%s\n", paint(paint_code), kind, code, paint("\033[0m"), paint("\033[1m"), msg,
                 paint("\033[0m"));
@@ -135,7 +146,8 @@ void diag_hint(const char *fmt, ...) {
     va_start(ap, fmt);
     char *msg = xvfmt(fmt, ap);
     va_end(ap);
-    fprintf(stderr, "  %s= help%s: %s\n", paint("\033[1;32m"), paint("\033[0m"), msg);
+    if (diag_sink) diag_sink(diag_context, "help", NULL, (Loc){ .file = -1 }, msg);
+    else fprintf(stderr, "  %s= help%s: %s\n", paint("\033[1;32m"), paint("\033[0m"), msg);
     free(msg);
 }
 

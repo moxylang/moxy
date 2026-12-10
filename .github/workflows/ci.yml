@@ -25,6 +25,9 @@ jobs:
       - name: Test
         run: ./build/moxy test tests
 
+      - name: Compiler MCP server over stdio
+        run: ./build/moxy tools/mcp/tests/run.mxys ./build/moxy
+
       - name: Test the standard library and blocks
         run: |
           ./build/moxy test std

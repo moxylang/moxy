@@ -1,0 +1,112 @@
+static void mcp_execute(Buf *out, const char *path, int action, McpJson args) {
+    char *self = sys_exe_path();
+    char *tmp = sys_temp_dir();
+    if (!self || !tmp) {
+        mcp_failure(out, "Could not prepare the compiler process");
+        return;
+    }
+    const char *cmd = action == MCP_TEST ? "test" : "run";
+    if (action == MCP_EVAL) {
+        char *code = mcp_arg(args, "source");
+        char *script = path_join(tmp, "eval.mxys");
+        if (!code || file_write(script, code) != 0) {
+            mcp_failure(out, "Could not write the temporary script");
+            sys_remove_tree(tmp);
+            return;
+        }
+        path = script;
+    }
+    char *stdout_path = path_join(tmp, "stdout");
+    char *stderr_path = path_join(tmp, "stderr");
+    char *argv[] = {self, (char *)cmd, (char *)path, NULL};
+    int sig = 0;
+    int status = sys_spawn_test(self, argv, stdout_path, stderr_path, 0, &sig, 25);
+    char *stdout_text = mcp_read(stdout_path, 80 * 1024);
+    char *stderr_text = mcp_read(stderr_path, 80 * 1024);
+    buf_fmt(out, "{\"exitCode\":%d,\"signal\":%d,\"timedOut\":%s,\"outputOmitted\":%s,\"stdout\":",
+            status, sig, status == SYS_TIMED_OUT ? "true" : "false", stdout_text && stderr_text ? "false" : "true");
+    mcp_quoted(out, stdout_text);
+    buf_put(out, ",\"stderr\":");
+    mcp_quoted(out, stderr_text);
+    buf_putc(out, '}');
+    sys_remove_tree(tmp);
+}
+
+static void mcp_call(Buf *out, const McpTool *tool, const char *root, McpJson args) {
+    int action = tool->action;
+    if (action == MCP_INFO) { mcp_info(out, root); return; }
+    if (action == MCP_MODULES) { mcp_files(out, root, root, 1); return; }
+    if (action == MCP_DOC) { mcp_doc(out, mcp_arg(args, "name")); return; }
+    if (action == MCP_EVAL) { mcp_execute(out, NULL, action, args); return; }
+
+    char *input = mcp_arg(args, "path");
+    int dir = action == MCP_FILES;
+    if ((dir || action == MCP_TEST) && !mcp_member(args, "path").p) input = xstrdup(".");
+    if (action == MCP_TEST && input && !is_source(input)) dir = 1;
+    char *path = mcp_path(root, input, dir);
+    if (!path || (!dir && !is_source(path))) {
+        mcp_failure(out, dir ? "Expected a directory in the project" : "Expected a .mxy or .mxys file in the project");
+        return;
+    }
+    if (action == MCP_FILES) { mcp_files(out, root, path, 0); return; }
+    if (action == MCP_RUN || action == MCP_TEST) { mcp_execute(out, path, action, args); return; }
+    char *source = mcp_read(path, MCP_FILE_LIMIT);
+    if (!source) { mcp_failure(out, "Could not read that file as source text"); return; }
+
+    switch (action) {
+    case MCP_CHECK: mcp_check(out, root, path); break;
+    case MCP_AST: case MCP_SYMBOLS: case MCP_AT: case MCP_REFS: case MCP_RENAME:
+        if ((action == MCP_AT || action == MCP_REFS || action == MCP_RENAME) &&
+            (!mcp_positive(mcp_member(args, "line")) || !mcp_positive(mcp_member(args, "column"))))
+            mcp_failure(out, "line and column must be positive integers");
+        else mcp_inspect(out, root, path, action, args);
+        break;
+    case MCP_FORMAT: mcp_format(out, root, path, args, source); break;
+    case MCP_REPLACE: mcp_replace(out, root, path, args, source); break;
+    default: mcp_failure(out, "Unknown compiler tool"); break;
+    }
+}
+
+static int mcp_worker(const char *name, const char *request_path) {
+#ifdef _WIN32
+    /* Workers and the programs they launch must not read from the MCP connection. */
+    if (!freopen("NUL", "rb", stdin)) return 1;
+#endif
+    const McpTool *tool = mcp_tool(name, 0);
+    char *root = mcp_real_path(".");
+    char *raw = mcp_read(request_path, MCP_FILE_LIMIT);
+    McpJson args = mcp_parse(raw);
+    Buf out = {0};
+    if (tool && root && args.p && *args.p == '{') mcp_call(&out, tool, root, args);
+    else mcp_failure(&out, "Invalid compiler worker request");
+    fputs(buf_str(&out), stdout);
+    buf_free(&out);
+    free(raw);
+    free(root);
+    return 0;
+}
+
+static char *mcp_invoke(const char *self, const McpTool *tool, McpJson args) {
+    char *tmp = sys_temp_dir();
+    if (!tmp) return NULL;
+    char *request = path_join(tmp, "request");
+    char *result = path_join(tmp, "result");
+    char *errors = path_join(tmp, "errors");
+    Buf encoded = {0};
+    if (args.p) mcp_raw(&encoded, args);
+    else buf_put(&encoded, "{}");
+    char *response = NULL;
+    if (file_write(request, buf_str(&encoded)) == 0) {
+        char *argv[] = {(char *)self, "mcp", "_worker", (char *)tool->name, request, NULL};
+        int sig = 0;
+        int status = sys_spawn_test(self, argv, result, errors, 0, &sig, 40);
+        if (!status) response = mcp_read(result, MCP_RESULT_LIMIT);
+    }
+    buf_free(&encoded);
+    sys_remove_tree(tmp);
+    free(request);
+    free(result);
+    free(errors);
+    free(tmp);
+    return response;
+}

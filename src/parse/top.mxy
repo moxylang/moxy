@@ -50,7 +50,7 @@ Node *parse_decl_group(int top) {
         /* a definition ending its line needs no ';' */
         if (!at(P_SEMI) && peek()->bol) return group;
     }
-    if (accept(P_SEMI)) {
+    if (parse_accept(P_SEMI)) {
         if (sp.base->kind == TR_TAG && !sp.base->def) {
             Node *fwd = mk(sp.base->tag == K_ENUM ? N_CENUM : N_STRUCT, loc);
             fwd->name = sp.base->name;
@@ -108,11 +108,11 @@ Node *parse_decl_group(int top) {
             v->tref = t;
             v->flags = sp.storage | (top ? F_GLOBAL : 0);
             if (sp.is_auto) v->op = 1;
-            if (accept(P_ASSIGN)) v->a = parse_initializer();
+            if (parse_accept(P_ASSIGN)) v->a = parse_initializer();
             else if (sp.is_auto) fail(nloc, "'auto' declarations need an initializer");
             vec_push(group->list, v);
         }
-        if (!accept(P_COMMA)) break;
+        if (!parse_accept(P_COMMA)) break;
     }
     expect(P_SEMI, "';'");
     return group;
@@ -168,9 +168,9 @@ static void at_type(void) {
     next();
     while (at(T_IDENT)) {
         parse_register_type(next()->text);
-        if (!accept(P_COMMA)) break;
+        if (!parse_accept(P_COMMA)) break;
     }
-    accept(P_SEMI);
+    parse_accept(P_SEMI);
 }
 
 static void parse_top_list(NodeList *out, const char *ns, int until_brace);
@@ -190,7 +190,7 @@ static void parse_top_one(NodeList *out, const char *ns) {
         top_directive(t, out, ns);
         return;
     }
-    if (accept(P_SEMI)) return;
+    if (parse_accept(P_SEMI)) return;
     if (t->kind == P_AT && word_at(1, "type")) {
         at_type();
         return;
@@ -204,7 +204,7 @@ static void parse_top_one(NodeList *out, const char *ns) {
             buf_put(&path, "::");
         }
         buf_put(&path, next()->text);
-        while (accept(P_COLONCOLON)) {
+        while (parse_accept(P_COLONCOLON)) {
             buf_put(&path, "::");
             buf_put(&path, expect(T_IDENT, "a namespace name")->text);
         }
@@ -220,7 +220,7 @@ static void parse_top_one(NodeList *out, const char *ns) {
         Token *kw = next();
         Buf path = {0};
         buf_put(&path, next()->text);
-        while (accept(P_COLONCOLON)) {
+        while (parse_accept(P_COLONCOLON)) {
             buf_put(&path, "::");
             buf_put(&path, expect(T_IDENT, "a namespace name")->text);
         }

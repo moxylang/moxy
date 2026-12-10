@@ -1,17 +1,23 @@
 # Architecture
 
-`moxy` is one executable: the compiler, the test runner, the formatter, the linter, and the project and package manager. Project management comes from [goose](https://github.com/wess/goose), which is linked in as a library (`libgoose.a`). Moxy registers callbacks with goose's framework API for building, running, testing and installing, and goose handles `moxy.yaml`, dependency fetching, lock files, workspaces and the shared commands.
+`moxy` is one executable that contains the compiler, test runner, formatter, linter, and project and package manager. Project management comes from [goose](https://github.com/wess/goose), which is linked in as a library (`libgoose.a`). Moxy registers callbacks with goose's framework API for building, running, testing and installing, and goose handles `moxy.yaml`, dependency fetching, lock files, workspaces and the shared commands.
 
 ```
             ┌─────────────── moxy ───────────────┐
  .mxy ───►  load ─► lex ─► parse ─► sema ─► gen  ├──► .c ──► cc ──► binary
             │                                    │
             │  cli: run · build · test · fmt ·   │
-            │       lint · check · emit          │
+            │       lint · check · emit · mcp    │
             │  goose: new · init · add · remove ·│
             │         update · workspaces · lock │
             └────────────────────────────────────┘
 ```
+
+The MCP server in `src/cli/mcp/` handles JSON-RPC over standard input and output
+or local HTTP. Each tool call starts a worker using the same compiler binary.
+The worker uses the loader, parser, semantic checker, or formatter for the
+requested analysis. Compiler state and failures stay within that worker, so
+the server can keep serving requests. See [MCP setup](reference.md#model-context-protocol-mcp).
 
 ## Pipeline
 

@@ -1,0 +1,34 @@
+#include <dirent.h>
+#include <limits.h>
+#include <setjmp.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <errno.h>
+#include <netinet/in.h>
+#include <signal.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#endif
+
+#include "cli/index.mxy"
+#include "cli/doc/index.mxy"
+#include "cli/pkg/index.mxy"
+#include "conf/index.mxy"
+#include "embed/index.mxy"
+#include "fmt/index.mxy"
+#include "sema/index.mxy"
+
+int cmd_mcp(int argc, char **argv);
+
+#include "json.mxy"
+#include "catalog.mxy"
+#include "workspace.mxy"
+#include "inspect.mxy"
+#include "edit.mxy"
+#include "worker.mxy"
+#include "server.mxy"

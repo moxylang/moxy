@@ -79,13 +79,13 @@ static Node *parse_static_if(Token *kw) {
     P.no_struct_lit = saved;
     expect(P_RPAREN, "')'");
     n->b = parse_stmt();
-    if (accept(K_ELSE)) n->c = parse_stmt();
+    if (parse_accept(K_ELSE)) n->c = parse_stmt();
     return n;
 }
 
 Node *parse_static(void) {
     Token *kw = next();
-    if (accept(K_FOR)) return parse_static_for(kw);
+    if (parse_accept(K_FOR)) return parse_static_for(kw);
     next();
     return parse_static_if(kw);
 }

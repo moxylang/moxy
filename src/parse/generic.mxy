@@ -120,7 +120,7 @@ void parse_targs(TypeRefList *out) {
     if (at(P_GT)) fail(open->loc, "a type-argument list needs at least one type");
     for (;;) {
         vec_push(*out, parse_type_name());
-        if (!accept(P_COMMA)) break;
+        if (!parse_accept(P_COMMA)) break;
     }
     if (at(P_SHR)) {
         peek()->kind = P_GT;
@@ -138,7 +138,7 @@ void parse_tparams(TypeParamList *out) {
         TypeParam tp = {xstrdup(n->text), n->loc, {0}};
         for (int i = 0; i < out->len; i++)
             if (strcmp(out->items[i].name, n->text) == 0) fail(n->loc, "type parameter '%s' is declared twice", n->text);
-        if (accept(P_COLON)) {
+        if (parse_accept(P_COLON)) {
             for (;;) {
                 Token *b = expect(T_IDENT, "an interface name");
                 TypeRef *r = tref_new(TR_NAME, b->loc);
@@ -151,11 +151,11 @@ void parse_tparams(TypeParamList *out) {
                 r->name = buf_take(&path);
                 if (at(P_LT)) parse_targs(&r->targs);
                 vec_push(tp.bounds, r);
-                if (!accept(P_PLUS)) break;
+                if (!parse_accept(P_PLUS)) break;
             }
         }
         vec_push(*out, tp);
-        if (!accept(P_COMMA)) break;
+        if (!parse_accept(P_COMMA)) break;
     }
     expect(P_GT, "'>' to close the type parameters");
 }

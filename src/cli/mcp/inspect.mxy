@@ -1,0 +1,142 @@
+static void mcp_location(Buf *out, const char *root, Loc loc) {
+    const SrcFile *f = diag_file(loc.file);
+    if (!f || loc.line <= 0) {
+        buf_put(out, "null");
+        return;
+    }
+    buf_put(out, "{\"path\":");
+    mcp_quoted(out, mcp_relative(root, f->path));
+    buf_fmt(out, ",\"line\":%d,\"column\":%d,\"length\":%d}", loc.line, loc.col, loc.span);
+}
+
+typedef struct {
+    Buf entries;
+    const char *root;
+    int count;
+} McpDiagnostics;
+
+static void mcp_diagnostic(void *context, const char *kind, const char *code, Loc loc, const char *msg) {
+    McpDiagnostics *d = context;
+    if (d->count++ >= 200) return;
+    if (d->count > 1) buf_putc(&d->entries, ',');
+    buf_put(&d->entries, "{\"severity\":");
+    mcp_quoted(&d->entries, kind);
+    if (code) {
+        buf_put(&d->entries, ",\"code\":");
+        mcp_quoted(&d->entries, code);
+    }
+    buf_put(&d->entries, ",\"location\":");
+    mcp_location(&d->entries, d->root, loc);
+    buf_put(&d->entries, ",\"message\":");
+    mcp_quoted(&d->entries, msg);
+    buf_putc(&d->entries, '}');
+}
+
+static void mcp_diagnostics(Buf *out, McpDiagnostics *d) {
+    buf_put(out, ",\"diagnostics\":[");
+    buf_put(out, buf_str(&d->entries));
+    buf_fmt(out, "],\"diagnosticsTruncated\":%s", d->count > 200 ? "true" : "false");
+    buf_free(&d->entries);
+}
+
+static void mcp_include_dirs(const char *path) {
+    char *dir = path_dir(path);
+    load_add_include_dir(dir);
+    if (dir_exists("src")) load_add_include_dir("src");
+    char *flags = NULL;
+    char *ld = NULL;
+    StrList includes = {0};
+    StrList sources = {0};
+    project_flags_for(dir, &flags, &ld, &includes, &sources);
+    for (int i = 0; i < includes.len; i++) load_add_include_dir(includes.items[i]);
+}
+
+static void mcp_check(Buf *out, const char *root, const char *path) {
+    McpDiagnostics d = { .root = root };
+    diag_set_sink(mcp_diagnostic, &d);
+    mcp_include_dirs(path);
+    int errors = check_file(path, 0);
+    diag_set_sink(NULL, NULL);
+    buf_fmt(out, "{\"ok\":%s,\"errors\":%d,\"warnings\":%d",
+            errors ? "false" : "true", errors, diag_warnings());
+    mcp_diagnostics(out, &d);
+    buf_putc(out, '}');
+}
+
+typedef struct {
+    int first;
+    TokenVec tokens;
+    Node *tree;
+} McpTree;
+
+static void mcp_read_tree(McpTree *parsed, const char *path, int check) {
+    jmp_buf bail;
+    if (setjmp(bail)) {
+        lex_script_file = -1;
+        return;
+    }
+    diag_set_recover(&bail);
+    diag_busy(1);
+    diag_reset();
+    load_reset();
+    parsed->first = diag_file_count();
+    ast_tests_file = parsed->first;
+    lex_script_file = is_script(path) ? parsed->first : -1;
+    mcp_include_dirs(path);
+    parsed->tokens = load_program(path);
+    if (parsed->tokens.len) parsed->tree = parse_program(parsed->tokens);
+    if (check && parsed->tree && !diag_errors()) sema_check(parsed->tree, 0);
+    lex_script_file = -1;
+    diag_set_recover(NULL);
+    diag_busy(0);
+}
+
+static void mcp_symbols(Buf *out, const char *root, const McpTree *parsed) {
+    DocBlockList comments = {0};
+    DocItemList items = {0};
+    StrList seen = {0};
+    for (int i = parsed->first; i < diag_file_count(); i++)
+        doc_scan(diag_file(i)->text, i, &comments);
+    doc_private = 1;
+    if (parsed->tree) doc_collect(parsed->tree, parsed->tokens, &comments, &items, &seen);
+    buf_put(out, "{\"symbols\":[");
+    int limit = items.len < 250 ? items.len : 250;
+    for (int i = 0; i < limit; i++) {
+        DocItem *item = items.items[i];
+        if (i) buf_putc(out, ',');
+        buf_put(out, "{\"name\":");
+        mcp_quoted(out, item->name);
+        buf_put(out, ",\"namespace\":");
+        mcp_quoted(out, item->ns);
+        buf_put(out, ",\"kind\":");
+        mcp_quoted(out, doc_kind_word(item->kind));
+        buf_put(out, ",\"signature\":");
+        mcp_quoted(out, item->sig);
+        buf_put(out, ",\"documentation\":");
+        mcp_quoted(out, item->doc);
+        buf_put(out, ",\"path\":");
+        mcp_quoted(out, mcp_relative(root, item->file));
+        buf_fmt(out, ",\"line\":%d}", item->line);
+    }
+    buf_fmt(out, "],\"truncated\":%s", limit < items.len ? "true" : "false");
+}
+
+#include "tree.mxy"
+
+static void mcp_inspect(Buf *out, const char *root, const char *path, int action, McpJson args) {
+    McpDiagnostics d = { .root = root };
+    McpTree parsed = {0};
+    diag_set_sink(mcp_diagnostic, &d);
+    mcp_read_tree(&parsed, path, action == MCP_AT || action == MCP_REFS || action == MCP_RENAME);
+    diag_set_sink(NULL, NULL);
+    if (action == MCP_SYMBOLS) mcp_symbols(out, root, &parsed);
+    else if (action == MCP_AST) {
+        int left = 1000;
+        buf_put(out, "{\"ast\":");
+        mcp_ast_json(out, root, parsed.tree, 0, &left);
+        buf_fmt(out, ",\"truncated\":%s", left <= 0 ? "true" : "false");
+    } else if (action == MCP_RENAME) mcp_rename_plan(out, root, &parsed, args);
+    else mcp_navigation(out, root, &parsed, args, action == MCP_REFS);
+    mcp_diagnostics(out, &d);
+    buf_putc(out, '}');
+}

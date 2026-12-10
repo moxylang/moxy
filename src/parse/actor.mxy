@@ -42,7 +42,7 @@ void parse_actor(NodeList *decls) {
     expect(P_LBRACE, "'{'");
     while (!at(P_RBRACE)) {
         if (at(T_EOF)) fail(kw->loc, "unterminated actor %s", s->name);
-        if (accept(P_SEMI)) continue;
+        if (parse_accept(P_SEMI)) continue;
         if (at(T_DIRECTIVE)) fail(peek()->loc, "an actor's body can't hold preprocessor directives");
         if (actor_method_ahead()) method_group(impl, 0, "an actor holds fields and methods");
         else parse_field_decl(s);

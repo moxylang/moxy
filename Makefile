@@ -144,6 +144,7 @@ test: all
 	sh tests/incremental/run.sh
 	sh tests/cache/run.sh
 	sh tests/script/run.sh
+	./$(BIN) tools/mcp/tests/run.mxys ./$(BIN)
 	sh tests/runtime/run.sh
 	sh tests/packages/run.sh $(BIN)
 	MOXY=./$(BIN) sh tests/diag/run.sh

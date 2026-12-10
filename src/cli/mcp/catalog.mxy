@@ -1,0 +1,92 @@
+enum {
+    MCP_INFO, MCP_FILES, MCP_MODULES, MCP_AST, MCP_SYMBOLS, MCP_AT, MCP_REFS,
+    MCP_DOC, MCP_CHECK, MCP_FORMAT, MCP_REPLACE, MCP_RENAME, MCP_RUN, MCP_TEST, MCP_EVAL,
+};
+
+enum { MCP_MUTABLE = 1 };
+
+typedef struct {
+    const char *name;
+    const char *desc;
+    const char *props;
+    const char *required;
+    int action;
+    int flags;
+} McpTool;
+
+#define MCP_PATH "\"path\":{\"type\":\"string\",\"description\":\"Path in the project\"}"
+#define MCP_COORDS MCP_PATH ",\"line\":{\"type\":\"integer\",\"minimum\":1}," \
+    "\"column\":{\"type\":\"integer\",\"minimum\":1}"
+#define MCP_FORMAT_PROPS MCP_PATH ",\"write\":{\"type\":\"boolean\"},\"expected\":{\"type\":\"string\"}"
+#define MCP_REPLACE_PROPS MCP_PATH ",\"expected\":{\"type\":\"string\"},\"replacement\":{\"type\":\"string\"}"
+#define MCP_RENAME_PROPS MCP_COORDS ",\"newName\":{\"type\":\"string\"}"
+
+static const McpTool mcp_tools[] = {
+    {"moxy_project_info", "Show the project root, compiler version, and manifest location.",
+        "", "", MCP_INFO, 0},
+    {"moxy_files", "List Moxy source files under a project directory.",
+        "\"path\":{\"type\":\"string\"}", "", MCP_FILES, 0},
+    {"moxy_modules", "List local source directories and bundled standard library modules.",
+        "", "", MCP_MODULES, 0},
+    {"moxy_ast", "Read the compiler's syntax tree for a Moxy source file.",
+        "\"path\":{\"type\":\"string\"}", "\"path\"", MCP_AST, 0},
+    {"moxy_symbols", "List declarations with signatures and doc comments in a source file.",
+        "\"path\":{\"type\":\"string\"}", "\"path\"", MCP_SYMBOLS, 0},
+    {"moxy_symbol_at", "Resolve a symbol at a 1-based byte position in a source file.",
+        MCP_COORDS, "\"path\",\"line\",\"column\"", MCP_AT, 0},
+    {"moxy_references", "Find references to a symbol in the source file and its checked includes.",
+        MCP_COORDS, "\"path\",\"line\",\"column\"", MCP_REFS, 0},
+    {"moxy_stdlib_doc", "Read a bundled standard library module or a compiler diagnostic entry.",
+        "\"name\":{\"type\":\"string\"}", "\"name\"", MCP_DOC, 0},
+    {"moxy_check", "Type-check a file using the compiler and return its diagnostics.",
+        "\"path\":{\"type\":\"string\"}", "\"path\"", MCP_CHECK, 0},
+    {"moxy_format", "Preview formatting. To write, pass write=true and the expected original text.",
+        MCP_FORMAT_PROPS,
+        "\"path\"", MCP_FORMAT, MCP_MUTABLE},
+    {"moxy_edit_replace", "Replace unique expected text in a source file if it still matches.",
+        MCP_REPLACE_PROPS,
+        "\"path\",\"expected\",\"replacement\"", MCP_REPLACE, MCP_MUTABLE},
+    {"moxy_rename_symbol", "Preview edits to rename a checked local variable or parameter.",
+        MCP_RENAME_PROPS, "\"path\",\"line\",\"column\",\"newName\"", MCP_RENAME, MCP_MUTABLE},
+    {"moxy_run", "Compile and run a Moxy program or script from the project.",
+        "\"path\":{\"type\":\"string\"}", "\"path\"", MCP_RUN, MCP_MUTABLE},
+    {"moxy_test_run", "Build and run project tests for a file or directory.",
+        "\"path\":{\"type\":\"string\"}", "", MCP_TEST, MCP_MUTABLE},
+    {"moxy_eval", "Run MoxyScript source as a temporary program.",
+        "\"source\":{\"type\":\"string\"}", "\"source\"", MCP_EVAL, MCP_MUTABLE},
+};
+
+static const char *mcp_instructions(void) {
+    return "Start with moxy_project_info and moxy_files. Look up declarations with moxy_symbols, "
+           "resolve positions with moxy_symbol_at, and use moxy_check for compiler diagnostics. "
+           "Positions are 1-based byte coordinates. Preview formatting before writing. "
+           "Run and test tools execute project code.";
+}
+
+static const McpTool *mcp_tool(const char *name, int read_only) {
+    if (!name) return NULL;
+    for (size_t i = 0; i < sizeof(mcp_tools) / sizeof(*mcp_tools); i++) {
+        const McpTool *t = &mcp_tools[i];
+        if (strcmp(name, t->name) == 0 && !(read_only && (t->flags & MCP_MUTABLE))) return t;
+    }
+    return NULL;
+}
+
+static void mcp_list(Buf *out, int read_only) {
+    buf_put(out, "{\"tools\":[");
+    int count = 0;
+    for (size_t i = 0; i < sizeof(mcp_tools) / sizeof(*mcp_tools); i++) {
+        const McpTool *t = &mcp_tools[i];
+        if (read_only && (t->flags & MCP_MUTABLE)) continue;
+        if (count++) buf_putc(out, ',');
+        buf_put(out, "{\"name\":");
+        mcp_quoted(out, t->name);
+        buf_put(out, ",\"description\":");
+        mcp_quoted(out, t->desc);
+        buf_fmt(out, ",\"inputSchema\":{\"type\":\"object\",\"properties\":{%s},"
+                    "\"required\":[%s],\"additionalProperties\":false},"
+                    "\"annotations\":{\"readOnlyHint\":%s}}",
+                    t->props, t->required, t->flags & MCP_MUTABLE ? "false" : "true");
+    }
+    buf_put(out, "]}");
+}

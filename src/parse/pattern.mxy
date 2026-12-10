@@ -27,7 +27,7 @@ static Node *pp_payload(Node *p) {
     expect(P_LPAREN, "'('");
     while (!at(P_RPAREN)) {
         vec_push(p->list, parse_pattern(0));
-        if (!accept(P_COMMA)) break;
+        if (!parse_accept(P_COMMA)) break;
     }
     expect(P_RPAREN, "')' to close the pattern");
     return p;
@@ -44,7 +44,7 @@ static Node *pp_fields(Node *p) {
         d->name = xstrdup(f->text);
         d->a = parse_pattern(0);
         vec_push(p->list, d);
-        if (!accept(P_COMMA)) break;
+        if (!parse_accept(P_COMMA)) break;
     }
     expect(P_RBRACE, "'}' to close the struct pattern");
     return p;
@@ -96,7 +96,7 @@ Node *parse_pattern(int top) {
     if (!at(P_PIPE)) return first;
     Node *alts = pp_new(PK_OR, first->loc);
     vec_push(alts->list, first);
-    while (accept(P_PIPE)) vec_push(alts->list, pp_one(top));
+    while (parse_accept(P_PIPE)) vec_push(alts->list, pp_one(top));
     return alts;
 }
 

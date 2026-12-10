@@ -30,7 +30,7 @@ static Node *paren_cond(void) {
 }
 
 static void end_expr_stmt(void) {
-    if (accept(P_SEMI)) return;
+    if (parse_accept(P_SEMI)) return;
     if (P.in_arm && (at(P_COMMA) || at(P_RBRACE))) return;
     if (at(P_RBRACE) || peek()->bol || at(T_EOF)) return;
     expect(P_SEMI, "';'");
@@ -63,7 +63,7 @@ static Node *parse_for(Token *kw) {
         Token *v1 = expect(T_IDENT, "a loop variable");
         Node *n = mk(N_FORIN, kw->loc);
         n->name = xstrdup(v1->text);
-        if (accept(P_COMMA)) n->name2 = xstrdup(expect(T_IDENT, "a second loop variable")->text);
+        if (parse_accept(P_COMMA)) n->name2 = xstrdup(expect(T_IDENT, "a second loop variable")->text);
         if (!at_word("in")) fail(peek()->loc, "expected 'in' in for-in loop");
         next();
         int saved = P.no_struct_lit;
@@ -84,7 +84,7 @@ static Node *parse_for(Token *kw) {
     }
     next();
     Node *n = mk(N_FOR, kw->loc);
-    if (!accept(P_SEMI)) {
+    if (!parse_accept(P_SEMI)) {
         if (is_decl_start()) {
             n->a = parse_local_decls();
         } else {
@@ -120,7 +120,7 @@ static int match_ahead(void) {
 Node *parse_arm_body(void) {
     if (at(P_LBRACE)) {
         Node *b = parse_block();
-        accept(P_COMMA);
+        parse_accept(P_COMMA);
         return b;
     }
     switch (peek()->kind) {
@@ -130,7 +130,7 @@ Node *parse_arm_body(void) {
         P.in_arm = 1;
         Node *s = parse_stmt();
         P.in_arm = saved;
-        accept(P_COMMA);
+        parse_accept(P_COMMA);
         return s;
     }
     default:
@@ -139,8 +139,8 @@ Node *parse_arm_body(void) {
     Node *e = parse_assign();
     Node *s = mk(N_EXPR, e->loc);
     s->a = e;
-    accept(P_SEMI);
-    if (!accept(P_COMMA) && !at(P_RBRACE) && !peek()->bol)
+    parse_accept(P_SEMI);
+    if (!parse_accept(P_COMMA) && !at(P_RBRACE) && !peek()->bol)
         expect(P_COMMA, "',' or '}' after match arm");
     return s;
 }
@@ -159,7 +159,7 @@ static Node *parse_match(void) {
         int saved_arrow = P.arm_arrow;
         P.arm_arrow = arm_arrow();
         arm->c = parse_pattern(1);
-        if (accept(K_IF)) arm->b = parse_assign();
+        if (parse_accept(K_IF)) arm->b = parse_assign();
         P.arm_arrow = saved_arrow;
         expect(P_FATARROW, arm->b ? "'=>' after the guard" : "'=>' after match pattern");
         arm->a = parse_arm_body();
@@ -259,7 +259,7 @@ static Node *stmt_inner(void) {
         Node *n = mk(N_IF, t->loc);
         n->a = paren_cond();
         n->b = parse_stmt();
-        if (accept(K_ELSE)) n->c = parse_stmt();
+        if (parse_accept(K_ELSE)) n->c = parse_stmt();
         return n;
     }
     case K_WHILE: {
@@ -292,7 +292,7 @@ static Node *stmt_inner(void) {
         next();
         Node *n = mk(N_CASE, t->loc);
         n->a = parse_ternary();
-        if (accept(P_ELLIPSIS)) n->b = parse_ternary();
+        if (parse_accept(P_ELLIPSIS)) n->b = parse_ternary();
         expect(P_COLON, "':' after case value");
         return n;
     }
@@ -331,7 +331,7 @@ static Node *stmt_inner(void) {
         Node *n = mk(N_STATIC_ASSERT, t->loc);
         expect(P_LPAREN, "'('");
         n->a = parse_assign();
-        if (accept(P_COMMA)) n->b = parse_assign();
+        if (parse_accept(P_COMMA)) n->b = parse_assign();
         expect(P_RPAREN, "')'");
         expect(P_SEMI, "';'");
         return n;

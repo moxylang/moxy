@@ -1,0 +1,174 @@
+#define MCP_FILE_LIMIT (1024 * 1024)
+#define MCP_RESULT_LIMIT (8 * MCP_FILE_LIMIT)
+#define MCP_MAX_FILES 4096
+
+#ifdef _WIN32
+unsigned long GetFinalPathNameByHandleA(void *file, char *path, unsigned long length, unsigned long flags);
+#endif
+
+static void mcp_failure(Buf *out, const char *message) {
+    buf_put(out, "{\"error\":");
+    mcp_quoted(out, message);
+    buf_putc(out, '}');
+}
+
+static int mcp_inside(const char *root, const char *path) {
+    size_t n = strlen(root);
+    if (!n || strncmp(path, root, n) != 0) return 0;
+    return root[n - 1] == '/' || path[n] == '\0' || path[n] == '/';
+}
+
+static char *mcp_real_path(const char *path) {
+#ifdef _WIN32
+    void *file = CreateFileA(path, 0, 7UL, NULL, 3UL, 0x02000000UL, NULL);
+    if (file == (void *)(intptr_t)-1) return NULL;
+    char buf[PATH_MAX];
+    unsigned long n = GetFinalPathNameByHandleA(file, buf, sizeof(buf), 0);
+    CloseHandle(file);
+    if (n < 5 || n >= sizeof(buf)) return NULL;
+    char *name = buf + 4;   /* skip the Win32 extended path prefix */
+    for (char *p = name; *p; p++)
+        if (*p == '\\') *p = '/';
+    if (str_starts(name, "UNC/")) {
+        name += 2;
+        *name = '/';
+    }
+    return xstrdup(name);
+#else
+    char buf[PATH_MAX];
+    return realpath(path, buf) ? xstrdup(buf) : NULL;
+#endif
+}
+
+static char *mcp_path(const char *root, const char *input, int want_dir) {
+    if (!input || !*input) return NULL;
+    char *joined = path_join(root, input);
+    char *real = mcp_real_path(joined);
+    free(joined);
+    if (!real || !mcp_inside(root, real) || (want_dir ? !dir_exists(real) : !file_exists(real))) {
+        free(real);
+        return NULL;
+    }
+    return real;
+}
+
+static const char *mcp_relative(const char *root, const char *path) {
+    if (!mcp_inside(root, path)) return path;
+    const char *p = path + strlen(root);
+    if (*p == '/') p++;
+    return *p ? p : ".";
+}
+
+static char *mcp_read(const char *path, long limit) {
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > limit) return NULL;
+    FILE *file = fopen(path, "rb");
+    if (!file) return NULL;
+    Buf data = {0};
+    char chunk[8192];
+    size_t n;
+    while ((n = fread(chunk, 1, sizeof(chunk), file)) > 0) {
+        if (data.len + n > (size_t)limit || memchr(chunk, 0, n)) {
+            fclose(file);
+            buf_free(&data);
+            return NULL;
+        }
+        buf_putn(&data, chunk, n);
+    }
+    int failed = ferror(file);
+    fclose(file);
+    if (!failed) return buf_take(&data);
+    buf_free(&data);
+    return NULL;
+}
+
+static void mcp_walk(const char *dir, StrList *files, int depth) {
+    if (depth >= 48 || files->len >= MCP_MAX_FILES) return;
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *entry;
+    while (files->len < MCP_MAX_FILES && (entry = readdir(d))) {
+        const char *name = entry->d_name;
+        if (name[0] == '.' || str_eq(name, "build") || str_eq(name, "packages") ||
+            str_eq(name, "node_modules")) continue;
+        char *path = path_join(dir, name);
+        char *real = mcp_real_path(path);
+        if (real && str_eq(real, path)) {
+            if (dir_exists(path)) mcp_walk(path, files, depth + 1);
+            else if (is_source(path) && file_exists(path)) vec_push(*files, xstrdup(path));
+        }
+        free(real);
+        free(path);
+    }
+    closedir(d);
+}
+
+static int mcp_cmp_path(const void *a, const void *b) {
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static void mcp_info(Buf *out, const char *root) {
+    buf_put(out, "{\"root\":");
+    mcp_quoted(out, root);
+    buf_put(out, ",\"version\":");
+    mcp_quoted(out, MOXY_VERSION_STR);
+    buf_put(out, ",\"manifest\":");
+    if (file_exists("moxy.yaml")) {
+        mcp_quoted(out, "moxy.yaml");
+        PkgMeta project = {0};
+        if (project_meta(&project) == 0) {
+            buf_put(out, ",\"name\":");
+            mcp_quoted(out, project.name);
+            buf_put(out, ",\"projectVersion\":");
+            mcp_quoted(out, project.version);
+        }
+    } else buf_put(out, "null");
+    buf_putc(out, '}');
+}
+
+static void mcp_files(Buf *out, const char *root, const char *dir, int modules) {
+    StrList files = {0};
+    mcp_walk(dir, &files, 0);
+    if (files.len) qsort(files.items, (size_t)files.len, sizeof(*files.items), mcp_cmp_path);
+    buf_put(out, modules ? "{\"directories\":[" : "{\"files\":[");
+    StrMap seen = {0};
+    StrList dirs = {0};
+    int count = 0;
+    for (int i = 0; i < files.len; i++) {
+        char *p = modules ? path_dir(files.items[i]) : files.items[i];
+        if (modules && strmap_get(&seen, p)) { free(p); continue; }
+        if (modules) {
+            strmap_put(&seen, p, p);
+            vec_push(dirs, p);
+        }
+        if (count++) buf_putc(out, ',');
+        mcp_quoted(out, mcp_relative(root, p));
+    }
+    if (modules) {
+        buf_put(out, "],\"stdlib\":[");
+        for (int i = 0; i < embed_std_count(); i++) {
+            if (i) buf_putc(out, ',');
+            mcp_quoted(out, embed_std_name(i));
+        }
+    }
+    buf_fmt(out, "],\"truncated\":%s}", files.len >= MCP_MAX_FILES ? "true" : "false");
+    for (int i = 0; i < files.len; i++) free(files.items[i]);
+    for (int i = 0; i < dirs.len; i++) free(dirs.items[i]);
+    vec_free(files);
+    vec_free(dirs);
+    strmap_free(&seen);
+}
+
+static void mcp_doc(Buf *out, const char *name) {
+    const char *text = name ? embed_std(name) : NULL;
+    if (!text && name) text = embed_explain(name);
+    if (!text) {
+        mcp_failure(out, "No bundled standard library module or diagnostic with that name");
+        return;
+    }
+    buf_put(out, "{\"name\":");
+    mcp_quoted(out, name);
+    buf_put(out, ",\"text\":");
+    mcp_quoted(out, text);
+    buf_putc(out, '}');
+}

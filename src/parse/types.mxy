@@ -48,7 +48,7 @@ TypeRef *moxy_type(void) {
         TypeRef *r = tref_new(t->text[0] == 'R' ? TR_RESULT : t->text[0] == 'F' ? TR_FUTURE : TR_CHAN, loc);
         expect(P_LT, "'<'");
         r->inner = parse_type_name();
-        if (r->kind == TR_RESULT && accept(P_COMMA)) r->key = parse_type_name();
+        if (r->kind == TR_RESULT && parse_accept(P_COMMA)) r->key = parse_type_name();
         if (at(P_SHR)) {
             /* `>>` closing two generics: split the token */
             peek()->kind = P_GT;
@@ -68,15 +68,15 @@ TypeRef *moxy_type(void) {
         return r;
     }
     /* fn?(A) -> R: an optional closure (fn(A) -> R? returns an optional) */
-    int optional = accept(P_QUESTION);
+    int optional = parse_accept(P_QUESTION);
     TypeRef *r = tref_new(TR_CLOSURE, loc);
     expect(P_LPAREN, "'('");
     while (!at(P_RPAREN)) {
         vec_push(r->params, parse_type_name());
-        if (!accept(P_COMMA)) break;
+        if (!parse_accept(P_COMMA)) break;
     }
     expect(P_RPAREN, "')'");
-    if (accept(P_ARROW)) r->inner = parse_type_name();
+    if (parse_accept(P_ARROW)) r->inner = parse_type_name();
     else r->inner = name_ref("void", loc);
     if (!optional) return r;
     TypeRef *o = tref_new(TR_OPT, loc);
@@ -259,7 +259,7 @@ void parse_params(ParamList *out, TypeRefList *types, int *variadic) {
         return;
     }
     while (!at(P_RPAREN)) {
-        if (accept(P_ELLIPSIS)) {
+        if (parse_accept(P_ELLIPSIS)) {
             *variadic = 1;
             break;
         }
@@ -276,7 +276,7 @@ void parse_params(ParamList *out, TypeRefList *types, int *variadic) {
             vec_push(*out, p);
         }
         if (types) vec_push(*types, t);
-        if (!accept(P_COMMA)) break;
+        if (!parse_accept(P_COMMA)) break;
     }
     expect(P_RPAREN, "')'");
 }
@@ -285,7 +285,7 @@ static TypeRef *suffixes(TypeRef *base, ParamList *fparams) {
     if (at(P_LBRACKET)) {
         Loc loc = next()->loc;
         Node *size = NULL;
-        while (accept(K_STATIC) || accept(K_CONST) || accept(K_RESTRICT)) {
+        while (parse_accept(K_STATIC) || parse_accept(K_CONST) || parse_accept(K_RESTRICT)) {
         }
         if (!at(P_RBRACKET)) size = parse_assign();
         expect(P_RBRACKET, "']'");
@@ -367,7 +367,7 @@ Node *parse_struct_body(Node *s) {
             vec_push(s->list, d);
             continue;
         }
-        if (accept(P_SEMI)) continue;
+        if (parse_accept(P_SEMI)) continue;
         parse_field_decl(s);
     }
     expect(P_RBRACE, "'}'");
@@ -397,9 +397,9 @@ void parse_field_decl(Node *s) {
             fail(f->loc, "'%s' is a function, and a struct holds only fields; define methods in impl %s { ... }",
                  name ? name : "?", s->name ? s->name : "S");
         f->flags |= sp.storage & F_FIELDQUAL;
-        if (accept(P_COLON)) f->a = parse_ternary();
+        if (parse_accept(P_COLON)) f->a = parse_ternary();
         vec_push(s->list, f);
-        if (!accept(P_COMMA)) break;
+        if (!parse_accept(P_COMMA)) break;
     }
     expect(P_SEMI, "';'");
 }
@@ -412,9 +412,9 @@ Node *parse_cenum_body(Node *e) {
         Token *n = expect(T_IDENT, "an enumerator name");
         Node *en = node_new(N_ENUMERATOR, n->loc);
         en->name = xstrdup(n->text);
-        if (accept(P_ASSIGN)) en->a = parse_ternary();
+        if (parse_accept(P_ASSIGN)) en->a = parse_ternary();
         vec_push(e->list, en);
-        if (!accept(P_COMMA)) break;
+        if (!parse_accept(P_COMMA)) break;
     }
     expect(P_RBRACE, "'}'");
     return e;
@@ -463,7 +463,7 @@ Node *parse_moxy_enum(void) {
         Token *vn = expect(T_IDENT, "a variant name");
         Node *v = node_new(N_VARIANT, vn->loc);
         v->name = xstrdup(vn->text);
-        if (accept(P_LPAREN)) {
+        if (parse_accept(P_LPAREN)) {
             int idx = 0;
             while (!at(P_RPAREN)) {
                 Loc loc = peek()->loc;
@@ -479,15 +479,15 @@ Node *parse_moxy_enum(void) {
                 Param p = {fname, t, floc, NULL};
                 vec_push(v->params, p);
                 idx++;
-                if (!accept(P_COMMA)) break;
+                if (!parse_accept(P_COMMA)) break;
             }
             expect(P_RPAREN, "')'");
         }
         vec_push(e->list, v);
-        if (!accept(P_COMMA)) break;
+        if (!parse_accept(P_COMMA)) break;
     }
     expect(P_RBRACE, "'}'");
     if (scope >= 0) tparams_pop(scope);
-    accept(P_SEMI);
+    parse_accept(P_SEMI);
     return e;
 }

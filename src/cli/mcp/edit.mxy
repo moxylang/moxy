@@ -1,0 +1,104 @@
+#ifdef _WIN32
+int MoveFileExA(const char *from, const char *to, unsigned flags);
+#endif
+
+static int mcp_install_edit(const char *path, const char *original, const char *next) {
+    struct stat info;
+    if (stat(path, &info) != 0) return -1;
+    char *temp = xfmt("%s.moxyedit.%.0f", path, sys_now_ms());
+    FILE *f = fopen(temp, "wbx");
+    if (!f) { free(temp); return -1; }
+    size_t len = strlen(next);
+    int written = fwrite(next, 1, len, f) == len;
+    if (fclose(f) != 0) written = 0;
+#ifndef _WIN32
+    if (written && chmod(temp, info.st_mode & 0777) != 0) written = 0;
+#endif
+    char *current = written ? mcp_read(path, MCP_FILE_LIMIT) : NULL;
+    int status = -1;
+    if (written && current && strcmp(current, original) == 0) {
+#ifdef _WIN32
+        status = MoveFileExA(temp, path, 1) ? 0 : -1; /* replace existing */
+#else
+        status = rename(temp, path);
+#endif
+    } else if (written) status = 1;
+    if (status != 0) remove(temp);
+    free(current);
+    free(temp);
+    return status;
+}
+
+static void mcp_edit_result(Buf *out, const char *root, const char *path, const char *content, int changed,
+                            int wrote) {
+    buf_put(out, "{\"path\":");
+    mcp_quoted(out, mcp_relative(root, path));
+    buf_fmt(out, ",\"changed\":%s,\"written\":%s,\"text\":", changed ? "true" : "false", wrote ? "true" : "false");
+    mcp_quoted(out, content);
+    buf_putc(out, '}');
+}
+
+static void mcp_format(Buf *out, const char *root, const char *path, McpJson args, const char *source) {
+    McpDiagnostics d = { .root = root };
+    McpTree parsed = {0};
+    diag_set_sink(mcp_diagnostic, &d);
+    mcp_read_tree(&parsed, path, 0);
+    diag_set_sink(NULL, NULL);
+    if (!parsed.tree || diag_errors()) {
+        buf_put(out, "{\"error\":\"Formatting requires valid syntax\"");
+        mcp_diagnostics(out, &d);
+        buf_putc(out, '}');
+        return;
+    }
+    buf_free(&d.entries);
+    char *dir = path_dir(path);
+    char *config = mxyconf_find(root, dir);
+    MoxyConfig cfg = config ? mxyconf_load(config) : mxyconf_defaults();
+    char *next = fmt_source(source, &cfg);
+    int changed = !str_eq(source, next);
+    McpJson write = mcp_member(args, "write");
+    if (write.p && *write.p != 't' && *write.p != 'f') {
+        mcp_failure(out, "write must be a boolean");
+        return;
+    }
+    int apply = write.p && *write.p == 't';
+    if (apply && changed) {
+        char *expected = mcp_arg(args, "expected");
+        if (!expected || !str_eq(expected, source)) {
+            mcp_failure(out, "The expected text does not match the current file");
+            return;
+        }
+        int status = mcp_install_edit(path, source, next);
+        if (status != 0) {
+            mcp_failure(out, status > 0 ? "The file changed while formatting" : "Could not replace the file");
+            return;
+        }
+    }
+    mcp_edit_result(out, root, path, next, changed, apply && changed);
+}
+
+static void mcp_replace(Buf *out, const char *root, const char *path, McpJson args, const char *source) {
+    char *expected = mcp_arg(args, "expected");
+    char *replacement = mcp_arg(args, "replacement");
+    if (!expected || !*expected || !replacement) {
+        mcp_failure(out, "expected must be non-empty text and replacement must be text");
+        return;
+    }
+    const char *match = strstr(source, expected);
+    if (!match || strstr(match + 1, expected)) {
+        mcp_failure(out, "The expected text must occur exactly once");
+        return;
+    }
+    Buf next = {0};
+    buf_putn(&next, source, (size_t)(match - source));
+    buf_put(&next, replacement);
+    buf_put(&next, match + strlen(expected));
+    if (next.len > MCP_FILE_LIMIT) {
+        mcp_failure(out, "The rewritten file exceeds the source size limit");
+        return;
+    }
+    int changed = !str_eq(expected, replacement);
+    int status = changed ? mcp_install_edit(path, source, buf_str(&next)) : 0;
+    if (status != 0) mcp_failure(out, status > 0 ? "The file changed while editing" : "Could not replace the file");
+    else mcp_edit_result(out, root, path, buf_str(&next), changed, changed);
+}

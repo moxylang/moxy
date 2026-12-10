@@ -1,0 +1,193 @@
+typedef struct {
+    const char *self;
+    int read_only;
+    int initialized;
+    int http;
+} McpServer;
+
+static void mcp_envelope(Buf *out, McpJson id) {
+    buf_put(out, "{\"jsonrpc\":\"2.0\",\"id\":");
+    mcp_raw(out, id);
+}
+
+static void mcp_error(Buf *out, McpJson id, int code, const char *message) {
+    mcp_envelope(out, id);
+    buf_fmt(out, ",\"error\":{\"code\":%d,\"message\":", code);
+    mcp_quoted(out, message);
+    buf_put(out, "}}");
+}
+
+static int mcp_protocol_supported(const char *version, int http) {
+    return (!http && str_eq(version, "2024-11-05")) || str_eq(version, "2025-03-26") ||
+           str_eq(version, "2025-06-18") || str_eq(version, "2025-11-25");
+}
+
+static void mcp_initialize(Buf *out, McpServer *server, McpJson id, McpJson params) {
+    char *wanted = mcp_arg(params, "protocolVersion");
+    if (!wanted || !*wanted || server->initialized) {
+        free(wanted);
+        mcp_error(out, id, -32602, "Expected one initialization request with a protocol version");
+        return;
+    }
+    const char *version = mcp_protocol_supported(wanted, server->http) ? wanted : "2025-11-25";
+    mcp_envelope(out, id);
+    buf_put(out, ",\"result\":{\"protocolVersion\":");
+    mcp_quoted(out, version);
+    buf_put(out, ",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"moxy\",\"version\":");
+    mcp_quoted(out, MOXY_VERSION_STR);
+    buf_put(out, "},\"instructions\":");
+    mcp_quoted(out, mcp_instructions());
+    buf_put(out, "}}");
+    server->initialized = 1;
+    free(wanted);
+}
+
+static void mcp_tool_result(Buf *out, McpJson id, const char *raw) {
+    McpJson result = mcp_parse(raw);
+    char *error = NULL;
+    if (!result.p || *result.p != '{') error = xstrdup("The compiler worker failed or returned too much output");
+    else error = mcp_arg(result, "error");
+    mcp_envelope(out, id);
+    buf_put(out, ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":");
+    mcp_quoted(out, error ? error : raw);
+    buf_fmt(out, "}],\"isError\":%s", error ? "true" : "false");
+    if (result.p && *result.p == '{') {
+        buf_put(out, ",\"structuredContent\":");
+        mcp_raw(out, result);
+    }
+    buf_put(out, "}}");
+    free(error);
+}
+
+static int mcp_id_valid(McpJson id) {
+    if (!id.p || *id.p == '"') return 1;
+    const char *p = *id.p == '-' ? id.p + 1 : id.p;
+    while (p < id.end && mcp_digit(*p)) p++;
+    return p == id.end;
+}
+
+static void mcp_dispatch(Buf *out, McpServer *server, const char *request) {
+    McpJson msg = mcp_parse(request);
+    if (!msg.p) { mcp_error(out, (McpJson){0}, -32700, "Parse error"); return; }
+    McpJson id = mcp_member(msg, "id");
+    char *version = mcp_arg(msg, "jsonrpc");
+    char *method = mcp_arg(msg, "method");
+    McpJson params = mcp_member(msg, "params");
+    if (*msg.p != '{' || !version || !str_eq(version, "2.0") || !method || !mcp_id_valid(id)) {
+        mcp_error(out, (McpJson){0}, -32600, "Invalid request");
+    } else if (id.p) {
+        if (params.p && *params.p != '{') mcp_error(out, id, -32602, "params must be an object");
+        else if (str_eq(method, "ping")) {
+            mcp_envelope(out, id);
+            buf_put(out, ",\"result\":{}}");
+        } else if (str_eq(method, "initialize")) mcp_initialize(out, server, id, params);
+        else if (!server->initialized) mcp_error(out, id, -32002, "Server not initialized");
+        else if (str_eq(method, "tools/list")) {
+            mcp_envelope(out, id);
+            buf_put(out, ",\"result\":");
+            mcp_list(out, server->read_only);
+            buf_putc(out, '}');
+        } else if (str_eq(method, "tools/call")) {
+            char *name = mcp_arg(params, "name");
+            const McpTool *tool = mcp_tool(name, server->read_only);
+            McpJson args = mcp_member(params, "arguments");
+            if (!tool) mcp_error(out, id, -32602, "Unknown tool");
+            else if (args.p && *args.p != '{') mcp_error(out, id, -32602, "arguments must be an object");
+            else {
+                char *answer = mcp_invoke(server->self, tool, args);
+                mcp_tool_result(out, id, answer);
+                free(answer);
+            }
+            free(name);
+        } else mcp_error(out, id, -32601, "Method not found");
+    }
+    free(method);
+    free(version);
+}
+
+static int mcp_stdio(McpServer *server) {
+    Buf line = {0};
+    Buf reply = {0};
+    for (;;) {
+        int c;
+        int invalid = 0;
+        while ((c = fgetc(stdin)) != EOF && c != '\n') {
+            if (line.len >= MCP_FILE_LIMIT || c == 0) invalid = 1;
+            if (!invalid) buf_putc(&line, (char)c);
+        }
+        if (c == EOF && !line.len && !invalid) break;
+        if (invalid) mcp_error(&reply, (McpJson){0}, -32700, "Invalid or oversized message");
+        else if (*mcp_ws(buf_str(&line))) mcp_dispatch(&reply, server, buf_str(&line));
+        if (reply.len) {
+            buf_putc(&reply, '\n');
+            if (fwrite(reply.data, 1, reply.len, stdout) != reply.len || fflush(stdout) != 0) break;
+        }
+        line.len = 0;
+        reply.len = 0;
+        if (line.data) line.data[0] = '\0';
+        if (reply.data) reply.data[0] = '\0';
+        if (c == EOF) break;
+    }
+    buf_free(&line);
+    buf_free(&reply);
+    return ferror(stdin) || ferror(stdout) ? 1 : 0;
+}
+
+#include "http.mxy"
+
+static void mcp_usage(FILE *out) {
+    fputs("usage: moxy mcp serve [--root DIR] [--read-only] [--http 127.0.0.1:PORT] [--instructions]\n"
+          "       moxy mcp tools [--json] [--read-only]\n", out);
+}
+
+int cmd_mcp(int argc, char **argv) {
+    if (!argc || str_eq(argv[0], "--help") || str_eq(argv[0], "help")) {
+        mcp_usage(stdout);
+        return 0;
+    }
+    if (argc == 3 && str_eq(argv[0], "_worker")) return mcp_worker(argv[1], argv[2]);
+    int serve = str_eq(argv[0], "serve");
+    if (!serve && !str_eq(argv[0], "tools")) { mcp_usage(stderr); return 2; }
+    int read_only = 0, json = 0, instructions = 0, stdio = 0;
+    const char *root = ".";
+    const char *http = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (str_eq(argv[i], "--read-only")) read_only = 1;
+        else if (serve && str_eq(argv[i], "--instructions")) instructions = 1;
+        else if (serve && str_eq(argv[i], "--stdio")) stdio = 1;
+        else if (serve && str_eq(argv[i], "--http") && i + 1 < argc) http = argv[++i];
+        else if (serve && str_eq(argv[i], "--root") && i + 1 < argc) root = argv[++i];
+        else if (!serve && str_eq(argv[i], "--json")) json = 1;
+        else { mcp_usage(stderr); return 2; }
+    }
+    if (stdio && http) { mcp_usage(stderr); return 2; }
+    if (instructions) { puts(mcp_instructions()); return 0; }
+    if (!serve) {
+        if (json) {
+            Buf out = {0};
+            mcp_list(&out, read_only);
+            puts(buf_str(&out));
+            buf_free(&out);
+        } else {
+            for (size_t i = 0; i < sizeof(mcp_tools) / sizeof(*mcp_tools); i++) {
+                const McpTool *t = &mcp_tools[i];
+                if (!read_only || !(t->flags & MCP_MUTABLE)) printf("%-21s %s\n", t->name, t->desc);
+            }
+        }
+        return 0;
+    }
+    char *exe = sys_exe_path();
+    if (!exe) { fputs("moxy mcp: could not locate the compiler\n", stderr); return 1; }
+    char *self = path_real(exe);
+    free(exe);
+    if (chdir(root) != 0) {
+        fprintf(stderr, "moxy mcp: could not open project root '%s'\n", root);
+        free(self);
+        return 1;
+    }
+    sys_signals_arm();
+    McpServer server = { .self = self, .read_only = read_only };
+    int rc = http ? mcp_http(&server, http) : mcp_stdio(&server);
+    free(self);
+    return rc;
+}

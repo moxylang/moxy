@@ -1,0 +1,161 @@
+#ifndef _WIN32
+typedef struct {
+    size_t len;
+    int length;
+    int json;
+    int accept;
+    int host;
+    int origin;
+    int protocol;
+    int unsupported;
+} McpHeaders;
+
+#define MCP_CLOEXEC(fd) fcntl((fd), F_SETFD, FD_CLOEXEC)
+
+static int mcp_http_headers(FILE *in, McpHeaders *headers, unsigned port) {
+    char line[4096];
+    char host[35];
+    char local[35];
+    snprintf(host, sizeof(host), "127.0.0.1:%u", port);
+    snprintf(local, sizeof(local), "localhost:%u", port);
+    int bytes = 0;
+    while (fgets(line, sizeof(line), in)) {
+        size_t width = strlen(line);
+        bytes += (int)width;
+        if (bytes > 16384 || !width || line[width - 1] != '\n') return 0;
+        if (!strcmp(line, "\r\n") || !strcmp(line, "\n")) return 1;
+        char *colon = strchr(line, ':');
+        if (!colon) return 0;
+        *colon = '\0';
+        char *value = (char *)mcp_ws(colon + 1);
+        char *end = line + width;
+        while (end > value && strchr(" \t\r\n", end[-1])) *--end = '\0';
+        if (!strcasecmp(line, "Content-Length")) {
+            if (headers->length || !mcp_digit(*value)) return 0;
+            char *rest = NULL;
+            unsigned long n = strtoul(value, &rest, 10);
+            if (*rest || n > MCP_FILE_LIMIT) return 0;
+            headers->len = (size_t)n;
+            headers->length = 1;
+        } else if (!strcasecmp(line, "Content-Type")) {
+            headers->json = !strncasecmp(value, "application/json", 16) &&
+                            (value[16] == '\0' || value[16] == ';');
+        } else if (!strcasecmp(line, "Accept")) {
+            headers->accept = strstr(value, "application/json") != NULL &&
+                              strstr(value, "text/event-stream") != NULL;
+        } else if (!strcasecmp(line, "Host")) {
+            headers->host = !strcasecmp(value, host) || !strcasecmp(value, local);
+        } else if (!strcasecmp(line, "Origin")) {
+            headers->origin = !strncasecmp(value, "http://", 7) &&
+                              (!strcasecmp(value + 7, host) || !strcasecmp(value + 7, local));
+        } else if (!strcasecmp(line, "MCP-Protocol-Version")) {
+            if (headers->protocol || !mcp_protocol_supported(value, 1)) return 0;
+            headers->protocol = 1;
+        } else if (!strcasecmp(line, "Transfer-Encoding")) headers->unsupported = 1;
+    }
+    return 0;
+}
+
+static void mcp_http_reply(FILE *out, int code, const char *status, const char *body) {
+    size_t len = body ? strlen(body) : 0;
+    fprintf(out, "HTTP/1.1 %d %s\r\nConnection: close\r\nContent-Length: %zu\r\n", code, status, len);
+    if (len) fputs("Content-Type: application/json\r\n", out);
+    if (code == 405) fputs("Allow: POST\r\n", out);
+    fputs("\r\n", out);
+    if (len) fwrite(body, 1, len, out);
+}
+
+static void mcp_http_request(FILE *in, FILE *out, const McpServer *server, unsigned port) {
+    char first[4096];
+    if (!fgets(first, sizeof(first), in)) return;
+    char method[16], path[128], version[16];
+    McpHeaders h = { .origin = 1 };
+    if (!strchr(first, '\n') || sscanf(first, "%15s %127s %15s", method, path, version) != 3 ||
+        !str_eq(version, "HTTP/1.1") || !mcp_http_headers(in, &h, port) || h.unsupported) {
+        mcp_http_reply(out, 400, "Bad Request", NULL);
+        return;
+    }
+    if (!h.host || !h.origin) { mcp_http_reply(out, 403, "Forbidden", NULL); return; }
+    if (!str_eq(path, "/mcp")) { mcp_http_reply(out, 404, "Not Found", NULL); return; }
+    if (!str_eq(method, "POST")) { mcp_http_reply(out, 405, "Method Not Allowed", NULL); return; }
+    if (!h.accept) { mcp_http_reply(out, 406, "Not Acceptable", NULL); return; }
+    if (!h.json) { mcp_http_reply(out, 415, "Unsupported Media Type", NULL); return; }
+    if (!h.length) { mcp_http_reply(out, 411, "Length Required", NULL); return; }
+
+    char *body = xmalloc(h.len + 1);
+    if (fread(body, 1, h.len, in) != h.len || memchr(body, 0, h.len)) {
+        free(body);
+        mcp_http_reply(out, 400, "Bad Request", NULL);
+        return;
+    }
+    body[h.len] = '\0';
+    McpServer request = *server;
+    char *rpc = mcp_arg(mcp_parse(body), "method");
+    request.initialized = !rpc || !str_eq(rpc, "initialize");
+    free(rpc);
+    request.http = 1;
+    Buf reply = {0};
+    mcp_dispatch(&reply, &request, body);
+    if (reply.len) mcp_http_reply(out, 200, "OK", buf_str(&reply));
+    else mcp_http_reply(out, 202, "Accepted", NULL);
+    buf_free(&reply);
+    free(body);
+}
+
+static int mcp_http(McpServer *server, const char *address) {
+    const char *port_text = str_starts(address, "127.0.0.1:") ? address + 10 : NULL;
+    if (!port_text && str_starts(address, "localhost:")) port_text = address + 10;
+    char *end = NULL;
+    unsigned long requested = port_text ? strtoul(port_text, &end, 10) : 0;
+    if (!port_text || !mcp_digit(*port_text) || *end || requested > 65535) {
+        fputs("moxy mcp: --http expects 127.0.0.1:PORT (0 chooses a free port)\n", stderr);
+        return 2;
+    }
+    int listener = socket(AF_INET, SOCK_STREAM, 0);
+    if (listener < 0) { perror("moxy mcp: socket"); return 1; }
+    struct sockaddr_in addr = {0};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((unsigned short)requested);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t size = sizeof(addr);
+    if (bind(listener, (struct sockaddr *)&addr, size) != 0 || listen(listener, 8) != 0 ||
+        getsockname(listener, (struct sockaddr *)&addr, &size) != 0) {
+        perror("moxy mcp: listen");
+        close(listener);
+        return 1;
+    }
+    MCP_CLOEXEC(listener);
+    signal(SIGPIPE, SIG_IGN);
+    unsigned port = ntohs(addr.sin_port);
+    fprintf(stderr, "moxy mcp listening at http://127.0.0.1:%u/mcp\n", port);
+    for (;;) {
+        int conn = accept(listener, NULL, NULL);
+        if (conn < 0) {
+            if (errno == EINTR) continue;
+            perror("moxy mcp: accept");
+            close(listener);
+            return 1;
+        }
+        MCP_CLOEXEC(conn);
+        struct timeval timeout = { .tv_sec = 10 };
+        setsockopt(conn, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        setsockopt(conn, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        int other = dup(conn);
+        if (other >= 0) MCP_CLOEXEC(other);
+        FILE *in = fdopen(conn, "r");
+        FILE *out = other < 0 ? NULL : fdopen(other, "w");
+        if (in && out) mcp_http_request(in, out, server, port);
+        if (out) fclose(out);
+        else if (other >= 0) close(other);
+        if (in) fclose(in);
+        else close(conn);
+    }
+}
+#else
+static int mcp_http(McpServer *server, const char *address) {
+    (void)server;
+    (void)address;
+    fputs("moxy mcp: HTTP is available on POSIX hosts; use stdio on Windows\n", stderr);
+    return 2;
+}
+#endif

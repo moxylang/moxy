@@ -144,6 +144,7 @@ int clean_main(int argc, char **argv); /* goose has its own cmd_clean */
 #include "fix/index.mxy"
 #include "fmtcmd.mxy"
 #include "lintcmd.mxy"
+#include "mcp/index.mxy"
 #include "pch.mxy"
 #include "pkg/index.mxy"
 #include "project.mxy"

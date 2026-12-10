@@ -1,0 +1,112 @@
+// Exercise the compiler as an MCP client would, over standard I/O.
+// Run from the repository root: build/moxy tools/mcp/tests/run.mxys build/moxy
+#include "std/fs.mxy"
+#include "std/json.mxy"
+#include "std/path.mxy"
+#include "std/process.mxy"
+
+string request(int id, string method, Json params) {
+    return json_emit(Json::Obj({
+        "jsonrpc": Json::Str("2.0"),
+        "id": Json::Int(id),
+        "method": Json::Str(method),
+        "params": params,
+    })) + "\n";
+}
+
+string call(int id, string name, Json arguments) {
+    return request(id, "tools/call", Json::Obj({
+        "name": Json::Str(name),
+        "arguments": arguments,
+    }));
+}
+
+Json result(Json[] replies, int id) {
+    Json reply = replies[id - 1];
+    assert(reply.get("id")!.as_int()! == id);
+    return reply.get("result")!;
+}
+
+Json data(Json[] replies, int id) { return result(replies, id).get("structuredContent")!; }
+
+Json[] exchange(string compiler, string root, string input, bool read_only) {
+    process::Command cmd = process::Command::new(compiler).arg("mcp").arg("serve").arg("--root").arg(root);
+    if (read_only) cmd = cmd.arg("--read-only");
+    process::Output output = cmd.output_with_input(input).unwrap();
+    assert(output.status.code == 0 && output.err == "");
+    Json[] replies = [];
+    for line in output.out.trim().split("\n") { replies.push(json_parse(line).unwrap()); }
+    return replies;
+}
+
+string compiler = fs::absolute(args.len > 1 ? args[1] : "build/moxy").unwrap();
+string fixture = fs::make_temp_dir("moxy-mcp").unwrap();
+defer fs::remove_all(fixture);
+
+string source = "/// Returns its argument.\nint identity(int value) {\n    return value;\n}\n";
+fs::write_text(path_join(fixture, "sample.mxy"), source).unwrap();
+fs::write_text(path_join(fixture, "broken.mxy"), "int main(void) { return \"mismatch\"; }\n").unwrap();
+string unformatted = "int main(void){return 0;}\n";
+string format_path = path_join(fixture, "format.mxy");
+fs::write_text(format_path, unformatted).unwrap();
+
+Json empty = Json::Obj({});
+Json sample = Json::Obj({ "path": Json::Str("sample.mxy") });
+Json position = Json::Obj({ "path": Json::Str("sample.mxy"), "line": Json::Int(3), "column": Json::Int(13) });
+Json to_format = Json::Obj({ "path": Json::Str("format.mxy") });
+string init = request(1, "initialize", Json::Obj({
+    "protocolVersion": Json::Str("2025-11-25"),
+    "capabilities": empty,
+    "clientInfo": Json::Obj({ "name": Json::Str("moxy-test"), "version": Json::Str("1") }),
+})) + "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n";
+
+Json[] replies = exchange(compiler, fixture, init
+    + request(2, "tools/list", empty)
+    + call(3, "moxy_files", empty)
+    + call(4, "moxy_symbols", sample)
+    + call(5, "moxy_symbol_at", position)
+    + call(6, "moxy_references", position)
+    + call(7, "moxy_check", Json::Obj({ "path": Json::Str("broken.mxy") }))
+    + call(8, "moxy_format", to_format)
+    + call(9, "moxy_format", Json::Obj({
+        "path": Json::Str("format.mxy"), "write": Json::Bool(true), "expected": Json::Str("stale"),
+    }))
+    + call(10, "moxy_rename_symbol", Json::Obj({
+        "path": Json::Str("sample.mxy"), "line": Json::Int(3), "column": Json::Int(13),
+        "newName": Json::Str("input"),
+    }))
+    + call(11, "moxy_check", Json::Obj({ "path": Json::Str("../outside.mxy") }))
+    + "{broken\n"
+    + request(13, "ping", empty), false);
+assert(replies.len == 13);
+assert(result(replies, 1).get("protocolVersion")!.as_str()! == "2025-11-25");
+assert(json_emit(result(replies, 2)).contains("moxy_format"));
+assert(data(replies, 3).get("files")!.len() == 3);
+assert(data(replies, 4).get("symbols")!.at(0)!.get("documentation")!.as_str()!.trim() == "Returns its argument.");
+assert(data(replies, 5).get("symbol")!.get("definition")!.get("line")!.as_int()! == 2);
+assert(data(replies, 6).get("references")!.len() == 2);
+Json diagnostic = data(replies, 7).get("diagnostics")!.at(0)!;
+assert(diagnostic.get("code")!.as_str()! == "E0403");
+assert(diagnostic.get("location")!.get("path")!.as_str()! == "broken.mxy");
+assert(data(replies, 8).get("changed")!.as_bool()! && !data(replies, 8).get("written")!.as_bool()!);
+assert(result(replies, 9).get("isError")!.as_bool()!);
+assert(data(replies, 10).get("edits")!.len() == 2);
+assert(result(replies, 11).get("isError")!.as_bool()!);
+assert(replies[11].get("error")!.get("code")!.as_int()! == -32700);
+assert(result(replies, 13).len() == 0);
+assert(fs::read_text(format_path).unwrap() == unformatted);
+
+replies = exchange(compiler, fixture, init
+    + request(2, "tools/list", empty)
+    + call(3, "moxy_format", to_format), true);
+assert(replies.len == 3);
+string catalog = json_emit(result(replies, 2));
+assert(catalog.contains("moxy_check") && !catalog.contains("moxy_run") && !catalog.contains("moxy_format"));
+assert(replies[2].get("error")!.get("code")!.as_int()! == -32602);
+
+replies = exchange(compiler, fixture, init + call(2, "moxy_edit_replace", Json::Obj({
+    "path": Json::Str("sample.mxy"), "expected": Json::Str("return value;"),
+    "replacement": Json::Str("return value + 1;"),
+})), false);
+assert(data(replies, 2).get("written")!.as_bool()!);
+assert(fs::read_text(path_join(fixture, "sample.mxy")).unwrap().contains("return value + 1;"));

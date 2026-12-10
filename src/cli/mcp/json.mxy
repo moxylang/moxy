@@ -1,0 +1,220 @@
+/* JSON values are slices of a validated request. The server never keeps them past that request. */
+typedef struct {
+    const char *p;
+    const char *end;
+} McpJson;
+
+static const char *mcp_ws(const char *p) {
+    while (*p && strchr(" \t\n\r", *p)) p++;
+    return p;
+}
+
+static int mcp_hex(unsigned char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static int mcp_quad(const char *p) {
+    int n = 0;
+    for (int i = 0; i < 4; i++) {
+        int d = mcp_hex((unsigned char)p[i]);
+        if (d < 0) return -1;
+        n = n * 16 + d;
+    }
+    return n;
+}
+
+static void mcp_utf8(Buf *b, unsigned cp) {
+    if (cp < 0x80) buf_putc(b, (char)cp);
+    else if (cp < 0x800) {
+        buf_putc(b, (char)(0xC0 | (cp >> 6)));
+        buf_putc(b, (char)(0x80 | (cp & 63)));
+    } else if (cp < 0x10000) {
+        buf_putc(b, (char)(0xE0 | (cp >> 12)));
+        buf_putc(b, (char)(0x80 | ((cp >> 6) & 63)));
+        buf_putc(b, (char)(0x80 | (cp & 63)));
+    } else {
+        buf_putc(b, (char)(0xF0 | (cp >> 18)));
+        buf_putc(b, (char)(0x80 | ((cp >> 12) & 63)));
+        buf_putc(b, (char)(0x80 | ((cp >> 6) & 63)));
+        buf_putc(b, (char)(0x80 | (cp & 63)));
+    }
+}
+
+/* Check one non-ASCII code point without reading past the string terminator. */
+static int mcp_utf8_width(const char *p) {
+    unsigned char a = (unsigned char)p[0];
+    if (a < 0xC2 || a > 0xF4) return 0;
+    unsigned char b = (unsigned char)p[1];
+    if (b < 0x80 || b >= 0xC0 || (a == 0xE0 && b < 0xA0) || (a == 0xED && b >= 0xA0) ||
+        (a == 0xF0 && b < 0x90) || (a == 0xF4 && b >= 0x90)) return 0;
+    if (a < 0xE0) return 2;
+    unsigned char c = (unsigned char)p[2];
+    if (c < 0x80 || c >= 0xC0) return 0;
+    if (a < 0xF0) return 3;
+    unsigned char d = (unsigned char)p[3];
+    return d >= 0x80 && d < 0xC0 ? 4 : 0;
+}
+
+static const char *mcp_string(const char *p, Buf *out) {
+    if (*p++ != '"') return NULL;
+    while (*p && *p != '"') {
+        unsigned c = (unsigned char)*p++;
+        if (c < 32) return NULL;
+        if (c >= 0x80) {
+            int width = mcp_utf8_width(p - 1);
+            if (!width) return NULL;
+            if (out) buf_putn(out, p - 1, (size_t)width);
+            p += width - 1;
+            continue;
+        }
+        if (c == '\\') {
+            c = (unsigned char)*p++;
+            if (c == 'u') {
+                int cp = mcp_quad(p);
+                if (cp < 0) return NULL;
+                p += 4;
+                if (cp >= 0xD800 && cp <= 0xDBFF) {
+                    if (p[0] != '\\' || p[1] != 'u') return NULL;
+                    int low = mcp_quad(p + 2);
+                    if (low < 0xDC00 || low > 0xDFFF) return NULL;
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + low - 0xDC00;
+                    p += 6;
+                } else if (cp >= 0xDC00 && cp <= 0xDFFF) return NULL;
+                if (out) mcp_utf8(out, (unsigned)cp);
+                continue;
+            }
+            switch (c) {
+            case '"': case '\\': case '/': break;
+            case 'b': c = '\b'; break;
+            case 'f': c = '\f'; break;
+            case 'n': c = '\n'; break;
+            case 'r': c = '\r'; break;
+            case 't': c = '\t'; break;
+            default: return NULL;
+            }
+        }
+        if (out) buf_putc(out, (char)c);
+    }
+    return *p == '"' ? p + 1 : NULL;
+}
+
+static int mcp_digit(char c) { return c >= '0' && c <= '9'; }
+
+static const char *mcp_number(const char *p) {
+    if (*p == '-') p++;
+    if (!mcp_digit(*p)) return NULL;
+    if (*p == '0') p++;
+    else while (mcp_digit(*p)) p++;
+    if (*p == '.') {
+        if (!mcp_digit(*++p)) return NULL;
+        while (mcp_digit(*p)) p++;
+    }
+    if (*p == 'e' || *p == 'E') {
+        p++;
+        if (*p == '+' || *p == '-') p++;
+        if (!mcp_digit(*p)) return NULL;
+        while (mcp_digit(*p)) p++;
+    }
+    return p;
+}
+
+static const char *mcp_json_end(const char *p, int depth) {
+    if (depth > 64) return NULL;
+    if (*p == '"') return mcp_string(p, NULL);
+    if (*p == '-' || mcp_digit(*p)) return mcp_number(p);
+    if (strncmp(p, "null", 4) == 0 || strncmp(p, "true", 4) == 0) return p + 4;
+    if (strncmp(p, "false", 5) == 0) return p + 5;
+    if (*p != '{' && *p != '[') return NULL;
+    int object = *p == '{';
+    char close = object ? '}' : ']';
+    p = mcp_ws(p + 1);
+    if (*p == close) return p + 1;
+    while (*p) {
+        if (object) {
+            p = mcp_string(p, NULL);
+            if (!p) return NULL;
+            p = mcp_ws(p);
+            if (*p != ':') return NULL;
+            p = mcp_ws(p + 1);
+        }
+        p = mcp_json_end(p, depth + 1);
+        if (!p) return NULL;
+        p = mcp_ws(p);
+        if (*p == close) return p + 1;
+        if (*p != ',') return NULL;
+        p = mcp_ws(p + 1);
+    }
+    return NULL;
+}
+
+static McpJson mcp_parse(const char *text) {
+    if (!text) return (McpJson){0};
+    const char *p = mcp_ws(text);
+    const char *end = mcp_json_end(p, 0);
+    return end && !*mcp_ws(end)?(McpJson){p, end}: (McpJson){0};
+}
+
+static char *mcp_text(McpJson value) {
+    if (!value.p || *value.p != '"') return NULL;
+    Buf b = {0};
+    if (!mcp_string(value.p, &b) || (b.len && memchr(b.data, '\0', b.len))) {
+        buf_free(&b);
+        return NULL;
+    }
+    return buf_take(&b);
+}
+
+static McpJson mcp_member(McpJson object, const char *key) {
+    if (!object.p || *object.p != '{') return (McpJson){0};
+    const char *p = mcp_ws(object.p + 1);
+    McpJson result = {0};
+    while (*p == '"') {
+        const char *end = mcp_string(p, NULL);
+        char *name = mcp_text((McpJson){p, end});
+        p = mcp_ws(mcp_ws(end) + 1);
+        end = mcp_json_end(p, 0);
+        if (name && strcmp(name, key) == 0) result = (McpJson){p, end};
+        free(name);
+        p = mcp_ws(end);
+        if (*p != ',') break;
+        p = mcp_ws(p + 1);
+    }
+    return result;
+}
+
+static char *mcp_arg(McpJson object, const char *name) { return mcp_text(mcp_member(object, name)); }
+
+static int mcp_positive(McpJson value) {
+    if (!value.p || !mcp_digit(*value.p)) return 0;
+    char *end = NULL;
+    long n = strtol(value.p, &end, 10);
+    return end == value.end && n > 0 && n <= INT_MAX ? (int)n : 0;
+}
+
+static void mcp_quoted(Buf *out, const char *text) {
+    if (!text) text = "";
+    Buf clean = {0};
+    const char *start = text;
+    while (*text) {
+        int width = (unsigned char)*text < 0x80 ? 1 : mcp_utf8_width(text);
+        if (width) text += width;
+        else {
+            buf_putn(&clean, start, (size_t)(text - start));
+            mcp_utf8(&clean, 0xFFFD);
+            start = ++text;
+        }
+    }
+    if (clean.len) buf_putn(&clean, start, (size_t)(text - start));
+    char *quoted = json_quote(clean.len ? buf_str(&clean) : start);
+    buf_put(out, quoted);
+    free(quoted);
+    buf_free(&clean);
+}
+
+static void mcp_raw(Buf *out, McpJson value) {
+    if (!value.p) buf_put(out, "null");
+    else buf_putn(out, value.p, (size_t)(value.end - value.p));
+}

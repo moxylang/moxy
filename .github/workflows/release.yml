@@ -364,7 +364,6 @@ jobs:
 
   release:
     needs: [prepare, build-linux-amd64, build-linux-arm64, build-linux-static, build-macos-amd64, build-macos-arm64, package-deb, package-rpm, package-arch, installer-script]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-latest
     outputs:
       released: ${{ steps.create.outcome == 'success' }}
@@ -400,6 +399,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           gh release create "v${VERSION}" \
+            --target "$GITHUB_SHA" \
             --title "Moxy v${VERSION}" \
             --generate-notes \
             release/*

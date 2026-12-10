@@ -128,7 +128,7 @@ static void method_list(Node *owner, int iface) {
     expect(P_LBRACE, "'{'");
     while (!at(P_RBRACE)) {
         if (at(T_EOF)) fail(owner->loc, "unterminated %s block", iface ? "interface" : "impl");
-        if (accept(P_SEMI)) continue;
+        if (parse_accept(P_SEMI)) continue;
         method_group(owner, iface, iface ? "an interface holds method declarations only"
                                          : "an impl block holds methods only; fields belong in the type");
     }

@@ -1729,6 +1729,60 @@ What is documented: functions (with type parameters), structs, `ref struct`s, un
 
 `--format html` (the default) writes one page per source file, an `index.html` listing every item with its first sentence, and `style.css`, into `-o dir` (default `build/doc`). Type names in signatures and in `` `code` `` spans link to the item that declares them, across files. `--format md` writes one Markdown file, `index.md`, into `-o dir`, or to standard output when `-o` is not given. A file that fails to parse is reported and skipped, and the exit status is 1.
 
+## Editor and tool integrations
+
+[`moxylsp`](https://github.com/moxylang/lsp) is the editor language server. It
+implements the Language Server Protocol (LSP) over standard input and output.
+The editor starts `moxylsp`, which runs `moxy` from `PATH` for compiler-backed
+operations. Set `MOXY_PATH` or `initializationOptions.compilerPath` to point it
+at a particular compiler. Ready-made configurations live in
+[moxylang/editors](https://github.com/moxylang/editors).
+
+### Model Context Protocol (MCP)
+
+The built-in MCP server is available in Moxy 0.4.1 and later. Run
+`moxy mcp --help` to check your installation. If you build Moxy from source,
+use the absolute path to `build/moxy` in your client.
+
+Add a server in your MCP client's configuration with `moxy` as the command
+and `mcp serve` as its arguments. This example uses the `mcpServers` format.
+
+```json
+{
+  "mcpServers": {
+    "moxy": {
+      "command": "moxy",
+      "args": ["mcp", "serve", "--root", "/path/to/project", "--read-only"]
+    }
+  }
+}
+```
+
+The client starts the compiler as a subprocess and talks to it over standard
+input and output. `--root` sets the working directory and defaults to the
+directory the client starts the server in. `--read-only` removes editing,
+formatting, and execution tools from the catalog.
+
+On macOS and Linux, a local client can also connect over Streamable HTTP. Run
+`moxy mcp serve --root /path/to/project --read-only --http 127.0.0.1:0` and
+configure the client with the printed `/mcp` URL. Port `0` chooses a free port.
+On Windows, use standard input and output.
+
+Run `moxy mcp tools` for the full catalog or `moxy mcp serve --instructions`
+for the instructions sent to the client. The catalog covers these operations.
+
+- Project root and manifest, source files, and local and standard library modules.
+- Syntax trees, declarations and doc comments, definitions and references in a
+  file and its checked includes, and bundled standard library and diagnostic text.
+- Type checking with compiler error codes and locations. Symbol positions use
+  1-based lines and byte columns.
+- Formatting previews, checked text replacement, and rename previews for local
+  variables and parameters. To save a format change, pass `write: true` and
+  the original file contents as `expected`.
+- Running Moxy programs and scripts, running tests, and evaluating MoxyScript.
+  Enable these tools only for trusted projects. They run with the compiler's
+  process permissions.
+
 ## Incremental builds
 
 `moxy build`, `run` and `test` in a project (a directory with `moxy.yaml`) keep a cache under `build/<debug|release>/cache` and skip work whose inputs did not change.
